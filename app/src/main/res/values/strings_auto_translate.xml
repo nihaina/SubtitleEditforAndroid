@@ -25,4 +25,13 @@
     <string name="auto_translate_stage_saving">保存中</string>
     <string name="auto_translate_progress_summary">正在处理：%1$d 个文件 · 已完成 %2$d/%3$d 个文件</string>
     <string name="auto_translate_stage_progress"> · %1$s 已处理 %2$d/%3$d 条字幕</string>
+    <string name="auto_translate_concurrent_files">同时处理文件数</string>
+    <string name="auto_translate_concurrent_one">一个</string>
+    <string name="auto_translate_concurrent_two">两个</string>
+    <string name="auto_translate_concurrent_three">三个</string>
+    <string name="auto_translate_concurrent_all">全部</string>
+    <string name="auto_translate_concurrent_custom">自定义</string>
+    <string name="auto_translate_concurrent_count">%1$d 个</string>
+    <string name="auto_translate_concurrent_invalid">请输入有效的正整数</string>
+    <string name="auto_translate_notification_multiple_files">正在处理 %1$d 个 AI 字幕文件</string>
 </resources>

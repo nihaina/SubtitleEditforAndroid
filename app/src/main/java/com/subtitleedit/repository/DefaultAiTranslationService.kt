@@ -24,7 +24,8 @@ internal class DefaultAiTranslationService : AiTranslationService {
         historySessionId: String,
         historyTitle: String?,
         thinkingEnabled: Boolean,
-        initialMessages: List<ChatBackend.ChatMessage>
+        initialMessages: List<ChatBackend.ChatMessage>,
+        localParallelSessionKey: String?
     ) = AiTranslationConversation(
         context = context,
         provider = provider,
@@ -38,6 +39,7 @@ internal class DefaultAiTranslationService : AiTranslationService {
         thinkingEnabled = thinkingEnabled,
         historySessionId = historySessionId,
         historyTitle = historyTitle,
-        initialMessages = initialMessages
+        initialMessages = initialMessages,
+        localParallelSessionKey = localParallelSessionKey
     )
 }

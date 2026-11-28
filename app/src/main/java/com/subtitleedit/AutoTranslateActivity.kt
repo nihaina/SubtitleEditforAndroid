@@ -58,7 +58,8 @@ class AutoTranslateActivity : AppComposeActivity() {
                     onOverwriteOutput = { viewModel.resolveOutputConflict(true) },
                     onRenameOutput = { viewModel.resolveOutputConflict(false) },
                     onConfirmExit = viewModel::stopAndExit,
-                    onDismissExit = viewModel::dismissExit
+                    onDismissExit = viewModel::dismissExit,
+                    onConcurrentFilesChange = viewModel::setConcurrentFiles
                 )
             }
         }

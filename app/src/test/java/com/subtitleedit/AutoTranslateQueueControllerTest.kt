@@ -5,6 +5,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
@@ -32,7 +33,7 @@ class AutoTranslateQueueControllerTest {
         val queue = queue(file("A"), file("B"))
         queue.runFile("A", onStop = {}) { execution ->
             queue.progress(execution, execution.initial.copy(status = "RUNNING", processedLines = 7))
-            queue.prepare(setOf("B"), configuration, "B")
+            queue.prepare(setOf("B"), configuration)
             assertEquals(7, queue.snapshot().files.first().processedLines)
         }
     }
@@ -49,7 +50,7 @@ class AutoTranslateQueueControllerTest {
                     awaitCancellation()
                 } finally {
                     queue.progress(execution, execution.initial.copy(status = "RUNNING", processedLines = 9))
-                    runCatching { queue.writeOutput(execution) { outputWritten = true } }
+                    runCatching { queue.writeOutputAndComplete(execution) { outputWritten = true } }
                 }
             }
         }
@@ -93,7 +94,7 @@ class AutoTranslateQueueControllerTest {
         assertTrue(withTimeout(1_000) { worker.await() } is CancellationException)
         assertTrue(pauseDelivered)
         assertEquals("PAUSED", queue.snapshot().files.single().status)
-        queue.prepare(setOf("A"), configuration.copy(batchSize = 99), "A")
+        queue.prepare(setOf("A"), configuration.copy(batchSize = 99))
         val resumed = queue.snapshot().files.single()
         assertEquals(6, resumed.processedLines)
         assertEquals(8, resumed.translationBatchSize)
@@ -146,14 +147,91 @@ class AutoTranslateQueueControllerTest {
 
     @Test fun pauseOrRemovalBeforeWorkerStartsClearsPendingRunningFlag() {
         val queue = queue(file("A"))
-        queue.prepare(setOf("A"), configuration, "A")
+        queue.prepare(setOf("A"), configuration)
         assertTrue(queue.snapshot().workRunning)
         queue.pause("A")
         assertFalse(queue.snapshot().workRunning)
-        queue.prepare(setOf("A"), configuration, "A")
+        queue.prepare(setOf("A"), configuration)
         queue.remove("A")
         assertFalse(queue.snapshot().workRunning)
         assertTrue(queue.snapshot().files.isEmpty())
+    }
+
+    @Test fun parallelBatchStartsInListOrderAndFillsFreedSlots() = runBlocking {
+        withTimeout(5_000) {
+            val ids = listOf("A", "B", "C", "D", "E")
+            val queue = queue(*ids.map(::file).toTypedArray())
+            queue.prepare(setOf("D", "C", "B", "A"), configuration)
+            val release = ids.associateWith { CompletableDeferred<Unit>() }
+            val started = Channel<String>(Channel.UNLIMITED)
+            val batch = async {
+                queue.runPendingFiles(2) { id ->
+                    queue.runFile(id, requirePrepared = true, onStop = {}) { execution ->
+                        started.send(id)
+                        release.getValue(id).await()
+                        queue.progress(execution, execution.initial.copy(status = "COMPLETED"))
+                    }
+                }
+            }
+            assertEquals(listOf("A", "B"), List(2) { started.receive() })
+            assertTrue(started.tryReceive().isFailure)
+            release.getValue("B").complete(Unit)
+            assertEquals("C", started.receive())
+            queue.pause("A")
+            assertEquals("D", started.receive())
+            release.getValue("D").complete(Unit)
+            release.getValue("C").complete(Unit)
+            batch.await()
+            assertEquals(listOf("PAUSED", "WAITING"), queue.snapshot().files.map { it.status })
+            assertFalse(queue.snapshot().workRunning)
+        }
+    }
+
+    @Test fun allStartsEveryPreparedFileAndLiveProgressSkipsDisk() = runBlocking {
+        withTimeout(5_000) {
+            var writes = 0
+            val files = listOf(file("A"), file("B"), file("C"))
+            val queue = AutoTranslateQueueController({ AutoTranslateQueueSnapshot(false, true, files) }, { writes++ })
+            queue.prepare(files.mapTo(mutableSetOf()) { it.sessionId }, configuration)
+            val started = Channel<AutoTranslateQueueController.Execution>(Channel.UNLIMITED)
+            val release = CompletableDeferred<Unit>()
+            val batch = async {
+                queue.runPendingFiles(0) { id ->
+                    queue.runFile(id, requirePrepared = true, onStop = {}) { execution ->
+                        started.send(execution)
+                        release.await()
+                        queue.progress(execution, execution.initial.copy(status = "COMPLETED"))
+                    }
+                }
+            }
+            val executions = List(3) { started.receive() }
+            assertEquals(listOf("A", "B", "C"), executions.map { it.initial.sessionId })
+            queue.liveProgress(executions.first(), 2, 10, "live")
+            assertEquals(1, writes)
+            assertEquals("live", queue.snapshot().files.first().message)
+            release.complete(Unit)
+            batch.await()
+            assertTrue(queue.snapshot().files.isEmpty())
+        }
+    }
+
+    @Test fun restartingPreparedQueueDoesNotStartFilesAddedAfterTheBatch() = runBlocking {
+        val running = file("A").copy(status = "RUNNING")
+        val queue = AutoTranslateQueueController({
+            AutoTranslateQueueSnapshot(false, true, listOf(running, file("B")), workRunning = true)
+        }, {})
+        val started = mutableListOf<String>()
+
+        queue.runPendingFiles(1) { id ->
+            queue.runFile(id, requirePrepared = true, onStop = {}) { execution ->
+                started += id
+                queue.progress(execution, execution.initial.copy(status = "COMPLETED"))
+            }
+        }
+
+        assertEquals(listOf("A"), started)
+        assertEquals("B", queue.snapshot().files.single().sessionId)
+        assertFalse(queue.snapshot().workRunning)
     }
 
     private fun queue(vararg files: AutoTranslateFileSnapshot) = AutoTranslateQueueController(

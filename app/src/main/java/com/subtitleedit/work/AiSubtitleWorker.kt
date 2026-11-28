@@ -16,6 +16,7 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.subtitleedit.AutoTranslateActivity
 import com.subtitleedit.AutoTranslateViewModel
+import com.subtitleedit.R
 import com.subtitleedit.SubtitleEditApplication
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -32,11 +33,13 @@ internal class AiSubtitleWorker(
     override suspend fun doWork(): Result {
         val application = applicationContext as? SubtitleEditApplication
             ?: return Result.failure()
-        // A worker restart must be able to continue the file that was persisted as RUNNING.
-        // The Activity ViewModel uses the default and presents such a file as paused after exit.
-        val viewModel = AutoTranslateViewModel(application, restoreRunningAsPaused = false)
-        setForeground(getForegroundInfo())
         val targetSessionId = inputData.getString(KEY_TARGET_SESSION_ID)
+        val pending = application.dependencies.autoTranslateQueue.snapshot()
+        if (!pending.workRunning && pending.files.none { it.sessionId == targetSessionId && it.status == "PAUSED" }) {
+            return Result.success()
+        }
+        val viewModel = AutoTranslateViewModel(application, observeQueue = false)
+        setForeground(getForegroundInfo())
         return coroutineScope {
             val progressReporter = launch {
                 reportProgress()
@@ -57,21 +60,23 @@ internal class AiSubtitleWorker(
     private suspend fun reportProgress() {
         val queue = (applicationContext as SubtitleEditApplication).dependencies.autoTranslateQueue
         while (currentCoroutineContext().isActive) {
-            val active = queue.snapshot().files.firstOrNull { it.status == "RUNNING" }
-            val message = active?.message?.takeIf(String::isNotBlank) ?: "正在处理 AI 字幕"
-            val current = active?.processedLines ?: 0
-            val total = active?.totalLines ?: -1
+            val active = queue.snapshot().files.filter { it.status == "RUNNING" }
+            val message = if (active.size > 1) {
+                applicationContext.getString(R.string.auto_translate_notification_multiple_files, active.size)
+            } else active.firstOrNull()?.message?.takeIf(String::isNotBlank) ?: "正在处理 AI 字幕"
+            val current = active.sumOf { it.processedLines.toLong() }
+            val total = if (active.any { it.totalLines <= 0 }) -1L else active.sumOf { it.totalLines.toLong() }
             setProgress(workDataOf(
                 KEY_MESSAGE to message,
-                KEY_CURRENT to current.toLong(),
-                KEY_TOTAL to total.toLong()
+                KEY_CURRENT to current,
+                KEY_TOTAL to total
             ))
             setForegroundAsync(createForegroundInfo(message, current, total))
             delay(PROGRESS_POLL_INTERVAL_MS)
         }
     }
 
-    private fun createForegroundInfo(message: String, current: Int = 0, total: Int = -1): ForegroundInfo {
+    private fun createForegroundInfo(message: String, current: Long = 0, total: Long = -1): ForegroundInfo {
         val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(

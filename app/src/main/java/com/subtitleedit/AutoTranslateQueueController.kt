@@ -4,9 +4,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -27,9 +30,10 @@ internal class AutoTranslateQueueController(
 ) {
     private val lock = Any()
     private val workerMutex = Mutex()
-    private var state = read() ?: AutoTranslateQueueSnapshot(false, true, emptyList())
+    @Volatile private var state = read() ?: AutoTranslateQueueSnapshot(false, true, emptyList())
     private var workerActive = false
     private val executions = mutableMapOf<String, Execution>()
+    private val queueChanged = Channel<Unit>(Channel.CONFLATED)
 
     enum class StopReason { PAUSED, REMOVED }
 
@@ -41,7 +45,7 @@ internal class AutoTranslateQueueController(
         @Volatile internal var stopReason: StopReason? = null
     }
 
-    fun snapshot(): AutoTranslateQueueSnapshot = synchronized(lock) { state }
+    fun snapshot(): AutoTranslateQueueSnapshot = state
 
     fun add(file: AutoTranslateFileSnapshot): Boolean = synchronized(lock) {
         if (state.files.any { it.uri == file.uri || it.sessionId == file.sessionId }) return false
@@ -58,14 +62,18 @@ internal class AutoTranslateQueueController(
         }
 
     /** Changes run configuration, never the progress held by the authoritative queue. */
-    fun prepare(sessionIds: Set<String>, configuration: AutoTranslateRunConfiguration, first: String) =
+    fun prepare(sessionIds: Set<String>, configuration: AutoTranslateRunConfiguration): Boolean =
         synchronized(lock) {
+            var prepared = false
             val files = state.files.map { file ->
-                if (file.sessionId !in sessionIds || file.sessionId in executions) return@map file
+                if (file.sessionId !in sessionIds || file.sessionId in executions || file.queuedForRun ||
+                    file.status == "COMPLETED" || file.status == "RUNNING") return@map file
+                prepared = true
                 val resuming = file.status == "PAUSED"
                 file.copy(
-                    status = if (file.sessionId == first) "RUNNING" else file.status,
-                    processingStage = if (file.sessionId == first && !resuming) "READING" else file.processingStage,
+                    queuedForRun = true,
+                    processingStage = if (resuming) file.processingStage else "READING",
+                    message = if (resuming) file.message else "",
                     translationConfig = if (resuming) file.translationConfig else configuration.translation,
                     translationBatchSize = if (resuming) file.translationBatchSize else configuration.batchSize,
                     punctuationProvider = if (resuming) file.punctuationProvider else configuration.punctuationProvider,
@@ -74,26 +82,42 @@ internal class AutoTranslateQueueController(
                     overwriteOutput = if (resuming) file.overwriteOutput else configuration.overwriteOutput
                 )
             }
-            commit(state.copy(files = files, workRunning = workerActive || files.any { it.status == "RUNNING" }))
+            if (prepared) {
+                commit(state.withFiles(files).copy(legacyScheduling = false))
+                queueChanged.trySend(Unit)
+            }
+            prepared
         }
 
-    fun isExecuting(sessionId: String): Boolean = synchronized(lock) { sessionId in executions }
+    fun clearPending(sessionIds: Set<String>) = synchronized(lock) {
+        val files = state.files.map { file ->
+            if (file.queuedForRun && file.sessionId in sessionIds) file.copy(queuedForRun = false) else file
+        }
+        commit(state.withFiles(files))
+    }
 
     fun pause(sessionId: String) = stop(setOf(sessionId), StopReason.PAUSED)
 
-    fun pauseAll() = stop(snapshot().files.filter { it.status == "RUNNING" }.mapTo(mutableSetOf()) { it.sessionId }, StopReason.PAUSED)
+    fun pauseAll() = stop(null, StopReason.PAUSED)
 
     fun remove(sessionId: String) = stop(setOf(sessionId), StopReason.REMOVED)
 
-    private fun stop(sessionIds: Set<String>, reason: StopReason) {
+    private fun stop(sessionIds: Set<String>?, reason: StopReason) {
         val active = synchronized(lock) {
+            val ids = sessionIds ?: state.files.filter { it.queuedForRun || it.status == "RUNNING" }
+                .mapTo(mutableSetOf()) { it.sessionId }
             val files = if (reason == StopReason.REMOVED) {
-                state.files.filterNot { it.sessionId in sessionIds }
+                state.files.filterNot { it.sessionId in ids }
             } else {
-                state.files.map { if (it.sessionId in sessionIds) it.copy(status = "PAUSED") else it }
+                state.files.map { file ->
+                    if (file.sessionId !in ids || (!file.queuedForRun && file.status != "RUNNING")) file else file.copy(
+                        status = if (sessionIds != null || file.status == "RUNNING") "PAUSED" else file.status,
+                        queuedForRun = false
+                    )
+                }
             }
-            commit(state.copy(files = files, workRunning = workerActive || files.any { it.status == "RUNNING" }))
-            sessionIds.mapNotNull { executions[it] }.onEach { it.stopReason = reason }
+            commit(state.withFiles(files))
+            ids.mapNotNull { executions[it] }.onEach { it.stopReason = reason }
         }
         active.forEach { execution ->
             // Cancel the real API/native request before cancellation unwinds its awaiting coroutine.
@@ -105,17 +129,59 @@ internal class AutoTranslateQueueController(
         }
     }
 
-    suspend fun <T> withWorker(block: suspend () -> T): T = workerMutex.withLock {
-        synchronized(lock) {
-            commit(state.copy(workRunning = true))
-            workerActive = true
+    suspend fun runPendingFiles(
+        concurrency: Int,
+        legacyTarget: String? = null,
+        run: suspend (sessionId: String) -> Unit
+    ) = withWorker {
+        prepareLegacyWork(legacyTarget)
+        try {
+            coroutineScope {
+                val capacity = if (concurrency == 0) Int.MAX_VALUE else concurrency
+                val active = mutableMapOf<String, Job>()
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    active.values.removeAll { it.isCompleted }
+                    val next = snapshot().files.asSequence().filter {
+                        it.sessionId !in active && (it.queuedForRun || it.status == "RUNNING")
+                    }.take(capacity - active.size).toList()
+                    for (file in next) {
+                        val id = file.sessionId
+                        active[id] = launch(start = CoroutineStart.UNDISPATCHED) { run(id) }.also { job ->
+                            job.invokeOnCompletion { queueChanged.trySend(Unit) }
+                        }
+                    }
+                    if (active.isEmpty()) break
+                    queueChanged.receive()
+                }
+            }
+        } catch (error: Exception) {
+            pauseAll()
+            throw error
         }
+    }
+
+    private fun prepareLegacyWork(target: String?) = synchronized(lock) {
+        if (state.legacyScheduling) {
+            val files = state.files.map { file ->
+                val queued = if (target != null) {
+                    file.sessionId == target && (file.status == "RUNNING" || file.status == "PAUSED")
+                } else state.workRunning && (file.status == "WAITING" || file.status == "RUNNING")
+                if (queued) file.copy(queuedForRun = true) else file
+            }
+            commit(state.withFiles(files).copy(legacyScheduling = false))
+        }
+    }
+
+    suspend fun <T> withWorker(block: suspend () -> T): T = workerMutex.withLock {
+        synchronized(lock) { workerActive = true }
         try {
             block()
         } finally {
             synchronized(lock) {
                 workerActive = false
-                commit(state.copy(workRunning = false))
+                val stopped = state.withFiles(state.files)
+                if (stopped.workRunning != state.workRunning) commit(stopped)
             }
         }
     }
@@ -123,19 +189,23 @@ internal class AutoTranslateQueueController(
     /** A removed child is cancelled independently so later queued files can still run. */
     suspend fun runFile(
         sessionId: String,
-        resumePaused: Boolean = false,
+        requirePrepared: Boolean = false,
         onStop: (StopReason) -> Unit,
         block: suspend (Execution) -> Unit
     ): Boolean = supervisorScope {
         var execution: Execution? = null
-        val task = async(start = CoroutineStart.LAZY) {
+        val task = async(start = CoroutineStart.UNDISPATCHED) {
             currentCoroutineContext().ensureActive()
             val job = currentCoroutineContext().job
             val owned = synchronized(lock) {
                 val initial = state.files.firstOrNull { it.sessionId == sessionId } ?: return@async
-                if (initial.status != "WAITING" && initial.status != "RUNNING" &&
-                    !(resumePaused && initial.status == "PAUSED")) return@async
+                if (!initial.queuedForRun && initial.status != "RUNNING" &&
+                    (requirePrepared || initial.status != "WAITING")) return@async
                 if (sessionId in executions) return@async
+                val files = state.files.map {
+                    if (it === initial) it.copy(status = "RUNNING", queuedForRun = false) else it
+                }
+                state = state.withFiles(files)
                 Execution(initial, job, onStop).also { executions[sessionId] = it }
             }
             execution = owned
@@ -143,19 +213,20 @@ internal class AutoTranslateQueueController(
                 block(owned)
             } catch (error: CancellationException) {
                 synchronized(lock) {
-                    val files = state.files.map {
-                        if (it.sessionId == sessionId) it.copy(status = "PAUSED") else it
+                    if (state.files.any { it.sessionId == sessionId && it.status != "PAUSED" }) {
+                        val files = state.files.map {
+                            if (it.sessionId == sessionId) it.copy(status = "PAUSED") else it
+                        }
+                        commit(state.withFiles(files))
                     }
-                    commit(state.copy(files = files))
                 }
                 throw error
             } catch (error: Exception) {
                 synchronized(lock) {
-                    commit(state.copy(files = state.files.map {
+                    commit(state.withFiles(state.files.map {
                         if (it.sessionId == sessionId) it.copy(status = "STOPPED", message = error.message.orEmpty()) else it
                     }))
                 }
-                throw error
             } finally {
                 synchronized(lock) { executions.remove(sessionId) }
             }
@@ -170,27 +241,40 @@ internal class AutoTranslateQueueController(
         }
     }
 
-    fun progress(execution: Execution, file: AutoTranslateFileSnapshot) = synchronized(lock) {
+    fun progress(execution: Execution, file: AutoTranslateFileSnapshot): Unit = synchronized(lock) {
         val id = execution.initial.sessionId
         if (executions[id] !== execution || state.files.none { it.sessionId == id }) return
         require(file.sessionId == id)
         val updated = if (execution.stopReason == StopReason.PAUSED) file.copy(status = "PAUSED") else file
         val files = if (updated.status == "COMPLETED") state.files.filterNot { it.sessionId == id }
             else state.files.map { if (it.sessionId == id) updated else it }
-        commit(state.copy(files = files))
+        commit(state.withFiles(files))
     }
 
-    /** Linearizes publishing output with removal: a removed task cannot start a later write. */
-    fun <T> writeOutput(execution: Execution, block: () -> T): T = synchronized(lock) {
+    fun liveProgress(execution: Execution, processedLines: Int, totalLines: Int, message: String): Unit = synchronized(lock) {
         val id = execution.initial.sessionId
-        if (executions[id] !== execution || execution.stopReason != null || state.files.none { it.sessionId == id }) {
+        if (executions[id] !== execution || execution.stopReason != null) return
+        state = state.copy(files = state.files.map {
+            if (it.sessionId == id) it.copy(processedLines = processedLines, totalLines = totalLines, message = message) else it
+        })
+    }
+
+    /** Serialize output naming and commit completion before another action can stop the file. */
+    fun writeOutputAndComplete(execution: Execution, writeResult: () -> Unit) = synchronized(lock) {
+        val id = execution.initial.sessionId
+        if (executions[id] !== execution || execution.stopReason != null || !execution.job.isActive ||
+            state.files.none { it.sessionId == id }) {
             throw CancellationException("字幕任务已停止")
         }
-        block()
+        writeResult()
+        commit(state.withFiles(state.files.filterNot { it.sessionId == id }))
     }
 
     private fun commit(snapshot: AutoTranslateQueueSnapshot) {
         write(snapshot)
         state = snapshot
     }
+
+    private fun AutoTranslateQueueSnapshot.withFiles(files: List<AutoTranslateFileSnapshot>) =
+        copy(files = files, workRunning = workerActive || files.any { it.queuedForRun || it.status == "RUNNING" })
 }

@@ -53,20 +53,15 @@ internal class TaskWorkScheduler(
         ASR_MODEL_WORK, ModelDownloadWorker.KIND_QWEN3_FORCED_ALIGNER
     )
 
-    suspend fun enqueueAiSubtitleProcessing(targetSessionId: String? = null): UUID =
+    suspend fun enqueueAiSubtitleProcessing(): UUID =
         withContext(Dispatchers.IO) {
             val request = OneTimeWorkRequestBuilder<AiSubtitleWorker>()
-                .setInputData(
-                    Data.Builder().apply {
-                        targetSessionId?.let { putString(AiSubtitleWorker.KEY_TARGET_SESSION_ID, it) }
-                    }.build()
-                )
                 .addTag(AiSubtitleWorker.TAG_AI_SUBTITLE)
                 .build()
             workManager.enqueueUniqueWork(
                 AI_SUBTITLE_WORK,
                 // Keep a start requested during worker shutdown; KEEP would discard it.
-                if (targetSessionId == null) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE,
+                ExistingWorkPolicy.APPEND_OR_REPLACE,
                 request
             ).result.get()
             request.id

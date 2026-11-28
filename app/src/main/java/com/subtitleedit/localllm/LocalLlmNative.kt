@@ -29,6 +29,8 @@ internal object LocalLlmNative {
     ): Long
     external fun modelSize(handle: Long): Long
     external fun unloadModel(handle: Long)
+    external fun createSession(modelHandle: Long): Long
+    external fun resetCancellation(handle: Long)
     external fun generate(
         handle: Long,
         contextSize: Int,

@@ -24,19 +24,29 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,11 +57,13 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.subtitleedit.R
 import com.subtitleedit.ui.components.AppAlertDialog
 import com.subtitleedit.ui.components.AppConflictDialog
+import com.subtitleedit.ui.components.AppInputDialog
 import com.subtitleedit.ui.components.AppTaskProgress
 import com.subtitleedit.ui.components.AppToolScaffold
 import com.subtitleedit.ui.settings.SettingsTileGroup
@@ -65,6 +77,7 @@ import com.subtitleedit.ui.settings.settingsPrimaryTextColor
 import com.subtitleedit.ui.theme.AppMotion
 import com.subtitleedit.ui.theme.AppSpacing
 
+@Immutable
 data class AutoTranslateFileUi(
     val key: String,
     val fileName: String,
@@ -82,6 +95,7 @@ data class AutoTranslateFileUi(
 data class AutoTranslateUiState(
     val files: List<AutoTranslateFileUi> = emptyList(),
     val outputDirectory: String = "",
+    val concurrentFiles: Int = 1,
     val saveToSourceDirectory: Boolean = false,
     val punctuationPredictionEnabled: Boolean = false,
     val translationEnabled: Boolean = true,
@@ -113,9 +127,11 @@ fun AutoTranslateScreen(
     onOverwriteOutput: () -> Unit,
     onRenameOutput: () -> Unit,
     onConfirmExit: () -> Unit,
-    onDismissExit: () -> Unit
+    onDismissExit: () -> Unit,
+    onConcurrentFilesChange: (Int) -> Unit
 ) {
     val pageBackground = settingsPageBackground()
+    var showConcurrencyDialog by rememberSaveable { mutableStateOf(false) }
     AppToolScaffold(
             title = stringResource(R.string.auto_translate),
             onBack = onNavigateBack,
@@ -228,10 +244,11 @@ fun AutoTranslateScreen(
                         verticalArrangement = Arrangement.spacedBy(AppSpacing.Inner)
                     ) {
                         items(state.files, key = AutoTranslateFileUi::key) { file ->
+                            val key = file.key
                             AutoTranslateFileRow(
                                 file = file,
-                                onClick = { if (file.canRetry || file.canPause) onFileClick(file.key) },
-                                onRemove = { onRemove(file.key) }
+                                onClick = remember(onFileClick, key) { { onFileClick(key) } },
+                                onRemove = remember(onRemove, key) { { onRemove(key) } }
                             )
                         }
                     }
@@ -239,6 +256,14 @@ fun AutoTranslateScreen(
             }
 
             SettingsTileGroup {
+                SettingsTileRow(
+                    title = stringResource(R.string.auto_translate_concurrent_files),
+                    iconRes = R.drawable.ic_content_copy,
+                    value = if (state.concurrentFiles == 0) stringResource(R.string.auto_translate_concurrent_all)
+                    else stringResource(R.string.auto_translate_concurrent_count, state.concurrentFiles),
+                    enabled = !state.queueRunning && !state.showOutputConflict,
+                    onClick = { showConcurrencyDialog = true }
+                )
                 SettingsTileRow(
                     title = stringResource(R.string.activity_tool_output_directory),
                     iconRes = R.drawable.ic_folder,
@@ -256,6 +281,16 @@ fun AutoTranslateScreen(
             }
         }
 
+    if (showConcurrencyDialog) {
+        AutoTranslateConcurrencyDialog(
+            count = state.concurrentFiles,
+            onConfirm = {
+                onConcurrentFilesChange(it)
+                showConcurrencyDialog = false
+            },
+            onDismiss = { showConcurrencyDialog = false }
+        )
+    }
     if (state.showOutputConflict) {
         AppConflictDialog(
             message = stringResource(R.string.output_subtitle_conflict),
@@ -284,6 +319,63 @@ fun AutoTranslateScreen(
             onDismiss = onDismissExit
         )
     }
+}
+
+@Composable
+private fun AutoTranslateConcurrencyDialog(count: Int, onConfirm: (Int) -> Unit, onDismiss: () -> Unit) {
+    val custom = -1
+    var selected by rememberSaveable { mutableStateOf(if (count in 0..3) count else custom) }
+    var customCount by rememberSaveable { mutableStateOf(if (count > 3) count.toString() else "") }
+    val parsed = customCount.toIntOrNull()?.takeIf { it > 0 }
+    val choices = listOf(
+        1 to R.string.auto_translate_concurrent_one,
+        2 to R.string.auto_translate_concurrent_two,
+        3 to R.string.auto_translate_concurrent_three,
+        0 to R.string.auto_translate_concurrent_all,
+        custom to R.string.auto_translate_concurrent_custom
+    )
+    AppInputDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.auto_translate_concurrent_files)) },
+        text = {
+            Column(Modifier.selectableGroup()) {
+                choices.forEach { (value, label) ->
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .selectable(selected == value, role = Role.RadioButton, onClick = { selected = value }),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        RadioButton(selected = selected == value, onClick = null)
+                        Text(stringResource(label), style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+            if (selected == custom) {
+                val invalid = customCount.isNotEmpty() && parsed == null
+                OutlinedTextField(
+                    value = customCount,
+                    onValueChange = { customCount = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.auto_translate_concurrent_files)) },
+                    supportingText = if (invalid) {
+                        { Text(stringResource(R.string.auto_translate_concurrent_invalid)) }
+                    } else null,
+                    isError = invalid,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                )
+            }
+        },
+        confirmButton = {
+            val value = if (selected == custom) parsed else selected
+            TextButton(enabled = value != null, onClick = { value?.let(onConfirm) }) {
+                Text(stringResource(R.string.confirm))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } }
+    )
 }
 
 @Composable
@@ -433,6 +525,7 @@ private fun AutoTranslateFileRow(
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = if (isActive || isCompleted) FontWeight.Medium else FontWeight.Normal,
                 color = statusColor,
+                minLines = if (file.showStageProgress) 2 else 1,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )

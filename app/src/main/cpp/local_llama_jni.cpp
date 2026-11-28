@@ -20,13 +20,19 @@ namespace {
 
 struct LocalModel {
     llama_model * model = nullptr;
+    bool owns_model = true;
     common_chat_templates_ptr templates;
     llama_context * context = nullptr;
     int context_size = 0;
     std::string previous_prompt;
     std::vector<common_chat_msg> active_messages;
     std::atomic<bool> cancelled{false};
-    std::mutex generation_mutex;
+
+    ~LocalModel() {
+        if (context != nullptr) llama_free(context);
+        templates.reset();
+        if (owns_model && model != nullptr) llama_model_free(model);
+    }
 };
 
 struct LoadProgressContext {
@@ -180,10 +186,7 @@ Java_com_subtitleedit_localllm_LocalLlmNative_loadModelWithProgress(
     if (model->model == nullptr) return 0;
 
     model->templates = common_chat_templates_init(model->model, "");
-    if (!model->templates) {
-        llama_model_free(model->model);
-        return 0;
-    }
+    if (!model->templates) return 0;
     return reinterpret_cast<jlong>(model.release());
 }
 
@@ -198,16 +201,25 @@ Java_com_subtitleedit_localllm_LocalLlmNative_modelSize(
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_subtitleedit_localllm_LocalLlmNative_unloadModel(JNIEnv *, jobject, jlong handle) {
-    auto * model = reinterpret_cast<LocalModel *>(handle);
-    if (model == nullptr) return;
-    std::lock_guard<std::mutex> lock(model->generation_mutex);
-    model->cancelled.store(true, std::memory_order_relaxed);
-    if (model->context != nullptr) {
-        llama_free(model->context);
-        model->context = nullptr;
-    }
-    if (model->model != nullptr) llama_model_free(model->model);
-    delete model;
+    delete reinterpret_cast<LocalModel *>(handle);
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_subtitleedit_localllm_LocalLlmNative_createSession(JNIEnv *, jobject, jlong handle) {
+    const auto * owner = reinterpret_cast<LocalModel *>(handle);
+    if (owner == nullptr || owner->model == nullptr) return 0;
+    auto session = std::make_unique<LocalModel>();
+    session->owns_model = false;
+    session->model = owner->model;
+    session->templates = common_chat_templates_init(session->model, "");
+    if (!session->templates) return 0;
+    return reinterpret_cast<jlong>(session.release());
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_subtitleedit_localllm_LocalLlmNative_resetCancellation(JNIEnv *, jobject, jlong handle) {
+    auto * session = reinterpret_cast<LocalModel *>(handle);
+    if (session != nullptr) session->cancelled.store(false, std::memory_order_relaxed);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -241,9 +253,6 @@ Java_com_subtitleedit_localllm_LocalLlmNative_generate(
     const jmethodID complete_method = env->GetMethodID(
         callback_class, "onComplete", "(ILjava/lang/String;Ljava/lang/String;IJ)V");
     if (delta_method == nullptr || complete_method == nullptr) return 1;
-
-    std::lock_guard<std::mutex> lock(model->generation_mutex);
-    model->cancelled.store(false, std::memory_order_relaxed);
 
     auto reset_session = [&]() {
         if (model->context != nullptr) {
@@ -290,7 +299,8 @@ Java_com_subtitleedit_localllm_LocalLlmNative_generate(
         context_params.n_batch = std::min<uint32_t>(512, context_params.n_ctx);
         context_params.n_ubatch = context_params.n_batch;
         const long online_cpus = sysconf(_SC_NPROCESSORS_ONLN);
-        const int n_threads = std::max(1L, std::min(4L, online_cpus > 0 ? online_cpus - 2 : 1L));
+        const long thread_limit = model->owns_model ? 4L : 2L;
+        const int n_threads = std::max(1L, std::min(thread_limit, online_cpus > 0 ? online_cpus - 2 : 1L));
         context_params.n_threads = n_threads;
         context_params.n_threads_batch = n_threads;
         context_params.abort_callback = abort_callback;

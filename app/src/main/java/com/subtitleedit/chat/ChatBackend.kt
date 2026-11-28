@@ -632,7 +632,8 @@ data class ChatBackendConfig(
     val localThinkingBudget: Int = 512,
     val localTemperature: Float = 0.8f,
     val localTopP: Float = 0.95f,
-    val localRepetitionPenalty: Float = 1.0f
+    val localRepetitionPenalty: Float = 1.0f,
+    val localParallelSessionKey: String? = null
 )
 
 enum class ChatReasoningLevel(val effort: String) {

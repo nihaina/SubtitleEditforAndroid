@@ -1,6 +1,7 @@
 package com.subtitleedit
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -46,7 +47,8 @@ class AutoTranslateQueueCodecTest {
                     textTranslations = emptyList(),
                     punctuationResumeHistory = true,
                     translationResumeHistory = true,
-                    message = "AI 长时间无响应，正在自动重试 1/3"
+                    message = "AI 长时间无响应，正在自动重试 1/3",
+                    queuedForRun = true
                 )
             )
         )
@@ -58,6 +60,15 @@ class AutoTranslateQueueCodecTest {
         assertEquals(snapshot.workRunning, restored.workRunning)
         assertEquals(snapshot.files, restored.files)
         assertTrue(restored.files.single().translationResumeHistory)
+        assertTrue(restored.files.single().queuedForRun)
+        assertFalse(restored.legacyScheduling)
         assertEquals(snapshot.files.single().message, restored.files.single().message)
+    }
+
+    @Test fun oldQueueSnapshotsUseLegacyScheduling() {
+        val restored = AutoTranslateQueueCodec.decode("""{"files":[],"workRunning":true}""")
+
+        assertTrue(restored.legacyScheduling)
+        assertTrue(restored.workRunning)
     }
 }

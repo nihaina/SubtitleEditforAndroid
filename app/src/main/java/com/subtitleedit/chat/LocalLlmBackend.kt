@@ -6,9 +6,12 @@ import com.subtitleedit.localllm.LocalLlmEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.withContext
 import java.io.IOException
 
 /** Chat adapter over the LMPlayground-style local llama.cpp service. */
@@ -71,6 +74,7 @@ class LocalLlmBackend(
                     }
                 },
                 isCancelled = isCancelled,
+                parallelSessionKey = config.localParallelSessionKey,
             )
         }
         activeRequest = deferred
@@ -97,7 +101,7 @@ class LocalLlmBackend(
         } finally {
             // Awaiting a Deferred owned by this backend does not cancel it when
             // the caller is cancelled (for example, by WorkManager).
-            deferred.cancel()
+            withContext(NonCancellable) { deferred.cancelAndJoin() }
             activeRequest = null
         }
     }

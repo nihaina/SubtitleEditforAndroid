@@ -122,6 +122,7 @@ class SettingsManager private constructor(context: Context) {
         private const val KEY_LLM_REPETITION_PENALTY = "llm_repetition_penalty"
         private const val KEY_LLM_SUBTITLES_PER_REQUEST = "llm_subtitles_per_request"
         private const val KEY_AI_SUBTITLES_PER_REQUEST = "ai_subtitles_per_request"
+        private const val KEY_AI_SUBTITLE_CONCURRENT_FILES = "ai_subtitle_concurrent_files"
         private const val KEY_VAD_THRESHOLD = "vad_threshold"
         private const val KEY_VAD_MIN_SILENCE_DURATION = "vad_min_silence_duration"
         private const val KEY_VAD_MIN_SPEECH_DURATION = "vad_min_speech_duration"
@@ -325,6 +326,7 @@ class SettingsManager private constructor(context: Context) {
         snapshot[KEY_SHOW_FULL_FILE_NAMES] = isShowFullFileNamesEnabled()
         snapshot[KEY_HARDWARE_DECODING] = isHardwareDecodingEnabled()
         snapshot[KEY_SENSEVOICE_PARALLEL_RECOGNITION] = isSenseVoiceParallelRecognitionEnabled()
+        snapshot[KEY_AI_SUBTITLE_CONCURRENT_FILES] = getAiSubtitleConcurrentFiles()
         // Dynamic Padding defaults to enabled and therefore may not have a
         // persisted key until the user changes it. Export the effective value
         // for every ASR timeline so the backup is complete even in that case.
@@ -1634,6 +1636,15 @@ class SettingsManager private constructor(context: Context) {
 
     fun setSaveToSourceDirectoryEnabled(tool: String, enabled: Boolean) {
         prefs.edit().putBoolean(saveToSourceDirectoryKey(tool), enabled).apply()
+    }
+
+    /** Zero processes all files in the queue. */
+    fun getAiSubtitleConcurrentFiles(): Int =
+        prefs.getInt(KEY_AI_SUBTITLE_CONCURRENT_FILES, 1).takeIf { it >= 0 } ?: 1
+
+    fun setAiSubtitleConcurrentFiles(count: Int) {
+        require(count >= 0)
+        prefs.edit().putInt(KEY_AI_SUBTITLE_CONCURRENT_FILES, count).apply()
     }
 
     fun isShowAllFileTypesEnabled(): Boolean =

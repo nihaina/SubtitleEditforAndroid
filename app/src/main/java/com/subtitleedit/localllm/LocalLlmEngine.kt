@@ -132,6 +132,7 @@ object LocalLlmEngine {
         conversation: List<LocalChatMessage>,
         onDelta: (String) -> Unit,
         isCancelled: () -> Boolean,
+        parallelSessionKey: String? = null,
     ): GenerationResult {
         require(conversation.isNotEmpty()) { "本地模型对话不能为空" }
         check(!isCancelled()) { "本地模型生成已取消" }
@@ -207,6 +208,7 @@ object LocalLlmEngine {
                         conversation.map { it.role }.toTypedArray(),
                         conversation.map { it.content }.toTypedArray(),
                         thinkingEnabled,
+                        parallelSessionKey.orEmpty(),
                         callback,
                     )
                     if (id <= 0 && completed.compareAndSet(false, true) && continuation.isActive) {
@@ -237,6 +239,11 @@ object LocalLlmEngine {
     /** Releases the resident model. Primarily useful for low-memory flows. */
     suspend fun unload(context: Context) {
         runCatching { service(context).unload() }
+    }
+
+    internal fun releaseSession(key: String) {
+        val binder = synchronized(connectionLock) { connectedBinder } ?: return
+        runCatching { ILocalLlmService.Stub.asInterface(binder).releaseSession(key) }
     }
 
     private suspend fun service(context: Context): ILocalLlmService {

@@ -29,6 +29,7 @@ interface ILocalLlmService {
         in String[] roles,
         in String[] contents,
         boolean thinkingEnabled,
+        String parallelSessionKey,
         ILocalLlmCallback callback
     );
 
@@ -43,4 +44,7 @@ interface ILocalLlmService {
 
     /** Releases the currently loaded model. */
     void unload();
+
+    /** Releases the independent context used by a parallel file. */
+    oneway void releaseSession(String sessionKey);
 }

@@ -32,7 +32,8 @@ class AiTranslationConversation(
     private val initialMessages: List<ChatBackend.ChatMessage> = emptyList(),
     /** Stable ID for one editor translation operation, including all split batches and retries. */
     private val historySessionId: String = UUID.randomUUID().toString(),
-    private val historyTitle: String? = null
+    private val historyTitle: String? = null,
+    localParallelSessionKey: String? = null
 ) {
     private val settingsManager = SettingsManager.getInstance(context)
     private val providerConfig = settingsManager.getAiProviderConfig(provider)
@@ -74,7 +75,8 @@ class AiTranslationConversation(
             localThinkingBudget = settingsManager.getLlmThinkingBudget(),
             localTemperature = settingsManager.getLlmTemperature(),
             localTopP = settingsManager.getLlmTopP(),
-            localRepetitionPenalty = settingsManager.getLlmRepetitionPenalty()
+            localRepetitionPenalty = settingsManager.getLlmRepetitionPenalty(),
+            localParallelSessionKey = localParallelSessionKey
         ),
         tools = if (localProvider) emptyList() else ChatTools.create(context.applicationContext),
         initialMessages = if (localProvider) {

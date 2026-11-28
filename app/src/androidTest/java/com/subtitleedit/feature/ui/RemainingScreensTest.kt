@@ -2,9 +2,12 @@ package com.subtitleedit.feature.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.subtitleedit.R
 import com.subtitleedit.MediaConvertResolutionSettings
@@ -150,12 +153,23 @@ class RemainingScreensTest {
                     onOverwriteOutput = {},
                     onRenameOutput = {},
                     onConfirmExit = {},
-                    onDismissExit = {}
+                    onDismissExit = {},
+                    onConcurrentFilesChange = { calls += "concurrency=$it" }
                 )
             }
         }
         compose.onNodeWithText("选择字幕文件").performClick()
         compose.onNodeWithText("开始处理").performClick()
-        assertEquals(listOf("files", "start"), calls)
+        compose.onNodeWithText("同时处理文件数").performScrollTo().performClick()
+        compose.onNodeWithText("一个").assertIsDisplayed()
+        compose.onNodeWithText("两个").assertIsDisplayed()
+        compose.onNodeWithText("三个").assertIsDisplayed()
+        compose.onNodeWithText("全部").assertIsDisplayed()
+        compose.onNodeWithText("自定义").performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement("0")
+        compose.onNodeWithText("确认").assertIsNotEnabled()
+        compose.onNode(hasSetTextAction()).performTextReplacement("7")
+        compose.onNodeWithText("确认").performClick()
+        assertEquals(listOf("files", "start", "concurrency=7"), calls)
     }
 }

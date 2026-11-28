@@ -42,14 +42,16 @@ internal data class AutoTranslateFileSnapshot(
     val textTranslations: List<String>,
     val punctuationResumeHistory: Boolean,
     val translationResumeHistory: Boolean,
-    val message: String = ""
+    val message: String = "",
+    val queuedForRun: Boolean = false
 )
 
 internal data class AutoTranslateQueueSnapshot(
     val punctuationPredictionEnabled: Boolean,
     val translationEnabled: Boolean,
     val files: List<AutoTranslateFileSnapshot>,
-    val workRunning: Boolean = false
+    val workRunning: Boolean = false,
+    val legacyScheduling: Boolean = false
 )
 
 internal class AutoTranslateQueueStore(context: Context) {
@@ -85,6 +87,7 @@ internal object AutoTranslateQueueCodec {
         .put("punctuationPredictionEnabled", snapshot.punctuationPredictionEnabled)
         .put("translationEnabled", snapshot.translationEnabled)
         .put("workRunning", snapshot.workRunning)
+        .put("fileSchedulingVersion", if (snapshot.legacyScheduling) 0 else 1)
         .put("files", JSONArray().apply { snapshot.files.forEach { put(it.toJson()) } })
         .toString()
 
@@ -95,6 +98,7 @@ internal object AutoTranslateQueueCodec {
             punctuationPredictionEnabled = json.optBoolean("punctuationPredictionEnabled", false),
             translationEnabled = json.optBoolean("translationEnabled", true),
             workRunning = json.optBoolean("workRunning", false),
+            legacyScheduling = json.optInt("fileSchedulingVersion", 0) == 0,
             files = buildList {
                 for (index in 0 until files.length()) {
                     files.optJSONObject(index)?.toSnapshot()?.let(::add)
@@ -130,6 +134,7 @@ internal object AutoTranslateQueueCodec {
         .put("punctuationResumeHistory", punctuationResumeHistory)
         .put("translationResumeHistory", translationResumeHistory)
         .put("message", message)
+        .put("queuedForRun", queuedForRun)
 
     private fun JSONObject.toSnapshot(): AutoTranslateFileSnapshot? {
         val uri = optString("uri").takeIf(String::isNotBlank) ?: return null
@@ -161,7 +166,8 @@ internal object AutoTranslateQueueCodec {
             textTranslations = stringList("textTranslations"),
             punctuationResumeHistory = optBoolean("punctuationResumeHistory", false),
             translationResumeHistory = optBoolean("translationResumeHistory", false),
-            message = optString("message")
+            message = optString("message"),
+            queuedForRun = optBoolean("queuedForRun", false)
         )
     }
 
