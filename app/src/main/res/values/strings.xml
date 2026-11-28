@@ -340,6 +340,12 @@
     <string name="source_selection_cut">剪切</string>
     <string name="source_selection_copy">复制</string>
     <string name="source_selection_paste">粘贴</string>
+    <string name="source_selection_copied">已复制</string>
+    <string name="source_selection_cut_done">已剪切</string>
+    <string name="source_selection_pasted">已粘贴</string>
+    <string name="source_selection_empty_clipboard">剪贴板为空</string>
+    <string name="source_selection_empty_document">当前文档为空</string>
+    <string name="source_selection_copy_failed">复制失败</string>
     <string name="activity_editor_text_03" translatable="false">▼</string>
     <string name="activity_editor_contentdescription_02">展开/折叠波形图</string>
     <string name="activity_editor_contentdescription_03">插入字幕（打轴）</string>

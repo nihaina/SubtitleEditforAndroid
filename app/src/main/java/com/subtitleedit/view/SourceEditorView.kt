@@ -18,6 +18,7 @@ import android.os.LocaleList
 import android.os.SystemClock
 import android.view.ActionMode
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
@@ -30,11 +31,13 @@ import android.view.textclassifier.TextClassificationContext
 import android.view.textclassifier.TextClassifier
 import android.view.textclassifier.TextSelection
 import android.widget.PopupWindow
+import android.widget.Toast
 import androidx.core.view.doOnNextLayout
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.subtitleedit.R
+import com.subtitleedit.util.OverwritingToast
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -771,17 +774,11 @@ class SourceEditorView @JvmOverloads constructor(
         updateSelectionHandlePopups()
         // A normal viewport scroll dismisses the floating selection toolbar and leaves it
         // dismissed. Handle/selection drags own their toolbar state and restore it on release.
-        if (documentSelection != null && dy != 0 && customHandleSide == null &&
+        if (documentSelection != null && (dx != 0 || dy != 0) && customHandleSide == null &&
             !internalSelectionDragActive && !selectionActionModeSuppressedForHandleDrag
         ) {
             selectionActionModeSuppressedForScroll = true
             selectionActionMode?.finish()
-        }
-        if (documentSelection != null && customHandleSide == null &&
-            !internalSelectionDragActive && !selectionActionModeSuppressedForScroll &&
-            !selectionActionModeSuppressedForHandleDrag && selectionActionMode == null
-        ) {
-            postOnAnimation { ensureSelectionActionMode() }
         }
     }
 
@@ -1014,6 +1011,7 @@ class SourceEditorView @JvmOverloads constructor(
         val initialStart = absoluteOffset(position, word.first)
         val initialEnd = absoluteOffset(position, word.second)
         if (initialStart >= initialEnd) return
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         val startPoint = position to word.first
         val endPoint = position to word.second
 
@@ -1538,6 +1536,11 @@ class SourceEditorView @JvmOverloads constructor(
     private fun syncNativeSelection(selection: DocumentSelection) {
         val focusLine = selection.focusLine.coerceIn(0, lines.lastIndex)
         val focusColumn = selection.focusOffset.coerceIn(0, lines[focusLine].text.length)
+        val holder = findViewHolderForAdapterPosition(focusLine) as? SourceLineAdapter.LineViewHolder
+        if (holder != null) {
+            holder.focus(focusColumn)
+            return
+        }
         scrollToPosition(focusLine)
         // The document selection is painted by SourceEditorView for both single- and
         // cross-row ranges. Keeping a native range in the child as well creates a second,
@@ -1796,14 +1799,31 @@ class SourceEditorView @JvmOverloads constructor(
         }
     }
 
-    private fun copyDocumentSelection(): Boolean {
+    private fun showSelectionFeedback(resId: Int) {
+        OverwritingToast.makeText(context, context.getString(resId), Toast.LENGTH_SHORT).show()
+    }
+
+    private fun copyDocumentSelection(showFeedback: Boolean = true): Boolean {
         val range = selectedDocumentRange() ?: return false
         if (range.first >= range.second) return false
-        val text = getDocumentText().substring(range.first, range.second)
+        val content = getDocumentText()
+        val start = range.first.coerceIn(0, content.length)
+        val end = range.second.coerceIn(start, content.length)
+        if (start >= end) return false
+        val text = content.substring(start, end)
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            ?: return false
-        clipboard.setPrimaryClip(ClipData.newPlainText("source-selection", text))
-        selectionActionMode?.invalidate()
+            ?: run {
+                if (showFeedback) showSelectionFeedback(R.string.source_selection_copy_failed)
+                return false
+            }
+        val copied = runCatching {
+            clipboard.setPrimaryClip(ClipData.newPlainText("source-selection", text))
+        }.isSuccess
+        if (!copied) {
+            if (showFeedback) showSelectionFeedback(R.string.source_selection_copy_failed)
+            return false
+        }
+        if (showFeedback) showSelectionFeedback(R.string.source_selection_copied)
         return true
     }
 
@@ -1818,25 +1838,36 @@ class SourceEditorView @JvmOverloads constructor(
     private fun hasClipboardText(): Boolean {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             ?: return false
-        return clipboard.primaryClip?.itemCount?.let { it > 0 } == true
+        return runCatching {
+            clipboard.primaryClip?.itemCount?.let { it > 0 } == true
+        }.getOrDefault(false)
     }
 
     private fun cutDocumentSelection(): Boolean {
         if (!isEnabled) return false
         val range = selectedDocumentRange() ?: return false
         if (range.first >= range.second) return false
-        if (!copyDocumentSelection()) return false
+        if (!copyDocumentSelection(showFeedback = false)) {
+            showSelectionFeedback(R.string.source_selection_copy_failed)
+            return false
+        }
 
         replaceDocumentRange(range, "")
+        showSelectionFeedback(R.string.source_selection_cut_done)
         return true
     }
 
     private fun pasteDocumentSelection(): Boolean {
         if (!isEnabled) return false
-        val pasted = clipboardText() ?: return false
+        val pasted = runCatching { clipboardText() }.getOrNull()
+        if (pasted.isNullOrEmpty()) {
+            showSelectionFeedback(R.string.source_selection_empty_clipboard)
+            return false
+        }
         val range = selectedDocumentRange() ?: return false
         if (range.first >= range.second) return false
         replaceDocumentRange(range, pasted)
+        showSelectionFeedback(R.string.source_selection_pasted)
         return true
     }
 
@@ -1871,9 +1902,9 @@ class SourceEditorView @JvmOverloads constructor(
         // The physical-row patch begins at the block boundary even when the
         // character edit splits a CRLF pair. History still receives the exact
         // character range below.
+        clearDocumentSelection()
         setDocumentText(updatedText, preserveScroll = true, changeHint = change.copy(startOffset = blockStart))
         notifyDocumentChanged(change)
-        clearDocumentSelection()
         val targetOffset = (range.first + replacement.length).coerceIn(0, offsets.documentLength)
         val targetLine = offsets.findLine(targetOffset)
         val targetColumn = targetOffset - offsets.start(targetLine)
@@ -1897,7 +1928,11 @@ class SourceEditorView @JvmOverloads constructor(
     }
 
     private fun selectAllDocument() {
-        if (lines.isEmpty()) return
+        if (lines.isEmpty() || offsets.documentLength == 0) {
+            clearDocumentSelection()
+            showSelectionFeedback(R.string.source_selection_empty_document)
+            return
+        }
         selectionActionModeSuppressedForScroll = false
         selectionActionModeSuppressedForHandleDrag = false
         resetHandleEndpointMapping()
@@ -2223,14 +2258,35 @@ class SourceEditorView @JvmOverloads constructor(
     ): Rect? {
         val selection = documentSelection ?: return null
         val targetLine = selection.focusLine.coerceIn(0, lines.lastIndex)
-        val editor = findViewHolderForAdapterPosition(targetLine)?.itemView
-            ?.findViewById<SourceLineEditText>(R.id.etSourceLine)
-            ?: findFocus() as? SourceLineEditText
-            ?: return null
-        val offset = if (targetLine == selection.focusLine) {
+        val minLine = min(selection.anchorLine, selection.focusLine).coerceIn(0, lines.lastIndex)
+        val maxLine = max(selection.anchorLine, selection.focusLine).coerceIn(0, lines.lastIndex)
+        val targetHolder = findViewHolderForAdapterPosition(targetLine)
+        val resolvedLine: Int
+        val editor: SourceLineEditText
+        if (targetHolder != null) {
+            resolvedLine = targetLine
+            editor = targetHolder.itemView.findViewById(R.id.etSourceLine) ?: return null
+        } else {
+            var visibleMatch: Pair<Int, SourceLineEditText>? = null
+            for (childIndex in 0 until childCount) {
+                val child = getChildAt(childIndex)
+                val position = getChildAdapterPosition(child)
+                if (position in minLine..maxLine) {
+                    val childEditor = child.findViewById<SourceLineEditText>(R.id.etSourceLine)
+                    if (childEditor != null) {
+                        visibleMatch = position to childEditor
+                        break
+                    }
+                }
+            }
+            val matched = visibleMatch ?: return null
+            resolvedLine = matched.first
+            editor = matched.second
+        }
+        val offset = if (resolvedLine == selection.focusLine) {
             selection.focusOffset.coerceIn(0, editor.length())
         } else {
-            editor.selectionEnd.coerceIn(0, editor.length())
+            0
         }
         val layout = editor.layout
         val localRect = if (layout != null && layout.lineCount > 0) {
@@ -2755,9 +2811,8 @@ class SourceEditorView @JvmOverloads constructor(
             if (selectedDocumentRange()?.let { it.first < it.second } != true) return false
             selectionActionMode = mode
             addSelectionMenu(menu)
-            lineAdapter.refreshHighlights()
+            refreshVisibleSelectionHighlights()
             postOnAnimation {
-                if (selectionActionMode === mode) lineAdapter.refreshHighlights()
                 if (selectionActionMode === mode) {
                     // Reposition the document handles after the floating toolbar has completed
                     // its first layout pass. The child TextView has no native selection mode.
@@ -2768,9 +2823,21 @@ class SourceEditorView @JvmOverloads constructor(
         }
 
         override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
-            addSelectionMenu(menu)
-            menu.findItem(MENU_PASTE)?.isEnabled = this@SourceEditorView.isEnabled && hasClipboardText()
-            return true
+            if (menu.findItem(MENU_COPY) == null) {
+                addSelectionMenu(menu)
+                return true
+            }
+            val cutItem = menu.findItem(MENU_CUT)
+            val pasteItem = menu.findItem(MENU_PASTE)
+            val canEdit = this@SourceEditorView.isEnabled
+            val canPaste = canEdit && hasClipboardText()
+            val changed = (cutItem.isVisible != canEdit) ||
+                (pasteItem.isVisible != canEdit) ||
+                (pasteItem.isEnabled != canPaste)
+            cutItem.isVisible = canEdit
+            pasteItem.isVisible = canEdit
+            pasteItem.isEnabled = canPaste
+            return changed
         }
 
         override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
@@ -2784,11 +2851,15 @@ class SourceEditorView @JvmOverloads constructor(
                     selectAllDocument()
                     true
                 }
-                MENU_CUT -> cutDocumentSelection()
-                MENU_COPY -> copyDocumentSelection().also { copied ->
-                    if (copied) mode.finish()
+                MENU_CUT -> cutDocumentSelection().also { cut ->
+                    if (!cut) mode.finish()
                 }
-                MENU_PASTE -> pasteDocumentSelection()
+                MENU_COPY -> copyDocumentSelection().also { copied ->
+                    if (copied) clearDocumentSelection() else mode.finish()
+                }
+                MENU_PASTE -> pasteDocumentSelection().also { pasted ->
+                    if (!pasted) mode.finish()
+                }
                 else -> false
             }
         }
@@ -2797,8 +2868,7 @@ class SourceEditorView @JvmOverloads constructor(
             if (selectionActionMode !== mode) return
             selectionActionMode = null
             // Keep the document range when Android tears down the floating toolbar during
-            // RecyclerView recycling/scrolling. A later tap or document edit explicitly clears
-            // it; this prevents selection highlights from disappearing on scroll.
+            // RecyclerView recycling/scrolling. Explicit selection and edit actions clear it.
         }
     }
 
