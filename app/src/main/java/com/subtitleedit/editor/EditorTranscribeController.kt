@@ -43,6 +43,7 @@ internal class EditorTranscribeController(
     private val speechRecognitionService: SpeechRecognitionService = DefaultSpeechRecognitionService()
 ) {
     private var transcribeJob: Job? = null
+    @Volatile
     private var transcribeCancelled = false
 
     fun start(

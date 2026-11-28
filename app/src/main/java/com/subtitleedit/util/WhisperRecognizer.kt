@@ -10,6 +10,9 @@ import android.util.Log
 import com.k2fsa.sherpa.onnx.*
 import java.io.File
 import java.util.concurrent.CancellationException
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
+import java.util.concurrent.Executors
 
 /**
  * Whisper 语音识别器
@@ -128,6 +131,18 @@ class WhisperRecognizer(
     private data class SegmentTimeRange(
         val startTimeMs: Long,
         val endTimeMs: Long
+    )
+
+    private data class RecognitionInput(
+        val audioData: FloatArray,
+        val startTimeMs: Long,
+        val resultRange: SegmentTimeRange? = null,
+    )
+
+    private data class ParallelSegment(
+        val index: Int,
+        val input: RecognitionInput?,
+        val lastInWindow: Boolean,
     )
 
     private data class SenseVoiceNpuRuntimeFiles(
@@ -277,6 +292,7 @@ class WhisperRecognizer(
                         val adspLibraryDir =
                             QnnRuntimeAvailability.prepareAdspLibraryDir(context)
                         OfflineRecognizer.prependAdspLibraryPath(adspLibraryDir.absolutePath)
+                        QnnRuntimeAvailability.keepHtpRuntimeLoaded()
                     }
                     OfflineModelConfig(
                         senseVoice = OfflineSenseVoiceModelConfig(
@@ -717,73 +733,53 @@ class WhisperRecognizer(
                 if (vadSegments != null) {
                     val dynamicPaddingEnabled = shouldUseDynamicPadding()
                     Log.d(TAG, "VAD 动态 padding：${if (dynamicPaddingEnabled) "启用" else "关闭"}")
-                    // 对每个语音段进行识别
-                    for ((index, vadSegment) in vadSegments.withIndex()) {
-                        if (isCancelled()) {
-                            return Result.failure(Exception("用户取消"))
-                        }
-
+                    fun report(index: Int, segment: SubtitleSegment?) {
                         progressCallback(
-                            5 + ((index * 95) / vadSegments.size),
+                            5 + index * 95 / vadSegments.size,
                             "正在识别第 ${index + 1}/${vadSegments.size} 个语音段...",
-                            null
+                            segment,
                         )
-
-                        val recognitionWindow = createRecognitionWindow(
-                            segments = vadSegments,
-                            index = index,
-                            totalSamples = totalSamples,
-                            dynamicPaddingEnabled = dynamicPaddingEnabled
-                        )
-                        val recognitionStartTimeMs =
-                            (recognitionWindow.startSample * 1000L) / SAMPLE_RATE
-                        val recognitionEndTimeMs =
-                            ((recognitionWindow.startSample + recognitionWindow.sampleCount) * 1000L) / SAMPLE_RATE
-
-                        Log.d(
-                            TAG,
-                            "识别语音段 ${index + 1}/${vadSegments.size}: " +
-                                "原始 ${vadSegment.startTime}ms - ${vadSegment.endTime}ms, " +
-                                "识别窗口 ${recognitionStartTimeMs}ms - ${recognitionEndTimeMs}ms"
-                        )
-
-                        val segmentData = reader.readRange(
-                            startSample = recognitionWindow.startSample,
-                            sampleCount = recognitionWindow.sampleCount
-                        )
-
-                        // 段级模型（SenseVoice/Parakeet）没有逐 token 时间戳，临时使用
-                        // padding 后的时间范围；识别完成后再裁回原始 VAD 段。
-                        val segmentResultTimeRange = if (usesSegmentLevelResult()) {
-                            SegmentTimeRange(recognitionStartTimeMs, recognitionEndTimeMs)
-                        } else {
-                            null
-                        }
-                        val recognizedSegments = recognizeSegment(
-                            audioData = segmentData,
-                            startTimeMs = recognitionStartTimeMs,
-                            segmentResultTimeRange = segmentResultTimeRange,
-                            isCancelled = isCancelled,
-                            qwenProgress = { current, count ->
-                                progressCallback(5 + index * 95 / vadSegments.size,
-                                    "正在识别第 ${index + 1}/${vadSegments.size} 个语音段（Qwen 子段 $current/$count）", null)
-                            },
-                        )
-                        // 将扩展窗口的识别结果裁回原始 VAD 时间轴，padding 不会出现在输出字幕中。
-                        val segments = constrainToVadRange(recognizedSegments, vadSegment)
-                        allSegments.addAll(segments)
-
-                        // 实时返回识别结果
-                        if (segments.isNotEmpty()) {
-                            for (segment in segments) {
-                                progressCallback(
-                                    5 + ((index * 95) / vadSegments.size),
-                                    "正在识别第 ${index + 1}/${vadSegments.size} 个语音段...",
-                                    segment
-                                )
-                            }
-                        }
                     }
+                    processRecognitionInputs(
+                        count = vadSegments.size,
+                        isCancelled = isCancelled,
+                        onStart = { report(it, null) },
+                        readInput = { index ->
+                            val window = createRecognitionWindow(
+                                segments = vadSegments,
+                                index = index,
+                                totalSamples = totalSamples,
+                                dynamicPaddingEnabled = dynamicPaddingEnabled,
+                            )
+                            val startMs = window.startSample * 1000L / SAMPLE_RATE
+                            val endMs = (window.startSample + window.sampleCount) * 1000L / SAMPLE_RATE
+                            val vadSegment = vadSegments[index]
+                            Log.d(
+                                TAG,
+                                "识别语音段 ${index + 1}/${vadSegments.size}: " +
+                                    "原始 ${vadSegment.startTime}ms - ${vadSegment.endTime}ms, " +
+                                    "识别窗口 ${startMs}ms - ${endMs}ms"
+                            )
+                            RecognitionInput(
+                                audioData = reader.readRange(window.startSample, window.sampleCount),
+                                startTimeMs = startMs,
+                                resultRange = SegmentTimeRange(startMs, endMs).takeIf { usesSegmentLevelResult() },
+                            )
+                        },
+                        onResult = { index, recognizedSegments ->
+                            // 扩展窗口用于识别，输出仍裁回原始 VAD 段。
+                            val segments = constrainToVadRange(recognizedSegments, vadSegments[index])
+                            allSegments.addAll(segments)
+                            segments.forEach { report(index, it) }
+                        },
+                        qwenProgress = { index, current, count ->
+                            progressCallback(
+                                5 + index * 95 / vadSegments.size,
+                                "正在识别第 ${index + 1}/${vadSegments.size} 个语音段（Qwen 子段 $current/$count）",
+                                null,
+                            )
+                        },
+                    )
                 } else if (isQwen3Asr()) {
                     progressCallback(0, "正在计算 Qwen 分段数...", null)
                     val ranges = planQwenChunks(reader, isCancelled)
@@ -844,52 +840,36 @@ class WhisperRecognizer(
 
                     Log.d(TAG, "将分为 $segmentCount 段处理")
 
-                    // 逐段识别
-                    for (i in 0 until segmentCount) {
-                        if (isCancelled()) {
-                            return Result.failure(Exception("用户取消"))
-                        }
-
-                        val startSample = segmentRanges[i].startSample
-                        val endSample = segmentRanges[i].endSample
-                        val sampleCount = (endSample - startSample).toInt()
-                        val segmentData = reader.readRange(startSample, sampleCount)
-
-                        val startTimeMs = (startSample * 1000L) / SAMPLE_RATE
-                        val endTimeMs = (endSample * 1000L) / SAMPLE_RATE
-
+                    fun report(index: Int, segment: SubtitleSegment?) {
                         progressCallback(
-                            (i * 100) / segmentCount,
-                            "正在识别第 ${i + 1}/$segmentCount 段...",
-                            null
+                            index * 100 / segmentCount,
+                            "正在识别第 ${index + 1}/$segmentCount 段...",
+                            segment,
                         )
-
-                        Log.d(TAG, "识别第 ${i + 1}/$segmentCount 段 (${startTimeMs}ms - ${(endSample * 1000L) / SAMPLE_RATE}ms)")
-
-                        // 识别当前段
-                        val segments = recognizeSegment(
-                            audioData = segmentData,
-                            startTimeMs = startTimeMs,
-                            segmentResultTimeRange = if (usesSegmentLevelResult()) {
-                                SegmentTimeRange(startTimeMs, endTimeMs)
-                            } else {
-                                null
-                            },
-                            isCancelled = isCancelled,
-                        )
-                        allSegments.addAll(segments)
-
-                        // 如果识别到内容，立即通过回调返回
-                        if (segments.isNotEmpty()) {
-                            for (segment in segments) {
-                                progressCallback(
-                                    (i * 100) / segmentCount,
-                                    "正在识别第 ${i + 1}/$segmentCount 段...",
-                                    segment
-                                )
-                            }
-                        }
                     }
+                    processRecognitionInputs(
+                        count = segmentCount,
+                        isCancelled = isCancelled,
+                        onStart = { report(it, null) },
+                        readInput = { index ->
+                            val range = segmentRanges[index]
+                            val startMs = range.startSample * 1000L / SAMPLE_RATE
+                            val endMs = range.endSample * 1000L / SAMPLE_RATE
+                            Log.d(TAG, "识别第 ${index + 1}/$segmentCount 段 (${startMs}ms - ${endMs}ms)")
+                            RecognitionInput(
+                                audioData = reader.readRange(
+                                    range.startSample,
+                                    (range.endSample - range.startSample).toInt(),
+                                ),
+                                startTimeMs = startMs,
+                                resultRange = SegmentTimeRange(startMs, endMs).takeIf { usesSegmentLevelResult() },
+                            )
+                        },
+                        onResult = { index, segments ->
+                            allSegments.addAll(segments)
+                            segments.forEach { report(index, it) }
+                        },
+                    )
                 }
             }
 
@@ -999,41 +979,21 @@ class WhisperRecognizer(
         startTimeMs: Long,
         segmentResultTimeRange: SegmentTimeRange? = null,
         isCancelled: () -> Boolean = { false },
+        rec: OfflineRecognizer? = recognizer,
     ): List<SubtitleSegment> {
         if (isCancelled()) throw CancellationException("用户取消")
         val maxSamples = senseVoiceNpuMaxSamples()
         if (maxSamples != null && audioData.size > maxSamples) {
-            return audioData
-                .asList()
-                .chunked(maxSamples)
-                .flatMapIndexed { index, samples ->
-                    val chunkStartTimeMs = startTimeMs +
-                        index.toLong() * maxSamples * 1000L / SAMPLE_RATE
-                    val chunkEndTimeMs = chunkStartTimeMs +
-                        samples.size.toLong() * 1000L / SAMPLE_RATE
-                    val chunkResultRange = segmentResultTimeRange?.let { range ->
-                        val rangeStart = maxOf(range.startTimeMs, chunkStartTimeMs)
-                        val rangeEnd = minOf(range.endTimeMs, chunkEndTimeMs)
-                        if (rangeEnd > rangeStart) SegmentTimeRange(rangeStart, rangeEnd) else null
-                    }
-                    if (segmentResultTimeRange != null && chunkResultRange == null) {
-                        emptyList()
-                    } else {
-                        recognizeSegment(
-                            audioData = samples.toFloatArray(),
-                            startTimeMs = chunkStartTimeMs,
-                            segmentResultTimeRange = chunkResultRange,
-                            isCancelled = isCancelled,
-                        )
-                    }
-                }
+            val input = RecognitionInput(audioData, startTimeMs, segmentResultTimeRange)
+            return splitNpuInput(input, maxSamples).flatMap { chunk ->
+                decodeSegment(chunk.audioData, chunk.startTimeMs, chunk.resultRange, isCancelled, rec)
+            }.toList()
         }
         val segments = mutableListOf<SubtitleSegment>()
         var openedStream: OfflineStream? = null
 
         try {
             // 检查 recognizer 是否已初始化
-            val rec = recognizer
             if (rec == null) {
                 if (isQwen3Asr()) error("Qwen 识别器未初始化")
                 Log.e(TAG, "recognizer 为 null，无法创建 stream")
@@ -1205,6 +1165,136 @@ class WhisperRecognizer(
         return segments
     }
 
+    private fun splitNpuInput(input: RecognitionInput, maxSamples: Int): Sequence<RecognitionInput> = sequence {
+        if (input.audioData.size <= maxSamples) {
+            yield(input)
+            return@sequence
+        }
+        for (offset in input.audioData.indices step maxSamples) {
+            val size = minOf(maxSamples, input.audioData.size - offset)
+            val start = input.startTimeMs + offset.toLong() * 1000L / SAMPLE_RATE
+            val end = start + size.toLong() * 1000L / SAMPLE_RATE
+            val range = input.resultRange?.let {
+                SegmentTimeRange(maxOf(it.startTimeMs, start), minOf(it.endTimeMs, end))
+            }
+            if (range == null || range.endTimeMs > range.startTimeMs) {
+                yield(RecognitionInput(input.audioData.copyOfRange(offset, offset + size), start, range))
+            }
+        }
+    }
+
+    private fun processRecognitionInputs(
+        count: Int,
+        isCancelled: () -> Boolean,
+        onStart: (Int) -> Unit,
+        readInput: (Int) -> RecognitionInput?,
+        onResult: (Int, List<SubtitleSegment>) -> Unit,
+        qwenProgress: (Int, Int, Int) -> Unit = { _, _, _ -> },
+    ) {
+        if (!isSenseVoice() || !settingsManager().isSenseVoiceParallelRecognitionEnabled()) {
+            repeat(count) { index ->
+                if (isCancelled()) throw CancellationException("用户取消")
+                onStart(index)
+                val input = readInput(index)
+                val result = input?.let {
+                    recognizeSegment(it.audioData, it.startTimeMs, it.resultRange, isCancelled) { current, total ->
+                        qwenProgress(index, current, total)
+                    }
+                }.orEmpty()
+                onResult(index, result)
+            }
+            return
+        }
+
+        val primary = checkNotNull(recognizer)
+        val maxSamples = senseVoiceNpuMaxSamples()
+        val isQnn = primary.config.modelConfig.provider == "qnn"
+        val jobs = sequence {
+            repeat(count) { index ->
+                if (isCancelled()) throw CancellationException("用户取消")
+                val input = readInput(index)
+                val chunks = when {
+                    input == null -> emptySequence()
+                    maxSamples != null -> splitNpuInput(input, maxSamples)
+                    else -> sequenceOf(input)
+                }.iterator()
+                if (!chunks.hasNext()) yield(ParallelSegment(index, null, lastInWindow = true))
+                while (chunks.hasNext()) {
+                    val chunk = chunks.next()
+                    yield(ParallelSegment(index, chunk, lastInWindow = !chunks.hasNext()))
+                }
+            }
+        }
+        val windowResults = mutableListOf<SubtitleSegment>()
+        var lastStarted = -1
+        var secondary: OfflineRecognizer? = null
+        var secondLaneUnavailable = false
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            for (pair in jobs.chunked(2)) {
+                if (isCancelled()) throw CancellationException("用户取消")
+                if (lastStarted != pair.first().index) {
+                    lastStarted = pair.first().index
+                    onStart(lastStarted)
+                }
+                val inputs = pair.mapNotNull { it.input }
+                if (inputs.size == 2 && isQnn && secondary == null && !secondLaneUnavailable) {
+                    try {
+                        secondary = OfflineRecognizer(config = primary.config)
+                    } catch (e: Exception) {
+                        secondLaneUnavailable = true
+                        Log.w(TAG, "双路并行识别器初始化失败，继续单路识别", e)
+                    }
+                }
+                // CPU shares one ONNX session with independent streams. QNN serializes graph
+                // execution within each instance, so its second lane needs a separate context.
+                val secondLane = if (isQnn) secondary else primary
+                val results = if (inputs.size == 2 && secondLane != null) {
+                    val pending = CompletableFuture.supplyAsync(
+                        { decodeInput(inputs[1], isCancelled, secondLane) },
+                        executor,
+                    )
+                    val secondResult: List<SubtitleSegment>
+                    val first = try {
+                        decodeInput(inputs[0], isCancelled, primary)
+                    } finally {
+                        // A running native decode must finish before either recognizer is released.
+                        secondResult = try {
+                            pending.join()
+                        } catch (e: CompletionException) {
+                            throw e.cause ?: e
+                        }
+                    }
+                    listOf(first, secondResult)
+                } else {
+                    inputs.map { decodeInput(it, isCancelled, primary) }
+                }.iterator()
+                if (isCancelled()) throw CancellationException("用户取消")
+                for (job in pair) {
+                    if (lastStarted != job.index) {
+                        lastStarted = job.index
+                        onStart(lastStarted)
+                    }
+                    if (job.input != null) windowResults.addAll(results.next())
+                    if (job.lastInWindow) {
+                        onResult(job.index, windowResults)
+                        windowResults.clear()
+                    }
+                }
+            }
+        } finally {
+            executor.shutdown()
+            secondary?.release()
+        }
+    }
+
+    private fun decodeInput(
+        input: RecognitionInput,
+        isCancelled: () -> Boolean,
+        recognizer: OfflineRecognizer,
+    ): List<SubtitleSegment> =
+        decodeSegment(input.audioData, input.startTimeMs, input.resultRange, isCancelled, recognizer)
+
     private fun decodeQwenText(audioData: FloatArray): String {
         val rec = requireNotNull(recognizer) { "Qwen 识别器未初始化" }
         val stream = rec.createStream()
@@ -1246,79 +1336,79 @@ class WhisperRecognizer(
                     startSample to endSample
                 }
 
-                ranges.forEachIndexed { index, range ->
-                    if (isCancelled()) return Result.failure(Exception("用户取消"))
-
-                    progressCallback(index + 1, ranges.size)
-                    val startMs = range.first.coerceAtLeast(0L)
-                    val endMs = range.last.coerceAtLeast(startMs)
-                    val (startSample, endSample) = sampleRanges[index]
-                    val rangeContext = rangeContexts?.getOrNull(index)
-                    val previousEnd = if (rangeContexts != null) {
-                        rangeContext?.previousEndTimeMs
-                            ?.let { timeMsToSample(it, reader.totalSamples) }
-                            ?.coerceIn(0L, startSample)
-                            ?: 0L
-                    } else if (index > 0) {
-                        sampleRanges[index - 1].second.coerceIn(0L, startSample)
-                    } else {
-                        0L
-                    }
-                    val nextStart = if (rangeContexts != null) {
-                        rangeContext?.nextStartTimeMs
-                            ?.let { timeMsToSample(it, reader.totalSamples) }
-                            ?.coerceIn(endSample, reader.totalSamples)
-                            ?: reader.totalSamples
-                    } else if (index < sampleRanges.lastIndex) {
-                        sampleRanges[index + 1].first.coerceIn(endSample, reader.totalSamples)
-                    } else {
-                        reader.totalSamples
-                    }
-                    val recognitionWindow = createRecognitionWindow(
-                        currentStart = startSample,
-                        currentEnd = endSample,
-                        previousEnd = previousEnd,
-                        nextStart = nextStart,
-                        dynamicPaddingEnabled = dynamicPaddingEnabled
-                    )
-                    Log.d(
-                        TAG,
-                        "范围识别 ${index + 1}/${ranges.size}: " +
-                            "目标=${startMs}..${endMs}ms, " +
-                            "窗口=${recognitionWindow.startSample * 1000L / SAMPLE_RATE}.." +
-                            "${(recognitionWindow.startSample + recognitionWindow.sampleCount) * 1000L / SAMPLE_RATE}ms"
-                    )
-                    val recognitionStartMs = recognitionWindow.startSample * 1000L / SAMPLE_RATE
-                    val recognitionEndMs =
-                        (recognitionWindow.startSample + recognitionWindow.sampleCount) *
-                            1000L / SAMPLE_RATE
-                    val text = if (recognitionWindow.sampleCount > 0) {
-                        constrainToTimeRange(
-                            recognizedSegments = recognizeSegment(
-                                // 快速转录也直接识别 padding 后的连续时间范围。
-                                reader.readRange(
-                                    recognitionWindow.startSample,
-                                    recognitionWindow.sampleCount
-                                ),
-                                recognitionStartMs,
-                                segmentResultTimeRange = if (usesSegmentLevelResult()) {
-                                    SegmentTimeRange(recognitionStartMs, recognitionEndMs)
-                                } else {
-                                    null
-                                },
-                                isCancelled = isCancelled,
-                                qwenProgress = { _, _ -> progressCallback(index + 1, ranges.size) },
-                            ),
-                            rangeStartTime = startMs,
-                            rangeEndTime = endMs
+                processRecognitionInputs(
+                    count = ranges.size,
+                    isCancelled = isCancelled,
+                    onStart = { index -> progressCallback(index + 1, ranges.size) },
+                    readInput = { index ->
+                        val range = ranges[index]
+                        val startMs = range.first.coerceAtLeast(0L)
+                        val endMs = range.last.coerceAtLeast(startMs)
+                        val (startSample, endSample) = sampleRanges[index]
+                        val rangeContext = rangeContexts?.getOrNull(index)
+                        val previousEnd = if (rangeContexts != null) {
+                            rangeContext?.previousEndTimeMs
+                                ?.let { timeMsToSample(it, reader.totalSamples) }
+                                ?.coerceIn(0L, startSample)
+                                ?: 0L
+                        } else if (index > 0) {
+                            sampleRanges[index - 1].second.coerceIn(0L, startSample)
+                        } else {
+                            0L
+                        }
+                        val nextStart = if (rangeContexts != null) {
+                            rangeContext?.nextStartTimeMs
+                                ?.let { timeMsToSample(it, reader.totalSamples) }
+                                ?.coerceIn(endSample, reader.totalSamples)
+                                ?: reader.totalSamples
+                        } else if (index < sampleRanges.lastIndex) {
+                            sampleRanges[index + 1].first.coerceIn(endSample, reader.totalSamples)
+                        } else {
+                            reader.totalSamples
+                        }
+                        val recognitionWindow = createRecognitionWindow(
+                            currentStart = startSample,
+                            currentEnd = endSample,
+                            previousEnd = previousEnd,
+                            nextStart = nextStart,
+                            dynamicPaddingEnabled = dynamicPaddingEnabled
                         )
+                        Log.d(
+                            TAG,
+                            "范围识别 ${index + 1}/${ranges.size}: " +
+                                "目标=${startMs}..${endMs}ms, " +
+                                "窗口=${recognitionWindow.startSample * 1000L / SAMPLE_RATE}.." +
+                                "${(recognitionWindow.startSample + recognitionWindow.sampleCount) * 1000L / SAMPLE_RATE}ms"
+                        )
+                        val recognitionStartMs = recognitionWindow.startSample * 1000L / SAMPLE_RATE
+                        val recognitionEndMs =
+                            (recognitionWindow.startSample + recognitionWindow.sampleCount) *
+                                1000L / SAMPLE_RATE
+                        if (recognitionWindow.sampleCount > 0) {
+                            RecognitionInput(
+                                // 快速转录也直接识别 padding 后的连续时间范围。
+                                audioData = reader.readRange(
+                                    recognitionWindow.startSample,
+                                    recognitionWindow.sampleCount,
+                                ),
+                                startTimeMs = recognitionStartMs,
+                                resultRange = SegmentTimeRange(recognitionStartMs, recognitionEndMs)
+                                    .takeIf { usesSegmentLevelResult() },
+                            )
+                        } else {
+                            null
+                        }
+                    },
+                    onResult = { index, segments ->
+                        val range = ranges[index]
+                        val startMs = range.first.coerceAtLeast(0L)
+                        val endMs = range.last.coerceAtLeast(startMs)
+                        texts += constrainToTimeRange(segments, startMs, endMs)
                             .joinToString(separator = "") { it.text }
                             .trim()
-                    } else {
-                        ""
-                    }
-                    texts.add(text)
-                }
+                    },
+                    qwenProgress = { index, _, _ -> progressCallback(index + 1, ranges.size) },
+                )
             }
             Result.success(texts)
         } catch (e: Exception) {

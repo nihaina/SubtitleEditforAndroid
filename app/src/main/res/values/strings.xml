@@ -521,6 +521,8 @@
     <string name="asr_timeline_vad_hint">开启后使用 VAD 打轴；关闭后可使用下方实验功能或固定时长分段</string>
     <string name="asr_timeline_fixed_vad_title">VAD 分段：在固定时长附近的相对静音处切分</string>
     <string name="asr_timeline_fixed_vad_hint">使用当前 VAD 模型，在固定切点前后半个分段时长内寻找语音概率最低的连续区间；无需达到固定静音阈值（模型最大时长仍会限制搜索范围）</string>
+    <string name="sensevoice_parallel_recognition_title">双路并行</string>
+    <string name="sensevoice_parallel_recognition_hint">同时识别两个音频段，适用于 SenseVoice CPU 和 NPU 模型。NPU 并行会增加内存占用。</string>
     <string name="activity_speech_to_subtitle_settings_text_55">ASR转录</string>
     <string name="qwen3_asr_settings_title">Qwen3-ASR 配置</string>
     <string name="llm_settings_title">LLM 配置</string>

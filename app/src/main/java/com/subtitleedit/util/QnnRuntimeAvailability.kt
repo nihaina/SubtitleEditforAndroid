@@ -25,6 +25,16 @@ object QnnRuntimeAvailability {
         return hasPackagedRuntime(File(context.applicationInfo.sourceDir), abi)
     }
 
+    // The HTP runtime can receive FastRPC callbacks after its last device closes.
+    // Keep the library mapped while recognizers and their contexts come and go.
+    private val htpRuntime by lazy {
+        System.loadLibrary("QnnHtp")
+    }
+
+    fun keepHtpRuntimeLoaded() {
+        htpRuntime
+    }
+
     internal fun hasCompleteRuntime(nativeLibraryDir: File): Boolean =
         nativeLibraryDir.isDirectory && requiredLibraries.all { libraryName ->
             File(nativeLibraryDir, libraryName).isFile

@@ -74,6 +74,7 @@ class AsrSettingsPresentationTest {
 
     @Test fun timelineVadSwitchKeepsTheExistingNavigationAndAlignmentAvailability() {
         val state = mutableStateOf(AsrTimelineSettingsState(useVadTimestamp = true))
+        val showParallel = mutableStateOf(true)
         var vadOpens = 0
         compose.setContent {
             SubtitleEditComposeTheme {
@@ -96,21 +97,31 @@ class AsrSettingsPresentationTest {
                     onMergeMaxCharactersChanged = {},
                     onMergeGapChanged = {},
                     onMergeGapTextChanged = {},
+                    onParallelRecognitionEnabledChanged = if (showParallel.value) {
+                        { state.value = state.value.copy(parallelRecognitionEnabled = it) }
+                    } else {
+                        null
+                    },
                 )
             }
         }
         val vadLink = compose.onNodeWithText(label(R.string.asr_vad_settings_entry))
         val vadSwitch = compose.onNodeWithText(label(R.string.qwen3_asr_vad_switch))
         val alignment = compose.onNodeWithText(label(R.string.activity_speech_to_subtitle_settings_text_42))
+        val parallel = compose.onNodeWithText(label(R.string.sensevoice_parallel_recognition_title))
         vadLink.performScrollTo().performClick()
         compose.runOnIdle { assertEquals(1, vadOpens) }
         alignment.assertDoesNotExist()
+        parallel.performScrollTo().assertIsOff().performClick().assertIsOn()
         vadSwitch.performScrollTo().assertIsOn().performClick()
         vadSwitch.assertIsOff()
         vadLink.assertDoesNotExist()
         alignment.performScrollTo().assertIsNotEnabled()
         compose.onNodeWithText(label(R.string.activity_speech_to_subtitle_settings_text_47))
             .performScrollTo().assertIsDisplayed()
+        parallel.performScrollTo().assertIsOn()
+        compose.runOnIdle { showParallel.value = false }
+        parallel.assertDoesNotExist()
     }
 
     @Test fun whisperHotwordsRemainEditableAndRequireExplicitSave() {

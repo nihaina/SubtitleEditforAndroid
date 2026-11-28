@@ -22,7 +22,8 @@ data class AsrTimelineSettingsState(
     val splitPunctuation: List<String> = AsrPunctuationOptions.defaults.toList(),
     val mergeMaxCharacters: Int = 25,
     val mergeGapMs: Int = 500,
-    val mergeGapText: String = "500"
+    val mergeGapText: String = "500",
+    val parallelRecognitionEnabled: Boolean = false,
 )
 
 @Composable
@@ -44,7 +45,8 @@ fun AsrTimelineSettingsScreen(
     onSplitPunctuationChanged: (List<String>) -> Unit,
     onMergeMaxCharactersChanged: (Float) -> Unit,
     onMergeGapChanged: (Float) -> Unit,
-    onMergeGapTextChanged: (String) -> Unit
+    onMergeGapTextChanged: (String) -> Unit,
+    onParallelRecognitionEnabledChanged: ((Boolean) -> Unit)? = null,
 ) {
     ModelSettingsScaffold(title = title, onBack = onBack) {
         ModelSettingsGroup(
@@ -67,89 +69,99 @@ fun AsrTimelineSettingsScreen(
             }
         }
 
-        if (!state.useVadTimestamp) {
-            val mergeEnabled = state.tokenTimestampEnabled && state.tokenTimestampMerge
-            val smartOptionsEnabled = mergeEnabled && state.smartMerge
+        if (!state.useVadTimestamp || onParallelRecognitionEnabledChanged != null) {
             ModelSettingsGroup(
                 title = stringResource(R.string.activity_speech_to_subtitle_settings_text_41),
                 description = stringResource(R.string.activity_speech_to_subtitle_settings_text_55),
             ) {
-                SettingsTileSwitchRow(
-                    title = stringResource(R.string.activity_speech_to_subtitle_settings_text_42),
-                    description = stringResource(R.string.activity_speech_to_subtitle_settings_text_43),
-                    checked = state.tokenTimestampEnabled,
-                    enabled = state.tokenTimestampModelAvailable,
-                    onCheckedChange = onTokenTimestampEnabledChanged,
-                )
-                if (!state.tokenTimestampModelAvailable) {
-                    SettingsTileCard(grouped = true) {
-                        Text(
-                            text = stringResource(R.string.activity_speech_to_subtitle_settings_text_47),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
+                if (!state.useVadTimestamp) {
+                    val mergeEnabled = state.tokenTimestampEnabled && state.tokenTimestampMerge
+                    val smartOptionsEnabled = mergeEnabled && state.smartMerge
+                    SettingsTileSwitchRow(
+                        title = stringResource(R.string.activity_speech_to_subtitle_settings_text_42),
+                        description = stringResource(R.string.activity_speech_to_subtitle_settings_text_43),
+                        checked = state.tokenTimestampEnabled,
+                        enabled = state.tokenTimestampModelAvailable,
+                        onCheckedChange = onTokenTimestampEnabledChanged,
+                    )
+                    if (!state.tokenTimestampModelAvailable) {
+                        SettingsTileCard(grouped = true) {
+                            Text(
+                                text = stringResource(R.string.activity_speech_to_subtitle_settings_text_47),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                     }
+                    SettingsTileSwitchRow(
+                        title = stringResource(R.string.activity_speech_to_subtitle_settings_text_50),
+                        description = stringResource(R.string.activity_speech_to_subtitle_settings_text_51),
+                        checked = state.tokenTimestampMerge,
+                        enabled = state.tokenTimestampEnabled,
+                        onCheckedChange = onTokenTimestampMergeChanged,
+                    )
+                    AsrMergeGapTile(
+                        value = state.mergeGapMs,
+                        valueText = state.mergeGapText,
+                        enabled = mergeEnabled,
+                        onValueChange = onMergeGapChanged,
+                        onTextChange = onMergeGapTextChanged,
+                    )
+                    SettingsTileSwitchRow(
+                        title = stringResource(R.string.speech_merge_smart),
+                        description = stringResource(R.string.speech_merge_smart_hint),
+                        checked = state.smartMerge,
+                        enabled = mergeEnabled,
+                        onCheckedChange = onSmartMergeChanged,
+                    )
+                    SettingsTileSwitchRow(
+                        title = stringResource(R.string.speech_merge_filter_long),
+                        checked = state.filterLongMerge,
+                        enabled = smartOptionsEnabled,
+                        onCheckedChange = onFilterLongMergeChanged,
+                    )
+                    AsrMergeMaxCharactersTile(
+                        value = state.mergeMaxCharacters,
+                        enabled = smartOptionsEnabled && state.filterLongMerge,
+                        onValueChange = onMergeMaxCharactersChanged,
+                    )
+                    AsrPunctuationSplitSettings(
+                        checked = state.punctuationSplit,
+                        selectedPunctuation = state.splitPunctuation,
+                        enabled = smartOptionsEnabled,
+                        onCheckedChange = onPunctuationSplitChanged,
+                        onPunctuationChange = onSplitPunctuationChanged,
+                    )
+                    SettingsTileSwitchRow(
+                        title = stringResource(R.string.asr_timeline_fixed_vad_title),
+                        description = stringResource(R.string.asr_timeline_fixed_vad_hint),
+                        checked = state.fixedVadSegmentation,
+                        onCheckedChange = onFixedVadSegmentationChanged,
+                    )
+                    ModelSettingsSliderTile(
+                        title = stringResource(R.string.activity_speech_to_subtitle_settings_text_02),
+                        description = stringResource(R.string.activity_speech_to_subtitle_settings_text_03),
+                        value = state.fixedSegmentSeconds.toFloat(),
+                        onValueChange = onFixedSegmentSecondsChanged,
+                        valueRange = 5f..120f,
+                        steps = 22,
+                        input = {
+                            AsrNumberInput(
+                                value = state.fixedSegmentSecondsText,
+                                onValueChange = onFixedSegmentSecondsTextChanged,
+                                unit = stringResource(R.string.unit_seconds),
+                            )
+                        },
+                    )
                 }
-                SettingsTileSwitchRow(
-                    title = stringResource(R.string.activity_speech_to_subtitle_settings_text_50),
-                    description = stringResource(R.string.activity_speech_to_subtitle_settings_text_51),
-                    checked = state.tokenTimestampMerge,
-                    enabled = state.tokenTimestampEnabled,
-                    onCheckedChange = onTokenTimestampMergeChanged,
-                )
-                AsrMergeGapTile(
-                    value = state.mergeGapMs,
-                    valueText = state.mergeGapText,
-                    enabled = mergeEnabled,
-                    onValueChange = onMergeGapChanged,
-                    onTextChange = onMergeGapTextChanged,
-                )
-                SettingsTileSwitchRow(
-                    title = stringResource(R.string.speech_merge_smart),
-                    description = stringResource(R.string.speech_merge_smart_hint),
-                    checked = state.smartMerge,
-                    enabled = mergeEnabled,
-                    onCheckedChange = onSmartMergeChanged,
-                )
-                SettingsTileSwitchRow(
-                    title = stringResource(R.string.speech_merge_filter_long),
-                    checked = state.filterLongMerge,
-                    enabled = smartOptionsEnabled,
-                    onCheckedChange = onFilterLongMergeChanged,
-                )
-                AsrMergeMaxCharactersTile(
-                    value = state.mergeMaxCharacters,
-                    enabled = smartOptionsEnabled && state.filterLongMerge,
-                    onValueChange = onMergeMaxCharactersChanged,
-                )
-                AsrPunctuationSplitSettings(
-                    checked = state.punctuationSplit,
-                    selectedPunctuation = state.splitPunctuation,
-                    enabled = smartOptionsEnabled,
-                    onCheckedChange = onPunctuationSplitChanged,
-                    onPunctuationChange = onSplitPunctuationChanged,
-                )
-                SettingsTileSwitchRow(
-                    title = stringResource(R.string.asr_timeline_fixed_vad_title),
-                    description = stringResource(R.string.asr_timeline_fixed_vad_hint),
-                    checked = state.fixedVadSegmentation,
-                    onCheckedChange = onFixedVadSegmentationChanged,
-                )
-                ModelSettingsSliderTile(
-                    title = stringResource(R.string.activity_speech_to_subtitle_settings_text_02),
-                    description = stringResource(R.string.activity_speech_to_subtitle_settings_text_03),
-                    value = state.fixedSegmentSeconds.toFloat(),
-                    onValueChange = onFixedSegmentSecondsChanged,
-                    valueRange = 5f..120f,
-                    steps = 22,
-                    input = {
-                        AsrNumberInput(
-                            value = state.fixedSegmentSecondsText,
-                            onValueChange = onFixedSegmentSecondsTextChanged,
-                            unit = stringResource(R.string.unit_seconds),
-                        )
-                    },
-                )
+                if (onParallelRecognitionEnabledChanged != null) {
+                    SettingsTileSwitchRow(
+                        title = stringResource(R.string.sensevoice_parallel_recognition_title),
+                        description = stringResource(R.string.sensevoice_parallel_recognition_hint),
+                        checked = state.parallelRecognitionEnabled,
+                        onCheckedChange = onParallelRecognitionEnabledChanged,
+                    )
+                }
             }
         }
     }

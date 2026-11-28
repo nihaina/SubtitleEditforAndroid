@@ -51,7 +51,12 @@ abstract class AsrTimelineSettingsActivity : AppComposeActivity() {
                     onSplitPunctuationChanged = viewModel::setSplitPunctuation,
                     onMergeMaxCharactersChanged = viewModel::setMergeMaxCharacters,
                     onMergeGapChanged = viewModel::setMergeGap,
-                    onMergeGapTextChanged = viewModel::setMergeGapText
+                    onMergeGapTextChanged = viewModel::setMergeGapText,
+                    onParallelRecognitionEnabledChanged = if (modelType == SettingsManager.ASR_MODEL_SENSEVOICE) {
+                        viewModel::setParallelRecognitionEnabled
+                    } else {
+                        null
+                    },
                 )
             }
         }

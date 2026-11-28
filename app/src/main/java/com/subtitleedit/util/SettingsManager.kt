@@ -91,6 +91,7 @@ class SettingsManager private constructor(context: Context) {
         private const val KEY_SENSEVOICE_MODEL_PATH = "sensevoice_model_path"
         private const val KEY_SENSEVOICE_TOKENS_PATH = "sensevoice_tokens_path"
         private const val KEY_SENSEVOICE_PROVIDER = "sensevoice_provider"
+        private const val KEY_SENSEVOICE_PARALLEL_RECOGNITION = "sensevoice_parallel_recognition"
         private const val KEY_SENSEVOICE_NPU_MODEL_PATH = "sensevoice_npu_model_path"
         private const val KEY_SENSEVOICE_NPU_TOKENS_PATH = "sensevoice_npu_tokens_path"
         private const val KEY_SENSEVOICE_NPU_DURATION_SECONDS =
@@ -323,6 +324,7 @@ class SettingsManager private constructor(context: Context) {
         snapshot[KEY_AI_CUSTOM_PROVIDERS] = CustomAiProviders.encode(getCustomAiProviders())
         snapshot[KEY_SHOW_FULL_FILE_NAMES] = isShowFullFileNamesEnabled()
         snapshot[KEY_HARDWARE_DECODING] = isHardwareDecodingEnabled()
+        snapshot[KEY_SENSEVOICE_PARALLEL_RECOGNITION] = isSenseVoiceParallelRecognitionEnabled()
         // Dynamic Padding defaults to enabled and therefore may not have a
         // persisted key until the user changes it. Export the effective value
         // for every ASR timeline so the backup is complete even in that case.
@@ -827,6 +829,13 @@ class SettingsManager private constructor(context: Context) {
             SENSEVOICE_PROVIDER_CPU
         }
         prefs.edit().putString(KEY_SENSEVOICE_PROVIDER, normalized).apply()
+    }
+
+    fun isSenseVoiceParallelRecognitionEnabled(): Boolean =
+        prefs.getBoolean(KEY_SENSEVOICE_PARALLEL_RECOGNITION, false)
+
+    fun setSenseVoiceParallelRecognitionEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SENSEVOICE_PARALLEL_RECOGNITION, enabled).apply()
     }
 
     fun getSenseVoiceModelPath(provider: String = getSenseVoiceProvider()): String {

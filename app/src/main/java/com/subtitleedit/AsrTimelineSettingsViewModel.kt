@@ -39,7 +39,9 @@ internal class AsrTimelineSettingsViewModel(
             splitPunctuation = settingsManager.getSpeechTokenTimestampSplitPunctuation(modelType),
             mergeMaxCharacters = settingsManager.getSpeechTokenTimestampMergeMaxCharacters(modelType),
             mergeGapMs = mergeGapMs,
-            mergeGapText = String.format(Locale.US, "%.0f", mergeGapMs.toFloat())
+            mergeGapText = String.format(Locale.US, "%.0f", mergeGapMs.toFloat()),
+            parallelRecognitionEnabled = modelType == SettingsManager.ASR_MODEL_SENSEVOICE &&
+                settingsManager.isSenseVoiceParallelRecognitionEnabled(),
         )
     }
 
@@ -85,6 +87,11 @@ internal class AsrTimelineSettingsViewModel(
     fun setFixedVadSegmentation(enabled: Boolean) {
         setState { copy(fixedVadSegmentation = enabled) }
         settingsManager.setSpeechFixedVadSegmentationEnabled(modelType, enabled)
+    }
+
+    fun setParallelRecognitionEnabled(enabled: Boolean) {
+        settingsManager.setSenseVoiceParallelRecognitionEnabled(enabled)
+        setState { copy(parallelRecognitionEnabled = enabled) }
     }
 
     fun setTokenTimestampEnabled(enabled: Boolean) {
