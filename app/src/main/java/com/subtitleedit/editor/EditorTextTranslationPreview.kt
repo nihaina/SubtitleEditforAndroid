@@ -34,6 +34,7 @@ internal class EditorTextTranslationPreview(
 ) {
     private var job: Job? = null
     private var preview: SourceEditorView? = null
+    private var originalViewport: SourceEditorView.DocumentViewport? = null
     private var modelDialog: AlertDialog? = null
     val running: Boolean get() = job != null
     val active: Boolean get() = running || preview != null
@@ -49,6 +50,7 @@ internal class EditorTextTranslationPreview(
             showMessage(activity.getString(R.string.editor_text_translation_no_changes))
             return
         }
+        val initialViewport = source.captureDocumentViewport()
         source.clearFocus()
         WindowInsetsControllerCompat(activity.window, source).hide(WindowInsetsCompat.Type.ime())
         val translation = activity.lifecycleScope.launch(start = CoroutineStart.LAZY) {
@@ -66,10 +68,16 @@ internal class EditorTextTranslationPreview(
                     result to result.text.takeIf { it != original }?.let(SourceEditorView::prepareDocumentText)
                 }
                 if (translated != null) {
+                    source.stopScroll()
+                    originalViewport = source.captureDocumentViewport()
+                    val matchingViewport = if (source.getDocumentText() == original) {
+                        originalViewport ?: initialViewport
+                    } else initialViewport
                     preview = SourceEditorView(activity).apply {
                         id = R.id.editor_text_translation_content
                         setPreparedDocumentText(translated)
                         setDocumentEnabled(false)
+                        matchingViewport?.let { scrollTextToTop(result.translatedOffset(it.visibleTextOffset)) }
                         container.addView(this, FrameLayout.LayoutParams(
                             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
                         ))
@@ -122,8 +130,10 @@ internal class EditorTextTranslationPreview(
         preview?.let {
             container.removeView(it)
             source.visibility = View.VISIBLE
+            originalViewport?.let(source::restoreDocumentViewport)
         }
         preview = null
+        originalViewport = null
         if (wasActive) onStateChanged()
         return wasActive
     }

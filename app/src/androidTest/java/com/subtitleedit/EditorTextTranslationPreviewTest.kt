@@ -119,12 +119,15 @@ class EditorTextTranslationPreviewTest {
     @Test fun previewUsesUnsavedChangesAndLeavesTheSourceIntact() {
         assumeTrue("Foxlet must be available", FoxletPageTranslation.isSupported)
         val options = PageTranslationOptions(ENGLISH, CHINESE)
-        val savedText = "The train crosses the bridge every day.\n"
-        val editedText = "It has been raining since yesterday afternoon.\n"
+        val prefix = "\n".repeat(120)
+        val suffix = "\n".repeat(120)
+        val editedLine = "It has been raining since yesterday afternoon."
+        val savedText = prefix + "The train crosses the bridge every day." + suffix
+        val editedText = prefix + editedLine + suffix
         val translatedText = runBlocking {
             FoxletPageTranslation.openPreview(context, options, Locale.ENGLISH).use { session ->
                 if (session.missingModels(session.plan.requiredModels).isNotEmpty()) null
-                else session.translate(editedText, ENGLISH).trim() + "\n"
+                else prefix + session.translate(editedLine, ENGLISH).trim() + suffix
             }
         }
         assumeTrue("Install the English to Chinese Foxlet language pack to verify the native preview", translatedText != null)
@@ -133,13 +136,28 @@ class EditorTextTranslationPreviewTest {
         try {
             settings.setPageTranslationOptions(options)
             withDocument(".txt", savedText) { scenario ->
+                var originalViewport: SourceEditorView.DocumentViewport? = null
                 await(scenario) { toolbarAction(it)?.isShown == true }
                 scenario.onActivity { activity ->
-                    activity.findViewById<SourceEditorView>(R.id.etSourceView).replaceDocumentText(editedText)
+                    activity.findViewById<SourceEditorView>(R.id.etSourceView).apply {
+                        replaceDocumentText(editedText)
+                        scrollTextToTop(prefix.length)
+                    }
                     assertTrue(ViewModelProvider(activity)[EditorViewModel::class.java].hasUnsavedChanges)
+                }
+                await(scenario) {
+                    it.findViewById<SourceEditorView>(R.id.etSourceView).captureDocumentViewport()?.lineOffset == prefix.length
+                }
+                scenario.onActivity { activity ->
+                    val source = activity.findViewById<SourceEditorView>(R.id.etSourceView)
+                    source.scrollBy(0, 5)
+                    originalViewport = requireNotNull(source.captureDocumentViewport())
                     assertTrue(requireNotNull(toolbarAction(activity)).performClick())
                 }
-                await(scenario) { it.findViewById<SourceEditorView>(R.id.editor_text_translation_content)?.isShown == true }
+                await(scenario) {
+                    it.findViewById<SourceEditorView>(R.id.editor_text_translation_content)
+                        ?.captureDocumentViewport()?.lineOffset == prefix.length
+                }
                 scenario.onActivity { activity ->
                     val preview = activity.findViewById<SourceEditorView>(R.id.editor_text_translation_content)
                     val source = activity.findViewById<SourceEditorView>(R.id.etSourceView)
@@ -148,12 +166,16 @@ class EditorTextTranslationPreviewTest {
                     assertNotEquals(savedText, preview.getDocumentText())
                     assertEquals(editedText, source.getDocumentText())
                     assertEquals(View.INVISIBLE, source.visibility)
+                    preview.scrollBy(0, 250)
                     activity.onBackPressedDispatcher.onBackPressed()
                     assertNull(activity.findViewById<SourceEditorView>(R.id.editor_text_translation_content))
                     assertEquals(View.VISIBLE, source.visibility)
                     assertEquals(editedText, source.getDocumentText())
                     assertTrue(ViewModelProvider(activity)[EditorViewModel::class.java].hasUnsavedChanges)
                     assertEquals(savedText, File(requireNotNull(activity.intent.getStringExtra(EditorActivity.EXTRA_FILE_PATH))).readText())
+                }
+                await(scenario) {
+                    it.findViewById<SourceEditorView>(R.id.etSourceView).captureDocumentViewport() == originalViewport
                 }
             }
         } finally {

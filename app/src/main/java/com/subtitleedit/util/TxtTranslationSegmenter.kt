@@ -73,9 +73,12 @@ internal object TxtTranslationSegmenter {
         return result
     }
 
-    /** Joins independent translations, restoring whitespace at the source segment boundaries. */
-    fun merge(translations: List<String>, segments: List<Segment>): String =
-        mergeSegments(translations, segments, addEnglishSpaces = true)
+    /** Joins translations and optionally reports their starting positions after whitespace is restored. */
+    fun merge(
+        translations: List<String>,
+        segments: List<Segment>,
+        onSegmentStart: ((index: Int, outputOffset: Int) -> Unit)? = null
+    ): String = mergeSegments(translations, segments, addEnglishSpaces = true, onSegmentStart = onSegmentStart)
 
     /** Joins punctuation predictions without inserting or normalizing source characters. */
     fun mergePunctuation(predictions: List<String>, segments: List<Segment>): String =
@@ -84,12 +87,19 @@ internal object TxtTranslationSegmenter {
     private fun mergeSegments(
         translations: List<String>,
         segments: List<Segment>,
-        addEnglishSpaces: Boolean
+        addEnglishSpaces: Boolean,
+        onSegmentStart: ((index: Int, outputOffset: Int) -> Unit)? = null
     ): String {
         require(translations.size == segments.size) { "Translation and segment counts must match" }
         if (translations.isEmpty()) return ""
 
-        val result = StringBuilder(translations.first())
+        val first = translations.first()
+        val sourceLeading = leadingWhitespace(segments.first().text)
+        val leadingAdjustment = if (onSegmentStart != null && sourceLeading.isNotEmpty()) {
+            sourceLeading.length - leadingWhitespaceEnd(first)
+        } else 0
+        val result = StringBuilder(first)
+        onSegmentStart?.invoke(0, 0)
         for (index in 1 until translations.size) {
             val translation = translations[index]
             val sourceGap = trailingWhitespace(segments[index - 1].text) +
@@ -101,13 +111,14 @@ internal object TxtTranslationSegmenter {
                     result.setLength(result.length - Character.charCount(codePoint))
                 }
                 result.append(sourceGap)
+                onSegmentStart?.invoke(index, result.length + leadingAdjustment)
                 result.append(translation.substring(leadingWhitespaceEnd(translation)))
             } else {
                 if (addEnglishSpaces && needsEnglishSpace(result, translation)) result.append(' ')
+                onSegmentStart?.invoke(index, result.length + leadingAdjustment)
                 result.append(translation)
             }
         }
-        val sourceLeading = leadingWhitespace(segments.first().text)
         val sourceTrailing = trailingWhitespace(segments.last().text)
         val merged = result.toString()
         val withLeading = if (sourceLeading.isEmpty()) merged else {

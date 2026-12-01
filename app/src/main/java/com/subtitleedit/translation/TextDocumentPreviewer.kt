@@ -9,7 +9,22 @@ internal data class TextDocumentTranslationResult(
     val text: String,
     val missingModels: Set<PageTranslationModel> = emptySet(),
     val hasFailures: Boolean = false,
-)
+    private val boundaries: List<TextTranslationBoundary> = emptyList(),
+) {
+    fun translatedOffset(sourceOffset: Int): Int {
+        if (boundaries.isEmpty()) return sourceOffset.coerceIn(0, text.length)
+        val offset = sourceOffset.coerceIn(0, boundaries.last().sourceOffset)
+        val index = boundaries.binarySearchBy(offset, selector = TextTranslationBoundary::sourceOffset)
+        if (index >= 0) return boundaries[index].outputOffset
+        val start = boundaries[-index - 2]
+        val end = boundaries[-index - 1]
+        // A translation can reflow text within a chunk. Keep the corresponding place in the chunk.
+        return start.outputOffset + ((offset - start.sourceOffset).toLong() *
+            (end.outputOffset - start.outputOffset) / (end.sourceOffset - start.sourceOffset)).toInt()
+    }
+}
+
+internal data class TextTranslationBoundary(val sourceOffset: Int, val outputOffset: Int)
 
 internal class TextDocumentPreviewer {
     suspend fun preview(
@@ -26,13 +41,23 @@ internal class TextDocumentPreviewer {
         val missingBySource = mutableMapOf<PageTranslationLanguage, Set<PageTranslationModel>>()
         val pendingOriginals = mutableListOf<TxtTranslationSegmenter.Segment>()
         val pendingTranslations = mutableListOf<String>()
+        val boundaries = mutableListOf(TextTranslationBoundary(0, 0))
         var output: StringBuilder? = null
         var sourceOffset = 0
         var hasFailures = false
 
+        fun recordBoundary(input: Int, output: Int) {
+            if (input > boundaries.last().sourceOffset) boundaries += TextTranslationBoundary(input, output)
+        }
+
         fun StringBuilder.appendTranslations() {
             if (pendingTranslations.isEmpty()) return
-            append(TxtTranslationSegmenter.merge(pendingTranslations, pendingOriginals))
+            val outputStart = length
+            var inputStart = sourceOffset - pendingOriginals.sumOf { it.text.length }
+            append(TxtTranslationSegmenter.merge(pendingTranslations, pendingOriginals) { index, translatedStart ->
+                recordBoundary(inputStart, outputStart + translatedStart)
+                inputStart += pendingOriginals[index].text.length
+            })
             pendingOriginals.clear()
             pendingTranslations.clear()
         }
@@ -46,6 +71,7 @@ internal class TextDocumentPreviewer {
                 // Merging an untranslated run could insert spaces into the original text.
                 output?.apply {
                     appendTranslations()
+                    recordBoundary(sourceOffset, length)
                     append(segment.text)
                 }
             }
@@ -99,6 +125,9 @@ internal class TextDocumentPreviewer {
 
         currentCoroutineContext().ensureActive()
         val translatedText = output?.apply { appendTranslations() }?.toString() ?: text
-        return TextDocumentTranslationResult(translatedText, missingModels, hasFailures)
+        recordBoundary(text.length, translatedText.length)
+        return TextDocumentTranslationResult(
+            translatedText, missingModels, hasFailures, if (translatedText == text) emptyList() else boundaries
+        )
     }
 }

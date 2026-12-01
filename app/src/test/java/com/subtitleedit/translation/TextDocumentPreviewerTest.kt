@@ -82,6 +82,39 @@ class TextDocumentPreviewerTest {
         assertTrue(session.requests.size > 2)
     }
 
+    @Test fun viewportOffsetsFollowChunksWhenEarlierLinesCollapse() = runBlocking {
+        val prefix = " \r\n\r\n"
+        val reflowed = "First line\r\nSecond line\r\n\r\n"
+        val untouched = "Unchanged paragraph.\r\n\r\n"
+        val last = "Last paragraph."
+        val original = prefix + reflowed + untouched + last
+        val session = FakeSession(translator = { text, _ ->
+            when {
+                text.startsWith("First") -> "合并后的第一段"
+                text.startsWith("Last") -> "最后一段"
+                else -> text
+            }
+        })
+
+        val result = previewer.preview(original, plan(ENGLISH, CHINESE), session, noWordBoundary)
+
+        assertEquals(prefix + "合并后的第一段\r\n\r\n" + untouched + "最后一段", result.text)
+        assertEquals(result.text.indexOf(untouched) + 4, result.translatedOffset(original.indexOf(untouched) + 4))
+        assertEquals(result.text.indexOf("最后一段"), result.translatedOffset(original.indexOf(last)))
+        assertEquals(result.text.length, result.translatedOffset(original.length))
+    }
+
+    @Test fun viewportOffsetsIncludeWhitespaceRestoredBetweenTranslatedChunks() = runBlocking {
+        val first = "  First paragraph.\r\n\r\n"
+        val original = first + "  Second paragraph."
+        val session = FakeSession(translator = { text, _ -> if (text.startsWith("First")) "第一段" else "第二段" })
+
+        val result = previewer.preview(original, plan(ENGLISH, CHINESE), session, noWordBoundary)
+
+        assertEquals("  第一段\r\n\r\n  第二段", result.text)
+        assertEquals(result.text.indexOf("第二段"), result.translatedOffset(first.length))
+    }
+
     @Test fun failureInOneBoundedRequestKeepsTheRestOfTheBlockTranslatable() = runBlocking {
         val first = "a,".repeat(70)
         val failing = "B".repeat(96)

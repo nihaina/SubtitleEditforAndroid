@@ -69,6 +69,8 @@ class SourceEditorView @JvmOverloads constructor(
         val newEndOffset: Int
     )
 
+    internal data class DocumentViewport(val lineOffset: Int, val visibleTextOffset: Int, val rowTop: Int)
+
     /** A single-use source document whose line split and offset index can be built off-main. */
     class PreparedDocument internal constructor(
         internal val content: String,
@@ -743,6 +745,41 @@ class SourceEditorView @JvmOverloads constructor(
     fun scrollToDocumentOffset(offset: Int) {
         val line = offsets.findLine(offset.coerceIn(0, offsets.documentLength))
         lineLayoutManager.scrollToPositionWithOffset(line, height / 3)
+    }
+
+    internal fun captureDocumentViewport(): DocumentViewport? {
+        val line = lineLayoutManager.findFirstVisibleItemPosition()
+        if (line !in lines.indices) return null
+        val row = lineLayoutManager.findViewByPosition(line) ?: return null
+        val editor = row.findViewById<SourceLineEditText>(R.id.etSourceLine)
+        val layout = editor?.layout
+        val rowTop = lineLayoutManager.getDecoratedTop(row) - paddingTop
+        val column = if (layout == null) 0 else {
+            val clippedHeight = paddingTop - row.top - editor.top - editor.totalPaddingTop
+            layout.getLineStart(layout.getLineForVertical(clippedHeight))
+        }
+        val lineOffset = offsets.start(line)
+        return DocumentViewport(lineOffset, lineOffset + column, rowTop)
+    }
+
+    internal fun restoreDocumentViewport(viewport: DocumentViewport) {
+        val line = offsets.findLine(viewport.lineOffset.coerceIn(0, offsets.documentLength))
+        lineLayoutManager.scrollToPositionWithOffset(line, viewport.rowTop)
+    }
+
+    internal fun scrollTextToTop(offset: Int) {
+        val safeOffset = offset.coerceIn(0, offsets.documentLength)
+        val line = offsets.findLine(safeOffset)
+        val column = safeOffset - offsets.start(line)
+        lineLayoutManager.scrollToPositionWithOffset(line, 0)
+        if (column == 0) return
+        doOnNextLayout {
+            val editor = lineLayoutManager.findViewByPosition(line)
+                ?.findViewById<SourceLineEditText>(R.id.etSourceLine) ?: return@doOnNextLayout
+            val layout = editor.layout ?: return@doOnNextLayout
+            val visualLine = layout.getLineForOffset(column.coerceAtMost(editor.length()))
+            scrollBy(0, layout.getLineTop(visualLine))
+        }
     }
 
     fun getDocumentScrollOffset(): Int = computeVerticalScrollOffset()
