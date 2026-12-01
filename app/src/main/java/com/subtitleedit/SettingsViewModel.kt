@@ -21,10 +21,7 @@ import java.io.File
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 
-/**
- * Settings page state. Theme changes recreate the Activity on purpose; keeping the
- * state here means the page is not rebuilt from scratch when that happens.
- */
+/** Keeps settings state across Activity configuration changes. */
 internal class SettingsViewModel(
     application: Application
 ) : AppViewModel<SettingsPageState, Nothing>(application, SettingsPageState()) {
@@ -50,13 +47,6 @@ internal class SettingsViewModel(
             SettingsPageState(
                 encoding = encoding,
                 themeMode = themeMode,
-                themeLabel = string(
-                    when (themeMode) {
-                        SettingsManager.THEME_LIGHT -> R.string.settings_theme_light
-                        SettingsManager.THEME_DARK -> R.string.settings_theme_dark
-                        else -> R.string.settings_theme_system
-                    }
-                ),
                 softwareDirectory = softwareDirectory,
                 pendingSoftwareDirectory = pendingSoftwareDirectory,
                 pendingSoftwareDirectoryModelCount = pendingSoftwareDirectoryModelCount,
@@ -68,7 +58,6 @@ internal class SettingsViewModel(
                 selectPlayingSubtitle = settingsManager.isSelectPlayingSubtitleEnabled(),
                 hardwareDecodingEnabled = settingsManager.isHardwareDecodingEnabled(),
                 allowConcurrentPlayback = playerPreferences.allowConcurrentPlayback,
-                usbExclusiveEnabled = playerPreferences.usbExclusiveEnabled,
                 cacheItems = cacheItems
             )
         }
@@ -82,9 +71,8 @@ internal class SettingsViewModel(
 
     fun selectTheme(mode: String) {
         settingsManager.setThemeMode(mode)
-        // Intentionally recreates activities when the night mode changes; state lives here.
+        setState { copy(themeMode = mode) }
         AppThemeMode.apply(app, mode)
-        refresh()
     }
 
     fun setCheckUpdatesOnStartup(enabled: Boolean) {

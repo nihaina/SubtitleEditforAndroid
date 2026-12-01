@@ -24,7 +24,6 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +58,7 @@ import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 class PlayerUsbSettingsActivity : AppComposeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) PlayerUsbDeviceMonitor.get(this).refresh()
         setContent {
             SubtitleEditComposeTheme {
                 PlayerUsbSettingsPage(
@@ -96,8 +96,6 @@ internal fun PlayerUsbSettingsPage(onBack: () -> Unit, onOpenLogs: () -> Unit) {
         }
         AppOption(option, label)
     }
-    LaunchedEffect(monitor) { monitor.refresh() }
-
     ModelSettingsScaffold(stringResource(R.string.player_usb_settings_title), onBack) {
         SettingsTileCard {
             Row(

@@ -491,8 +491,8 @@ internal fun MainTopLevelPages(
             },
             onThemeSelected = { mode ->
                 settings.setThemeMode(mode)
+                state.settingsPage = state.settingsPage.copy(themeMode = mode)
                 AppThemeMode.apply(context, mode)
-                refreshSettingsPage()
             },
             onCheckUpdatesChanged = { enabled ->
                 state.settingsPage = state.settingsPage.copy(checkUpdatesOnStartup = enabled)
@@ -650,11 +650,6 @@ private fun loadSettingsPage(
     return SettingsPageState(
         encoding = encoding,
         themeMode = themeMode,
-        themeLabel = when (themeMode) {
-            SettingsManager.THEME_LIGHT -> context.getString(R.string.settings_theme_light)
-            SettingsManager.THEME_DARK -> context.getString(R.string.settings_theme_dark)
-            else -> context.getString(R.string.settings_theme_system)
-        },
         softwareDirectory = settings.getSoftwareDirectoryPath(),
         cacheSize = if (cacheSize > 0) formatTopLevelSize(cacheSize) else "",
         checkUpdatesOnStartup = settings.shouldCheckUpdatesOnStartup(),
@@ -663,7 +658,6 @@ private fun loadSettingsPage(
         selectPlayingSubtitle = settings.isSelectPlayingSubtitleEnabled(),
         hardwareDecodingEnabled = settings.isHardwareDecodingEnabled(),
         allowConcurrentPlayback = PlayerPreferences.getInstance(context).allowConcurrentPlayback,
-        usbExclusiveEnabled = PlayerPreferences.getInstance(context).usbExclusiveEnabled,
         cacheItems = cacheItems
     )
 }

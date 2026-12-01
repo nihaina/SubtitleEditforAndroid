@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
@@ -57,7 +58,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.subtitleedit.R
+import com.subtitleedit.player.PlayerPreferences
 import com.subtitleedit.ui.components.AppDialog
 import com.subtitleedit.util.FileUtils
 import com.subtitleedit.util.SettingsManager
@@ -72,8 +75,6 @@ import java.util.Locale
 data class SettingsPageState(
     val encoding: String = "",
     val themeMode: String = SettingsManager.THEME_SYSTEM,
-    // Hosts fill this from the localized theme resources.
-    val themeLabel: String = "",
     /** User-selected application data directory, or an empty value for the default. */
     val softwareDirectory: String = "",
     val pendingSoftwareDirectory: String? = null,
@@ -86,8 +87,7 @@ data class SettingsPageState(
     val selectPlayingSubtitle: Boolean = false,
     val cacheItems: List<SettingsCacheItem> = emptyList(),
     val hardwareDecodingEnabled: Boolean = true,
-    val allowConcurrentPlayback: Boolean = false,
-    val usbExclusiveEnabled: Boolean = true
+    val allowConcurrentPlayback: Boolean = false
 )
 
 data class SettingsCacheItem(
@@ -151,14 +151,7 @@ fun SettingsScreen(
         }
         settingsGroupItems("editor", 3, useMaterial3Visuals) { index ->
             when {
-                isPlayerSettings && index == 2 -> SettingsPageRow(
-                    useMaterial3Visuals = useMaterial3Visuals,
-                    title = stringResource(R.string.player_usb_exclusive_title),
-                    value = stringResource(if (state.usbExclusiveEnabled) R.string.player_usb_exclusive_on
-                        else R.string.player_usb_exclusive_off),
-                    showArrow = true,
-                    onClick = onOpenPlayerUsbSettings
-                )
+                isPlayerSettings && index == 2 -> UsbExclusiveSettingsRow(useMaterial3Visuals, onOpenPlayerUsbSettings)
                 isPlayerSettings && index == 1 -> SettingsPageSwitchRow(
                     useMaterial3Visuals = useMaterial3Visuals,
                     title = stringResource(R.string.player_allow_concurrent_playback),
@@ -216,7 +209,11 @@ fun SettingsScreen(
                     1 -> SettingsPageRow(
                         useMaterial3Visuals = useMaterial3Visuals,
                         title = stringResource(R.string.activity_settings_text_02),
-                        value = state.themeLabel.ifBlank { stringResource(R.string.settings_theme_system) },
+                        value = stringResource(when (state.themeMode) {
+                            SettingsManager.THEME_LIGHT -> R.string.settings_theme_light
+                            SettingsManager.THEME_DARK -> R.string.settings_theme_dark
+                            else -> R.string.settings_theme_system
+                        }),
                         iconRes = if (useMaterial3Visuals) R.drawable.ic_settings_moon else R.drawable.ic_theme_moon,
                         onClick = { showThemeDialog = true }
                     )
@@ -526,6 +523,20 @@ fun settingsPageBackground(): Color = if (MaterialTheme.colorScheme.surface.lumi
     Color(0xFFEEEDF5)
 } else {
     MaterialTheme.colorScheme.surface
+}
+
+@Composable
+private fun UsbExclusiveSettingsRow(useMaterial3Visuals: Boolean, onClick: () -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val preferences = remember(context) { PlayerPreferences.getInstance(context) }
+    val enabled by preferences.usbExclusiveEnabledChanges.collectAsStateWithLifecycle(preferences.usbExclusiveEnabled)
+    SettingsPageRow(
+        useMaterial3Visuals = useMaterial3Visuals,
+        title = stringResource(R.string.player_usb_exclusive_title),
+        value = stringResource(if (enabled) R.string.player_usb_exclusive_on else R.string.player_usb_exclusive_off),
+        showArrow = true,
+        onClick = onClick
+    )
 }
 
 @Composable

@@ -84,7 +84,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
             android:supportsPictureInPicture="true"
             android:theme="@style/Theme.SubtitleEditforAndroid.Compose">
             <intent-filter>
@@ -222,6 +222,7 @@
         <activity
             android:name=".SettingsActivity"
             android:exported="false"
+            android:configChanges="uiMode"
             android:theme="@style/Theme.SubtitleEditforAndroid.Compose" />
 
         <activity
@@ -352,6 +353,7 @@
         <activity
             android:name=".ui.settings.PlayerUsbSettingsActivity"
             android:exported="false"
+            android:configChanges="uiMode"
             android:theme="@style/Theme.SubtitleEditforAndroid.Compose" />
 
         <activity
