@@ -13,9 +13,12 @@ object LrcSubtitleFormatHandler : SubtitleFormatHandler {
     override val extensions = setOf("lrc")
 
     // The reader remains tolerant of common LRC variants. Detection is deliberately stricter
-    // and only accepts time tags at the beginning of a line, like Subtitle Edit.
+    // and only accepts time tags at the beginning of a line, like Subtitle Edit. For explicit
+    // .lrc files, also allow whole-second tags such as [0:00] or colon-separated fractions
+    // (e.g. [00:01:25]) that load() already supports.
     private val timeTagPattern = Regex("""\[(-?\d{1,4}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
     private val detectableTimeTagPattern = Regex("""^\[\d+:\d{2}\.\d{2,3}\].*$""")
+    private val detectableLrcExtensionTimeTagPattern = Regex("""^\[\d{1,4}:[0-5]\d(?:[.:]\d{2,3})?\]""")
     private val metadataPattern = Regex("""^\[([A-Za-z][A-Za-z0-9_-]*):(.*)]\s*$""")
     private val offsetPattern = Regex(
         """^\[offset:\s*([+-]?\d+(?:\.\d+)?)\]\s*$""",
@@ -32,10 +35,17 @@ object LrcSubtitleFormatHandler : SubtitleFormatHandler {
                     .equals(NO_END_TIME_HEADER, ignoreCase = true)
             }
         ) return true
+        val hasLrcExtension = fileName?.substringAfterLast('.', "")
+            ?.lowercase(Locale.ROOT) in extensions
         return lines.any {
             val line = it.trimStart('\uFEFF')
-            detectableTimeTagPattern.matches(line) &&
-                line.substringAfter(']', missingDelimiterValue = "").trim().isNotEmpty()
+            if (hasLrcExtension) {
+                detectableLrcExtensionTimeTagPattern.containsMatchIn(line) &&
+                    parseLeadingTags(line)?.text?.isNotEmpty() == true
+            } else {
+                detectableTimeTagPattern.matches(line) &&
+                    line.substringAfter(']', missingDelimiterValue = "").trim().isNotEmpty()
+            }
         }
     }
 

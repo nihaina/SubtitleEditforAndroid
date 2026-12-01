@@ -54,6 +54,54 @@ class SubtitleParserTest {
     }
 
     @Test
+    fun detectFormat_lrcExtensionAcceptsSecondPrecisionAndColonFractionTags() {
+        val wholeSeconds = SubtitleParser.parseDocument(
+            "[0:00]Title\n[0:09]Line\n[1:00]End",
+            "song.lrc"
+        )
+        assertEquals(SubtitleParser.SubtitleFormat.LRC, wholeSeconds.format)
+        assertEquals(listOf(0L, 9_000L, 60_000L), wholeSeconds.entries.map { it.startTime })
+
+        val colonFractions = SubtitleParser.parseDocument("[00:01:25][00:02:345]Line", "song.LRC")
+        assertEquals(SubtitleParser.SubtitleFormat.LRC, colonFractions.format)
+        assertEquals(listOf(1_250L, 2_345L), colonFractions.entries.map { it.startTime })
+        assertEquals(listOf("Line", "Line"), colonFractions.entries.map { it.text })
+    }
+
+    @Test
+    fun detectFormat_withoutLrcExtensionKeepsStrictFractionRequirement() {
+        val content = "[0:00]Title\n[0:09:25]Line"
+        assertEquals(
+            SubtitleParser.SubtitleFormat.TXT,
+            SubtitleParser.detectFormat(content)
+        )
+        assertEquals(
+            SubtitleParser.SubtitleFormat.TXT,
+            SubtitleParser.detectFormat(content, "notes.unknown")
+        )
+    }
+
+    @Test
+    fun detectFormat_lrcExtensionRequiresSupportedTagAndLyricText() {
+        val samples = listOf(
+            "[0:00]\n",
+            "[0:00] [0:05]  ",
+            "[00:00.00][00:05.00]",
+            "[10000:00]Line",
+            "[00:60.00]Line",
+            "[00:01.2]Line",
+            "[00:01:2]Line"
+        )
+        samples.forEach { content ->
+            assertEquals(
+                content,
+                SubtitleParser.SubtitleFormat.TXT,
+                SubtitleParser.detectFormat(content, "song.lrc")
+            )
+        }
+    }
+
+    @Test
     fun detectFormat_noEndTimeHeaderIdentifiesLrcWithoutCues() {
         assertEquals(
             SubtitleParser.SubtitleFormat.LRC,
