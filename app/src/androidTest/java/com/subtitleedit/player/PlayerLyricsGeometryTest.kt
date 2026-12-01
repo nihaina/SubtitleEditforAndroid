@@ -31,7 +31,7 @@ class PlayerLyricsGeometryTest {
         compose.setContent {
             SubtitleEditComposeTheme {
                 Surface(Modifier.requiredSize(360.dp, 400.dp)) {
-                    PlayerLyricsView(lines, 21_000L, "", false, 20, {}, {}, lineSpacing = 0)
+                    PlayerLyricsView(lines, 21_000L, "", false, 20, {}, {}, lineSpacing = 0, paragraphSpacing = 0)
                 }
             }
         }
@@ -46,7 +46,8 @@ class PlayerLyricsGeometryTest {
     }
 
     @Test fun multilineTextAndFirstLastCueStayCenteredAcrossTypographyAndViewportChanges() {
-        val spacing = mutableStateOf(24)
+        val lineSpacing = mutableStateOf(24)
+        val paragraphSpacing = mutableStateOf(24)
         val fontSize = mutableStateOf(20)
         val height = mutableStateOf(440.dp)
         val position = mutableStateOf(1_000L)
@@ -58,7 +59,8 @@ class PlayerLyricsGeometryTest {
         compose.setContent {
             SubtitleEditComposeTheme {
                 Surface(Modifier.requiredSize(360.dp, height.value)) {
-                    PlayerLyricsView(lines, position.value, "", false, fontSize.value, {}, {}, lineSpacing = spacing.value)
+                    PlayerLyricsView(lines, position.value, "", false, fontSize.value, {}, {},
+                        lineSpacing = lineSpacing.value, paragraphSpacing = paragraphSpacing.value)
                 }
             }
         }
@@ -72,11 +74,11 @@ class PlayerLyricsGeometryTest {
             assertTrue("Text should be vertically centered inside its highlighted row", abs(text.center.y - row.center.y) <= 3f)
         }
         assertCentered(0)
-        compose.runOnIdle { spacing.value = 0; fontSize.value = 32 }
+        compose.runOnIdle { lineSpacing.value = 0; fontSize.value = 32 }
         assertCentered(0)
         compose.runOnIdle { position.value = 21_000L }
         assertCentered(2)
-        compose.runOnIdle { height.value = 300.dp; spacing.value = 30 }
+        compose.runOnIdle { height.value = 300.dp; paragraphSpacing.value = 30 }
         assertCentered(2)
     }
 

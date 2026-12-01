@@ -111,7 +111,7 @@ class PlayerAudioSubtitleLayoutTest {
             compose.onNodeWithTag("player-lyrics-line:0").fetchSemanticsNode().boundsInRoot.width, 1f)
     }
 
-    @Test fun spacingChangesRowAndMultilineLayoutWhilePreservingBlankLines() {
+    @Test fun lineSpacingChangesMultilineLayoutWhilePreservingBlankLines() {
         val spacing = mutableStateOf(0)
         val text = "First line\n\nThird line"
         compose.setContent {
@@ -129,20 +129,63 @@ class PlayerAudioSubtitleLayoutTest {
             return result.single()
         }
         val compact = layout()
-        val compactHeight = compose.onNodeWithTag("player-lyrics-line:0").fetchSemanticsNode().boundsInRoot.height
         assertEquals(3, compact.lineCount)
         compose.runOnIdle { spacing.value = 48 }
         val expanded = layout()
-        val expandedHeight = compose.onNodeWithTag("player-lyrics-line:0").fetchSemanticsNode().boundsInRoot.height
         assertEquals(3, expanded.lineCount)
         assertTrue("Line spacing must enlarge spacing within multiline cues",
             expanded.getLineBaseline(2) - expanded.getLineBaseline(0) >
                 compact.getLineBaseline(2) - compact.getLineBaseline(0))
-        assertTrue("Line spacing must also enlarge the row interval", expandedHeight > compactHeight)
         val row = compose.onNodeWithTag("player-lyrics-line:0").fetchSemanticsNode().boundsInRoot
         val list = compose.onNodeWithTag("player-lyrics-list").fetchSemanticsNode().boundsInRoot
         assertTrue("Changing spacing while paused must recenter the newly measured current cue",
             abs(row.center.y - list.center.y) <= 4f)
+    }
+
+    @Test fun wrappedLyricsAndGapsBetweenCuesUseIndependentSpacing() {
+        val lineSpacing = mutableStateOf(0)
+        val paragraphSpacing = mutableStateOf(8)
+        val lines = listOf(
+            PlayerLyricLine(0L, 10_000L, "First lyric"),
+            PlayerLyricLine(10_000L, 20_000L, "A long lyric without manual line breaks that wraps on narrow screens"),
+            PlayerLyricLine(20_000L, 30_000L, "Final lyric")
+        )
+        compose.setContent {
+            SubtitleEditComposeTheme {
+                Surface(Modifier.requiredSize(360.dp, 440.dp)) {
+                    PlayerLyricsView(lines, 12_000L, "", false, 20, {}, {},
+                        lineSpacing = lineSpacing.value, paragraphSpacing = paragraphSpacing.value)
+                }
+            }
+        }
+        fun text(index: Int) = compose.onNodeWithTag("player-lyrics-text:$index", useUnmergedTree = true)
+            .assertIsDisplayed()
+        fun textLayout(index: Int): TextLayoutResult {
+            val results = mutableListOf<TextLayoutResult>()
+            text(index).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+            return results.single()
+        }
+        fun gap(index: Int) = text(index + 1).fetchSemanticsNode().boundsInRoot.top -
+            text(index).fetchSemanticsNode().boundsInRoot.bottom
+        fun wrappedBaselineGap(result: TextLayoutResult) = result.getLineBaseline(1) - result.getLineBaseline(0)
+
+        val short = textLayout(0)
+        val wrapped = textLayout(1)
+        assertEquals(1, short.lineCount)
+        assertTrue(wrapped.lineCount > 1)
+        val oldGaps = listOf(gap(0), gap(1))
+
+        compose.runOnIdle { lineSpacing.value = 32 }
+        val expanded = textLayout(1)
+        assertTrue(wrappedBaselineGap(expanded) > wrappedBaselineGap(wrapped))
+        assertEquals(short.size.height, textLayout(0).size.height)
+        oldGaps.forEachIndexed { index, old -> assertEquals(old, gap(index), 1.5f) }
+
+        compose.runOnIdle { paragraphSpacing.value = 36 }
+        assertEquals(wrappedBaselineGap(expanded), wrappedBaselineGap(textLayout(1)), 0.1f)
+        assertEquals(short.size.height, textLayout(0).size.height)
+        val extraGap = with(compose.density) { 28.dp.toPx() }
+        oldGaps.forEachIndexed { index, old -> assertEquals(old + extraGap, gap(index), 2f) }
     }
 
     @Test fun preferencesRestoreLayoutChoicesAndClampSpacingWithoutChangingVideoFontSize() {
@@ -150,19 +193,27 @@ class PlayerAudioSubtitleLayoutTest {
         val raw = compose.activity.getSharedPreferences(name, Context.MODE_PRIVATE)
         try {
             val preferences = PlayerPreferences(raw)
-            assertEquals(24, preferences.audioSubtitleLineSpacing)
+            assertEquals(12, preferences.audioSubtitleLineSpacing)
+            assertEquals(24, preferences.audioSubtitleParagraphSpacing)
             assertEquals(PlayerSubtitleAlignment.CENTER, preferences.audioSubtitleAlignment)
+            assertTrue(raw.edit().putInt("audio_subtitle_line_spacing", 17).commit())
+            assertEquals(17, preferences.audioSubtitleParagraphSpacing)
             preferences.subtitleFontSize = 31
             preferences.audioSubtitleLineSpacing = 35
             preferences.audioSubtitleAlignment = PlayerSubtitleAlignment.RIGHT
             val restored = PlayerPreferences(raw)
             assertEquals(35, restored.audioSubtitleLineSpacing)
+            assertEquals(17, restored.audioSubtitleParagraphSpacing)
             assertEquals(PlayerSubtitleAlignment.RIGHT, restored.audioSubtitleAlignment)
             assertEquals(31, restored.subtitleFontSize)
             restored.audioSubtitleLineSpacing = -10
             assertEquals(0, PlayerPreferences(raw).audioSubtitleLineSpacing)
             restored.audioSubtitleLineSpacing = 100
             assertEquals(48, PlayerPreferences(raw).audioSubtitleLineSpacing)
+            restored.audioSubtitleParagraphSpacing = -10
+            assertEquals(0, PlayerPreferences(raw).audioSubtitleParagraphSpacing)
+            restored.audioSubtitleParagraphSpacing = 100
+            assertEquals(48, PlayerPreferences(raw).audioSubtitleParagraphSpacing)
             assertTrue(raw.edit().putInt("audio_subtitle_line_spacing", -99)
                 .putString("audio_subtitle_alignment", "invalid").commit())
             assertEquals(0, PlayerPreferences(raw).audioSubtitleLineSpacing)
@@ -172,7 +223,7 @@ class PlayerAudioSubtitleLayoutTest {
 
     @Test fun subtitlePanelAppliesAudioLayoutImmediatelyAndHidesItForVideo() {
         val preferences = compose.activity.getSharedPreferences("player_settings", Context.MODE_PRIVATE)
-        val keys = listOf("audio_subtitle_line_spacing", "audio_subtitle_alignment")
+        val keys = listOf("audio_subtitle_line_spacing", "audio_subtitle_paragraph_spacing", "audio_subtitle_alignment")
         val previous = keys.associateWith { preferences.all[it] }
         val video = mutableStateOf(false)
         lateinit var model: PlayerViewModel
@@ -180,6 +231,7 @@ class PlayerAudioSubtitleLayoutTest {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
                 model = ViewModelProvider(compose.activity)[PlayerViewModel::class.java]
                 model.setAudioSubtitleLineSpacing(24)
+                model.setAudioSubtitleParagraphSpacing(24)
                 model.setAudioSubtitleAlignment(PlayerSubtitleAlignment.CENTER)
             }
             compose.setContent {
@@ -195,11 +247,19 @@ class PlayerAudioSubtitleLayoutTest {
                 assertEquals(PlayerSubtitleAlignment.LEFT, PlayerPreferences(preferences).audioSubtitleAlignment)
             }
             compose.onNodeWithTag("player-subtitle-align:RIGHT").performScrollTo().performClick().assertIsSelected()
+            compose.onNodeWithTag("player-subtitle-paragraph-spacing").performScrollTo()
+                .performSemanticsAction(SemanticsActions.SetProgress) { it(12f) }
+            compose.runOnIdle {
+                assertEquals(24, model.state.value.audioSubtitleLineSpacing)
+                assertEquals(12, model.state.value.audioSubtitleParagraphSpacing)
+            }
             compose.onNodeWithTag("player-subtitle-line-spacing").performScrollTo()
                 .performSemanticsAction(SemanticsActions.SetProgress) { it(36f) }
             compose.runOnIdle {
                 assertEquals(36, model.state.value.audioSubtitleLineSpacing)
                 assertEquals(36, PlayerPreferences(preferences).audioSubtitleLineSpacing)
+                assertEquals(12, model.state.value.audioSubtitleParagraphSpacing)
+                assertEquals(12, PlayerPreferences(preferences).audioSubtitleParagraphSpacing)
                 assertEquals(PlayerSubtitleAlignment.RIGHT, PlayerPreferences(preferences).audioSubtitleAlignment)
             }
             if (InstrumentationRegistry.getArguments().getString("playerScreenshot") == "true") {
@@ -214,6 +274,7 @@ class PlayerAudioSubtitleLayoutTest {
             }
             compose.runOnIdle { video.value = true }
             compose.onNodeWithTag("player-subtitle-line-spacing").assertDoesNotExist()
+            compose.onNodeWithTag("player-subtitle-paragraph-spacing").assertDoesNotExist()
             PlayerSubtitleAlignment.entries.forEach {
                 compose.onNodeWithTag("player-subtitle-align:${it.name}").assertDoesNotExist()
             }

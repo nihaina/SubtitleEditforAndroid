@@ -65,7 +65,7 @@ internal class PlayerEngine(
     private var speed = 1f
     private var volume = 100
     private var usbVolume = 100
-    private var usbVolumeMode = PlayerUsbVolumeMode.SOFTWARE
+    private var usbVolumeMode = PlayerPreferences.DEFAULT_USB_VOLUME_MODE
     private var usbSampleRate = PlayerUsbSampleRate.AUTO
     private var appliedUsbSampleRate = PlayerUsbSampleRate.AUTO
     private var usbBitDepth = PlayerUsbBitDepth.AUTO
@@ -123,7 +123,7 @@ internal class PlayerEngine(
         mirrored: Boolean = false,
         audioOnly: Boolean = false,
         usbExclusive: Boolean = false,
-        usbVolumeMode: PlayerUsbVolumeMode = PlayerUsbVolumeMode.SOFTWARE,
+        usbVolumeMode: PlayerUsbVolumeMode = PlayerPreferences.DEFAULT_USB_VOLUME_MODE,
         usbSampleRate: PlayerUsbSampleRate = PlayerUsbSampleRate.AUTO,
         usbBitDepth: PlayerUsbBitDepth = PlayerUsbBitDepth.AUTO,
         volume: PlayerVolumeSnapshot,

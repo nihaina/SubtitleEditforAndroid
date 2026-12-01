@@ -324,7 +324,7 @@ class PlayerLyricsHiddenControlsTest {
         val root = File(app.cacheDir, "player-hidden-lyrics-${System.nanoTime()}").apply { mkdirs() }
         val preferences = app.getSharedPreferences("player_settings", Context.MODE_PRIVATE)
         val keys = listOf("default_play_mode", "default_speed", "resume_playback", "eq_enabled",
-            "show_loudness_waveform", "audio_subtitle_line_spacing", "subtitle_font_size")
+            "show_loudness_waveform", "audio_subtitle_line_spacing", "audio_subtitle_paragraph_spacing", "subtitle_font_size")
         val saved = keys.associateWith { preferences.all[it] }
         val track = createWav(root)
         File(root, "hidden-controls.lrc").writeText((0..59).joinToString("\n") { index ->
@@ -334,6 +334,7 @@ class PlayerLyricsHiddenControlsTest {
             assertTrue(preferences.edit().putString("default_play_mode", PlayerPlayMode.SEQUENCE.name)
                 .putFloat("default_speed", 1f).putBoolean("resume_playback", false).putBoolean("eq_enabled", false)
                 .putBoolean("show_loudness_waveform", false).putInt("audio_subtitle_line_spacing", 12)
+                .putInt("audio_subtitle_paragraph_spacing", 12)
                 .putInt("subtitle_font_size", 20).commit())
             openPlayer(track).use { session ->
                 awaitState(session.model, "fixture playback and complete lyric document load") {

@@ -160,8 +160,23 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
     var audioSubtitleLineSpacing: Int
         get() = prefs.getInt(KEY_AUDIO_SUB_SPACING, DEFAULT_AUDIO_SUBTITLE_LINE_SPACING)
             .coerceIn(MIN_AUDIO_SUBTITLE_LINE_SPACING, MAX_AUDIO_SUBTITLE_LINE_SPACING)
-        set(value) = prefs.edit().putInt(KEY_AUDIO_SUB_SPACING,
-            value.coerceIn(MIN_AUDIO_SUBTITLE_LINE_SPACING, MAX_AUDIO_SUBTITLE_LINE_SPACING)).apply()
+        set(value) {
+            val editor = prefs.edit()
+            // The legacy slider controlled both values. Preserve its old paragraph spacing
+            // before changing the line spacing for the first time.
+            if (!prefs.contains(KEY_AUDIO_SUB_PARAGRAPH_SPACING)) {
+                editor.putInt(KEY_AUDIO_SUB_PARAGRAPH_SPACING, audioSubtitleParagraphSpacing)
+            }
+            editor.putInt(KEY_AUDIO_SUB_SPACING,
+                value.coerceIn(MIN_AUDIO_SUBTITLE_LINE_SPACING, MAX_AUDIO_SUBTITLE_LINE_SPACING)).apply()
+        }
+
+    var audioSubtitleParagraphSpacing: Int
+        get() = prefs.getInt(KEY_AUDIO_SUB_PARAGRAPH_SPACING,
+            prefs.getInt(KEY_AUDIO_SUB_SPACING, DEFAULT_AUDIO_SUBTITLE_PARAGRAPH_SPACING))
+            .coerceIn(MIN_AUDIO_SUBTITLE_PARAGRAPH_SPACING, MAX_AUDIO_SUBTITLE_PARAGRAPH_SPACING)
+        set(value) = prefs.edit().putInt(KEY_AUDIO_SUB_PARAGRAPH_SPACING,
+            value.coerceIn(MIN_AUDIO_SUBTITLE_PARAGRAPH_SPACING, MAX_AUDIO_SUBTITLE_PARAGRAPH_SPACING)).apply()
 
     var audioSubtitleAlignment: PlayerSubtitleAlignment
         get() = runCatching { PlayerSubtitleAlignment.valueOf(prefs.getString(KEY_AUDIO_SUB_ALIGNMENT, "").orEmpty()) }
@@ -301,7 +316,7 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
 
     var usbVolumeMode: PlayerUsbVolumeMode
         get() = PlayerUsbVolumeMode.entries.firstOrNull { it.name == prefs.getString(KEY_USB_VOLUME_MODE, null) }
-            ?: PlayerUsbVolumeMode.SOFTWARE
+            ?: DEFAULT_USB_VOLUME_MODE
         set(value) = prefs.edit().putString(KEY_USB_VOLUME_MODE, value.name).apply()
 
     val usbVolumeModeChanges = observe(setOf(KEY_USB_VOLUME_MODE)) { usbVolumeMode }
@@ -354,6 +369,7 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
             KEY_EQ_GAINS to eq.gains.joinToString(","),
             KEY_SUB_SIZE to subtitleFontSize,
             KEY_AUDIO_SUB_SPACING to audioSubtitleLineSpacing,
+            KEY_AUDIO_SUB_PARAGRAPH_SPACING to audioSubtitleParagraphSpacing,
             KEY_AUDIO_SUB_ALIGNMENT to audioSubtitleAlignment.name,
             KEY_FLOATING_SUB_ENABLED to floatingSubtitleEnabled,
             KEY_FLOATING_SUB_LOCKED to floatingSubtitleLocked,
@@ -396,9 +412,13 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
         const val DEFAULT_SUBTITLE_FONT_SIZE = 20
         const val MIN_SUBTITLE_FONT_SIZE = 10
         const val MAX_SUBTITLE_FONT_SIZE = 60
-        const val DEFAULT_AUDIO_SUBTITLE_LINE_SPACING = 24
+        const val DEFAULT_AUDIO_SUBTITLE_LINE_SPACING = 12
         const val MIN_AUDIO_SUBTITLE_LINE_SPACING = 0
         const val MAX_AUDIO_SUBTITLE_LINE_SPACING = 48
+        const val DEFAULT_AUDIO_SUBTITLE_PARAGRAPH_SPACING = 24
+        const val MIN_AUDIO_SUBTITLE_PARAGRAPH_SPACING = 0
+        const val MAX_AUDIO_SUBTITLE_PARAGRAPH_SPACING = 48
+        val DEFAULT_USB_VOLUME_MODE = PlayerUsbVolumeMode.HARDWARE
         const val MIN_SPEED = 0.25f
         const val MAX_SPEED = 4f
         val SPEED_STEPS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f)
@@ -410,6 +430,7 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
         private const val KEY_EQ_GAINS = "eq_gains"
         private const val KEY_SUB_SIZE = "subtitle_font_size"
         private const val KEY_AUDIO_SUB_SPACING = "audio_subtitle_line_spacing"
+        private const val KEY_AUDIO_SUB_PARAGRAPH_SPACING = "audio_subtitle_paragraph_spacing"
         private const val KEY_AUDIO_SUB_ALIGNMENT = "audio_subtitle_alignment"
         private const val KEY_FLOATING_SUB_ENABLED = "floating_subtitle_enabled"
         private const val KEY_FLOATING_SUB_LOCKED = "floating_subtitle_locked"

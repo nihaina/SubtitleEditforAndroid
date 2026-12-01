@@ -1,5 +1,6 @@
 package com.subtitleedit.player
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.subtitleedit.R
@@ -28,31 +31,28 @@ import kotlin.math.roundToInt
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PlayerAudioSubtitleLayoutControls(
+    paragraphSpacing: Int,
     lineSpacing: Int,
     alignment: PlayerSubtitleAlignment,
+    onParagraphSpacingChange: (Int) -> Unit,
     onLineSpacingChange: (Int) -> Unit,
     onAlignmentChange: (PlayerSubtitleAlignment) -> Unit
 ) {
     Column(Modifier.fillMaxWidth().testTag("player-audio-subtitle-layout")) {
         Spacer(Modifier.height(10.dp))
-        Text(
-            stringResource(R.string.player_audio_subtitle_line_spacing, lineSpacing),
-            color = PlayerColors.OnDarkVariant,
-            fontSize = 13.sp
+        PlayerSubtitleSpacingSlider(
+            R.string.player_audio_subtitle_paragraph_spacing,
+            paragraphSpacing,
+            PlayerPreferences.MIN_AUDIO_SUBTITLE_PARAGRAPH_SPACING..PlayerPreferences.MAX_AUDIO_SUBTITLE_PARAGRAPH_SPACING,
+            "player-subtitle-paragraph-spacing",
+            onParagraphSpacingChange
         )
-        Slider(
-            value = lineSpacing.toFloat(),
-            onValueChange = { onLineSpacingChange(it.roundToInt()) },
-            valueRange = PlayerPreferences.MIN_AUDIO_SUBTITLE_LINE_SPACING.toFloat()..
-                PlayerPreferences.MAX_AUDIO_SUBTITLE_LINE_SPACING.toFloat(),
-            steps = PlayerPreferences.MAX_AUDIO_SUBTITLE_LINE_SPACING -
-                PlayerPreferences.MIN_AUDIO_SUBTITLE_LINE_SPACING - 1,
-            modifier = Modifier.fillMaxWidth().testTag("player-subtitle-line-spacing"),
-            colors = SliderDefaults.colors(
-                thumbColor = PlayerColors.Accent,
-                activeTrackColor = PlayerColors.Accent,
-                inactiveTrackColor = PlayerColors.SurfaceHigh
-            )
+        PlayerSubtitleSpacingSlider(
+            R.string.player_audio_subtitle_line_spacing,
+            lineSpacing,
+            PlayerPreferences.MIN_AUDIO_SUBTITLE_LINE_SPACING..PlayerPreferences.MAX_AUDIO_SUBTITLE_LINE_SPACING,
+            "player-subtitle-line-spacing",
+            onLineSpacingChange
         )
         Text(
             stringResource(R.string.player_audio_subtitle_alignment),
@@ -92,4 +92,28 @@ internal fun PlayerAudioSubtitleLayoutControls(
             }
         }
     }
+}
+
+@Composable
+private fun PlayerSubtitleSpacingSlider(
+    @StringRes label: Int,
+    spacing: Int,
+    range: IntRange,
+    tag: String,
+    onSpacingChange: (Int) -> Unit
+) {
+    val description = stringResource(label, spacing)
+    Text(description, color = PlayerColors.OnDarkVariant, fontSize = 13.sp)
+    Slider(
+        value = spacing.toFloat(),
+        onValueChange = { onSpacingChange(it.roundToInt()) },
+        valueRange = range.first.toFloat()..range.last.toFloat(),
+        steps = range.last - range.first - 1,
+        modifier = Modifier.fillMaxWidth().testTag(tag).semantics { contentDescription = description },
+        colors = SliderDefaults.colors(
+            thumbColor = PlayerColors.Accent,
+            activeTrackColor = PlayerColors.Accent,
+            inactiveTrackColor = PlayerColors.SurfaceHigh
+        )
+    )
 }

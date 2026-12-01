@@ -407,8 +407,10 @@ private fun PlayerSubtitlePanel(state: PlayerUiState, viewModel: PlayerViewModel
     )
     if (!state.showsVideo) {
         PlayerAudioSubtitleLayoutControls(
+            paragraphSpacing = state.audioSubtitleParagraphSpacing,
             lineSpacing = state.audioSubtitleLineSpacing,
             alignment = state.audioSubtitleAlignment,
+            onParagraphSpacingChange = viewModel::setAudioSubtitleParagraphSpacing,
             onLineSpacingChange = viewModel::setAudioSubtitleLineSpacing,
             onAlignmentChange = viewModel::setAudioSubtitleAlignment
         )

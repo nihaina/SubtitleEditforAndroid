@@ -50,6 +50,7 @@ internal fun PlayerLyricsView(
     onOpenSubtitles: () -> Unit,
     modifier: Modifier = Modifier,
     lineSpacing: Int = PlayerPreferences.DEFAULT_AUDIO_SUBTITLE_LINE_SPACING,
+    paragraphSpacing: Int = PlayerPreferences.DEFAULT_AUDIO_SUBTITLE_PARAGRAPH_SPACING,
     alignment: PlayerSubtitleAlignment = PlayerSubtitleAlignment.CENTER,
     onUserScroll: () -> Unit = {}
 ) {
@@ -59,7 +60,7 @@ internal fun PlayerLyricsView(
             loading && lines.isEmpty() -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(Modifier.size(32.dp), color = PlayerColors.Accent)
             }
-            lines.isNotEmpty() -> PlayerLyricList(lines, positionMs, fontSize, lineSpacing, textStyle, onSeek, onUserScroll,
+            lines.isNotEmpty() -> PlayerLyricList(lines, positionMs, paragraphSpacing, textStyle, onSeek, onUserScroll,
                 Modifier.fillMaxWidth().weight(1f))
             else -> Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -83,8 +84,7 @@ internal fun PlayerLyricsView(
 private fun PlayerLyricList(
     lines: List<PlayerLyricLine>,
     positionMs: Long,
-    fontSize: Int,
-    lineSpacing: Int,
+    paragraphSpacing: Int,
     textStyle: TextStyle,
     onSeek: (Long) -> Unit,
     onUserScroll: () -> Unit,
@@ -138,15 +138,15 @@ private fun PlayerLyricList(
         // Half a viewport of real content padding lets both the first and the last
         // line reach the center, regardless of font size or multiline row height.
         val verticalPadding = maxHeight / 2
-        val spacing = lineSpacing.coerceIn(PlayerPreferences.MIN_AUDIO_SUBTITLE_LINE_SPACING,
-            PlayerPreferences.MAX_AUDIO_SUBTITLE_LINE_SPACING)
+        val spacing = paragraphSpacing.coerceIn(PlayerPreferences.MIN_AUDIO_SUBTITLE_PARAGRAPH_SPACING,
+            PlayerPreferences.MAX_AUDIO_SUBTITLE_PARAGRAPH_SPACING)
         val measuredFollowHeight by remember(listState, followIndex) {
             derivedStateOf { listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == followIndex }?.size }
         }
         val measuredViewport by remember(listState) {
             derivedStateOf { listState.layoutInfo.viewportStartOffset to listState.layoutInfo.viewportEndOffset }
         }
-        LaunchedEffect(followIndex, following, viewportHeightPx, maxWidth, lines, fontSize, spacing,
+        LaunchedEffect(followIndex, following, viewportHeightPx, maxWidth, lines, textStyle, spacing,
             measuredFollowHeight, measuredViewport) {
             if (!following || lines.isEmpty() || viewportHeightPx <= 0) return@LaunchedEffect
             if (listState.layoutInfo.visibleItemsInfo.none { it.index == followIndex }) {

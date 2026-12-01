@@ -59,6 +59,7 @@ internal data class PlayerUiState(
     val resumePlayback: Boolean = true,
     val subtitleFontSize: Int = PlayerPreferences.DEFAULT_SUBTITLE_FONT_SIZE,
     val audioSubtitleLineSpacing: Int = PlayerPreferences.DEFAULT_AUDIO_SUBTITLE_LINE_SPACING,
+    val audioSubtitleParagraphSpacing: Int = PlayerPreferences.DEFAULT_AUDIO_SUBTITLE_PARAGRAPH_SPACING,
     val audioSubtitleAlignment: PlayerSubtitleAlignment = PlayerSubtitleAlignment.CENTER,
     val sleepTimer: PlayerSleepTimer = PlayerSleepTimer(),
     val sleepRemainingMs: Long = 0L,
@@ -124,6 +125,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         resumePlayback = preferences.resumePlayback,
         subtitleFontSize = preferences.subtitleFontSize,
         audioSubtitleLineSpacing = preferences.audioSubtitleLineSpacing,
+        audioSubtitleParagraphSpacing = preferences.audioSubtitleParagraphSpacing,
         audioSubtitleAlignment = preferences.audioSubtitleAlignment,
         volumePercent = volumeController.snapshot.percent
     ))
@@ -1187,6 +1189,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
             resumePlayback = preferences.resumePlayback,
             subtitleFontSize = preferences.subtitleFontSize,
             audioSubtitleLineSpacing = preferences.audioSubtitleLineSpacing,
+            audioSubtitleParagraphSpacing = preferences.audioSubtitleParagraphSpacing,
             audioSubtitleAlignment = preferences.audioSubtitleAlignment,
             shuffleOrder = if (mode == PlayerPlayMode.SHUFFLE && current.mode != mode)
                 PlayerPlaylistOrder.newShuffleOrder(current.playlist.size, current.currentIndex)
@@ -1417,6 +1420,13 @@ internal class PlayerViewModel @JvmOverloads constructor(
     fun setAudioSubtitleAlignment(alignment: PlayerSubtitleAlignment) {
         preferences.audioSubtitleAlignment = alignment
         _state.value = _state.value.copy(audioSubtitleAlignment = alignment)
+    }
+
+    fun setAudioSubtitleParagraphSpacing(spacing: Int) {
+        val value = spacing.coerceIn(PlayerPreferences.MIN_AUDIO_SUBTITLE_PARAGRAPH_SPACING,
+            PlayerPreferences.MAX_AUDIO_SUBTITLE_PARAGRAPH_SPACING)
+        preferences.audioSubtitleParagraphSpacing = value
+        _state.value = _state.value.copy(audioSubtitleParagraphSpacing = value)
     }
 
     fun setEqualizer(equalizer: PlayerEqualizerState) {

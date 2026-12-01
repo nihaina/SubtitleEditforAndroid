@@ -1,5 +1,6 @@
 package com.subtitleedit.ui
 
+import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.material3.Surface
@@ -34,6 +35,7 @@ import com.subtitleedit.ui.settings.SettingsScreen
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 import com.subtitleedit.util.FileUtils
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -83,8 +85,9 @@ class SettingsPageLayoutTest {
 
     @Test fun usbSettingsPagePersistsHardwareVolumeSampleRateAndBitDepth() {
         val preferences = PlayerPreferences.getInstance(compose.activity)
+        val raw = compose.activity.getSharedPreferences("player_settings", Context.MODE_PRIVATE)
         val originalEnabled = preferences.usbExclusiveEnabled
-        val originalVolume = preferences.usbVolumeMode
+        val originalVolume = raw.getString("usb_volume_mode", null)
         val originalRate = preferences.usbSampleRate
         val originalBits = preferences.usbBitDepth
         val originalUsbActive = PlayerUsbDiagnostics.active.value
@@ -92,7 +95,7 @@ class SettingsPageLayoutTest {
         try {
             PlayerUsbDiagnostics.setActive(false)
             preferences.usbExclusiveEnabled = false
-            preferences.usbVolumeMode = PlayerUsbVolumeMode.SOFTWARE
+            assertTrue(raw.edit().remove("usb_volume_mode").commit())
             preferences.usbSampleRate = PlayerUsbSampleRate.AUTO
             preferences.usbBitDepth = PlayerUsbBitDepth.AUTO
             compose.setContent {
@@ -103,6 +106,10 @@ class SettingsPageLayoutTest {
             compose.onNodeWithText(compose.activity.getString(R.string.file_picker_refresh)).assertIsDisplayed()
             compose.onNodeWithText(compose.activity.getString(R.string.player_usb_enable)).assertIsOff().performClick()
             val hardwareVolume = compose.onNodeWithText(compose.activity.getString(R.string.player_usb_volume_hardware))
+            hardwareVolume.performScrollTo().assertIsSelected()
+            compose.onNodeWithText(compose.activity.getString(R.string.player_usb_volume_software))
+                .performScrollTo().performClick().assertIsSelected()
+            assertEquals(PlayerUsbVolumeMode.SOFTWARE, preferences.usbVolumeMode)
             hardwareVolume.performScrollTo().performClick().assertIsSelected()
             compose.runOnIdle {
                 PlayerUsbDiagnostics.setActive(true)
@@ -138,7 +145,7 @@ class SettingsPageLayoutTest {
             }
         } finally {
             preferences.usbExclusiveEnabled = originalEnabled
-            preferences.usbVolumeMode = originalVolume
+            assertTrue(raw.edit().putString("usb_volume_mode", originalVolume).commit())
             preferences.usbSampleRate = originalRate
             preferences.usbBitDepth = originalBits
             PlayerUsbDiagnostics.setActive(originalUsbActive)

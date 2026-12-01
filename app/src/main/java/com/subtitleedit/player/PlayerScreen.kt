@@ -324,6 +324,7 @@ internal fun PlayerScreen(
                                     loading = state.lyricsLoading,
                                     fontSize = state.subtitleFontSize,
                                     lineSpacing = state.audioSubtitleLineSpacing,
+                                    paragraphSpacing = state.audioSubtitleParagraphSpacing,
                                     alignment = state.audioSubtitleAlignment,
                                     onSeek = { viewModel.seekTo(it) },
                                     onOpenSubtitles = { viewModel.openPanel(PlayerPanel.SUBTITLE) },

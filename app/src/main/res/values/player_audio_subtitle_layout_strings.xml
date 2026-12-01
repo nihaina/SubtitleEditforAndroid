@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="player_audio_subtitle_paragraph_spacing">段间距 %1$d dp</string>
     <string name="player_audio_subtitle_line_spacing">行间距 %1$d dp</string>
     <string name="player_audio_subtitle_alignment">字幕对齐</string>
     <string name="player_audio_subtitle_align_left">左对齐</string>

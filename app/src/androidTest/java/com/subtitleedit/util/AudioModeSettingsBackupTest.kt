@@ -106,7 +106,7 @@ class AudioModeSettingsBackupTest {
 
         val backup = exportAudioSettings()
         assertEquals(setOf("player", "albums", "singers", "artists", "composers", "genres"), backup.keySet())
-        assertEquals(39, backup.getJSONObject("player").length())
+        assertEquals(40, backup.getJSONObject("player").length())
         listOf("albums", "singers", "artists", "composers", "genres").forEach {
             assertEquals(9, backup.getJSONObject(it).length())
         }
@@ -115,6 +115,7 @@ class AudioModeSettingsBackupTest {
         assertEquals(true, backup.value("player", "allow_concurrent_playback"))
         assertEquals(false, backup.value("player", "usb_exclusive_enabled"))
         assertEquals(96_000, backup.value("player", "usb_sample_rate"))
+        assertEquals(18, backup.value("player", "audio_subtitle_paragraph_spacing"))
         assertFalse(backup.toString().contains("last_position_"))
         assertFalse(backup.toString().contains("floating_subtitle_position_"))
         preferenceNames.forEach { assertTrue(prefs(it).edit().clear().commit()) }
@@ -136,12 +137,14 @@ class AudioModeSettingsBackupTest {
         assertEquals(false, defaults.value("player", "player_mode_enabled"))
         assertEquals(false, defaults.value("player", "allow_concurrent_playback"))
         assertEquals(true, defaults.value("player", "usb_exclusive_enabled"))
+        assertEquals("HARDWARE", defaults.value("player", "usb_volume_mode"))
         assertEquals(0, defaults.value("player", "usb_sample_rate"))
         assertEquals(true, defaults.value("player", "resume_playback"))
         assertEquals(true, defaults.value("player", "show_loudness_waveform"))
         assertEquals(1.0, defaults.getJSONObject("player").getJSONObject("default_speed").getDouble("value"), 0.0)
         assertEquals(20, defaults.value("player", "subtitle_font_size"))
-        assertEquals(24, defaults.value("player", "audio_subtitle_line_spacing"))
+        assertEquals(12, defaults.value("player", "audio_subtitle_line_spacing"))
+        assertEquals(24, defaults.value("player", "audio_subtitle_paragraph_spacing"))
         assertEquals("CENTER", defaults.value("player", "audio_subtitle_alignment"))
         assertEquals(false, defaults.value("player", "floating_subtitle_enabled"))
         assertEquals(false, defaults.value("player", "floating_subtitle_locked"))
@@ -171,7 +174,9 @@ class AudioModeSettingsBackupTest {
         assertFalse(player.allowConcurrentPlayback)
         assertTrue(player.usbExclusiveEnabled)
         assertEquals(PlayerUsbSampleRate.AUTO, player.usbSampleRate)
-        assertEquals(PlayerUsbVolumeMode.SOFTWARE, player.usbVolumeMode)
+        assertEquals(PlayerUsbVolumeMode.HARDWARE, player.usbVolumeMode)
+        assertEquals(12, player.audioSubtitleLineSpacing)
+        assertEquals(24, player.audioSubtitleParagraphSpacing)
         assertEquals(PlayerPlayMode.REPEAT_ALL, player.defaultPlayMode)
         assertEquals(PlayerEndBehavior(), player.endBehavior)
         assertEquals(1f, player.defaultSpeed, 0f)
@@ -275,6 +280,7 @@ class AudioModeSettingsBackupTest {
             assertEquals(player.equalizer, state.equalizer)
             assertEquals(32, state.subtitleFontSize)
             assertEquals(40, state.audioSubtitleLineSpacing)
+            assertEquals(18, state.audioSubtitleParagraphSpacing)
             assertEquals(PlayerSubtitleAlignment.LEFT, state.audioSubtitleAlignment)
             assertFalse(state.resumePlayback)
             assertFalse(state.showLoudnessWaveform)
@@ -350,6 +356,7 @@ class AudioModeSettingsBackupTest {
         player.equalizer = PlayerEqualizerState(true, List(10) { it.toFloat() - 4f })
         player.subtitleFontSize = 32
         player.audioSubtitleLineSpacing = 40
+        player.audioSubtitleParagraphSpacing = 18
         player.audioSubtitleAlignment = PlayerSubtitleAlignment.LEFT
         player.floatingSubtitleEnabled = true
         player.floatingSubtitleLocked = true
@@ -373,6 +380,7 @@ class AudioModeSettingsBackupTest {
         assertEquals(PlayerEqualizerState(true, List(10) { it.toFloat() - 4f }), player.equalizer)
         assertEquals(32, player.subtitleFontSize)
         assertEquals(40, player.audioSubtitleLineSpacing)
+        assertEquals(18, player.audioSubtitleParagraphSpacing)
         assertEquals(PlayerSubtitleAlignment.LEFT, player.audioSubtitleAlignment)
         assertTrue(player.floatingSubtitleEnabled)
         assertTrue(player.floatingSubtitleLocked)
