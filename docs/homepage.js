@@ -3,7 +3,7 @@ async function showRelease() {
   if (!release) return;
   let data;
   try {
-    const response = await fetch("./version.json");
+    const response = await fetch("./version.json", { cache: "no-cache" });
     if (!response.ok) return;
     data = await response.json();
   } catch {
@@ -72,5 +72,42 @@ function setupReveal() {
   revealed.forEach((_, trigger) => observer.observe(trigger));
 }
 
+function setupLightbox() {
+  const dialog = document.getElementById("shot-lightbox");
+  if (!dialog || typeof dialog.showModal !== "function") return;
+
+  const img = dialog.querySelector("[data-lightbox-img]");
+  const title = document.getElementById("shot-lightbox-title");
+  const closeButton = dialog.querySelector("[data-lightbox-close]");
+  if (!img || !title || !closeButton) return;
+
+  const close = () => {
+    if (dialog.open) dialog.close();
+  };
+
+  for (const link of document.querySelectorAll("a.phone")) {
+    link.addEventListener("click", (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const thumb = link.querySelector("img");
+      if (!thumb) return;
+      event.preventDefault();
+      img.src = link.getAttribute("href") || thumb.currentSrc || thumb.src;
+      img.alt = thumb.alt || "";
+      const heading = link.closest(".shot")?.querySelector("figcaption h3");
+      title.textContent = heading ? heading.textContent : (thumb.alt || "截图预览");
+      dialog.showModal();
+    });
+  }
+
+  closeButton.addEventListener("click", close);
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog) close();
+  });
+  dialog.addEventListener("close", () => {
+    img.removeAttribute("src");
+  });
+}
+
 setupReveal();
+setupLightbox();
 showRelease();

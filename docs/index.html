@@ -10,9 +10,12 @@
   <meta property="og:type" content="website">
   <meta property="og:title" content="TsumugiSub · Android 字幕编辑器">
   <meta property="og:description" content="在手机上看波形、打时间轴、把音视频转成字幕。">
+  <meta property="og:image" content="https://nihaina.github.io/SubtitleEditforAndroid/assets/waveform.webp">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="canonical" href="https://nihaina.github.io/SubtitleEditforAndroid/">
   <meta property="og:url" content="https://nihaina.github.io/SubtitleEditforAndroid/">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 108 108'%3E%3Crect width='108' height='108' rx='24' fill='%230E58C8'/%3E%3Ccircle cx='54' cy='54' r='30' fill='%23fff'/%3E%3Cpath fill='%230E58C8' d='M42 42h10v4h-6v16h6v4H42zM58 42h10v4h-6v16h6v4H58zM27 52h42v4H27zM69 48l12 6l-12 6z'/%3E%3C/svg%3E">
+  <link rel="preload" href="./assets/editor-demo.json" as="fetch" crossorigin>
   <link rel="stylesheet" href="./style.css">
   <link rel="stylesheet" href="./editor-demo.css">
   <script src="./homepage.js" defer></script>
@@ -36,7 +39,7 @@
       <a class="nav-extra" href="#features">功能</a>
       <a href="#download">下载</a>
       <a class="nav-extra" href="#usage">说明</a>
-      <a href="https://github.com/nihaina/SubtitleEditforAndroid">GitHub</a>
+      <a href="https://github.com/nihaina/SubtitleEditforAndroid" target="_blank" rel="noopener noreferrer">GitHub</a>
     </nav>
   </header>
 </div>
@@ -118,6 +121,7 @@
         </div>
         <ol class="editor-rows" data-demo-cues aria-label="字幕条目" role="list"></ol>
         <p class="editor-status" data-demo-status role="status">正在加载演示素材…</p>
+        <noscript><p class="editor-noscript">需要启用 JavaScript 才能体验网页端波形与字幕打轴演示。</p></noscript>
         <audio data-demo-audio preload="metadata"></audio>
         <dialog class="editor-dialog" data-demo-dialog aria-labelledby="editor-demo-dialog-title">
           <form data-demo-form method="dialog">
@@ -131,6 +135,47 @@
         </dialog>
       </section>
       <p class="demo-caption">以上仅为演示效果,实际请以实机为准,示例音频使用 IndexTTS2 合成。</p>
+    </div>
+  </section>
+
+  <section class="section section-line" id="screens" aria-labelledby="screens-title">
+    <div class="wrap">
+      <h2 id="screens-title">实际界面</h2>
+      <ul class="shots" role="list">
+        <li>
+          <figure class="shot">
+            <a class="phone" href="./assets/waveform.webp">
+              <img src="./assets/waveform.webp" alt="查看波形编辑截图原图" width="617" height="1216" loading="lazy" decoding="async">
+            </a>
+            <figcaption>
+              <h3>波形编辑</h3>
+              <p>对照音频波形调整字幕起止时间。长按快速打轴按钮，移动播放头即可插入字幕。</p>
+            </figcaption>
+          </figure>
+        </li>
+        <li>
+          <figure class="shot">
+            <a class="phone" href="./assets/asr.webp">
+              <img src="./assets/asr.webp" alt="查看 WSA 内语音转字幕截图原图" width="617" height="1216" loading="lazy" decoding="async">
+            </a>
+            <figcaption>
+              <h3>语音转字幕</h3>
+              <p>在 WSA 中使用 SenseVoice 识别日语音频并生成 SRT。</p>
+            </figcaption>
+          </figure>
+        </li>
+        <li>
+          <figure class="shot">
+            <a class="phone" href="./assets/translate.webp">
+              <img src="./assets/translate.webp" alt="查看 AI字幕处理页面截图原图" width="617" height="1216" loading="lazy" decoding="async">
+            </a>
+            <figcaption>
+              <h3>字幕翻译</h3>
+              <p>在「AI字幕处理」中添加多个字幕文件，选择「一键翻译」，批量输出译文。</p>
+            </figcaption>
+          </figure>
+        </li>
+      </ul>
     </div>
   </section>
 
@@ -173,47 +218,6 @@
           </figure>
         </li>
       </ol>
-    </div>
-  </section>
-
-  <section class="section section-line" id="screens" aria-labelledby="screens-title">
-    <div class="wrap">
-      <h2 id="screens-title">实际界面</h2>
-      <ul class="shots" role="list">
-        <li>
-          <figure class="shot">
-            <a class="phone" href="./assets/waveform.webp">
-              <img src="./assets/waveform.webp" alt="查看波形编辑截图原图" width="617" height="1216" loading="lazy" decoding="async">
-            </a>
-            <figcaption>
-              <h3>波形编辑</h3>
-              <p>对照音频波形调整字幕起止时间。长按快速打轴按钮，移动播放头即可插入字幕。</p>
-            </figcaption>
-          </figure>
-        </li>
-        <li>
-          <figure class="shot">
-            <a class="phone" href="./assets/asr.webp">
-              <img src="./assets/asr.webp" alt="查看 WSA 内语音转字幕截图原图" width="617" height="1216" loading="lazy" decoding="async">
-            </a>
-            <figcaption>
-              <h3>语音转字幕</h3>
-              <p>在 WSA 中使用 SenseVoice 识别日语音频并生成 SRT。</p>
-            </figcaption>
-          </figure>
-        </li>
-        <li>
-          <figure class="shot">
-            <a class="phone" href="./assets/translate.webp">
-              <img src="./assets/translate.webp" alt="查看 AI字幕处理页面截图原图" width="617" height="1216" loading="lazy" decoding="async">
-            </a>
-            <figcaption>
-              <h3>字幕翻译</h3>
-              <p>在「AI字幕处理」中添加多个字幕文件，选择「一键翻译」，批量输出译文。</p>
-            </figcaption>
-          </figure>
-        </li>
-      </ul>
     </div>
   </section>
 
@@ -282,14 +286,14 @@
       </div>
 
       <div class="download-action">
-        <a class="btn btn-primary" href="https://github.com/nihaina/SubtitleEditforAndroid/releases/latest">查看最新 APK</a>
+        <a class="btn btn-primary" href="https://github.com/nihaina/SubtitleEditforAndroid/releases/latest" target="_blank" rel="noopener noreferrer">查看最新 APK</a>
         <p class="dl-note">在 GitHub 版本页的 Assets 中选择 APK。首次从浏览器安装时，Android 可能会要求允许安装未知来源的应用。</p>
       </div>
 
       <div class="release" id="release" hidden>
         <h3>最新版本 <span id="ver"></span></h3>
         <ul id="notes"></ul>
-        <p class="more"><a href="https://github.com/nihaina/SubtitleEditforAndroid/releases">查看全部版本</a></p>
+        <p class="more"><a href="https://github.com/nihaina/SubtitleEditforAndroid/releases" target="_blank" rel="noopener noreferrer">查看全部版本</a></p>
       </div>
     </div>
   </section>
@@ -310,7 +314,7 @@
         <div class="guide">
           <h3>语音转字幕</h3>
           <ol>
-            <li>下载 <a href="https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models">sherpa-onnx ASR 模型</a>，解压到好找的文件夹。</li>
+            <li>下载 <a href="https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models" target="_blank" rel="noopener noreferrer">sherpa-onnx ASR 模型</a>，解压到好找的文件夹。</li>
             <li>在模型配置里选择模型文件，需要时调整 VAD 参数。</li>
             <li>选择音频或视频文件，设置语言、格式和输出目录。</li>
             <li>开始转换，可以看到进度和日志。</li>
@@ -326,7 +330,7 @@
           </ol>
         </div>
       </div>
-      <p class="guides-more">完整说明见 <a href="https://github.com/nihaina/SubtitleEditforAndroid#使用说明">README</a>。遇到问题或想要新功能，欢迎到 <a href="https://github.com/nihaina/SubtitleEditforAndroid/issues">Issues</a> 反馈。</p>
+      <p class="guides-more">完整说明见 <a href="https://github.com/nihaina/SubtitleEditforAndroid#使用说明" target="_blank" rel="noopener noreferrer">README</a>。遇到问题或想要新功能，欢迎到 <a href="https://github.com/nihaina/SubtitleEditforAndroid/issues" target="_blank" rel="noopener noreferrer">Issues</a> 反馈。</p>
     </div>
   </section>
 
@@ -336,13 +340,21 @@
   <div class="wrap">
     <p>TsumugiSub 是开源项目，使用 GPL-3.0 协议授权。语音转字幕基于 sherpa-onnx，人声分离基于 demixr-app，部分功能参考了 Subtitle Edit。</p>
     <div class="footer-links">
-      <a href="https://github.com/nihaina/SubtitleEditforAndroid">GitHub 仓库</a>
-      <a href="https://github.com/nihaina/SubtitleEditforAndroid/releases">Releases</a>
-      <a href="https://github.com/nihaina/SubtitleEditforAndroid/issues">Issues</a>
-      <a href="https://github.com/nihaina/SubtitleEditforAndroid/blob/main/THIRD_PARTY_NOTICES.md">第三方许可</a>
+      <a href="https://github.com/nihaina/SubtitleEditforAndroid" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
+      <a href="https://github.com/nihaina/SubtitleEditforAndroid/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+      <a href="https://github.com/nihaina/SubtitleEditforAndroid/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+      <a href="https://github.com/nihaina/SubtitleEditforAndroid/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener noreferrer">第三方许可</a>
     </div>
   </div>
 </footer>
+
+<dialog class="shot-lightbox" id="shot-lightbox" aria-labelledby="shot-lightbox-title">
+  <div class="shot-lightbox-head">
+    <h3 id="shot-lightbox-title"></h3>
+    <button class="shot-lightbox-close" type="button" data-lightbox-close aria-label="关闭大图预览">关闭</button>
+  </div>
+  <img class="shot-lightbox-img" data-lightbox-img alt="">
+</dialog>
 
 </body>
 </html>
