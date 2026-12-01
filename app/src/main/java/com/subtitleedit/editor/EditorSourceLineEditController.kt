@@ -61,6 +61,40 @@ internal class EditorSourceLineEditController(
         invalidateLineIndex()
     }
 
+    fun preservesEntriesForBlankLineEdit(
+        before: String,
+        after: String,
+        edit: EditorSourceTextEdit,
+        undo: Boolean = false
+    ): Boolean {
+        val removed = if (undo) edit.insertedText else edit.deletedText
+        val inserted = if (undo) edit.deletedText else edit.insertedText
+        if (!removed.isBlank() || !inserted.isBlank() ||
+            !(removed.any { it == '\n' || it == '\r' } || inserted.any { it == '\n' || it == '\r' })
+        ) return false
+
+        val start = edit.startOffset
+        return when (currentFormat()) {
+            SubtitleParser.SubtitleFormat.SRT, SubtitleParser.SubtitleFormat.VTT -> {
+                // Blank lines inside a timed cue can affect its text. Trailing blanks are ignored.
+                before.isBlankFrom(lineStartAtOffset(before, start)) &&
+                    after.isBlankFrom(lineStartAtOffset(after, start))
+            }
+            else -> {
+                // TXT and LRC ignore blank rows. Source-only formats without a row parser
+                // also keep the same row model when only blank lines change.
+                val oldLines = linesInEditRange(before, start, start + removed.length)
+                val newLines = linesInEditRange(after, start, start + inserted.length)
+                oldLines.filter(String::isNotBlank).toList() == newLines.filter(String::isNotBlank).toList()
+            }
+        }
+    }
+
+    private fun String.isBlankFrom(start: Int): Boolean {
+        for (index in start until length) if (!this[index].isWhitespace()) return false
+        return true
+    }
+
     /**
      * Whether an edit must be interpreted with document-wide cue context.  The common path
      * stays block-local; LRC offsets and WebVTT cross-cue transformations use the established

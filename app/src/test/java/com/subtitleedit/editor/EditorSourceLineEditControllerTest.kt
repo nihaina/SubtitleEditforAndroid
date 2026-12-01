@@ -3,6 +3,7 @@ package com.subtitleedit.editor
 import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.util.SubtitleParser
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -72,6 +73,47 @@ class EditorSourceLineEditControllerTest {
         assertNotNull(update)
         assertEquals(3_000L, update!!.entries.single().startTime)
         assertEquals(6_000L, update.entries.single().endTime)
+    }
+
+    @Test fun blankTxtLinesKeepTheParsedEntriesForInsertAndUndo() {
+        for ((before, after) in listOf(
+            "first\n\nlast" to "first\n\n\nlast",
+            "first\r\n \t\r\nlast" to "first\r\n \r\n\t\r\nlast",
+            "first\n" to "first\n\n",
+            "" to "\n"
+        )) {
+            val edit = EditorSourceTextEdit.between(before, after)
+            val controller = controller(SubtitleParser.SubtitleFormat.TXT, emptyList(), emptyList())
+
+            assertTrue(controller.preservesEntriesForBlankLineEdit(before, after, edit))
+            assertTrue(controller.preservesEntriesForBlankLineEdit(after, before, edit, undo = true))
+        }
+    }
+
+    @Test fun splittingNonblankLinesStillUpdatesTheParsedEntries() {
+        val before = "first last"
+        val after = "first \nlast"
+        val controller = controller(SubtitleParser.SubtitleFormat.TXT, emptyList(), emptyList())
+
+        assertFalse(controller.preservesEntriesForBlankLineEdit(before, after, EditorSourceTextEdit.between(before, after)))
+    }
+
+    @Test fun timedCuesCanIgnoreExtraTrailingBlankLinesButNotBlankLinesInsideCueText() {
+        for ((format, source) in listOf(
+            SubtitleParser.SubtitleFormat.SRT to "1\n00:00:01,000 --> 00:00:02,000\nfirst\n\nlast\n\n",
+            SubtitleParser.SubtitleFormat.VTT to "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nfirst\n\nlast\n\n"
+        )) {
+            val controller = controller(format, emptyList(), emptyList())
+            val withTrailingBlank = source + "\n"
+            val withInteriorBlank = source.replace("first\n\n", "first\n\n\n")
+
+            assertTrue(controller.preservesEntriesForBlankLineEdit(
+                source, withTrailingBlank, EditorSourceTextEdit.between(source, withTrailingBlank)
+            ))
+            assertFalse(controller.preservesEntriesForBlankLineEdit(
+                source, withInteriorBlank, EditorSourceTextEdit.between(source, withInteriorBlank)
+            ))
+        }
     }
 
     @Test

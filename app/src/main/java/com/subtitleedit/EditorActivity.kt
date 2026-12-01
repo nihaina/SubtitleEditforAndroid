@@ -693,6 +693,10 @@ class EditorActivity : AppCompatActivity() {
                 // itself retains only this edit's range.
                 updateFormatInfo()
                 sourceLineEditController.invalidateLineIndex(change.startLine)
+                if (!interruptedDrag && applyBlankSourceLineEdit(beforeText, updatedText, edit)) {
+                    scheduleSubtitlePreview()
+                    return@addOnDocumentChangeListener
+                }
                 if (interruptedDrag || sourceLineEditController.requiresFullParse(
                         before = beforeText,
                         after = updatedText,
@@ -1112,6 +1116,23 @@ class EditorActivity : AppCompatActivity() {
         // would copy/broadcast every subtitle for each source-editor keystroke on large files.
         syncWaveformSubtitles(changedPositions = listOf(entryIndex))
         if (::playbackController.isInitialized) playbackController.invalidateHighlightCache()
+        if (::searchController.isInitialized) searchController.onDocumentChanged()
+        return true
+    }
+
+    private fun applyBlankSourceLineEdit(
+        before: String,
+        after: String,
+        edit: EditorSourceTextEdit,
+        undo: Boolean = false
+    ): Boolean {
+        val document = stateModel.documentState
+        if (document.sourceViewEntriesGeneration != document.sourceViewEditGeneration - 1 ||
+            !sourceLineEditController.preservesEntriesForBlankLineEdit(before, after, edit, undo)
+        ) return false
+
+        document.sourceViewEntriesGeneration = document.sourceViewEditGeneration
+        sourceViewHasPendingEdits = false
         if (::searchController.isInitialized) searchController.onDocumentChanged()
         return true
     }
@@ -3767,6 +3788,7 @@ class EditorActivity : AppCompatActivity() {
         before: String,
         after: String
     ): Boolean {
+        if (applyBlankSourceLineEdit(before, after, edit, undo)) return true
         val oldFragment = if (undo) edit.insertedText else edit.deletedText
         val newFragment = if (undo) edit.deletedText else edit.insertedText
         if (sourceLineEditController.requiresFullParse(

@@ -1,5 +1,6 @@
 package com.subtitleedit
 
+import android.content.Intent
 import android.util.Log
 import android.os.SystemClock
 import android.view.View
@@ -10,6 +11,7 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.subtitleedit.editor.EditorMediaType
 import com.subtitleedit.view.SourceEditorView
 import com.subtitleedit.util.SubtitleParser
 import java.io.File
@@ -107,6 +109,48 @@ class EditorIncrementalEditingTest {
                 }
                 idle()
             }
+        }
+    }
+
+    @Test fun repeatedEnterOnBlankTxtLinesKeepsSourceInputEnabledThroughUndoAndRedo() {
+        val source = "first\r\n\r\nlast\r\n"
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val file = File.createTempFile("blank-source-line-", ".txt", context.cacheDir).apply { writeText(source) }
+        val intent = Intent(context, EditorActivity::class.java)
+            .putExtra(EditorActivity.EXTRA_FILE_PATH, file.absolutePath)
+            .putExtra(EditorActivity.EXTRA_MEDIA_TYPE, EditorMediaType.SUBTITLE_ONLY.name)
+        try {
+            ActivityScenario.launch<EditorActivity>(intent).use { scenario ->
+                awaitSourceInstallation(scenario, expectedSource = source)
+                scenario.onActivity { activity ->
+                    val editor = activity.findViewById<SourceEditorView>(R.id.etSourceView)
+                    val model = ViewModelProvider(activity)[EditorViewModel::class.java]
+                    val rows = model.subtitleEntries.toList()
+                    val overlay = activity.findViewById<View>(R.id.editorListLoadingOverlay)
+                    fun assertLocalEdit(expected: String) {
+                        assertEquals(expected, editor.getDocumentText())
+                        assertEquals(expected, model.buildSaveContent())
+                        assertTrue(editor.isEnabled)
+                        assertEquals(View.GONE, overlay.visibility)
+                        assertFalse(sourceSyncPending(activity))
+                        assertEquals(model.documentState.sourceViewEditGeneration, model.documentState.sourceViewEntriesGeneration)
+                        assertEquals(rows.size, model.subtitleEntries.size)
+                        rows.indices.forEach { assertSame(rows[it], model.subtitleEntries[it]) }
+                    }
+
+                    val splitTypes = arrayOf<Class<*>>(Int::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!)
+                    repeat(3) { count ->
+                        assertEquals(true, invoke(editor, "splitLineAt", splitTypes, count + 1, 0))
+                        assertLocalEdit("first" + "\r\n".repeat(count + 3) + "last\r\n")
+                    }
+                    invoke(activity, "undoEdit", emptyArray())
+                    assertLocalEdit("first\r\n\r\n\r\n\r\nlast\r\n")
+                    invoke(activity, "redoEdit", emptyArray())
+                    assertLocalEdit("first\r\n\r\n\r\n\r\n\r\nlast\r\n")
+                }
+            }
+        } finally {
+            file.delete()
         }
     }
 
@@ -508,15 +552,16 @@ class EditorIncrementalEditingTest {
     private fun sourceSyncPending(activity: EditorActivity): Boolean =
         activity.javaClass.getDeclaredField("sourceHistorySyncPending").apply { isAccessible = true }.getBoolean(activity)
 
-    private fun awaitSourceInstallation(scenario: ActivityScenario<EditorActivity>) {
+    private fun awaitSourceInstallation(scenario: ActivityScenario<EditorActivity>, expectedSource: String? = null) {
         val deadline = SystemClock.elapsedRealtime() + 5_000L
         while (SystemClock.elapsedRealtime() < deadline) {
             var complete = false
             scenario.onActivity { activity ->
                 val model = ViewModelProvider(activity)[EditorViewModel::class.java]
+                val editor = activity.findViewById<SourceEditorView>(R.id.etSourceView)
                 complete = !sourceSyncPending(activity) && !model.isSourceViewTransitioning &&
                     model.documentState.sourceViewEntriesGeneration == model.documentState.sourceViewEditGeneration &&
-                    activity.findViewById<SourceEditorView>(R.id.etSourceView).isEnabled
+                    editor.isEnabled && (expectedSource == null || editor.getDocumentText() == expectedSource)
             }
             if (complete) return
             SystemClock.sleep(20L)
