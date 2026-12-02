@@ -232,6 +232,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
     private var hintToken = 0L
     private var externalSubtitles: List<PlayerSubtitleOption> = emptyList()
     private val pickedSubtitles = mutableMapOf<String, List<PlayerSubtitleOption>>()
+    private var subtitleDiscoveryJob: Job? = null
     private var lyricLoadJob: Job? = null
     private var subtitleImportJob: Job? = null
     private var subtitleImportVersion = 0L
@@ -547,6 +548,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         rememberPosition()
         engineJob?.cancel()
         tickerJob?.cancel()
+        subtitleDiscoveryJob?.cancel()
         lyricLoadJob?.cancel()
         lyricRequest = null
         engine?.release()
@@ -813,6 +815,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         handledEndId = -1L
         subtitleImportVersion++
         subtitleImportJob?.cancel()
+        subtitleDiscoveryJob?.cancel()
         lyricLoadJob?.cancel()
         lyricRequest = null
         externalSubtitles = emptyList()
@@ -885,9 +888,10 @@ internal class PlayerViewModel @JvmOverloads constructor(
         selectListening(track.path, preservePlayback)
         closeTrackInfoDialog()
         closePlaylistPickerDialog()
-        externalSubtitles = (FileUtils.getPossibleSubtitleFiles(track.file).filter { it.isFile }.map { file ->
-            PlayerSubtitleOption("external:${file.absolutePath}", file.name, PlayerSubtitleKind.EXTERNAL, path = file.absolutePath)
-        } + pickedSubtitles[track.path].orEmpty().filter { File(it.path).isFile }).distinctBy { it.id }
+        val exactSubtitles = FileUtils.getPossibleSubtitleFiles(track.file).filter { it.isFile }
+            .map { it.toExternalSubtitleOption() }
+        externalSubtitles = (exactSubtitles +
+            pickedSubtitles[track.path].orEmpty().filter { File(it.path).isFile }).distinctBy { it.id }
         lyricLoadJob?.cancel()
         lyricRequest = null
         _state.value = current.copy(
@@ -934,12 +938,38 @@ internal class PlayerViewModel @JvmOverloads constructor(
                 (File(it.path).isFile && File(it.path).canRead())
         } ?: pickedSubtitles[track.path]?.lastOrNull { picked -> externalSubtitles.any { it.id == picked.id } }
         restoredSubtitle?.let(session::selectSubtitle)
+        discoverSimilarSubtitles(
+            track.file,
+            hadFallbackOrRestored = exactSubtitles.isNotEmpty() || restoredSubtitle != null
+        )
         val queuePaths = current.playlist.map { it.path }
         val queueIdx = current.currentIndex
         PlayerLibraryWriter.submit {
             libraryRepository.saveCurrentQueue(queuePaths, queueIdx, allowDuplicates = true)
         }
     }
+
+    private fun discoverSimilarSubtitles(mediaFile: File, hadFallbackOrRestored: Boolean) {
+        subtitleDiscoveryJob?.cancel()
+        val discoveryLoadId = loadId
+        val selectionVersion = subtitleImportVersion
+        subtitleDiscoveryJob = viewModelScope.launch {
+            val matches = withContext(Dispatchers.IO) {
+                FileUtils.findSimilarSubtitleFiles(mediaFile).map { it.toExternalSubtitleOption() }
+            }
+            val current = _state.value
+            if (matches.isEmpty() || discoveryLoadId != loadId || current.currentTrack?.file != mediaFile) return@launch
+            externalSubtitles = (externalSubtitles + matches).distinctBy { it.id }
+            _state.value = current.copy(subtitleOptions = (current.subtitleOptions + matches).distinctBy { it.id })
+            if (!hadFallbackOrRestored && subtitleImportVersion == selectionVersion) {
+                engine?.setFallbackSubtitle(matches.first(), discoveryLoadId)
+            }
+            refreshLyricLines()
+        }
+    }
+
+    private fun File.toExternalSubtitleOption() =
+        PlayerSubtitleOption("external:$absolutePath", name, PlayerSubtitleKind.EXTERNAL, path = absolutePath)
 
     private fun onTrackEnded() {
         val current = _state.value
@@ -1483,8 +1513,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
                 }
                 ensureActive()
                 if (subtitleImportVersion != requestVersion || _state.value.currentTrack?.path != track.path) return@launch
-                val option = PlayerSubtitleOption("external:${file.absolutePath}", file.name,
-                    PlayerSubtitleKind.EXTERNAL, path = file.absolutePath)
+                val option = file.toExternalSubtitleOption()
                 pickedSubtitles[track.path] = (pickedSubtitles[track.path].orEmpty() + option).distinctBy { it.id }
                 externalSubtitles = (externalSubtitles + option).distinctBy { it.id }
                 _state.value = _state.value.copy(subtitleOptions =

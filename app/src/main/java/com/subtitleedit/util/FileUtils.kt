@@ -9,6 +9,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.lang.Character.UnicodeScript
 import java.nio.ByteBuffer
 import java.nio.CharBuffer
 import java.nio.charset.Charset
@@ -17,6 +18,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.text.Normalizer
 import java.util.UUID
 
 // 延迟初始化，避免循环依赖
@@ -36,6 +38,10 @@ object FileUtils {
     private const val MIN_CHARDET_SAMPLE_BYTES = 32
     private const val UTF8_MAX_BYTES_PER_CODE_POINT = 4
     private const val ENCODING_SAMPLE_BYTES = 64 * 1024
+    private val subtitleNameSeparators = Regex("""[\p{P}\p{Z}\s+]+""")
+    private val subtitleFeatureCredit = Regex("""[\[({【]\s*(?:feat(?:uring)?|ft)\.?\s+[^)\]}】]*[)\]}】]""")
+    private val subtitleMetadataWord = Regex("""(?:feat(?:uring)?|ft|live|[0-9]{3,4}[pi]|[48]k|chs|cht)""")
+    private val subtitleNameWord = Regex("""[\p{L}\p{M}\p{N}]+""")
     
     // 常见的字幕文件扩展名
     val SUBTITLE_EXTENSIONS = setOf("srt", "lrc", "ass", "ssa", "sub", "txt", "vtt")
@@ -328,6 +334,106 @@ object FileUtils {
         }
         
         return possibleFiles
+    }
+
+    /** Finds same-directory subtitle files with at least 50% filename similarity. */
+    internal fun findSimilarSubtitleFiles(mediaFile: File): List<File> {
+        val directory = mediaFile.parentFile ?: return emptyList()
+        val mediaStem = normalizedSubtitleStem(mediaFile)
+        if (mediaStem.isEmpty()) return emptyList()
+        val mediaTitle = subtitleMatchTitle(mediaStem)
+        val mediaCharacters = mediaTitle.codePoints().toArray()
+        val mediaTokens = subtitleNameTokens(mediaTitle)
+
+        return directory.listFiles().orEmpty().asSequence()
+            .filter { it != mediaFile && isSubtitleFile(it) && it.isFile }
+            .mapNotNull { file ->
+                val stem = normalizedSubtitleStem(file)
+                val similarity = if (stem == mediaStem) {
+                    1.0
+                } else {
+                    val title = subtitleMatchTitle(stem)
+                    maxOf(
+                        subtitleCharacterSimilarity(mediaCharacters, title.codePoints().toArray()),
+                        subtitleTokenSimilarity(mediaTokens, subtitleNameTokens(title))
+                    )
+                }
+                if (similarity >= 0.50) {
+                    val exactName = file.nameWithoutExtension == mediaFile.nameWithoutExtension
+                    val normalizedExact = stem == mediaStem
+                    Triple(file, similarity, (if (exactName) 2 else 0) + (if (normalizedExact) 1 else 0))
+                } else null
+            }
+            .sortedWith(
+                compareByDescending<Triple<File, Double, Int>> { it.second }
+                    .thenByDescending { it.third }
+                    .thenBy { it.first.name }
+            )
+            .map { it.first }
+            .toList()
+    }
+
+    private fun normalizedSubtitleStem(file: File): String =
+        Normalizer.normalize(file.nameWithoutExtension, Normalizer.Form.NFKC).lowercase()
+
+    // Credits and common labels should not contribute to either similarity score.
+    private fun subtitleMatchTitle(stem: String): String =
+        stem.replace(subtitleFeatureCredit, " ")
+            .split(subtitleNameSeparators)
+            .filter { it.isNotEmpty() && !subtitleMetadataWord.matches(it) }
+            .joinToString(" ")
+
+    private fun subtitleNameTokens(title: String): Set<String> = buildSet {
+        for (word in subtitleNameWord.findAll(title)) {
+            val characters = word.value.codePoints().toArray()
+            var start = 0
+            while (start < characters.size) {
+                val cjk = isCjkSubtitleCharacter(characters[start])
+                var end = start + 1
+                while (end < characters.size && isCjkSubtitleCharacter(characters[end]) == cjk) end++
+                if (cjk) {
+                    for (offset in start until (end - 1)) {
+                        add(String(characters, offset, 2))
+                    }
+                } else {
+                    add(String(characters, start, end - start))
+                }
+                start = end
+            }
+        }
+    }
+
+    private fun isCjkSubtitleCharacter(codePoint: Int): Boolean = when (UnicodeScript.of(codePoint)) {
+        UnicodeScript.HAN, UnicodeScript.HIRAGANA, UnicodeScript.KATAKANA, UnicodeScript.HANGUL -> true
+        else -> false
+    }
+
+    private fun subtitleTokenSimilarity(first: Set<String>, second: Set<String>): Double {
+        val tokenCount = first.size + second.size
+        if (tokenCount == 0) return 0.0
+        return 2.0 * first.count { it in second } / tokenCount
+    }
+
+    private fun subtitleCharacterSimilarity(first: IntArray, second: IntArray): Double {
+        val maxLength = maxOf(first.size, second.size)
+        // The length difference alone can only rule out the character score.
+        if (maxLength == 0 || maxLength - minOf(first.size, second.size) > maxLength / 2) return 0.0
+        return 1.0 - levenshteinDistance(first, second).toDouble() / maxLength
+    }
+
+    private fun levenshteinDistance(first: IntArray, second: IntArray): Int {
+        val distances = IntArray(second.size + 1) { it }
+        for (i in first.indices) {
+            var diagonal = distances[0]
+            distances[0] = i + 1
+            for (j in second.indices) {
+                val above = distances[j + 1]
+                val substitutionCost = if (first[i] == second[j]) 0 else 1
+                distances[j + 1] = minOf(above + 1, distances[j] + 1, diagonal + substitutionCost)
+                diagonal = above
+            }
+        }
+        return distances.last()
     }
     
     /**

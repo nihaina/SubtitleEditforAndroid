@@ -25,6 +25,34 @@ class PlayerSmokeTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val app get() = instrumentation.targetContext
 
+    @Test fun similarSidecarIsSelectableAndDoesNotCarryOverToAnUnrelatedTrack() {
+        val root = File(app.cacheDir, "player-similar-sidecar-${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val track = File(root, "abcd.wav").apply { writeBytes(sineWav(440.0, 30.0)) }
+            val unrelatedTrack = File(root, "wxyz.wav").apply { writeBytes(sineWav(660.0, 30.0)) }
+            val sidecar = File(root, "abcd.zh.srt").apply {
+                writeText("1\n00:00:00,000 --> 00:00:29,900\nsimilar subtitle\n")
+            }
+            openPlayer(listOf(track, unrelatedTrack)).use { session ->
+                val model = session.model
+                awaitState(model, "similar sidecar appears in the subtitle list") {
+                    it.ready && it.subtitleOptions.any { option -> option.path == sidecar.path }
+                }
+                assertEquals("none", state(model).selectedSubtitleId)
+                val option = state(model).subtitleOptions.single { it.path == sidecar.path }
+                onMain { model.selectSubtitle(option) }
+                awaitState(model, "selected similar sidecar text reaches the engine") {
+                    it.selectedSubtitleId == option.id && it.subtitleText.contains("similar subtitle")
+                }
+                onMain { model.playIndex(1) }
+                awaitState(model, "unrelated track does not keep the previous sidecar") {
+                    it.currentIndex == 1 && it.ready && it.selectedSubtitleId == "none" &&
+                        it.subtitleOptions.none { option -> option.path == sidecar.path }
+                }
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun playbackPauseSeekTimersSubtitlesNaturalEndAndReopeningWork() {
         val root = File(app.cacheDir, "player-smoke-${System.nanoTime()}").apply { mkdirs() }
         val settings = app.getSharedPreferences("player_settings", Context.MODE_PRIVATE)
