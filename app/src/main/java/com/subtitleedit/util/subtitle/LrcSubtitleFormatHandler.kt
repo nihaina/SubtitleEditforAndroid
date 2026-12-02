@@ -95,13 +95,6 @@ object LrcSubtitleFormatHandler : SubtitleFormatHandler {
                 next != null -> next.timeMs - MINIMUM_GAP_MS
                 else -> timedText.timeMs + optimalFinalDurationMs(timedText.text, noEndTime)
             }
-            if (next != null && endTime - timedText.timeMs > MAXIMUM_DISPLAY_DURATION_MS) {
-                endTime = timedText.timeMs + if (noEndTime) {
-                    optimalFinalDurationMs(timedText.text, noEndTime = true)
-                } else {
-                    MAXIMUM_DISPLAY_DURATION_MS
-                }
-            }
             if (endTime <= timedText.timeMs) endTime = timedText.timeMs + 1
 
             entries += SubtitleEntry(

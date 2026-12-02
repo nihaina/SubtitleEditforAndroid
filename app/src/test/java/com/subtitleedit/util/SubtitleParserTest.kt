@@ -281,10 +281,15 @@ class SubtitleParserTest {
     }
 
     @Test
-    fun parseLRC_capsLargeGapAtSubtitleEditMaximumDuration() {
-        val entries = SubtitleParser.parseLRC("[00:01.00]A\n[00:20.00]B")
-        assertEquals(9000L, entries[0].endTime)
+    fun parseLRC_doesNotCapLargeGapBeforeNextCue() {
+        val source = "[00:01.00]A\n[00:20.00]B"
+        val entries = SubtitleParser.parseLRC(source)
+        assertEquals(19_976L, entries[0].endTime)
         assertFalse(entries[0].endTimeModified)
+
+        val serialized = SubtitleParser.toLRC(entries)
+        assertFalse(serialized.contains("[00:09.00]"))
+        assertFalse(serialized.contains("[00:19.98]"))
     }
 
     @Test
