@@ -5,16 +5,23 @@ import android.content.Intent
 import com.subtitleedit.util.PickedUriAccess
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.lifecycle.viewModelScope
 import com.subtitleedit.feature.ui.BatchConvertDialogUi
 import com.subtitleedit.feature.ui.BatchConvertFileUi
 import com.subtitleedit.util.DirectoryDisplayPath
 import com.subtitleedit.util.FileUtils
 import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.SubtitleConversionOptions
 import com.subtitleedit.util.SubtitleFormatConverter
 import com.subtitleedit.util.SubtitleOutputWriter
 import com.subtitleedit.util.SubtitleParser
 import com.subtitleedit.util.UriDisplayName
 import com.subtitleedit.util.SourceOutputDirectory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 internal data class BatchConvertUiState(
@@ -22,7 +29,9 @@ internal data class BatchConvertUiState(
     val targetFormat: SubtitleParser.SubtitleFormat = SubtitleParser.SubtitleFormat.LRC,
     val outputDirectoryLabel: String = "",
     val saveToSourceDirectory: Boolean = false,
-    val dialog: BatchConvertDialogUi? = null
+    val dialog: BatchConvertDialogUi? = null,
+    val conversionOptions: SubtitleConversionOptions = SubtitleConversionOptions(),
+    val isConverting: Boolean = false
 )
 
 internal class BatchConvertViewModel(
@@ -71,6 +80,8 @@ internal class BatchConvertViewModel(
 
     fun selectFormat(format: SubtitleParser.SubtitleFormat) = setState { copy(targetFormat = format) }
 
+    fun setConversionOptions(options: SubtitleConversionOptions) = setState { copy(conversionOptions = options) }
+
     fun setSaveToSourceDirectory(enabled: Boolean) {
         settingsManager.setSaveToSourceDirectoryEnabled("batch_convert", enabled)
         setState { copy(saveToSourceDirectory = enabled) }
@@ -87,6 +98,7 @@ internal class BatchConvertViewModel(
     }
 
     fun startConversion() {
+        if (currentState.isConverting) return
         if (convertFiles.isEmpty()) {
             toast(R.string.batch_convert_no_files)
             return
@@ -100,7 +112,7 @@ internal class BatchConvertViewModel(
                 val nameWithoutExt = convertFile.fileName.substringBeforeLast(".")
                 SubtitleOutputWriter.exists(
                     app,
-                    outputDirectoryFor(convertFile.uri, finalOutputUri),
+                    outputDirectoryFor(convertFile.uri, finalOutputUri, currentState.saveToSourceDirectory),
                     nameWithoutExt,
                     targetExtension
                 )
@@ -172,7 +184,31 @@ internal class BatchConvertViewModel(
     }
 
     private fun executeConversionLogic(finalOutputUri: Uri, overwriteOutput: Boolean = false) {
-        val targetFormat = currentState.targetFormat
+        val configuration = currentState
+        if (configuration.isConverting) return
+        val files = convertFiles.toList()
+        setState { copy(isConverting = true) }
+        viewModelScope.launch {
+            try {
+                val message = withContext(Dispatchers.IO) {
+                    runConversion(files, configuration, finalOutputUri, overwriteOutput)
+                }
+                setState { copy(dialog = BatchConvertDialogUi.Result(message)) }
+            } finally {
+                setState { copy(isConverting = false) }
+            }
+        }
+    }
+
+    private suspend fun runConversion(
+        files: List<ConvertFile>,
+        configuration: BatchConvertUiState,
+        finalOutputUri: Uri,
+        overwriteOutput: Boolean
+    ): String {
+        val targetFormat = configuration.targetFormat
+        val options = configuration.conversionOptions
+        val hasActiveOperations = options.activeOperations.isNotEmpty()
         var successCount = 0
         var failCount = 0
         var skippedCount = 0
@@ -180,22 +216,23 @@ internal class BatchConvertViewModel(
         val failFiles = mutableListOf<String>()
         val skippedFiles = mutableListOf<String>()
 
-        convertFiles.forEach { convertFile ->
+        files.forEach { convertFile ->
+            currentCoroutineContext().ensureActive()
             try {
                 val source = SubtitleFormatConverter.readUri(app, convertFile.uri, convertFile.fileName)
-                if (source.format == targetFormat) {
+                if (source.format == targetFormat && !hasActiveOperations) {
                     skippedCount++
                     skippedFiles.add(convertFile.fileName)
                     return@forEach
                 }
 
-                val convertedContent = SubtitleFormatConverter.convert(source, targetFormat)
+                val convertedContent = SubtitleFormatConverter.convert(source, targetFormat, options)
                 val targetExtension = SubtitleFormatConverter.extension(targetFormat)
                 val nameWithoutExt = convertFile.fileName.substringBeforeLast(".")
 
                 SubtitleOutputWriter.writeText(
                     app,
-                    outputDirectoryFor(convertFile.uri, finalOutputUri),
+                    outputDirectoryFor(convertFile.uri, finalOutputUri, configuration.saveToSourceDirectory),
                     nameWithoutExt,
                     targetExtension,
                     convertedContent,
@@ -210,7 +247,7 @@ internal class BatchConvertViewModel(
             }
         }
 
-        val message = buildString {
+        return buildString {
             appendLine(string(R.string.batch_convert_result_done))
             appendLine(string(R.string.batch_convert_result_success_count, successCount))
             appendLine(string(R.string.batch_convert_result_skipped_count, skippedCount))
@@ -218,15 +255,13 @@ internal class BatchConvertViewModel(
             appendFileList(R.string.batch_convert_result_success_files, successFiles)
             appendFileList(R.string.batch_convert_result_skipped_files, skippedFiles)
             appendFileList(R.string.batch_convert_result_failed_files, failFiles)
-            val outputPath = if (currentState.saveToSourceDirectory) {
+            val outputPath = if (configuration.saveToSourceDirectory) {
                 string(R.string.save_to_source_folder_active)
             } else {
-                outputDirectoryUri?.let { DirectoryDisplayPath.fromUri(app, it) }
-                    ?: defaultConvertOutputDirectory().absolutePath
+                configuration.outputDirectoryLabel
             }
             append('\n').appendLine(string(R.string.task_output_directory, outputPath))
         }
-        setState { copy(dialog = BatchConvertDialogUi.Result(message)) }
     }
 
     private fun StringBuilder.appendFileList(headerId: Int, files: List<String>) {
@@ -245,8 +280,8 @@ internal class BatchConvertViewModel(
     private fun defaultConvertOutputDirectory(): File =
         File(com.subtitleedit.util.ModelDirectoryManager.softwareDirectory(), "Convert")
 
-    private fun outputDirectoryFor(sourceUri: Uri, fallback: Uri): Uri =
-        if (currentState.saveToSourceDirectory) {
+    private fun outputDirectoryFor(sourceUri: Uri, fallback: Uri, saveToSourceDirectory: Boolean): Uri =
+        if (saveToSourceDirectory) {
             SourceOutputDirectory.resolve(app, sourceUri)
         } else fallback
 

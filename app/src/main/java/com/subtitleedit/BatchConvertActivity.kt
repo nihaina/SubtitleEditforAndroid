@@ -38,6 +38,8 @@ class BatchConvertActivity : AppComposeActivity() {
                     selectedFormat = state.targetFormat,
                     outputDirectoryLabel = state.outputDirectoryLabel,
                     saveToSourceDirectory = state.saveToSourceDirectory,
+                    conversionOptions = state.conversionOptions,
+                    isConverting = state.isConverting,
                     dialog = state.dialog,
                     onNavigateBack = { finish() },
                     onSelectFiles = {
@@ -49,6 +51,7 @@ class BatchConvertActivity : AppComposeActivity() {
                         directoryPickerLauncher.launch(viewModel.outputDirectoryUri)
                     },
                     onSaveToSourceDirectoryChange = viewModel::setSaveToSourceDirectory,
+                    onConversionOptionsChanged = viewModel::setConversionOptions,
                     onStartConversion = viewModel::startConversion,
                     onDismissDialog = viewModel::dismissDialog,
                     onOverwriteConflicts = viewModel::overwriteConflicts,

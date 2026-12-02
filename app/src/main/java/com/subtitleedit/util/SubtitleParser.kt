@@ -187,16 +187,25 @@ object SubtitleParser {
         entries.forEach { appendLine(it.text) }
     }
 
-    fun convertFormat(content: String, from: SubtitleFormat, to: SubtitleFormat): String {
+    fun convertFormat(content: String, from: SubtitleFormat, to: SubtitleFormat): String =
+        convertFormat(content, from, to, SubtitleConversionOptions())
+
+    internal fun convertFormat(
+        content: String,
+        from: SubtitleFormat,
+        to: SubtitleFormat,
+        options: SubtitleConversionOptions
+    ): String {
         val targetHandler = handlerFor(to)
         if (targetHandler == null && to != SubtitleFormat.TXT) return content
 
         val source = parseDocument(content, format = from)
+        val processed = SubtitleConversionOperations.apply(source.entries, options)
         val entries = if (from == SubtitleFormat.VTT && from != to) {
-            val texts = WebVttTextFormatting.removeNativeFormatting(source.entries.map { it.text }, source.header)
-            source.entries.mapIndexed { index, entry -> entry.copy(text = texts[index]) }
+            val texts = WebVttTextFormatting.removeNativeFormatting(processed.map { it.text }, source.header)
+            processed.mapIndexed { index, entry -> entry.copy(text = texts[index]) }
         } else {
-            source.entries
+            processed
         }
         val converted = source.copy(
             format = to,

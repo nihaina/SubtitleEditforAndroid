@@ -152,7 +152,7 @@ class MainPageRecompositionTest {
                         onCompressSelection = {}, onEditTagsSelection = {}, onClearCacheSelection = {},
                         onShowSelectionProperties = {}, onConfirmDestination = {}, onCancelDestination = {},
                         subtitleConversion = null, subtitleConversionResult = null, archiveCreation = null,
-                        onDismissSubtitleConversion = {}, onConvertSubtitle = { _, _, _ -> false },
+                        onDismissSubtitleConversion = {}, onConvertSubtitle = { _, _, _, _ -> false },
                         onDismissConversionResult = {}, onDismissArchiveCreation = {}, onCreateArchive = { null },
                         onLoadArchivePasswords = { emptyList() }, onSaveArchivePassword = {}, onClearArchivePasswordBook = {},
                         mainDialog = null, onDismissMainDialog = {}, onPermissionDialogConfirm = {}, onRenameConfirm = {},

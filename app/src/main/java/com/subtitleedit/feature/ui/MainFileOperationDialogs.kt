@@ -47,6 +47,7 @@ import com.subtitleedit.ui.components.AppOption
 import com.subtitleedit.ui.settings.SettingsCacheItem
 import com.subtitleedit.util.ArchiveManager
 import com.subtitleedit.util.BatchRename
+import com.subtitleedit.util.SubtitleConversionOptions
 import java.io.File
 
 internal sealed interface MainActivityDialogUi {
@@ -104,7 +105,7 @@ internal fun MainFileOperationDialogs(
     subtitleConversionResult: SubtitleConversionResultUi?,
     archiveCreation: ArchiveCreationDialogUi?,
     onDismissSubtitleConversion: (Int) -> Unit,
-    onConvertSubtitle: (Int, Int, Boolean) -> Boolean,
+    onConvertSubtitle: (Int, Int, Boolean, SubtitleConversionOptions) -> Boolean,
     onDismissConversionResult: () -> Unit,
     onDismissArchiveCreation: () -> Unit,
     onCreateArchive: (ArchiveCreateSubmission) -> String?,
@@ -137,8 +138,8 @@ internal fun MainFileOperationDialogs(
         SubtitleConversionDialog(
             dialog = dialog,
             onDismiss = { onDismissSubtitleConversion(dialog.id) },
-            onConvert = { targetIndex, keepOriginal ->
-                onConvertSubtitle(dialog.id, targetIndex, keepOriginal)
+            onConvert = { targetIndex, keepOriginal, options ->
+                onConvertSubtitle(dialog.id, targetIndex, keepOriginal, options)
             }
         )
     }
@@ -307,11 +308,13 @@ private fun RenameDialog(
 private fun SubtitleConversionDialog(
     dialog: SubtitleConversionDialogUi,
     onDismiss: () -> Unit,
-    onConvert: (Int, Boolean) -> Boolean
+    onConvert: (Int, Boolean, SubtitleConversionOptions) -> Boolean
 ) {
     var targetIndex by remember(dialog) { mutableStateOf(dialog.initialTargetIndex) }
     var keepOriginal by remember(dialog) { mutableStateOf(false) }
     var converting by remember(dialog) { mutableStateOf(false) }
+    var options by remember(dialog) { mutableStateOf(SubtitleConversionOptions()) }
+    var showConversionOptions by remember(dialog) { mutableStateOf(false) }
 
     AppDialog(
         onDismissRequest = onDismiss,
@@ -333,6 +336,17 @@ private fun SubtitleConversionDialog(
                     horizontal = true,
                     onSelect = { targetIndex = it }
                 )
+                TextButton(
+                    enabled = !converting,
+                    onClick = { showConversionOptions = true }
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.subtitle_conversion_options_summary,
+                            subtitleConversionOptionsSummary(options)
+                        )
+                    )
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -356,7 +370,7 @@ private fun SubtitleConversionDialog(
             TextButton(
                 enabled = !converting,
                 onClick = {
-                    converting = onConvert(targetIndex, keepOriginal)
+                    converting = onConvert(targetIndex, keepOriginal, options)
                 }
             ) {
                 Text(stringResource(R.string.start_convert))
@@ -366,6 +380,16 @@ private fun SubtitleConversionDialog(
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
         }
     )
+    if (showConversionOptions) {
+        SubtitleConversionOptionsDialog(
+            initialOptions = options,
+            onApply = {
+                options = it
+                showConversionOptions = false
+            },
+            onDismiss = { showConversionOptions = false }
+        )
+    }
 }
 
 @Composable

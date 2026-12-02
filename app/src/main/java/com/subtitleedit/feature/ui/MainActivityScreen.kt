@@ -60,6 +60,7 @@ import com.subtitleedit.ui.components.AppInputDialog
 import com.subtitleedit.util.BatchRename
 import com.subtitleedit.util.FileOperationUiPolicy
 import com.subtitleedit.util.FileTypePolicy
+import com.subtitleedit.util.SubtitleConversionOptions
 import com.subtitleedit.model.FileSortDirection
 import com.subtitleedit.model.FileSortField
 import com.subtitleedit.model.FileBrowserViewMode
@@ -169,7 +170,7 @@ internal fun MainActivityScreen(
     subtitleConversionResult: SubtitleConversionResultUi?,
     archiveCreation: ArchiveCreationDialogUi?,
     onDismissSubtitleConversion: (Int) -> Unit,
-    onConvertSubtitle: (Int, Int, Boolean) -> Boolean,
+    onConvertSubtitle: (Int, Int, Boolean, SubtitleConversionOptions) -> Boolean,
     onDismissConversionResult: () -> Unit,
     onDismissArchiveCreation: () -> Unit,
     onCreateArchive: (ArchiveCreateSubmission) -> String?,

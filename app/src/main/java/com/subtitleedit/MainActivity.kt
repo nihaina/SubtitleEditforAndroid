@@ -103,6 +103,8 @@ import com.subtitleedit.util.DirectorySearchController
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.MediaCacheCleaner
 import com.subtitleedit.util.SubtitleFormatConverter
+import com.subtitleedit.util.SubtitleConversionOptions
+import com.subtitleedit.util.SubtitleOutputWriter
 import com.subtitleedit.util.UpdateChecker
 import com.subtitleedit.ui.settings.SettingsCacheItem
 import com.subtitleedit.ui.MediaCategoryRevealRequest
@@ -1876,14 +1878,18 @@ class MainActivity : AppComposeActivity() {
     private fun convertSelectedSubtitles(
         dialogId: Int,
         targetIndex: Int,
-        keepOriginal: Boolean
+        keepOriginal: Boolean,
+        options: SubtitleConversionOptions
     ): Boolean {
         val dialog = subtitleConversionDialog?.takeIf { it.id == dialogId } ?: return false
         val conversionSources = pendingSubtitleConversionSources ?: return false
         val targetFormats = SubtitleFormatConverter.supportedTargetFormats
         if (targetFormats.isEmpty()) return false
         val targetFormat = targetFormats[targetIndex.coerceIn(targetFormats.indices)]
-        val filesToConvert = conversionSources.filter { it.source.format != targetFormat }
+        val hasActiveOperations = options.activeOperations.isNotEmpty()
+        val (filesToConvert, skippedSources) = conversionSources.partition {
+            it.source.format != targetFormat || hasActiveOperations
+        }
         if (filesToConvert.isEmpty()) {
             showShortToast(getString(R.string.dialog_subtitle_convert_same_format))
             return false
@@ -1893,30 +1899,43 @@ class MainActivity : AppComposeActivity() {
             val conversionResult = withContext(Dispatchers.IO) {
                 runCatching {
                     val successFiles = mutableListOf<String>()
-                    val skippedFiles = conversionSources
-                        .filter { it.source.format == targetFormat }
-                        .map { it.file.name }
+                    val skippedFiles = skippedSources.map { it.file.name }
                     val failedFiles = mutableListOf<String>()
                     filesToConvert.forEach { conversionSource ->
                         runCatching {
-                            val targetFile = File(
-                                conversionSource.file.parentFile,
-                                "${conversionSource.file.nameWithoutExtension}.${SubtitleFormatConverter.extension(targetFormat)}"
-                            )
-                            if (targetFile.exists()) {
-                                error(
-                                    getString(
-                                        R.string.dialog_subtitle_convert_target_exists,
-                                        targetFile.name
-                                    )
-                                )
-                            }
+                            val sourceFile = conversionSource.file
+                            val extension = SubtitleFormatConverter.extension(targetFormat)
+                            val parent = requireNotNull(sourceFile.parentFile)
                             val convertedContent = SubtitleFormatConverter.convert(
                                 conversionSource.source,
-                                targetFormat
+                                targetFormat,
+                                options
                             )
-                            FileUtils.writeFile(targetFile, convertedContent)
-                            if (!keepOriginal && !conversionSource.file.delete()) {
+                            val targetFile = if (conversionSource.source.format == targetFormat) {
+                                // Same-format processing needs a distinct output so the source stays
+                                // available until the new copy has been written successfully.
+                                val outputName = SubtitleOutputWriter.writeText(
+                                    this@MainActivity,
+                                    Uri.fromFile(parent),
+                                    sourceFile.nameWithoutExtension,
+                                    extension,
+                                    convertedContent
+                                )
+                                File(parent, outputName)
+                            } else {
+                                val output = File(parent, "${sourceFile.nameWithoutExtension}.$extension")
+                                if (output.exists()) {
+                                    error(
+                                        getString(
+                                            R.string.dialog_subtitle_convert_target_exists,
+                                            output.name
+                                        )
+                                    )
+                                }
+                                FileUtils.writeFile(output, convertedContent)
+                                output
+                            }
+                            if (!keepOriginal && !sourceFile.delete()) {
                                 targetFile.delete()
                                 error("无法删除原文件")
                             }

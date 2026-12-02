@@ -56,6 +56,12 @@ object SubtitleFormatConverter {
     fun convert(source: Source, targetFormat: SubtitleParser.SubtitleFormat): String =
         convertSubtitleFormat(source.content, source.format, targetFormat)
 
+    internal fun convert(
+        source: Source,
+        targetFormat: SubtitleParser.SubtitleFormat,
+        options: SubtitleConversionOptions
+    ): String = SubtitleParser.convertFormat(source.content, source.format, targetFormat, options)
+
     fun extension(format: SubtitleParser.SubtitleFormat): String =
         when (format) {
             SubtitleParser.SubtitleFormat.SRT -> "srt"
