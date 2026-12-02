@@ -3,7 +3,11 @@ package com.subtitleedit.feature.ui
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -48,7 +52,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
@@ -88,118 +95,28 @@ internal fun SubtitleConversionOptionsDialog(
         title = { Text(stringResource(R.string.subtitle_conversion_options)) },
         text = {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Operation.entries.forEach { operation ->
-                    val title = stringResource(operation.title)
-                    val enabled = operation in draft.enabled
-                    val isExpanded = expanded == operation
-                    val containerColor by animateColorAsState(
-                        targetValue = when {
-                            isExpanded -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.48f)
-                            enabled -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
-                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                    OperationOptionCard(
+                        operation = operation,
+                        enabled = operation in draft.enabled,
+                        isExpanded = expanded == operation,
+                        options = draft,
+                        onToggleEnabled = { checked ->
+                            draft = draft.copy(
+                                enabled = if (checked) draft.enabled + operation else draft.enabled - operation
+                            )
+                            if (checked) expanded = operation
                         },
-                        animationSpec = AppMotion.state(),
-                        label = "option-card-bg"
-                    )
-                    val borderColor by animateColorAsState(
-                        targetValue = when {
-                            isExpanded -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-                            enabled -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        onToggleExpanded = {
+                            expanded = if (expanded == operation) null else operation
                         },
-                        animationSpec = AppMotion.state(),
-                        label = "option-card-border"
+                        onOptionsChange = { draft = it }
                     )
-                    val arrowRotation by animateFloatAsState(
-                        targetValue = if (isExpanded) 90f else 0f,
-                        animationSpec = AppMotion.state(),
-                        label = "option-arrow-rotation"
-                    )
-                    val shape = RoundedCornerShape(14.dp)
-
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().clip(shape),
-                        shape = shape,
-                        color = containerColor,
-                        border = BorderStroke(1.dp, borderColor)
-                    ) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 50.dp)
-                                    .padding(horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(
-                                    checked = enabled,
-                                    onCheckedChange = { checked ->
-                                        draft = draft.copy(
-                                            enabled = if (checked) draft.enabled + operation else draft.enabled - operation
-                                        )
-                                        if (checked) expanded = operation
-                                    },
-                                    modifier = Modifier.semantics { contentDescription = title }
-                                )
-                                Row(
-                                    Modifier
-                                        .weight(1f)
-                                        .clickable(role = Role.Button) {
-                                            expanded = if (isExpanded) null else operation
-                                        }
-                                        .padding(vertical = 12.dp, horizontal = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = title,
-                                        modifier = Modifier.weight(1f),
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontWeight = if (enabled || isExpanded) FontWeight.Medium else FontWeight.Normal
-                                        ),
-                                        color = if (isExpanded || enabled) {
-                                            MaterialTheme.colorScheme.onSurface
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
-                                    )
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_arrow_right),
-                                        contentDescription = null,
-                                        tint = if (isExpanded) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.size(18.dp).rotate(arrowRotation)
-                                    )
-                                }
-                            }
-                            AnimatedVisibility(
-                                visible = isExpanded,
-                                enter = expandVertically(animationSpec = AppMotion.enter()) +
-                                    fadeIn(animationSpec = AppMotion.enter()),
-                                exit = shrinkVertically(animationSpec = AppMotion.exit()) +
-                                    fadeOut(animationSpec = AppMotion.exit())
-                            ) {
-                                Column(Modifier.fillMaxWidth()) {
-                                    HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                                    )
-                                    Column(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        OperationFields(operation, draft) { draft = it }
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
             }
         },
@@ -210,6 +127,134 @@ internal fun SubtitleConversionOptionsDialog(
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
         }
     )
+}
+
+private val optionCardShape = RoundedCornerShape(14.dp)
+
+@Composable
+private fun OperationOptionCard(
+    operation: Operation,
+    enabled: Boolean,
+    isExpanded: Boolean,
+    options: SubtitleConversionOptions,
+    onToggleEnabled: (Boolean) -> Unit,
+    onToggleExpanded: () -> Unit,
+    onOptionsChange: (SubtitleConversionOptions) -> Unit
+) {
+    val title = stringResource(operation.title)
+    val containerColor by animateColorAsState(
+        targetValue = when {
+            isExpanded -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.48f)
+            enabled -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+        },
+        animationSpec = AppMotion.fast(),
+        label = "option-card-bg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isExpanded -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+            enabled -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        },
+        animationSpec = AppMotion.fast(),
+        label = "option-card-border"
+    )
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (isExpanded) 90f else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "option-arrow-rotation"
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(optionCardShape)
+            .drawBehind {
+                val radius = 14.dp.toPx()
+                val corner = CornerRadius(radius, radius)
+                drawRoundRect(color = containerColor, cornerRadius = corner)
+                drawRoundRect(
+                    color = borderColor,
+                    cornerRadius = corner,
+                    style = Stroke(width = 1.dp.toPx())
+                )
+            }
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 50.dp)
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Checkbox(
+                checked = enabled,
+                onCheckedChange = onToggleEnabled,
+                modifier = Modifier.semantics { contentDescription = title }
+            )
+            Row(
+                Modifier
+                    .weight(1f)
+                    .clickable(role = Role.Button, onClick = onToggleExpanded)
+                    .padding(vertical = 12.dp, horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = if (enabled || isExpanded) FontWeight.Medium else FontWeight.Normal
+                    ),
+                    color = if (isExpanded || enabled) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+                Icon(
+                    painter = painterResource(R.drawable.ic_arrow_right),
+                    contentDescription = null,
+                    tint = if (isExpanded) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier
+                        .size(18.dp)
+                        .graphicsLayer { rotationZ = arrowRotation }
+                )
+            }
+        }
+        AnimatedVisibility(
+            visible = isExpanded,
+            enter = expandVertically(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                expandFrom = Alignment.Top
+            ) + fadeIn(animationSpec = tween(durationMillis = 150)),
+            exit = shrinkVertically(
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                shrinkTowards = Alignment.Top
+            ) + fadeOut(animationSpec = tween(durationMillis = 120))
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                )
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OperationFields(operation, options, onOptionsChange)
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
