@@ -1,44 +1,69 @@
 package com.subtitleedit.feature.ui
 
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.subtitleedit.R
 import com.subtitleedit.ui.components.AppDialog
+import com.subtitleedit.ui.theme.AppMotion
 import com.subtitleedit.util.SubtitleConversionOptions
 import com.subtitleedit.util.SubtitleConversionOptions.Operation
 import com.subtitleedit.util.SubtitleFormattingTagOps.Kind
@@ -62,45 +87,117 @@ internal fun SubtitleConversionOptionsDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.subtitle_conversion_options)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Operation.entries.forEach { operation ->
                     val title = stringResource(operation.title)
                     val enabled = operation in draft.enabled
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    val isExpanded = expanded == operation
+                    val containerColor by animateColorAsState(
+                        targetValue = when {
+                            isExpanded -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.48f)
+                            enabled -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                        },
+                        animationSpec = AppMotion.state(),
+                        label = "option-card-bg"
+                    )
+                    val borderColor by animateColorAsState(
+                        targetValue = when {
+                            isExpanded -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                            enabled -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        },
+                        animationSpec = AppMotion.state(),
+                        label = "option-card-border"
+                    )
+                    val arrowRotation by animateFloatAsState(
+                        targetValue = if (isExpanded) 90f else 0f,
+                        animationSpec = AppMotion.state(),
+                        label = "option-arrow-rotation"
+                    )
+                    val shape = RoundedCornerShape(14.dp)
+
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().clip(shape),
+                        shape = shape,
+                        color = containerColor,
+                        border = BorderStroke(1.dp, borderColor)
                     ) {
-                        Checkbox(
-                            checked = enabled,
-                            onCheckedChange = { checked ->
-                                draft = draft.copy(
-                                    enabled = if (checked) draft.enabled + operation else draft.enabled - operation
+                        Column(Modifier.fillMaxWidth()) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 50.dp)
+                                    .padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = enabled,
+                                    onCheckedChange = { checked ->
+                                        draft = draft.copy(
+                                            enabled = if (checked) draft.enabled + operation else draft.enabled - operation
+                                        )
+                                        if (checked) expanded = operation
+                                    },
+                                    modifier = Modifier.semantics { contentDescription = title }
                                 )
-                                if (checked) expanded = operation
-                            },
-                            modifier = Modifier.semantics { contentDescription = title }
-                        )
-                        val selected = expanded == operation
-                        Row(
-                            Modifier.weight(1f)
-                                .clickable(role = Role.Button) { expanded = if (selected) null else operation }
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(title, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface)
-                            Icon(
-                                painterResource(R.drawable.ic_arrow_right),
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp).rotate(if (selected) 90f else 0f)
-                            )
-                        }
-                    }
-                    if (expanded == operation) {
-                        Column(
-                            Modifier.fillMaxWidth().padding(start = 12.dp, bottom = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            OperationFields(operation, draft) { draft = it }
+                                Row(
+                                    Modifier
+                                        .weight(1f)
+                                        .clickable(role = Role.Button) {
+                                            expanded = if (isExpanded) null else operation
+                                        }
+                                        .padding(vertical = 12.dp, horizontal = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = title,
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = if (enabled || isExpanded) FontWeight.Medium else FontWeight.Normal
+                                        ),
+                                        color = if (isExpanded || enabled) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_arrow_right),
+                                        contentDescription = null,
+                                        tint = if (isExpanded) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(18.dp).rotate(arrowRotation)
+                                    )
+                                }
+                            }
+                            AnimatedVisibility(
+                                visible = isExpanded,
+                                enter = expandVertically(animationSpec = AppMotion.enter()) +
+                                    fadeIn(animationSpec = AppMotion.enter()),
+                                exit = shrinkVertically(animationSpec = AppMotion.exit()) +
+                                    fadeOut(animationSpec = AppMotion.exit())
+                            ) {
+                                Column(Modifier.fillMaxWidth()) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                    )
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OperationFields(operation, draft) { draft = it }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -115,6 +212,7 @@ internal fun SubtitleConversionOptionsDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OperationFields(
     operation: Operation,
@@ -123,12 +221,7 @@ private fun OperationFields(
 ) {
     when (operation) {
         Operation.DELETE_LINES -> {
-            NumberField(R.string.subtitle_conversion_delete_first, options.deleteFirst) {
-                onChange(options.copy(deleteFirst = it))
-            }
-            NumberField(R.string.subtitle_conversion_delete_last, options.deleteLast) {
-                onChange(options.copy(deleteLast = it))
-            }
+            DeleteLineCountFields(options, onChange)
             OutlinedTextField(
                 value = options.deleteContaining,
                 onValueChange = { onChange(options.copy(deleteContaining = it)) },
@@ -138,11 +231,21 @@ private fun OperationFields(
             )
         }
         Operation.REMOVE_FORMATTING -> {
-            formattingChoices.forEach { (kind, label) ->
-                val checked = kind in options.formattingToRemove
-                OptionCheck(label, checked) { selected ->
-                    val kinds = if (selected) options.formattingToRemove + kind else options.formattingToRemove - kind
-                    onChange(options.copy(formattingToRemove = kinds))
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                formattingChoices.forEach { (kind, label) ->
+                    val checked = kind in options.formattingToRemove
+                    FilterChip(
+                        selected = checked,
+                        onClick = {
+                            val kinds = if (!checked) options.formattingToRemove + kind else options.formattingToRemove - kind
+                            onChange(options.copy(formattingToRemove = kinds))
+                        },
+                        label = { Text(stringResource(label)) }
+                    )
                 }
             }
         }
@@ -156,11 +259,24 @@ private fun OperationFields(
             NumberField(R.string.subtitle_conversion_offset_ms, options.offsetMs.toInt()) {
                 onChange(options.copy(offsetMs = it.toLong()))
             }
-            Column(Modifier.selectableGroup()) {
-                OffsetDirection(R.string.subtitle_conversion_offset_forward, options.offsetForward) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OffsetDirectionPill(
+                    label = R.string.subtitle_conversion_offset_forward,
+                    selected = options.offsetForward,
+                    modifier = Modifier.weight(1f)
+                ) {
                     onChange(options.copy(offsetForward = true))
                 }
-                OffsetDirection(R.string.subtitle_conversion_offset_backward, !options.offsetForward) {
+                OffsetDirectionPill(
+                    label = R.string.subtitle_conversion_offset_backward,
+                    selected = !options.offsetForward,
+                    modifier = Modifier.weight(1f)
+                ) {
                     onChange(options.copy(offsetForward = false))
                 }
             }
@@ -187,48 +303,169 @@ private fun OperationFields(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NumberField(@StringRes label: Int, value: Int, onChange: (Int) -> Unit) {
-    var input by remember(label) { mutableStateOf(value.toString()) }
-    OutlinedTextField(
-        value = input,
-        onValueChange = { candidate ->
-            val number = if (candidate.isEmpty()) 0 else candidate.toIntOrNull()
-            if (number != null && candidate.all { it in '0'..'9' }) {
-                input = candidate
-                onChange(number)
-            }
-        },
-        label = { Text(stringResource(label)) },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+internal fun DeleteLineCountFields(
+    options: SubtitleConversionOptions,
+    onChange: (SubtitleConversionOptions) -> Unit
+) {
+    val measureText = rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.bodyLarge
+    val firstLabel = stringResource(R.string.subtitle_conversion_delete_first)
+    val lastLabel = stringResource(R.string.subtitle_conversion_delete_last)
+    val labelWidth = maxOf(
+        measureText.measure(firstLabel, style = labelStyle, maxLines = 1).size.width,
+        measureText.measure(lastLabel, style = labelStyle, maxLines = 1).size.width
     )
+    val padding = OutlinedTextFieldDefaults.contentPadding()
+    val direction = LocalLayoutDirection.current
+    val horizontalPadding = padding.calculateLeftPadding(direction) + padding.calculateRightPadding(direction)
+    val density = LocalDensity.current
+    val minFieldWidth = with(density) { labelWidth.toDp() } + horizontalPadding
+    val spacing = 8.dp
+
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val sideBySideWidth = with(density) { ((constraints.maxWidth - spacing.roundToPx()) / 2).toDp() }
+        val sideBySide = sideBySideWidth >= minFieldWidth
+        val fieldModifier = Modifier.width(if (sideBySide) sideBySideWidth else maxWidth)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(spacing),
+            verticalArrangement = Arrangement.spacedBy(spacing),
+            maxItemsInEachRow = if (sideBySide) 2 else 1
+        ) {
+            NumberField(
+                label = R.string.subtitle_conversion_delete_first,
+                value = options.deleteFirst,
+                modifier = fieldModifier,
+                labelAbove = !sideBySide
+            ) {
+                onChange(options.copy(deleteFirst = it))
+            }
+            NumberField(
+                label = R.string.subtitle_conversion_delete_last,
+                value = options.deleteLast,
+                modifier = fieldModifier,
+                labelAbove = !sideBySide
+            ) {
+                onChange(options.copy(deleteLast = it))
+            }
+        }
+    }
+}
+
+@Composable
+private fun NumberField(
+    @StringRes label: Int,
+    value: Int,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    labelAbove: Boolean = false,
+    onChange: (Int) -> Unit
+) {
+    val title = stringResource(label)
+    var input by remember(label) { mutableStateOf(value.toString()) }
+    LaunchedEffect(value) {
+        if ((input.toIntOrNull() ?: 0) != value) {
+            input = value.toString()
+        }
+    }
+    val floatingLabel: (@Composable () -> Unit)? = if (labelAbove) null else ({ Text(title) })
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (labelAbove) {
+            Text(
+                text = title,
+                modifier = Modifier.semantics { hideFromAccessibility() },
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
+        val inputModifier = Modifier.fillMaxWidth()
+        OutlinedTextField(
+            value = input,
+            onValueChange = { candidate ->
+                val number = if (candidate.isEmpty()) 0 else candidate.toIntOrNull()
+                if (number != null && candidate.all { it in '0'..'9' }) {
+                    input = candidate
+                    onChange(number)
+                }
+            },
+            label = floatingLabel,
+            modifier = if (labelAbove) inputModifier.semantics { contentDescription = title } else inputModifier,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+        )
+    }
+}
+
+@Composable
+private fun OffsetDirectionPill(
+    @StringRes label: Int,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(8.dp)
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)
+        },
+        animationSpec = AppMotion.fast(),
+        label = "offset-pill-bg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+        } else {
+            MaterialTheme.colorScheme.outlineVariant
+        },
+        animationSpec = AppMotion.fast(),
+        label = "offset-pill-border"
+    )
+    Surface(
+        modifier = modifier
+            .heightIn(min = 36.dp)
+            .clip(shape)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
+        shape = shape,
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = stringResource(label),
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+        }
+    }
 }
 
 @Composable
 private fun OptionCheck(@StringRes label: Int, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .toggleable(checked, role = Role.Checkbox, onValueChange = onChange),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .toggleable(checked, role = Role.Checkbox, onValueChange = onChange)
+            .padding(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Checkbox(checked = checked, onCheckedChange = null)
-        Text(stringResource(label), color = MaterialTheme.colorScheme.onSurface)
-    }
-}
-
-@Composable
-private fun OffsetDirection(@StringRes label: Int, selected: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .selectable(selected, role = Role.RadioButton, onClick = onClick),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        RadioButton(selected = selected, onClick = null)
-        Text(stringResource(label), color = MaterialTheme.colorScheme.onSurface)
+        Text(
+            text = stringResource(label),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
     }
 }
 
