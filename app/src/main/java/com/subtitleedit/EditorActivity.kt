@@ -1189,22 +1189,16 @@ class EditorActivity : AppCompatActivity() {
         val inserted = replacements.mapIndexed { offset, parsed ->
             val position = start + offset
             val previous = if (sameOrder) current[position] else previousById[parsed.stableId]
-            val next = replacements.getOrNull(offset + 1)
-                ?: current.getOrNull(start + removedCount)
-            val retainLrcBoundary = stateModel.currentFormat == SubtitleParser.SubtitleFormat.LRC &&
-                previous?.endTimeModified == true && !parsed.endTimeModified && next != null &&
-                parsed.endTime == next.startTime - 24L
-            val updated = if (retainLrcBoundary) parsed.copy(endTime = next!!.startTime) else parsed
             if (previous != null) {
-                if (sourceEntryFieldsDiffer(previous, updated) || previous.index != position + 1) {
-                    EditorDocumentOperations.updateFields(previous, updated)
+                if (sourceEntryFieldsDiffer(previous, parsed) || previous.index != position + 1) {
+                    EditorDocumentOperations.updateFields(previous, parsed)
                     previous.index = position + 1
                     changedPositions += position
                 }
                 previous
             } else {
                 changedPositions += position
-                updated.copy(index = position + 1)
+                parsed.copy(index = position + 1)
             }
         }
         if (!sameOrder) {
@@ -1256,7 +1250,7 @@ class EditorActivity : AppCompatActivity() {
             if (stateModel.currentFormat == SubtitleParser.SubtitleFormat.LRC) {
                 stateModel.documentState.documentLrcVariant = parsedDocument.lrcVariant
             }
-            applySourceViewEntries(normalizeSourceViewEntries(parsedDocument.entries))
+            applySourceViewEntries(parsedDocument.entries)
             // Re-evaluate global cue features once this full parse is accepted.
             // Removing an offset/roll-up marker must let later edits stay local.
             sourceLineEditController.prepareDocument(sourceSnapshot, stateModel.currentFormat)
@@ -1272,30 +1266,6 @@ class EditorActivity : AppCompatActivity() {
                 sourceContent = sourceSnapshot,
                 debounceMs = 0L
             )
-        }
-    }
-
-    /**
-     * LRC parsing intentionally gives cues without an explicit terminator a 24 ms
-     * implicit gap before the next cue. When a user deletes an existing terminator
-     * in source view, retain the former explicit boundary for the in-memory row so
-     * switching to list view does not show a spurious 24 ms drift.
-     */
-    private fun normalizeSourceViewEntries(parsed: List<SubtitleEntry>): List<SubtitleEntry> {
-        if (stateModel.currentFormat != SubtitleParser.SubtitleFormat.LRC) return parsed
-        val previous = stateModel.subtitleEntries
-        return parsed.mapIndexed { index, entry ->
-            val old = previous.getOrNull(index)
-            val next = parsed.getOrNull(index + 1)
-            if (old?.endTimeModified == true &&
-                !entry.endTimeModified &&
-                next != null &&
-                entry.endTime == next.startTime - 24L
-            ) {
-                entry.copy(endTime = next.startTime, endTimeModified = false)
-            } else {
-                entry
-            }
         }
     }
 
@@ -1854,7 +1824,7 @@ class EditorActivity : AppCompatActivity() {
                         // timestamp edits, and malformed-then-repaired cues, so parse the current
                         // source before exposing list view.
                         val parsed = withContext(Dispatchers.Default) {
-                            SubtitleParser.parseDocument(
+                            SubtitleParser.parseEditorDocument(
                                 editedContent,
                                 format = stateModel.currentFormat
                             )
@@ -1869,7 +1839,7 @@ class EditorActivity : AppCompatActivity() {
                         if (stateModel.currentFormat == SubtitleParser.SubtitleFormat.LRC) {
                             stateModel.documentState.documentLrcVariant = parsed.lrcVariant
                         }
-                        applySourceViewEntries(normalizeSourceViewEntries(parsed.entries))
+                        applySourceViewEntries(parsed.entries)
                         sourceLineEditController.prepareDocument(editedContent, stateModel.currentFormat)
                         stateModel.documentState.sourceViewEntriesGeneration =
                             stateModel.documentState.sourceViewEditGeneration
@@ -1915,7 +1885,7 @@ class EditorActivity : AppCompatActivity() {
         sourceListParseJob = lifecycleScope.launch {
             try {
                 val document = withContext(Dispatchers.Default) {
-                    SubtitleParser.parseDocument(content, format = format)
+                    SubtitleParser.parseEditorDocument(content, format = format)
                 }
                 if (!isActive || stateModel.isSourceViewMode ||
                     stateModel.sourceViewContent != content ||
@@ -1954,7 +1924,7 @@ class EditorActivity : AppCompatActivity() {
         if (stateModel.currentFormat == SubtitleParser.SubtitleFormat.LRC) {
             stateModel.documentState.documentLrcVariant = document.lrcVariant
         }
-        applySourceViewEntries(normalizeSourceViewEntries(document.entries))
+        applySourceViewEntries(document.entries)
         sourceLineEditController.prepareDocument(content, stateModel.currentFormat)
         stateModel.documentState.sourceViewEntriesGeneration = generation
         stateModel.sourceViewNeedsListSync = false
@@ -2074,7 +2044,7 @@ class EditorActivity : AppCompatActivity() {
         lifecycleScope.launch {
             try {
                 val (document, preparedSource) = withContext(Dispatchers.Default) {
-                    val document = stateModel.subtitleRepository.load(content, draftFileName)
+                    val document = stateModel.subtitleRepository.loadForEditing(content, draftFileName)
                     val source = if (document.format.isSourceOnly) {
                         SourceEditorView.prepareDocumentText(content)
                     } else null

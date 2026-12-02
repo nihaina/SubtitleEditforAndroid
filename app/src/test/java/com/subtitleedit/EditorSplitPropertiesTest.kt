@@ -172,7 +172,7 @@ class EditorSplitPropertiesTest {
             assertEquals(1_500L, right.startTime)
             assertEquals(original.endTime, right.endTime)
             assertEquals(explicitEnd, right.endTimeModified)
-            val saved = SubtitleParser.parseDocument(
+            val saved = SubtitleParser.parseEditorDocument(
                 model.buildSaveContent(requireNonEmptyList = true)!!, fileName
             )
             assertEquals(1_500L, saved.entries[1].startTime)

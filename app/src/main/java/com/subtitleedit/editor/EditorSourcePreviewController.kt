@@ -22,7 +22,7 @@ internal class EditorSourcePreviewController(
     private val onParsed: (Long, String, SubtitleDocument) -> Unit,
     private val debounceMillis: Long = 350L,
     private val parseDocument: suspend (String, SubtitleParser.SubtitleFormat) -> SubtitleDocument =
-        { content, format -> SubtitleParser.parseDocument(content, format = format) }
+        { content, format -> SubtitleParser.parseEditorDocument(content, format = format) }
 ) {
     private var previewJob: Job? = null
     // SubtitleParser is synchronous and does not observe coroutine cancellation while it is

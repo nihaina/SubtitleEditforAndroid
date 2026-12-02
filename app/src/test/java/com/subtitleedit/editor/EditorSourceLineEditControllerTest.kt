@@ -156,6 +156,35 @@ class EditorSourceLineEditControllerTest {
         assertTrue(controller.requiresFullParse(content, content.replace("500", "700"), SubtitleParser.SubtitleFormat.LRC, 8, 11, 11))
     }
 
+    @Test
+    fun deletingAnLrcTerminatorClosesOnlyItsOwnGap() {
+        val format = SubtitleParser.SubtitleFormat.LRC
+        val before = "[0:01]One\n[0:02]\n[0:03]Two\n[0:07]Three"
+        val after = before.replace("[0:02]\n", "")
+        val entries = SubtitleParser.parseEditorDocument(before, "song.lrc").entries
+        val offset = before.indexOf("[0:02]")
+        val edit = controller(format, after.lines(), entries)
+            .resolveBlock(before, after, 1, 1, 1, offset, offset)
+
+        assertNotNull(edit)
+        assertEquals(3_000L, edit!!.entries[0].endTime)
+        assertEquals(7_000L, edit.entries[1].endTime)
+    }
+
+    @Test
+    fun editingLyricTextAfterATerminatorKeepsItsImplicitEnd() {
+        val format = SubtitleParser.SubtitleFormat.LRC
+        val content = "[0:01]One\n[0:02]\n[0:03]Two\n[0:07]Three"
+        val entries = SubtitleParser.parseEditorDocument(content, "song.lrc").entries
+        val changedLines = content.replace("Two", "Changed").lines()
+        val edit = controller(format, changedLines, entries).resolve(2, 1, 1)
+
+        assertNotNull(edit)
+        assertEquals(1, edit!!.entryIndex)
+        assertEquals("Changed", edit.entry.text)
+        assertEquals(7_000L, edit.entry.endTime)
+    }
+
     @Test fun repeatedLocalEditsReuseTheUnchangedCueIndexPrefix() {
         val lines = mutableListOf<String>()
         repeat(1_000) { index -> lines += listOf("${index + 1}", "00:00:01,000 --> 00:00:02,000", "row $index", "") }

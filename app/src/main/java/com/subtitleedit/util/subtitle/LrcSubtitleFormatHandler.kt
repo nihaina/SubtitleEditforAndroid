@@ -49,7 +49,15 @@ object LrcSubtitleFormatHandler : SubtitleFormatHandler {
         }
     }
 
-    override fun load(lines: List<String>, fileName: String?): SubtitleDocument {
+    override fun load(lines: List<String>, fileName: String?): SubtitleDocument =
+        load(lines, implicitGapMs = MINIMUM_GAP_MS)
+
+    internal fun loadForEditing(lines: List<String>): SubtitleDocument = load(lines, implicitGapMs = 0L)
+
+    internal fun lyricCueCount(line: String): Int =
+        parseLeadingTags(line.trimStart('\uFEFF'))?.takeIf { it.text.isNotEmpty() }?.tags?.size ?: 0
+
+    private fun load(lines: List<String>, implicitGapMs: Long): SubtitleDocument {
         val metadata = mutableListOf<String>()
         val timedTexts = mutableListOf<TimedText>()
         var sawThreeDigitFraction = false
@@ -92,7 +100,7 @@ object LrcSubtitleFormatHandler : SubtitleFormatHandler {
             val explicitEndTime = next?.takeIf { it.text.isEmpty() }?.timeMs
             var endTime = when {
                 explicitEndTime != null -> explicitEndTime
-                next != null -> next.timeMs - MINIMUM_GAP_MS
+                next != null -> next.timeMs - implicitGapMs
                 else -> timedText.timeMs + optimalFinalDurationMs(timedText.text, noEndTime)
             }
             if (endTime <= timedText.timeMs) endTime = timedText.timeMs + 1

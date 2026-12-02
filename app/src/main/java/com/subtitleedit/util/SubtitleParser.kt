@@ -50,12 +50,28 @@ object SubtitleParser {
         content: String,
         fileName: String? = null,
         format: SubtitleFormat? = null
+    ): SubtitleDocument = parseDocument(content, fileName, format, forEditing = false)
+
+    internal fun parseEditorDocument(
+        content: String,
+        fileName: String? = null,
+        format: SubtitleFormat? = null
+    ): SubtitleDocument = parseDocument(content, fileName, format, forEditing = true)
+
+    private fun parseDocument(
+        content: String,
+        fileName: String?,
+        format: SubtitleFormat?,
+        forEditing: Boolean
     ): SubtitleDocument {
         val lines = content.toSubtitleLines()
         // Reuse the line list already required by the selected handler.  Calling the public
         // detectFormat overload here would normalize and split the whole document a second
         // time, which is a sizeable transient allocation for large subtitle files.
         val selectedFormat = format ?: detectFormat(content, fileName, lines)
+        if (forEditing && selectedFormat == SubtitleFormat.LRC) {
+            return LrcSubtitleFormatHandler.loadForEditing(lines)
+        }
         val handler = handlerFor(selectedFormat)
         if (handler != null) return handler.load(lines, fileName)
 

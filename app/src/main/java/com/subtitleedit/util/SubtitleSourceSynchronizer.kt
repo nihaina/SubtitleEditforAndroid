@@ -1307,8 +1307,7 @@ object SubtitleSourceSynchronizer {
                     val newNext = newEntries.getOrNull(endIndex + 1)
                     val timingChanged = lrcTimingChanged(oldEnd, newEnd, oldNext, newNext, lrcVariant)
                     val hasTerminator = cue.terminatorLineIndex != null
-                    // LRC without a terminator is parsed as next.start - 24ms. Preserve
-                    // that original form when the pair's timing was not edited.
+                    // Preserve the original terminator layout when the pair's timing was not edited.
                     val shouldHaveTerminator = when {
                         newEnd == null -> false
                         !timingChanged -> hasTerminator
@@ -1609,10 +1608,7 @@ object SubtitleSourceSynchronizer {
     ): Boolean {
         if (lrcVariant == LrcVariant.NO_END_TIME) return false
         if (next == null) return true
-        if (lrcTimesEquivalent(entry.endTime, next.startTime, lrcVariant)) return false
-        if (entry.endTimeModified) return true
-        if (next.startTime - entry.endTime == LRC_IMPLICIT_END_GAP_MS) return false
-        return true
+        return !lrcTimesEquivalent(entry.endTime, next.startTime, lrcVariant)
     }
 
     private fun lrcTimesEquivalent(
@@ -1766,5 +1762,4 @@ object SubtitleSourceSynchronizer {
         RegexOption.IGNORE_CASE
     )
 
-    private const val LRC_IMPLICIT_END_GAP_MS = 24L
 }

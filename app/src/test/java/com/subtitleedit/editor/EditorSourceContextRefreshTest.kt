@@ -84,7 +84,7 @@ class EditorSourceContextRefreshTest {
         cases.forEach { (format, before, inserted) ->
             val after = before + inserted
             val lines = before.split('\n')
-            val rows = SubtitleParser.parseDocument(before, format = format).entries
+            val rows = SubtitleParser.parseEditorDocument(before, format = format).entries
             val controller = EditorSourceLineEditController({ lines.size }, { lines[it] }, { format }, { rows })
             controller.prepareDocument(before, format)
             assertTrue(controller.requiresFullParse(before, after, format, before.length, before.length, after.length))
@@ -97,7 +97,7 @@ class EditorSourceContextRefreshTest {
 
     /** Mirrors installation only after a generation-checked full source parse is accepted. */
     private suspend fun verifyContextRefresh(before: String, after: String, format: SubtitleFormat, target: String) {
-        var rows: List<SubtitleEntry> = SubtitleParser.parseDocument(before, format = format).entries
+        var rows: List<SubtitleEntry> = SubtitleParser.parseEditorDocument(before, format = format).entries
         var lines = before.split('\n')
         val lineController = EditorSourceLineEditController({ lines.size }, { lines[it] }, { format }, { rows })
         lineController.prepareDocument(before, format)
@@ -124,7 +124,7 @@ class EditorSourceContextRefreshTest {
             val targetLine = after.substring(0, probeOffset).count { it == '\n' }
             lineController.invalidateLineIndex(targetLine)
             val update = lineController.resolveBlock(after, edited, targetLine, 1, 1, probeOffset, probeOffset)!!
-            val expected = SubtitleParser.parseDocument(edited, format = format).entries
+            val expected = SubtitleParser.parseEditorDocument(edited, format = format).entries
                 .subList(update.entryIndex, update.entryIndex + update.entries.size)
             assertEquals(expected.map { it.startTime }, update.entries.map { it.startTime })
             assertEquals(expected.map { it.endTime }, update.entries.map { it.endTime })

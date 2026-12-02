@@ -743,7 +743,7 @@ Second
     @Test
     fun restoringDeletedLrcCueRestoresItsTerminator() {
         val source = "[00:01.00]First\n[00:02.00]Removed\n[00:02.50]\n[00:03.00]Second\n"
-        val original = SubtitleParser.parseLRC(source)
+        val original = SubtitleParser.parseEditorDocument(source, "song.lrc").entries
         val deleted = SubtitleSourceSynchronizer.apply(
             source,
             SubtitleParser.SubtitleFormat.LRC,
@@ -754,7 +754,7 @@ Second
         val restored = SubtitleSourceSynchronizer.apply(
             deleted,
             SubtitleParser.SubtitleFormat.LRC,
-            SubtitleParser.parseLRC(deleted),
+            SubtitleParser.parseEditorDocument(deleted, "song.lrc").entries,
             original
         )
 
@@ -764,7 +764,7 @@ Second
     @Test
     fun lrcImplicitEndKeepsMissingTerminatorAtCentisecondPrecision() {
         val source = "[00:01.00]First\n[00:05.72]Second\n"
-        val oldEntries = SubtitleParser.parseLRC(source)
+        val oldEntries = SubtitleParser.parseEditorDocument(source, "song.lrc").entries
         val updated = SubtitleSourceSynchronizer.apply(
             source,
             SubtitleParser.SubtitleFormat.LRC,
@@ -773,7 +773,7 @@ Second
         )
 
         assertEquals("[00:01.00]Changed\n[00:05.72]Second\n", updated)
-        assertEquals(5_696L, SubtitleParser.parseLRC(updated)[0].endTime)
+        assertEquals(5_720L, SubtitleParser.parseEditorDocument(updated, "song.lrc").entries[0].endTime)
     }
 
     @Test

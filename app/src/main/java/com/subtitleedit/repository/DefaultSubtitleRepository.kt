@@ -12,6 +12,9 @@ internal class DefaultSubtitleRepository : SubtitleRepository {
     override fun load(content: String, fileName: String?): SubtitleDocument =
         SubtitleParser.parseDocument(content, fileName)
 
+    override fun loadForEditing(content: String, fileName: String?): SubtitleDocument =
+        SubtitleParser.parseEditorDocument(content, fileName)
+
     override fun save(document: SubtitleDocument): String = SubtitleParser.serialize(document)
 
     override fun convert(

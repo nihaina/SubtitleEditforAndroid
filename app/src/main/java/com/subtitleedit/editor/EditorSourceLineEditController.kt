@@ -3,6 +3,7 @@ package com.subtitleedit.editor
 import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.util.SubtitleParser
 import com.subtitleedit.util.SubtitleEntryOps
+import com.subtitleedit.util.subtitle.LrcSubtitleFormatHandler
 import com.subtitleedit.util.subtitle.SrtSubtitleFormatHandler
 import com.subtitleedit.util.subtitle.WebVttSubtitleFormatHandler
 
@@ -201,6 +202,18 @@ internal class EditorSourceLineEditController(
         if (oldLineCount != newLineCount) return null
         val count = lineCount()
         if (startLine !in 0 until count) return null
+        if (currentFormat() == SubtitleParser.SubtitleFormat.LRC) {
+            val currentEntries = entries()
+            val index = cueIndexBeforeLine(startLine)
+            val current = currentEntries.getOrNull(index) ?: return null
+            val parsed = SubtitleParser.parseEditorDocument(lineText(startLine), format = currentFormat())
+                .entries.singleOrNull() ?: return null
+            if (parsed.startTime != current.startTime) return null
+            if (index < currentEntries.lastIndex || current.endTimeModified) {
+                return Update(index, current.copy(text = parsed.text))
+            }
+            return Update(index, parsed.copy(stableId = current.stableId))
+        }
 
         var blockStart = startLine
         while (blockStart > 0 && lineText(blockStart - 1).isNotBlank()) blockStart--
@@ -212,7 +225,7 @@ internal class EditorSourceLineEditController(
                 append(lineText(line))
             }
         }
-        val parsed = SubtitleParser.parseDocument(block, format = currentFormat()).entries
+        val parsed = SubtitleParser.parseEditorDocument(block, format = currentFormat()).entries
         if (parsed.size != 1) return null
 
         val index = cueIndexBeforeLine(blockStart)
@@ -248,8 +261,8 @@ internal class EditorSourceLineEditController(
         if (oldStartOffset != null && newStartOffset != null) {
             val oldBlock = blockTextAtOffset(before, oldStartOffset, oldLineCount, format)
             val newBlock = blockTextAtOffset(after, newStartOffset, newLineCount, format)
-            val oldParsed = SubtitleParser.parseDocument(oldBlock.text, format = format).entries
-            val newParsed = SubtitleParser.parseDocument(newBlock.text, format = format).entries
+            val oldParsed = SubtitleParser.parseEditorDocument(oldBlock.text, format = format).entries
+            val newParsed = SubtitleParser.parseEditorDocument(newBlock.text, format = format).entries
             val entryIndex = cueIndexBeforeLine(newBlock.startLine)
             val currentEntries = entries()
             if (entryIndex < 0 || entryIndex + oldParsed.size > currentEntries.size) return null
@@ -268,8 +281,8 @@ internal class EditorSourceLineEditController(
         val newBounds = blockBounds(newLines, startLine, newLineCount, format)
         val oldBlock = slice(before, oldLines, oldBounds, format)
         val newBlock = slice(after, newLines, newBounds, format)
-        val oldParsed = SubtitleParser.parseDocument(oldBlock, format = format).entries
-        val newParsed = SubtitleParser.parseDocument(newBlock, format = format).entries
+        val oldParsed = SubtitleParser.parseEditorDocument(oldBlock, format = format).entries
+        val newParsed = SubtitleParser.parseEditorDocument(newBlock, format = format).entries
         val entryIndex = countEntriesBefore(oldLines, oldBounds.first, format)
         val currentEntries = entries()
         if (entryIndex < 0 || entryIndex + oldParsed.size > currentEntries.size) return null
@@ -301,6 +314,22 @@ internal class EditorSourceLineEditController(
                     endTime = (entryIndex + index + 1) * TXT_ENTRY_DURATION_MS
                 )
             }
+        } else if (format == SubtitleParser.SubtitleFormat.LRC) {
+            val oldLast = oldParsed.lastOrNull()
+            val currentLast = previous.lastOrNull()
+            val newLast = newParsed.lastOrNull()
+            // The final line in the block may only be there to infer its neighbor's end.
+            // Its own end depends on the text and time tags beyond the block.
+            if (oldLast != null && currentLast != null && newLast != null &&
+                oldLast.startTime == currentLast.startTime && oldLast.text == currentLast.text &&
+                oldLast.startTime == newLast.startTime && oldLast.text == newLast.text &&
+                oldLast.endTime == newLast.endTime && !newLast.endTimeModified
+            ) {
+                newParsed.dropLast(1) + newLast.copy(
+                    endTime = currentLast.endTime,
+                    endTimeModified = currentLast.endTimeModified
+                )
+            } else newParsed
         } else newParsed
 
         // A one-row-to-two-row split creates two new subtitle identities. For other structural
@@ -346,8 +375,11 @@ internal class EditorSourceLineEditController(
                 start = previousStart
                 startLine--
             }
-            val next = nextLineStart(content, end)
-            if (next != null) end = lineEnd(content, next)
+            while (true) {
+                val next = nextLineStart(content, end) ?: break
+                end = lineEnd(content, next)
+                if (hasLrcTimeTag(content.substring(next, end))) break
+            }
         } else {
             val touchesSeparator = content.substring(start, end).lineSequence().any { it.isBlank() }
             while (start > 0) {
@@ -539,7 +571,7 @@ internal class EditorSourceLineEditController(
                     if (SrtSubtitleFormatHandler.parseTimeLine(line) != null) 1 else 0
                 SubtitleParser.SubtitleFormat.VTT ->
                     if (WebVttSubtitleFormatHandler.parseTimeLine(line) != null) 1 else 0
-                SubtitleParser.SubtitleFormat.LRC -> lrcTimeTagPattern.findAll(line).count()
+                SubtitleParser.SubtitleFormat.LRC -> LrcSubtitleFormatHandler.lyricCueCount(line)
                 SubtitleParser.SubtitleFormat.TXT -> if (line.isNotBlank()) 1 else 0
                 else -> 0
             }
@@ -556,7 +588,7 @@ internal class EditorSourceLineEditController(
             val added = when (currentFormat()) {
                 SubtitleParser.SubtitleFormat.SRT,
                 SubtitleParser.SubtitleFormat.VTT -> if (text.contains("-->")) 1 else 0
-                SubtitleParser.SubtitleFormat.LRC -> lrcTimeTagPattern.findAll(text).count()
+                SubtitleParser.SubtitleFormat.LRC -> LrcSubtitleFormatHandler.lyricCueCount(text)
                 SubtitleParser.SubtitleFormat.TXT -> if (text.isNotBlank()) 1 else 0
                 else -> 0
             }

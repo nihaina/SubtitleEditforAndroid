@@ -1,6 +1,7 @@
 package com.subtitleedit.util
 
 import com.subtitleedit.model.SubtitleEntry
+import com.subtitleedit.usecase.LoadSubtitleDocumentUseCase
 import com.subtitleedit.util.subtitle.LrcVariant
 import com.subtitleedit.util.subtitle.SubtitleDocument
 import org.junit.Assert.assertEquals
@@ -10,6 +11,35 @@ import org.junit.Test
 
 /** Regression cases for the LRC behaviours shared with Subtitle Edit. */
 class LrcSubtitleEditAlignmentTest {
+    @Test
+    fun editorUsesAdjacentLrcEndsWhileFormatConversionKeepsTheLegacyGap() {
+        val source = "[offset:500]\n[0:01]First\n[0:03]Second\n[0:04]\n[0:05]Third"
+        val edited = LoadSubtitleDocumentUseCase()(source, "song.lrc")
+        assertEquals(3_500L, edited.entries.first().endTime)
+        assertEquals(4_500L, edited.entries[1].endTime)
+        assertTrue(edited.entries[1].endTimeModified)
+
+        val converted = SubtitleFormatConverter.convert(
+            SubtitleFormatConverter.Source("song.lrc", source, SubtitleParser.SubtitleFormat.LRC),
+            SubtitleParser.SubtitleFormat.SRT
+        )
+        assertEquals(3_476L, SubtitleParser.parseSRT(converted).first().endTime)
+        assertEquals(4_500L, SubtitleParser.parseSRT(converted)[1].endTime)
+    }
+
+    @Test
+    fun editorSaveAndReopenKeepsAnImplicitBoundaryAdjacent() {
+        val source = "[re: Subtitle Edit - LRC No End Time]\n[00:01.00]First\n[00:03.00]Second"
+        val document = LoadSubtitleDocumentUseCase()(source, "song.lrc")
+        val serialized = SubtitleParser.serialize(document)
+        val reopened = LoadSubtitleDocumentUseCase()(serialized, "song.lrc")
+
+        assertEquals(3_000L, reopened.entries.first().endTime)
+        assertEquals(reopened.entries[1].startTime, reopened.entries.first().endTime)
+        assertFalse(reopened.entries.first().endTimeModified)
+        assertFalse(serialized.contains("[00:03.00]\n"))
+    }
+
 
     @Test
     fun inlineTimeTagDoesNotClassifyPlainTextAsLrc() {

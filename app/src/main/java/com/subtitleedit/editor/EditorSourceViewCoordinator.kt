@@ -19,7 +19,7 @@ internal class EditorSourceViewCoordinator(
         if (edit.insertedText.isNotEmpty() || edit.deletedText.isBlank()) return false
         if (edit.startOffset !in 0..content.length) return false
 
-        val deletedEntries = SubtitleParser.parseDocument(edit.deletedText, format = format()).entries
+        val deletedEntries = SubtitleParser.parseEditorDocument(edit.deletedText, format = format()).entries
         if (deletedEntries.isEmpty()) return false
         val currentEntries = entries()
         val range = EditorSourceDiffUtils.findMatchingEntryRange(currentEntries, deletedEntries, format()) ?: return false

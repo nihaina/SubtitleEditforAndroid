@@ -8,5 +8,5 @@ internal class LoadSubtitleDocumentUseCase(
     private val repository: SubtitleRepository = DefaultSubtitleRepository()
 ) {
     operator fun invoke(content: String, fileName: String? = null): SubtitleDocument =
-        repository.load(content, fileName)
+        repository.loadForEditing(content, fileName)
 }
