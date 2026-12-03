@@ -62,6 +62,7 @@ internal data class PlayerUiState(
     val loudness: Float = 0f,
     val loudnessSampleId: Long = 0L,
     val resumePlayback: Boolean = false,
+    val pauseAtZeroVolume: Boolean = false,
     val resumeOffer: PlayerResumeOffer? = null,
     val subtitleFontSize: Int = PlayerPreferences.DEFAULT_SUBTITLE_FONT_SIZE,
     val audioSubtitleLineSpacing: Int = PlayerPreferences.DEFAULT_AUDIO_SUBTITLE_LINE_SPACING,
@@ -130,6 +131,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         showLoudnessWaveform = preferences.showLoudnessWaveform,
         showAudioQualityInfo = preferences.showAudioQualityInfo,
         resumePlayback = preferences.resumePlayback,
+        pauseAtZeroVolume = preferences.pauseAtZeroVolume,
         subtitleFontSize = preferences.subtitleFontSize,
         audioSubtitleLineSpacing = preferences.audioSubtitleLineSpacing,
         audioSubtitleParagraphSpacing = preferences.audioSubtitleParagraphSpacing,
@@ -272,6 +274,12 @@ internal class PlayerViewModel @JvmOverloads constructor(
     )
 
     init {
+        viewModelScope.launch {
+            preferences.pauseAtZeroVolumeChanges.collect { enabled ->
+                _state.value = _state.value.copy(pauseAtZeroVolume = enabled)
+                engine?.setPauseAtZeroVolume(enabled)
+            }
+        }
         viewModelScope.launch {
             preferences.usbExclusiveEnabledChanges.collect { enabled ->
                 engine?.setUsbExclusive(enabled && preferences.playerModeEnabled)
@@ -482,7 +490,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         if (host === view) return
         host?.let(::detach)
         host = view
-        val session = PlayerEngine(view, view.resources, ::pause)
+        val session = PlayerEngine(view, view.resources, ::onPlaybackPaused)
         engine = session
         refreshSystemVolume()
         engineJob = viewModelScope.launch {
@@ -610,11 +618,15 @@ internal class PlayerViewModel @JvmOverloads constructor(
     }
 
     fun pause() {
+        engine?.pause()
+        onPlaybackPaused()
+    }
+
+    private fun onPlaybackPaused() {
         backgroundPlayback.resetPlayback()
         cancelNextQueue()
         playOnAttach = false
         stopListening()
-        engine?.pause()
         _state.value = _state.value.copy(playing = false, usbStalled = false, loudness = 0f)
         audioFocus.abandon()
         rememberPosition()
@@ -981,7 +993,8 @@ internal class PlayerViewModel @JvmOverloads constructor(
             usbVolumeMode = preferences.usbVolumeMode,
             usbSampleRate = preferences.usbSampleRate,
             usbBitDepth = preferences.usbBitDepth,
-            volume = volumeController.snapshot)
+            volume = volumeController.snapshot,
+            pauseAtZeroVolume = preferences.pauseAtZeroVolume)
         session.setSpeed(current.speed)
         session.setAudioFilter(PlayerEqualizer.afFilter(current.equalizer))
         session.setLoudnessEnabled(current.showLoudnessWaveform && !track.isVideo)
@@ -1416,18 +1429,19 @@ internal class PlayerViewModel @JvmOverloads constructor(
 
     /** Read before a drag as well as periodically, so hardware keys and system sliders stay in sync. */
     fun refreshSystemVolume(resetBoost: Boolean = false): Int {
-        if (_state.value.usbHardwareVolume) return _state.value.volumePercent
         val previous = volumeController.snapshot
         val current = if (resetBoost) volumeController.resetBoost() else volumeController.refresh()
-        if (resetBoost || current != previous) volumeGesture.reset()
+        val hardwareVolume = _state.value.usbHardwareVolume
+        if (!hardwareVolume && (resetBoost || current != previous)) volumeGesture.reset()
         if (current != previous) {
             applyVolume(current)
         }
-        return current.percent
+        return if (hardwareVolume) _state.value.volumePercent else current.percent
     }
 
     private fun applyVolume(volume: PlayerVolumeSnapshot) {
         engine?.setVolume(volume)
+        if (_state.value.usbHardwareVolume) return
         _state.value = _state.value.copy(
             volumePercent = volume.percent,
             loudness = if (volume.muted) 0f else _state.value.loudness
@@ -1487,6 +1501,10 @@ internal class PlayerViewModel @JvmOverloads constructor(
         preferences.resumePlayback = enabled
         val current = _state.value
         _state.value = current.copy(resumePlayback = enabled, resumeOffer = current.resumeOffer.takeUnless { enabled })
+    }
+
+    fun setPauseAtZeroVolume(enabled: Boolean) {
+        preferences.pauseAtZeroVolume = enabled
     }
 
     fun setShowLoudnessWaveform(enabled: Boolean) {

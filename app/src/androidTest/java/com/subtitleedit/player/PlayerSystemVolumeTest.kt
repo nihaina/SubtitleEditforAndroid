@@ -1,6 +1,8 @@
 package com.subtitleedit.player
 
 import android.app.Application
+import android.content.Context
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -10,6 +12,10 @@ import com.subtitleedit.R
 import com.subtitleedit.library.MediaLibraryRepository
 import com.subtitleedit.library.MediaLibraryTrack
 import java.io.Closeable
+import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -102,6 +108,68 @@ class PlayerSystemVolumeTest {
             assertEquals(100, fixture.model.state.value.volumePercent)
             assertEquals(app.getString(R.string.player_volume_boost_warning), fixture.model.state.value.gestureHint?.text)
         }
+    }
+
+    @Test fun zeroSystemVolumePausesAndRaisingItRequiresManualPlay() = Fixture().use { fixture ->
+        val prefs = app.getSharedPreferences("player_settings", Context.MODE_PRIVATE)
+        val keys = listOf("pause_at_zero_volume", "usb_exclusive_enabled")
+        val saved = keys.associateWith { prefs.all[it] as? Boolean }
+        val media = File.createTempFile("zero-volume-", ".wav", app.cacheDir)
+        val view = mainValue { PlayerMpvView(app) }
+        try {
+            val sampleRate = 8_000
+            val dataSize = sampleRate * 2 * 30
+            val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+                .put("RIFF".toByteArray()).putInt(dataSize + 36).put("WAVEfmt ".toByteArray())
+                .putInt(16).putShort(1).putShort(1).putInt(sampleRate).putInt(sampleRate * 2)
+                .putShort(2).putShort(16).put("data".toByteArray()).putInt(dataSize)
+            RandomAccessFile(media, "rw").use {
+                it.write(header.array())
+                it.setLength(44L + dataSize)
+            }
+            onMain {
+                prefs.edit().putBoolean("pause_at_zero_volume", true).putBoolean("usb_exclusive_enabled", false).apply()
+                fixture.model.setVolume(0)
+                fixture.model.configure(listOf(PlayerTrack(media.path, media.name, false)), 0)
+                fixture.model.attach(view)
+            }
+            awaitPlayback(fixture.model) { it.ready && it.volumePercent == 0 && !it.playing }
+
+            onMain { fixture.model.setVolume(40) }
+            awaitPlayback(fixture.model) { it.ready && it.volumePercent == 40 && !it.playing }
+            val pausedPosition = fixture.model.state.value.positionMs
+            SystemClock.sleep(350L)
+            assertEquals(pausedPosition, fixture.model.state.value.positionMs)
+            onMain { fixture.model.play() }
+            awaitPlayback(fixture.model) { it.playing && it.positionMs > 100 }
+
+            onMain {
+                fixture.stream.setIndex(0)
+                fixture.model.refreshSystemVolume()
+            }
+            awaitPlayback(fixture.model) { it.ready && it.volumePercent == 0 && !it.playing }
+            onMain { fixture.model.setPauseAtZeroVolume(false) }
+            awaitPlayback(fixture.model) { !it.pauseAtZeroVolume }
+            onMain { fixture.model.play() }
+            awaitPlayback(fixture.model) { it.volumePercent == 0 && it.playing }
+            onMain { fixture.model.setPauseAtZeroVolume(true) }
+            awaitPlayback(fixture.model) { it.pauseAtZeroVolume && !it.playing }
+        } finally {
+            onMain {
+                fixture.model.detach(view)
+                val editor = prefs.edit().remove("last_position_${media.path}")
+                saved.forEach { (key, value) -> if (value == null) editor.remove(key) else editor.putBoolean(key, value) }
+                editor.apply()
+            }
+            media.delete()
+        }
+    }
+
+    private fun awaitPlayback(model: PlayerViewModel, condition: (PlayerUiState) -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + 8_000L
+        while (!condition(model.state.value) && model.state.value.error == null &&
+            SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(25)
+        assertTrue("Unexpected playback state: ${model.state.value}", condition(model.state.value))
     }
 
     private inner class Fixture : Closeable {

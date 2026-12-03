@@ -611,6 +611,12 @@ private fun PlayerSettingsPanel(state: PlayerUiState, viewModel: PlayerViewModel
         checked = state.resumePlayback,
         onCheckedChange = viewModel::setResumePlayback
     )
+    PlayerSettingsSwitch(
+        title = stringResource(R.string.player_settings_pause_at_zero_volume),
+        checked = state.pauseAtZeroVolume,
+        onCheckedChange = viewModel::setPauseAtZeroVolume,
+        switchModifier = Modifier.testTag("player-settings-pause-at-zero-volume")
+    )
     if (!state.isVideo) {
         PlayerSettingsSwitch(
             title = stringResource(R.string.player_settings_loudness_waveform),

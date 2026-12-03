@@ -78,6 +78,17 @@ internal object PlayerVolumePolicy {
     /** mpv cubes its volume property; invert that curve to cap 200% at a linear 2x gain. */
     fun mpvVolume(linearPercent: Int): Double =
         100.0 * (linearPercent.coerceIn(0, 200) / 100.0).pow(1.0 / 3.0)
+
+    fun usbOutputVolume(
+        mode: PlayerUsbVolumeMode,
+        softwarePercent: Int,
+        confirmedHardwarePercent: Int?,
+    ): Int = when {
+        mode == PlayerUsbVolumeMode.FIXED -> 100
+        mode == PlayerUsbVolumeMode.HARDWARE && confirmedHardwarePercent != null ->
+            if (confirmedHardwarePercent == 0) 0 else 100
+        else -> softwarePercent.coerceAtMost(100)
+    }
 }
 
 /** The DAC readback drives playback and UI. Pending writes only accumulate consecutive key presses. */

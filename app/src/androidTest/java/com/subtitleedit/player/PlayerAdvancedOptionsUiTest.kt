@@ -123,6 +123,22 @@ class PlayerAdvancedOptionsUiTest {
         compose.onNodeWithTag("player-quick-end-behavior").assertIsDisplayed()
     }
 
+    @Test fun pauseAtZeroVolumeIsSharedByAudioAndVideoSettings() {
+        val fixture = showPlayer()
+        compose.runOnIdle { fixture.model.openPanel(PlayerPanel.SETTINGS) }
+        val pauseAtZeroVolume = compose.onNodeWithTag("player-settings-pause-at-zero-volume")
+        pauseAtZeroVolume.performScrollTo().assertIsOff().performClick().assertIsOn()
+        compose.runOnIdle {
+            assertTrue(PlayerPreferences(fixture.preferences).pauseAtZeroVolume)
+            val video = File(fixture.directory, "fixture.mp4").apply { writeBytes(byteArrayOf(0)) }
+            fixture.model.openQueue(listOf(PlayerTrack(video.path, video.name, true)), 0)
+            assertTrue(fixture.model.state.value.isVideo)
+            fixture.model.openPanel(PlayerPanel.SETTINGS)
+        }
+        pauseAtZeroVolume.performScrollTo().assertIsOn().performClick().assertIsOff()
+        compose.runOnIdle { assertFalse(PlayerPreferences(fixture.preferences).pauseAtZeroVolume) }
+    }
+
     private fun assertBehavior(fixture: Fixture, mode: PlayerPlayMode, behavior: PlayerEndBehavior) {
         compose.runOnIdle {
             assertEquals(mode, fixture.model.state.value.mode)
@@ -160,7 +176,8 @@ class PlayerAdvancedOptionsUiTest {
             .getSharedPreferences("player_settings", Context.MODE_PRIVATE)
         private val changedKeys = listOf(
             "default_play_mode", "end_behavior_enabled", "track_end_action", "queue_end_action",
-            "queue_end_wrap", "queue_end_reshuffle", "resume_playback", "show_loudness_waveform", "eq_enabled"
+            "queue_end_wrap", "queue_end_reshuffle", "resume_playback", "show_loudness_waveform", "eq_enabled",
+            "pause_at_zero_volume"
         )
         val savedPreferences = changedKeys.associateWith { preferences.all[it] }
 

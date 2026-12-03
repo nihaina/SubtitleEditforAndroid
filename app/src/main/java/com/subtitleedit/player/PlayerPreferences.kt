@@ -302,6 +302,12 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
         get() = prefs.getBoolean(KEY_RESUME, false)
         set(value) = prefs.edit().putBoolean(KEY_RESUME, value).apply()
 
+    var pauseAtZeroVolume: Boolean
+        get() = prefs.getBoolean(KEY_PAUSE_AT_ZERO_VOLUME, false)
+        set(value) = prefs.edit().putBoolean(KEY_PAUSE_AT_ZERO_VOLUME, value).apply()
+
+    val pauseAtZeroVolumeChanges = observe(setOf(KEY_PAUSE_AT_ZERO_VOLUME)) { pauseAtZeroVolume }
+
     var allowConcurrentPlayback: Boolean
         get() = prefs.getBoolean(KEY_ALLOW_CONCURRENT_PLAYBACK, false)
         set(value) = prefs.edit().putBoolean(KEY_ALLOW_CONCURRENT_PLAYBACK, value).apply()
@@ -395,6 +401,7 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
             KEY_STATUS_LYRICS_WIDTH to statusLyrics.widthPercent,
             KEY_NOTIFICATION_LYRICS to notificationsShowLyrics,
             KEY_RESUME to resumePlayback,
+            KEY_PAUSE_AT_ZERO_VOLUME to pauseAtZeroVolume,
             KEY_ALLOW_CONCURRENT_PLAYBACK to allowConcurrentPlayback,
             KEY_USB_EXCLUSIVE to usbExclusiveEnabled,
             KEY_USB_VOLUME_MODE to usbVolumeMode.name,
@@ -460,6 +467,7 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
         private const val KEY_STATUS_LYRICS_WIDTH = "status_bar_lyrics_width"
         private const val KEY_NOTIFICATION_LYRICS = "notification_lyrics"
         private const val KEY_RESUME = "resume_playback"
+        private const val KEY_PAUSE_AT_ZERO_VOLUME = "pause_at_zero_volume"
         private const val KEY_ALLOW_CONCURRENT_PLAYBACK = "allow_concurrent_playback"
         private const val KEY_USB_EXCLUSIVE = "usb_exclusive_enabled"
         private const val KEY_USB_VOLUME_MODE = "usb_volume_mode"

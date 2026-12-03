@@ -5,6 +5,24 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PlayerUsbHardwareVolumeTest {
+    @Test fun hardwareOutputReachesZeroOnlyAfterDacConfirmsTheRequest() {
+        val volume = PlayerUsbHardwareVolume()
+        volume.readBack(5, nowMs = 0L)
+        assertEquals(0, volume.request(nowMs = 1L) { 0 })
+        assertEquals(100, PlayerVolumePolicy.usbOutputVolume(PlayerUsbVolumeMode.HARDWARE, 0, volume.confirmedPercent))
+
+        volume.readBack(0, nowMs = 250L)
+        assertEquals(0, PlayerVolumePolicy.usbOutputVolume(PlayerUsbVolumeMode.HARDWARE, 50, volume.confirmedPercent))
+    }
+
+    @Test fun softwareFallbackUsesSoftwareVolumeAndFixedOutputStaysAtUnity() {
+        assertEquals(0, PlayerVolumePolicy.usbOutputVolume(PlayerUsbVolumeMode.SOFTWARE, 0, null))
+        assertEquals(30, PlayerVolumePolicy.usbOutputVolume(PlayerUsbVolumeMode.SOFTWARE, 30, null))
+        assertEquals(0, PlayerVolumePolicy.usbOutputVolume(PlayerUsbVolumeMode.HARDWARE, 0, null))
+        assertEquals(30, PlayerVolumePolicy.usbOutputVolume(PlayerUsbVolumeMode.HARDWARE, 30, null))
+        assertEquals(100, PlayerVolumePolicy.usbOutputVolume(PlayerUsbVolumeMode.FIXED, 0, null))
+    }
+
     @Test fun displayFollowsTheDacFromPreviousLevelToQuantizedLevel() {
         val volume = PlayerUsbHardwareVolume()
         volume.readBack(28, nowMs = 0L)

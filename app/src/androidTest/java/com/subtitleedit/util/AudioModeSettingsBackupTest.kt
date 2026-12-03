@@ -106,13 +106,14 @@ class AudioModeSettingsBackupTest {
 
         val backup = exportAudioSettings()
         assertEquals(setOf("player", "albums", "singers", "artists", "composers", "genres"), backup.keySet())
-        assertEquals(40, backup.getJSONObject("player").length())
+        assertEquals(42, backup.getJSONObject("player").length())
         listOf("albums", "singers", "artists", "composers", "genres").forEach {
             assertEquals(9, backup.getJSONObject(it).length())
         }
         assertEquals("float", backup.getJSONObject("player").getJSONObject("default_speed").getString("type"))
         assertEquals("boolean", backup.getJSONObject("player").getJSONObject("allow_concurrent_playback").getString("type"))
         assertEquals(true, backup.value("player", "allow_concurrent_playback"))
+        assertEquals(true, backup.value("player", "pause_at_zero_volume"))
         assertEquals(false, backup.value("player", "usb_exclusive_enabled"))
         assertEquals(96_000, backup.value("player", "usb_sample_rate"))
         assertEquals(18, backup.value("player", "audio_subtitle_paragraph_spacing"))
@@ -136,10 +137,11 @@ class AudioModeSettingsBackupTest {
         val defaults = exportAudioSettings()
         assertEquals(false, defaults.value("player", "player_mode_enabled"))
         assertEquals(false, defaults.value("player", "allow_concurrent_playback"))
+        assertEquals(false, defaults.value("player", "pause_at_zero_volume"))
         assertEquals(true, defaults.value("player", "usb_exclusive_enabled"))
         assertEquals("HARDWARE", defaults.value("player", "usb_volume_mode"))
         assertEquals(0, defaults.value("player", "usb_sample_rate"))
-        assertEquals(true, defaults.value("player", "resume_playback"))
+        assertEquals(false, defaults.value("player", "resume_playback"))
         assertEquals(true, defaults.value("player", "show_loudness_waveform"))
         assertEquals(1.0, defaults.getJSONObject("player").getJSONObject("default_speed").getDouble("value"), 0.0)
         assertEquals(20, defaults.value("player", "subtitle_font_size"))
@@ -172,6 +174,7 @@ class AudioModeSettingsBackupTest {
 
         assertFalse(player.playerModeEnabled)
         assertFalse(player.allowConcurrentPlayback)
+        assertFalse(player.pauseAtZeroVolume)
         assertTrue(player.usbExclusiveEnabled)
         assertEquals(PlayerUsbSampleRate.AUTO, player.usbSampleRate)
         assertEquals(PlayerUsbVolumeMode.HARDWARE, player.usbVolumeMode)
@@ -364,6 +367,7 @@ class AudioModeSettingsBackupTest {
         player.statusBarLyrics = customizedStatusBarLyrics
         player.notificationsShowLyrics = true
         player.resumePlayback = false
+        player.pauseAtZeroVolume = true
         player.showLoudnessWaveform = false
     }
 
@@ -388,6 +392,7 @@ class AudioModeSettingsBackupTest {
         assertEquals(customizedStatusBarLyrics, player.statusBarLyrics)
         assertTrue(player.notificationsShowLyrics)
         assertFalse(player.resumePlayback)
+        assertTrue(player.pauseAtZeroVolume)
         assertFalse(player.showLoudnessWaveform)
     }
 

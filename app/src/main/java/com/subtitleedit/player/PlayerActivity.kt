@@ -139,8 +139,6 @@ class PlayerActivity : AppComposeActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         updatePlayerWindowLayout(newConfig)
-        // AppCompat 1.6 applies in-place night changes without notifying the Compose view.
-        window.decorView.dispatchConfigurationChanged(newConfig)
     }
 
     override fun onStart() {

@@ -25,7 +25,7 @@ import kotlin.math.roundToInt
 internal class PlayerEngine(
     private val playerHost: PlayerMpvView,
     private val resources: Resources,
-    private val onUsbInterrupted: () -> Unit,
+    private val onPlaybackPaused: () -> Unit,
 ) :
     MPVLib.EventObserver, MPVLib.LogObserver {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -36,6 +36,7 @@ internal class PlayerEngine(
     private var usbWakeLock: PowerManager.WakeLock? = null
     private val released = AtomicBoolean(false)
     private val generation = AtomicLong(0L)
+    private val playRequests = AtomicLong(0L)
     private val _state = MutableStateFlow(PlayerEngineState())
     val state: StateFlow<PlayerEngineState> = _state.asStateFlow()
 
@@ -45,6 +46,7 @@ internal class PlayerEngine(
     private var mediaGeneration = 0L
     private var mediaPath = ""
     private var ready = false
+    private var handledPlayRequest = 0L
     private var playRequested = false
         set(value) {
             if (field == value) return
@@ -64,7 +66,8 @@ internal class PlayerEngine(
     private var durationMs = 0L
     private var speed = 1f
     private var volume = 100
-    private var usbVolume = 100
+    private var systemVolumePercent = 100
+    private var pauseAtZeroVolume = false
     private var usbVolumeMode = PlayerPreferences.DEFAULT_USB_VOLUME_MODE
     private var usbSampleRate = PlayerUsbSampleRate.AUTO
     private var appliedUsbSampleRate = PlayerUsbSampleRate.AUTO
@@ -127,12 +130,15 @@ internal class PlayerEngine(
         usbSampleRate: PlayerUsbSampleRate = PlayerUsbSampleRate.AUTO,
         usbBitDepth: PlayerUsbBitDepth = PlayerUsbBitDepth.AUTO,
         volume: PlayerVolumeSnapshot,
+        pauseAtZeroVolume: Boolean,
     ) {
         if (released.get()) return
         val request = generation.incrementAndGet()
+        val playRequest = playRequests.get()
         publish(request) { PlayerEngineState(loadId = loadId) }
         post(request) {
             mediaGeneration = request
+            handledPlayRequest = playRequest
             usbHardwareVolume.clearRequest()
             resetUsbProgress()
             mediaPath = file.absolutePath
@@ -153,7 +159,8 @@ internal class PlayerEngine(
             this.mirrored = mirrored
             this.audioOnly = audioOnly
             this.volume = volume.softwarePercent
-            usbVolume = volume.percent
+            systemVolumePercent = volume.percent
+            this.pauseAtZeroVolume = pauseAtZeroVolume
             this.usbVolumeMode = usbVolumeMode
             this.usbSampleRate = usbSampleRate
             this.usbBitDepth = usbBitDepth
@@ -177,21 +184,27 @@ internal class PlayerEngine(
         }
     }
 
-    fun play() = post {
-        playRequested = true
-        if (ready) {
-            val atEnd = completed || MPVLib.getPropertyBoolean("eof-reached") == true ||
-                (durationMs > 0L && secondsToMs(MPVLib.getPropertyDouble("time-pos")) >= durationMs)
-            if (atEnd) seek(0L)
-            completed = false
-            val playing = !usbAudio.awaitingPermission
-            MPVLib.setPropertyBoolean("pause", !playing)
-            publish { copy(playing = playing, ended = false) }
-            resetLoudnessPolling()
+    fun play() {
+        val request = playRequests.incrementAndGet()
+        post {
+            handledPlayRequest = request
+            playRequested = true
+            if (ready) {
+                val atEnd = completed || MPVLib.getPropertyBoolean("eof-reached") == true ||
+                    (durationMs > 0L && secondsToMs(MPVLib.getPropertyDouble("time-pos")) >= durationMs)
+                if (atEnd) seek(0L)
+                completed = false
+                val playing = shouldPlay()
+                MPVLib.setPropertyBoolean("pause", !playing)
+                publish { copy(playing = playing, ended = false) }
+                resetLoudnessPolling()
+            }
         }
     }
 
-    fun pause() = post {
+    fun pause() = post { pausePlayback() }
+
+    private fun pausePlayback() {
         playRequested = false
         if (initialized) MPVLib.setPropertyBoolean("pause", true)
         accessHandler.removeCallbacks(loudnessPoll)
@@ -269,20 +282,43 @@ internal class PlayerEngine(
 
     fun setVolume(snapshot: PlayerVolumeSnapshot) = post {
         volume = snapshot.softwarePercent
-        usbVolume = snapshot.percent
+        systemVolumePercent = snapshot.percent
         if (initialized) applyVolume()
+        pauseForZeroVolumeIfNeeded()
+    }
+
+    fun setPauseAtZeroVolume(enabled: Boolean) = post {
+        pauseAtZeroVolume = enabled
+        pauseForZeroVolumeIfNeeded()
+    }
+
+    private fun pauseForZeroVolumeIfNeeded() {
+        if (!pauseAtZeroVolume || !ready || !playRequested || usbAudio.awaitingPermission) return
+        val atZero = if (usesDirectUsb) outputVolume() == 0 else systemVolumePercent == 0
+        if (!atZero) return
+        pausePlayback()
+        val mediaRequest = mediaGeneration
+        val playRequest = handledPlayRequest
+        mainHandler.post {
+            // An explicit play request may already be queued on the access thread.
+            if (!released.get() && generation.get() == mediaRequest && playRequests.get() == playRequest) {
+                onPlaybackPaused()
+            }
+        }
+    }
+
+    private fun shouldPlay(): Boolean {
+        pauseForZeroVolumeIfNeeded()
+        return playRequested && !usbAudio.awaitingPermission
     }
 
     private fun applyVolume() {
         MPVLib.setPropertyDouble("volume", PlayerVolumePolicy.mpvVolume(outputVolume()))
     }
 
-    private fun outputVolume() = when {
-        !usesDirectUsb -> volume
-        usbHardwareVolume.confirmedPercent != null -> if (usbHardwareVolume.confirmedPercent == 0) 0 else 100
-        usbVolumeMode == PlayerUsbVolumeMode.FIXED -> 100
-        else -> usbVolume.coerceAtMost(100)
-    }
+    private fun outputVolume() = if (usesDirectUsb) {
+        PlayerVolumePolicy.usbOutputVolume(usbVolumeMode, systemVolumePercent, usbHardwareVolume.confirmedPercent)
+    } else volume
 
     fun setUsbVolumeMode(mode: PlayerUsbVolumeMode) = post {
         if (usbVolumeMode == mode) return@post
@@ -291,6 +327,7 @@ internal class PlayerEngine(
         if (initialized && usesDirectUsb) {
             applyVolume()
             if (PlayerUsbDiagnostics.active.value) readUsbHardwareVolume()
+            pauseForZeroVolumeIfNeeded()
         }
     }
 
@@ -351,6 +388,7 @@ internal class PlayerEngine(
             if (previous != null) {
                 resetUsbHardwareVolume()
                 applyVolume()
+                pauseForZeroVolumeIfNeeded()
                 PlayerUsbDiagnostics.record("DAC hardware volume unavailable; using software volume")
             }
             return
@@ -358,7 +396,7 @@ internal class PlayerEngine(
         val percent = rawPercent.roundToInt().coerceIn(0, 100)
         if (previous == null) {
             // Keep software attenuation until the DAC has read back a safe initial setting.
-            val ceiling = usbHardwareCeiling ?: usbVolume.coerceIn(0, 100).also {
+            val ceiling = usbHardwareCeiling ?: systemVolumePercent.coerceIn(0, 100).also {
                 usbHardwareCeiling = it
                 usbHardwareCeilingDeadlineMs = SystemClock.elapsedRealtime() + USB_HARDWARE_VOLUME_TIMEOUT_MS
                 if (percent > it) MPVLib.setPropertyDouble("ao-volume", it.toDouble())
@@ -376,6 +414,7 @@ internal class PlayerEngine(
         val settledRequest = usbHardwareVolume.readBack(percent, SystemClock.elapsedRealtime())
         if (previous != percent) {
             applyVolume()
+            pauseForZeroVolumeIfNeeded()
         }
         if (previous == null || settledRequest != null) {
             val requested = settledRequest?.let { ", requested $it%" }.orEmpty()
@@ -457,7 +496,7 @@ internal class PlayerEngine(
 
     private fun resumeAfterUsbChange() {
         if (ready) {
-            MPVLib.setPropertyBoolean("pause", !playRequested || usbAudio.awaitingPermission)
+            MPVLib.setPropertyBoolean("pause", !shouldPlay())
             refreshPlaybackState()
         }
     }
@@ -467,7 +506,7 @@ internal class PlayerEngine(
         val request = mediaGeneration
         mainHandler.post {
             if (!released.get() && generation.get() == request) {
-                if (interrupted) onUsbInterrupted()
+                if (interrupted) onPlaybackPaused()
                 Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
             }
         }
@@ -746,7 +785,7 @@ internal class PlayerEngine(
                 applySubtitle(PlayerSubtitleSelection.initial(explicit, internalTracks,
                     embeddedSubtitles.firstOrNull() ?: fallbackSubtitle))
                 pendingSubtitle = null
-                val playing = playRequested && !usbAudio.awaitingPermission
+                val playing = shouldPlay()
                 MPVLib.setPropertyBoolean("pause", !playing)
                 if (usesDirectUsb) resetUsbProgress()
                 val duration = durationMs

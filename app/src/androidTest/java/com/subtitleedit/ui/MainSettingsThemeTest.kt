@@ -84,12 +84,14 @@ class MainSettingsThemeTest {
                 compose.onNodeWithText(context.getString(R.string.settings_theme_option_dark)).performClick()
                 scrollTo(usbTitle)
                 usbOff.assertIsDisplayed()
+                assertEquals(SettingsManager.THEME_DARK, settings.getThemeMode())
                 scenario.onActivity { activity ->
                     assertSame(initialActivity, activity)
                     assertEquals(Configuration.UI_MODE_NIGHT_YES,
                         activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK)
                 }
-                assertTrue("The row should render using the new theme", light - usbRowLuminance() > 0.4f)
+                val dark = usbRowLuminance()
+                assertTrue("The row should render using the dark theme", light - dark > 0.4f)
 
                 compose.runOnIdle { preferences.usbExclusiveEnabled = true }
                 compose.onNodeWithText(context.getString(R.string.player_usb_exclusive_on)).assertIsDisplayed()
@@ -99,6 +101,8 @@ class MainSettingsThemeTest {
                 scrollTo(usbTitle)
                 compose.onNodeWithText(context.getString(R.string.player_usb_exclusive_on)).assertIsDisplayed()
                 scenario.onActivity { assertSame(initialActivity, it) }
+                assertEquals(SettingsManager.THEME_LIGHT, settings.getThemeMode())
+                assertTrue("The row should render using the light theme again", usbRowLuminance() - dark > 0.4f)
             }
         } finally {
             instrumentation.runOnMainSync {
