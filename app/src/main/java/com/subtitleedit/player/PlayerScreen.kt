@@ -665,7 +665,7 @@ private fun PlayerControls(state: PlayerUiState, viewModel: PlayerViewModel, lan
             .padding(bottom = if (landscape) 6.dp else 8.dp)
     ) {
         if (!landscape) {
-            if (state.currentTrack != null && !state.isVideo &&
+            if (state.currentTrack != null && !state.isVideo && !state.lyricsVisible &&
                 state.showAudioQualityInfo && state.audioQualitySummary.isNotBlank()
             ) {
                 Text(

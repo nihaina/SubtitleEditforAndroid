@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
@@ -12,6 +13,9 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -28,6 +32,7 @@ import com.subtitleedit.util.SubtitleParser
 import com.subtitleedit.filepicker.FilePickerActivity
 import com.subtitleedit.filepicker.FilePickerPolicy
 import com.subtitleedit.filepicker.FilePickerViewModel
+import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 import java.io.Closeable
 import java.io.File
 import java.nio.ByteBuffer
@@ -54,6 +59,52 @@ class PlayerLyricsModeTest {
             onMain { session.model.pause(); session.model.importSubtitle(manual, track.path) }
             awaitState(session.model, "original parsed entries reach the lyric view unchanged") {
                 it.selectedSubtitleId == "external:${manual.path}" && !it.lyricsLoading && it.lyricLines == expected
+            }
+        }
+    }
+
+    @Test fun audioQualityIsHiddenInDetailedLyricsAndRestoredOnTheCover() = withFixture { root ->
+        val track = createWav(root, "quality.wav")
+        attachCover(track, root)
+        MediaConvertId3Lyrics.writeWav(track, listOf(MediaConvertLyric("Original", TIMED_LYRICS)))
+        openPlayer(listOf(track)).use { session ->
+            val model = session.model
+            onMain {
+                // WSA can keep a landscape configuration despite the orientation request.
+                val portrait = Configuration(session.activity.resources.configuration).apply {
+                    orientation = Configuration.ORIENTATION_PORTRAIT
+                }
+                session.activity.setContent {
+                    CompositionLocalProvider(LocalConfiguration provides portrait) {
+                        SubtitleEditComposeTheme { PlayerScreen(model) }
+                    }
+                }
+                model.setShowAudioQualityInfo(true)
+                model.setControlsVisible(true)
+            }
+            awaitState(model, "audio quality and lyrics are loaded") {
+                it.ready && it.audioQualitySummary.isNotBlank() && it.lyricLines.size == 3
+            }
+            onMain { model.pause() }
+            val summary = state(model).audioQualitySummary
+            val qualityTag = "player-audio-quality-info"
+            fun findAudioQuality() = findTag(qualityTag) ?: findNode(instrumentation.uiAutomation.rootInActiveWindow) {
+                it.text?.toString() == summary
+            }
+            await("audio quality is visible on the cover page") { findAudioQuality() != null }
+
+            clickTag("player-audio-cover")
+            awaitState(model, "the lyric page is open") { it.lyricsVisible }
+            await("the lyric list is visible while audio quality is hidden") {
+                findTag("player-lyrics-list") != null && findAudioQuality() == null
+            }
+            assertEquals(summary, state(model).audioQualitySummary)
+            assertTrue(state(model).showAudioQualityInfo)
+
+            clickTag("player-lyrics-close")
+            awaitState(model, "the cover page is open again") { !it.lyricsVisible }
+            await("the same audio quality returns with the cover") {
+                findTag("player-audio-cover") != null && findAudioQuality()?.text?.toString() == summary
             }
         }
     }
@@ -210,7 +261,10 @@ class PlayerLyricsModeTest {
     private fun withFixture(action: (File) -> Unit) {
         val root = File(app.cacheDir, "player-lyrics-mode-${System.nanoTime()}").apply { mkdirs() }
         val settings = app.getSharedPreferences("player_settings", Context.MODE_PRIVATE)
-        val keys = listOf("default_play_mode", "default_speed", "resume_playback", "eq_enabled", "show_loudness_waveform")
+        val keys = listOf(
+            "default_play_mode", "default_speed", "resume_playback", "eq_enabled", "show_loudness_waveform",
+            "show_audio_quality_info"
+        )
         val saved = keys.associateWith { settings.all[it] }
         val pickerSettings = app.getSharedPreferences(FilePickerPolicy.PREFERENCES_NAME, Context.MODE_PRIVATE)
         val previousDirectory = pickerSettings.all[FilePickerPolicy.LAST_DIRECTORY]
