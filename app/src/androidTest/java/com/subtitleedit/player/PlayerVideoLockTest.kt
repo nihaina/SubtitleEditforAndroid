@@ -35,6 +35,27 @@ class PlayerVideoLockTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val app get() = instrumentation.targetContext
 
+    @Test fun rememberedVideoProgressOffersResumeBelowTheTopControls() = Fixture().use { fixture ->
+        val video = fixture.video
+        val preferences = PlayerPreferences.getInstance(app)
+        preferences.saveLastPosition(video.path, 12_000L)
+        openPlayer(listOf(video)).use { session ->
+            val model = session.model
+            onMain { model.pause(); model.setControlsVisible(true) }
+            awaitState(model, "video starts at the beginning with a resume offer") {
+                it.ready && !it.playing && it.positionMs < 4_000L && it.resumeOffer?.positionMs == 12_000L
+            }
+            val top = requiredBounds("player-top-overlay")
+            val accept = requiredBounds("player-resume-accept")
+            val dismiss = requiredBounds("player-resume-dismiss")
+            assertTrue("The two actions are below the video toolbar and quick controls", minOf(accept.top, dismiss.top) >= top.bottom)
+            tap(accept.exactCenterX(), accept.exactCenterY())
+            awaitState(model, "resume seeks without unpausing the video") {
+                !it.playing && it.resumeOffer == null && abs(it.positionMs - 12_000L) < 150L
+            }
+        }
+    }
+
     @Test fun rightEdgeLockButtonCanFadeReappearAndUnlockByRealTouch() = Fixture().use { fixture ->
         openPlayer(listOf(fixture.video)).use { session ->
             session.pauseAt(10_000L)

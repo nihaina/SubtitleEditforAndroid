@@ -28,6 +28,98 @@ class PlayerSmokeTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val app get() = instrumentation.targetContext
 
+    @Test fun rememberedProgressWaitsForAChoiceAndFollowsTheCurrentTrack() {
+        val settings = app.getSharedPreferences("player_settings", Context.MODE_PRIVATE)
+        val key = "resume_playback"
+        val savedSetting = settings.all[key]
+        val root = File(app.cacheDir, "player-resume-offer-" + System.nanoTime()).apply { check(mkdirs()) }
+        val first = File(root, "first.wav").apply { writeBytes(sineWav(440.0, 30.0)) }
+        val second = File(root, "second.wav").apply { writeBytes(sineWav(550.0, 30.0)) }
+        val third = File(root, "third.wav").apply { writeBytes(sineWav(660.0, 30.0)) }
+        val tracks = listOf(first, second, third)
+        try {
+            assertTrue(settings.edit().remove(key).commit())
+            val preferences = PlayerPreferences(settings)
+            assertFalse(preferences.resumePlayback)
+            preferences.saveLastPosition(first.path, 12_000L)
+            preferences.saveLastPosition(second.path, 18_000L)
+
+            openPlayer(tracks).use { session ->
+                val model = session.model
+                awaitState(model, "opening a file offers the remembered position") {
+                    it.ready && it.resumeOffer?.positionMs == 12_000L
+                }
+                val firstOffer = requireNotNull(state(model).resumeOffer)
+                onMain { model.pause() }
+                awaitState(model, "the native player stays near the beginning until accepted") {
+                    !it.playing && it.positionMs < 4_000L && nativePositionMs() in 0L until 4_000L
+                }
+                onMain { model.acceptResumeOffer(firstOffer) }
+                awaitState(model, "choosing resume seeks to the offered position") {
+                    it.resumeOffer == null && it.positionMs in 11_750L..13_000L &&
+                        nativePositionMs() in 11_750L..13_000L
+                }
+                onMain { model.seekTo(15_000L); model.play() }
+                awaitState(model, "playback advances past the old saved position") {
+                    it.playing && it.positionMs in 15_000L..17_000L && nativePositionMs() >= 15_000L
+                }
+
+                onMain { model.playIndex(1) }
+                awaitState(model, "choosing another file offers its own remembered position") {
+                    it.ready && it.currentTrack?.path == second.path && it.resumeOffer?.positionMs == 18_000L
+                }
+                val secondOffer = requireNotNull(state(model).resumeOffer)
+                onMain { model.pause(); model.acceptResumeOffer(firstOffer) }
+                assertEquals(secondOffer, state(model).resumeOffer)
+                onMain { model.dismissResumeOffer(secondOffer) }
+                awaitState(model, "dismissing keeps the second file at its current position") {
+                    !it.playing && it.resumeOffer == null && it.positionMs < 4_000L &&
+                        nativePositionMs() in 0L until 4_000L
+                }
+
+                val updatedPosition = preferences.lastPosition(first.path)
+                assertTrue("Playback keeps recording with automatic resume off", updatedPosition in 15_000L..17_000L)
+                onMain { model.playIndex(0) }
+                awaitState(model, "the first file gets a new offer when opened again") {
+                    it.ready && it.currentTrack?.path == first.path && it.resumeOffer?.positionMs == updatedPosition
+                }
+                onMain { model.playIndex(2) }
+                awaitState(model, "a file with no saved progress clears the earlier offer") {
+                    it.ready && it.currentTrack?.path == third.path && it.resumeOffer == null
+                }
+            }
+        } finally {
+            val editor = settings.edit()
+            restore(editor, key, savedSetting)
+            tracks.forEach { editor.remove("last_position_" + it.path) }
+            assertTrue(editor.commit())
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun enablingRememberedProgressAutomaticallySeeksOnFreshOpen() {
+        val settings = app.getSharedPreferences("player_settings", Context.MODE_PRIVATE)
+        val key = "resume_playback"
+        val savedSetting = settings.all[key]
+        val root = File(app.cacheDir, "player-auto-resume-" + System.nanoTime()).apply { check(mkdirs()) }
+        val track = File(root, "auto-resume.wav").apply { writeBytes(sineWav(440.0, 30.0)) }
+        try {
+            assertTrue(settings.edit().putBoolean(key, true).commit())
+            PlayerPreferences(settings).saveLastPosition(track.path, 12_000L)
+            openPlayer(listOf(track)).use { session ->
+                awaitState(session.model, "the player automatically reaches the remembered progress without an offer") {
+                    it.ready && it.resumePlayback && it.resumeOffer == null &&
+                        it.positionMs in 11_750L..14_000L && nativePositionMs() in 11_750L..14_000L
+                }
+            }
+        } finally {
+            val editor = settings.edit().remove("last_position_" + track.path)
+            restore(editor, key, savedSetting)
+            assertTrue(editor.commit())
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun similarSidecarIsSelectableAndDoesNotCarryOverToAnUnrelatedTrack() {
         val root = File(app.cacheDir, "player-similar-sidecar-${System.nanoTime()}").apply { mkdirs() }
         try {
@@ -427,6 +519,10 @@ class PlayerSmokeTest {
         return result.get()
     }
     private fun state(model: PlayerViewModel) = mainValue { model.state.value }
+    private fun nativePositionMs(): Long =
+        mainValue { com.subtitleedit.mpv.MPVLib.getPropertyDouble("time-pos") }
+            ?.let { (it * 1_000).toLong() } ?: -1L
+
     private fun awaitState(model: PlayerViewModel, label: String, timeoutMs: Long = 12_000L, matches: (PlayerUiState) -> Boolean) {
         val deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs
         var latest = state(model)

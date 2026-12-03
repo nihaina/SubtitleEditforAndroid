@@ -299,7 +299,7 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
     }.distinctUntilChanged()
 
     var resumePlayback: Boolean
-        get() = prefs.getBoolean(KEY_RESUME, true)
+        get() = prefs.getBoolean(KEY_RESUME, false)
         set(value) = prefs.edit().putBoolean(KEY_RESUME, value).apply()
 
     var allowConcurrentPlayback: Boolean

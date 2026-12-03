@@ -34,6 +34,7 @@ import kotlin.math.roundToInt
 
 internal enum class PlayerPanel { NONE, PLAYLIST, EQUALIZER, SUBTITLE, BOOKMARK, TIMER, SPEED, SETTINGS }
 internal data class PlayerGestureHint(val text: String, val token: Long = 0L, val iconRes: Int = R.drawable.ic_player_mode)
+internal data class PlayerResumeOffer(val positionMs: Long, val token: Long)
 
 internal data class PlayerUiState(
     val playlist: List<PlayerTrack> = emptyList(),
@@ -60,7 +61,8 @@ internal data class PlayerUiState(
     val audioQualitySummary: String = "",
     val loudness: Float = 0f,
     val loudnessSampleId: Long = 0L,
-    val resumePlayback: Boolean = true,
+    val resumePlayback: Boolean = false,
+    val resumeOffer: PlayerResumeOffer? = null,
     val subtitleFontSize: Int = PlayerPreferences.DEFAULT_SUBTITLE_FONT_SIZE,
     val audioSubtitleLineSpacing: Int = PlayerPreferences.DEFAULT_AUDIO_SUBTITLE_LINE_SPACING,
     val audioSubtitleParagraphSpacing: Int = PlayerPreferences.DEFAULT_AUDIO_SUBTITLE_PARAGRAPH_SPACING,
@@ -235,6 +237,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
     private var queueVersionCounter = 0L
     @Volatile private var appendGeneration = 0L
     private var hintToken = 0L
+    private var resumeOfferToken = 0L
     private var externalSubtitles: List<PlayerSubtitleOption> = emptyList()
     private val pickedSubtitles = mutableMapOf<String, List<PlayerSubtitleOption>>()
     private var subtitleDiscoveryJob: Job? = null
@@ -326,9 +329,13 @@ internal class PlayerViewModel @JvmOverloads constructor(
         restoreSession(tracks, session.index, session.mode,
             positionMs = if (preferences.resumePlayback) session.positionMs else 0L,
             playing = false, expanded = expanded, queueSource = session.queueSource, audioMode = session.audioMode)
-        if (_state.value.currentTrack == null) {
+        val current = _state.value
+        val track = current.currentTrack
+        if (track == null) {
             store.clear()
             savedMainSession = null
+        } else if (!current.resumePlayback && track.path == session.paths.getOrNull(session.index)) {
+            _state.value = current.copy(resumeOffer = newResumeOffer(session.positionMs))
         }
     }
 
@@ -367,7 +374,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
             trackEnded = false
             saveMainSession(current.currentTrack?.let { preferences.lastPosition(it.path) } ?: 0L)
         }
-        loadCurrent(resume = _state.value.resumePlayback, autoplay = true)
+        loadCurrent(useRememberedProgress = true, autoplay = true)
         expand()
     }
 
@@ -410,7 +417,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
             ready = false, playing = false, positionMs = 0L, durationMs = 0L, error = null,
             controlsLocked = false, lyricsVisible = false, lyricLines = emptyList(),
             isVideo = false, muted = false, mirrored = false, audioMode = false,
-            audioQualitySummary = "",
+            audioQualitySummary = "", resumeOffer = null,
             subtitleOptions = emptyList(), subtitleText = "", subtitleCueTiming = null, gestureHint = null)
         if (!preserveForRestore) clearMainSession()
     }
@@ -452,6 +459,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
             queueVersion = queueVersionCounter,
             queueSource = queueSource,
             currentIndex = index,
+            resumeOffer = null,
             // A launch action can request shuffle without changing the user's default mode.
             mode = (initialMode ?: _state.value.mode).let { if (_state.value.endBehavior.enabled) it.asSimpleMode() else it },
             shuffleOrder = PlayerPlaylistOrder.newShuffleOrder(tracks.size, index),
@@ -496,6 +504,11 @@ internal class PlayerViewModel @JvmOverloads constructor(
                     volumePercent = sample.usbHardwareVolume ?: volumeController.snapshot.percent,
                     ready = sample.ready,
                     error = sample.error,
+                    resumeOffer = snapshot.resumeOffer?.takeIf { offer ->
+                        sample.error == null && !sample.ended && (!sample.ready ||
+                            (offer.positionMs > sample.positionMs &&
+                                sample.durationMs - offer.positionMs >= MINIMUM_RESUME_OFFER_MS))
+                    },
                     loudness = if (snapshot.showLoudnessWaveform && !snapshot.muted &&
                         (sample.usbHardwareVolume?.let { it > 0 } ?: !volumeController.snapshot.muted))
                         sample.loudness else 0f,
@@ -523,7 +536,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         detachedSubtitle = null
         tickTimers()
         if (tagEditResume == null) {
-            loadCurrent(resume = _state.value.resumePlayback, autoplay = playOnAttach && !scheduledStart.active,
+            loadCurrent(useRememberedProgress = true, autoplay = playOnAttach && !scheduledStart.active,
                 resumeAt = resumeAt, subtitle = subtitle, preservePlayback = true)
         }
         tickerJob = viewModelScope.launch {
@@ -582,7 +595,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         if (!requestPlaybackAudioFocus()) return
         playOnAttach = true
         if (_state.value.error != null) {
-            loadCurrent(resume = false, autoplay = true)
+            loadCurrent(useRememberedProgress = false, autoplay = true)
             return
         }
         val current = _state.value
@@ -615,7 +628,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         if (current.currentTrack == null) return
         val target = positionMs.coerceIn(0L, current.durationMs.coerceAtLeast(0L))
         if (fromGesture) {
-            _state.value = current.copy(seekPreviewMs = target)
+            _state.value = current.copy(seekPreviewMs = target, resumeOffer = null)
             return
         }
         if (trackEnded) {
@@ -625,9 +638,24 @@ internal class PlayerViewModel @JvmOverloads constructor(
         trackEnded = false
         handledEndId = -1L
         engine?.seekTo(target)
-        _state.value = current.copy(positionMs = target, seekPreviewMs = null, loudness = 0f,
+        _state.value = current.copy(positionMs = target, seekPreviewMs = null, loudness = 0f, resumeOffer = null,
             subtitleCueTiming = current.subtitleCueTiming?.takeIf { target in it })
         saveMainSession()
+    }
+
+    fun acceptResumeOffer(offer: PlayerResumeOffer) {
+        val current = _state.value
+        if (current.resumeOffer != offer || !current.ready ||
+            offer.positionMs <= current.positionMs || current.durationMs - offer.positionMs < MINIMUM_RESUME_OFFER_MS
+        ) return
+        seekTo(offer.positionMs)
+    }
+
+    fun dismissResumeOffer(offer: PlayerResumeOffer) {
+        val current = _state.value
+        if (current.resumeOffer != offer) return
+        _state.value = current.copy(resumeOffer = null)
+        rememberPosition()
     }
 
     fun clearSeekPreview() { _state.value = _state.value.copy(seekPreviewMs = null) }
@@ -835,7 +863,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
             positionMs = 0L, durationMs = 0L, ready = false, playing = false, usbStalled = false, error = null,
             isVideo = replacement?.isVideo == true, bookmarks = emptyList(), isFavorite = false,
             seekPreviewMs = null, loudness = 0f, loudnessSampleId = 0L,
-            audioQualitySummary = "",
+            audioQualitySummary = "", resumeOffer = null,
             lyricLines = emptyList(), lyricsLoading = false, subtitleOptions = emptyList(),
             subtitleText = "", subtitleCueTiming = null, selectedSubtitleId = "none", showEndBehaviorDialog = false
         )
@@ -855,7 +883,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         } else {
             refreshFavorite()
             val hasEngine = engine != null
-            loadCurrent(resume = false, autoplay = autoplay)
+            loadCurrent(useRememberedProgress = false, autoplay = autoplay)
             if (!hasEngine) persistEditedQueue(edit)
         }
     }
@@ -870,12 +898,14 @@ internal class PlayerViewModel @JvmOverloads constructor(
         if (index !in _state.value.playlist.indices) return
         rememberPosition()
         cancelScheduledStart()
-        _state.value = _state.value.copy(currentIndex = index, audioQualitySummary = "")
-        loadCurrent(resume = _state.value.resumePlayback, autoplay = true)
+        detachedPosition = null
+        detachedSubtitle = null
+        _state.value = _state.value.copy(currentIndex = index, audioQualitySummary = "", resumeOffer = null)
+        loadCurrent(useRememberedProgress = true, autoplay = true)
     }
 
     private fun loadCurrent(
-        resume: Boolean,
+        useRememberedProgress: Boolean,
         autoplay: Boolean,
         resumeAt: Long? = null,
         subtitle: PlayerSubtitleOption? = null,
@@ -888,7 +918,18 @@ internal class PlayerViewModel @JvmOverloads constructor(
         val track = current.currentTrack ?: return
         val session = engine ?: return
         val app = getApplication<Application>()
-        val saved = resumeAt ?: if (resume) preferences.lastPosition(track.path) else 0L
+        val rememberedPosition = if (resumeAt == null && useRememberedProgress) {
+            preferences.lastPosition(track.path)
+        } else {
+            0L
+        }
+        // A surface change restores the active session. The preference only affects fresh opens.
+        val startPosition = resumeAt ?: if (current.resumePlayback) rememberedPosition else 0L
+        val resumeOffer = when {
+            current.resumePlayback -> null
+            resumeAt != null -> current.resumeOffer
+            else -> newResumeOffer(rememberedPosition)
+        }
         if (loadedTrackPath != track.path) {
             volumeGesture.reset()
             loadedTrackPath = track.path
@@ -907,6 +948,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         lyricRequest = null
         _state.value = current.copy(
             positionMs = 0L, durationMs = 0L, ready = false, playing = false, usbStalled = false, error = null,
+            resumeOffer = resumeOffer,
             isVideo = track.isVideo, subtitleText = "", subtitleCueTiming = null, selectedSubtitleId = "none",
             muted = track.isVideo && current.muted,
             controlsLocked = current.controlsLocked && track.isVideo,
@@ -930,7 +972,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         val shouldPlay = autoplay && requestPlaybackAudioFocus()
         if (!shouldPlay) audioFocus.abandon()
         playOnAttach = shouldPlay
-        saveMainSession(saved)
+        saveMainSession(startPosition)
         session.start(File(app.filesDir, "player/config"), app.cacheDir, track.file, shouldPlay, loadId,
             fallbackSubtitle = externalSubtitles.firstOrNull(),
             audioOnly = !track.isVideo || current.audioMode, mirrored = track.isVideo && current.mirrored,
@@ -944,7 +986,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         session.setAudioFilter(PlayerEqualizer.afFilter(current.equalizer))
         session.setLoudnessEnabled(current.showLoudnessWaveform && !track.isVideo)
         session.setSubtitleFontSize(current.subtitleFontSize)
-        if (saved > 0L) session.seekTo(saved)
+        if (startPosition > 0L) session.seekTo(startPosition)
         val restoredSubtitle = subtitle?.takeIf {
             it.kind != PlayerSubtitleKind.EXTERNAL || it.id.startsWith("embedded:") ||
                 (File(it.path).isFile && File(it.path).canRead())
@@ -958,6 +1000,9 @@ internal class PlayerViewModel @JvmOverloads constructor(
             libraryRepository.saveCurrentQueue(queuePaths, queueIdx, allowDuplicates = true)
         }
     }
+
+    private fun newResumeOffer(positionMs: Long): PlayerResumeOffer? =
+        if (positionMs >= MINIMUM_RESUME_OFFER_MS) PlayerResumeOffer(positionMs, ++resumeOfferToken) else null
 
     private fun discoverSimilarSubtitles(mediaFile: File) {
         subtitleDiscoveryJob?.cancel()
@@ -1003,7 +1048,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
             return
         }
         _state.value = current.copy(currentIndex = target)
-        loadCurrent(resume = false, autoplay = true)
+        loadCurrent(useRememberedProgress = false, autoplay = true)
     }
 
     private fun applyEndDecision(decision: PlayerEndDecision) {
@@ -1011,7 +1056,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         _state.value = current.copy(currentIndex = decision.targetIndex ?: current.currentIndex,
             shuffleOrder = decision.newShuffleOrder ?: current.shuffleOrder)
         if (decision.targetIndex != null) {
-            loadCurrent(resume = false, autoplay = decision.autoplay)
+            loadCurrent(useRememberedProgress = false, autoplay = decision.autoplay)
         } else {
             playOnAttach = false
             audioFocus.abandon()
@@ -1069,7 +1114,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
                     val current = _state.value
                     _state.value = current.copy(shuffleOrder = current.shuffleOrder.filterNot { it == index } + index)
                 }
-                loadCurrent(resume = false, autoplay = autoplay)
+                loadCurrent(useRememberedProgress = false, autoplay = autoplay)
                 hint(queue.title)
             }
         }
@@ -1089,7 +1134,10 @@ internal class PlayerViewModel @JvmOverloads constructor(
         if (!current.ready || current.error != null || !listening.hasPlayed || track.path != listening.path) return
         val completed = trackEnded || (current.durationMs > 0L && current.positionMs >= current.durationMs - 1_000L)
         val position = if (completed) 0L else current.positionMs
-        if (current.resumePlayback) preferences.saveLastPosition(track.path, position)
+        // Starting at zero must not overwrite the offered position before the user decides.
+        if (current.resumeOffer == null || completed) {
+            preferences.saveLastPosition(track.path, position)
+        }
         val progress = HistoryProgress(listening.playbackId, position, current.durationMs)
         if (lastHistoryProgress == progress) return
         val newPlayback = lastHistoryProgress?.playbackId != progress.playbackId
@@ -1109,8 +1157,9 @@ internal class PlayerViewModel @JvmOverloads constructor(
         val current = _state.value
         if (current.currentTrack == null || !preferences.playerModeEnabled) return
         if (current.error != null) return
-        val currentPosition = initialPositionMs ?: current.positionMs.takeIf { current.ready } ?: detachedPosition ?: return
-        val position = if (!current.resumePlayback || trackEnded) 0L else currentPosition
+        val currentPosition = current.resumeOffer?.positionMs ?: initialPositionMs
+            ?: current.positionMs.takeIf { current.ready } ?: detachedPosition ?: return
+        val position = if (trackEnded) 0L else currentPosition
         val session = MainPlayerSession(current.playlist.map { it.path }, current.currentIndex, current.mode, position,
             current.queueSource, current.audioMode)
         if (session == savedMainSession) return
@@ -1177,7 +1226,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
                 PlayerTrackMetadataReader.invalidate(saved.path)
                 libraryRepository.refreshStoredTrack(saved.path, duration)
             }
-            loadCurrent(resume = false, autoplay = playOnAttach && !scheduledStart.active,
+            loadCurrent(useRememberedProgress = false, autoplay = playOnAttach && !scheduledStart.active,
                 resumeAt = saved.positionMs, subtitle = saved.subtitle, preservePlayback = true)
         }
     }
@@ -1224,6 +1273,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
             showLoudnessWaveform = preferences.showLoudnessWaveform,
             showAudioQualityInfo = preferences.showAudioQualityInfo,
             resumePlayback = preferences.resumePlayback,
+            resumeOffer = current.resumeOffer.takeUnless { preferences.resumePlayback },
             subtitleFontSize = preferences.subtitleFontSize,
             audioSubtitleLineSpacing = preferences.audioSubtitleLineSpacing,
             audioSubtitleParagraphSpacing = preferences.audioSubtitleParagraphSpacing,
@@ -1435,9 +1485,8 @@ internal class PlayerViewModel @JvmOverloads constructor(
 
     fun setResumePlayback(enabled: Boolean) {
         preferences.resumePlayback = enabled
-        _state.value = _state.value.copy(resumePlayback = enabled)
-        if (enabled) rememberPosition()
-        else saveMainSession()
+        val current = _state.value
+        _state.value = current.copy(resumePlayback = enabled, resumeOffer = current.resumeOffer.takeUnless { enabled })
     }
 
     fun setShowLoudnessWaveform(enabled: Boolean) {
@@ -1723,6 +1772,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
     }
 
     private companion object {
+        const val MINIMUM_RESUME_OFFER_MS = 5_000L
         val SUBTITLE_OFF = PlayerSubtitleOption("none", "", PlayerSubtitleKind.NONE)
     }
 }

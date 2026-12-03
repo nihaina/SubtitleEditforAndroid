@@ -630,7 +630,7 @@ class PlayerMediaNotificationTest {
         }
     }
 
-    @Test fun restartingAudioModeRestoresTheSelectedQueueEntryAndPositionPaused(): Unit = Fixture(resumePlayback = true).use { f ->
+    @Test fun restartingAudioModeRestoresTheSelectedEntryAndOffersThePosition(): Unit = Fixture().use { f ->
         val repeated = f.wav("repeated.wav")
         val queue = listOf(repeated, f.wav("other.wav"), repeated)
         val paths = queue.map { it.path }
@@ -660,11 +660,18 @@ class PlayerMediaNotificationTest {
             lateinit var restoredModel: PlayerViewModel
             scenario.onActivity { restoredModel = ViewModelProvider(it)[PlayerViewModel::class.java] }
             assertNotSame(previousModel, restoredModel)
-            awaitState(restoredModel, "the same queue occurrence and position are restored with native output paused") {
+            awaitState(restoredModel, "the same queue occurrence opens paused with a resume offer") {
                 it.ready && !it.playing && it.currentIndex == 2 && it.playlist.map { track -> track.path } == paths &&
-                    abs(it.positionMs - exitPosition) <= 1_000L && MPVLib.getPropertyString("path") == repeated.path &&
+                    abs((it.resumeOffer?.positionMs ?: 0L) - exitPosition) <= 1_000L &&
+                    it.positionMs in 0L..150L && MPVLib.getPropertyString("path") == repeated.path &&
                     MPVLib.getPropertyBoolean("pause") == true &&
-                    abs((MPVLib.getPropertyDouble("time-pos") ?: 0.0) * 1_000 - exitPosition) <= 1_000
+                    (MPVLib.getPropertyDouble("time-pos") ?: -1.0) in 0.0..0.15
+            }
+            val resumeOffer = requireNotNull(state(restoredModel).resumeOffer)
+            onMain { restoredModel.acceptResumeOffer(resumeOffer) }
+            awaitState(restoredModel, "accepting the offer seeks but keeps the restored player paused") {
+                !it.playing && it.resumeOffer == null && abs(it.positionMs - resumeOffer.positionMs) <= 1_000L &&
+                    abs((MPVLib.getPropertyDouble("time-pos") ?: 0.0) * 1_000 - resumeOffer.positionMs) <= 1_000
             }
             val restoredPosition = state(restoredModel).positionMs
             val controller = awaitController()
@@ -672,7 +679,7 @@ class PlayerMediaNotificationTest {
                 controller.playbackState?.state == PlaybackState.STATE_PAUSED
             }
             onMain { controller.transportControls.play() }
-            awaitState(restoredModel, "manual Play resumes from the restored position") {
+            awaitState(restoredModel, "system Play starts from the accepted position") {
                 it.playing && it.positionMs > restoredPosition + 250L
             }
             onMain { controller.transportControls.stop() }

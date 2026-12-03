@@ -2,6 +2,7 @@ package com.subtitleedit.player
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -32,6 +33,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -131,6 +133,7 @@ internal fun PlayerScreen(
     var playerHeightPx by remember { mutableStateOf(0) }
     var topOverlayBounds by remember { mutableStateOf<Rect?>(null) }
     var bottomOverlayBounds by remember { mutableStateOf<Rect?>(null) }
+    var resumePromptBounds by remember { mutableStateOf<Rect?>(null) }
     var audioEdgeBounds by remember { mutableStateOf<Rect?>(null) }
     var videoEdgeBounds by remember { mutableStateOf<Rect?>(null) }
     var expandedAudioTopInset by remember(configuration.screenWidthDp, configuration.screenHeightDp,
@@ -144,6 +147,7 @@ internal fun PlayerScreen(
     var gestureOrigin by remember { mutableStateOf(Offset.Zero) }
     val currentTopOverlay by rememberUpdatedState(topOverlayBounds)
     val currentBottomOverlay by rememberUpdatedState(bottomOverlayBounds)
+    val currentResumePrompt by rememberUpdatedState(resumePromptBounds)
     val currentAudioEdge by rememberUpdatedState(audioEdgeBounds)
     val currentVideoEdge by rememberUpdatedState(videoEdgeBounds)
     val currentGestureOrigin by rememberUpdatedState(gestureOrigin)
@@ -206,7 +210,8 @@ internal fun PlayerScreen(
                     fun outsideOverlays(position: Offset): Boolean {
                         val point = position + currentGestureOrigin
                         return currentTopOverlay?.contains(point) != true &&
-                            currentBottomOverlay?.contains(point) != true
+                            currentBottomOverlay?.contains(point) != true &&
+                            (viewModel.state.value.resumeOffer == null || currentResumePrompt?.contains(point) != true)
                     }
                     try {
                         detectDragGestures(
@@ -433,6 +438,34 @@ internal fun PlayerScreen(
                     PlayerControls(state, viewModel, landscape)
                 }
             }
+
+            val topControls = topOverlayBounds
+            val safeDrawing = WindowInsets.safeDrawing
+            val promptTop = with(density) {
+                maxOf(safeDrawing.getTop(this).toFloat(), (topControls?.bottom ?: gestureOrigin.y) - gestureOrigin.y)
+                    .toDp()
+            } + 8.dp
+            val animatedPromptTop by animateDpAsState(promptTop, tween(220), label = "resume-prompt-position")
+            val promptBottom = with(density) {
+                ((bottomOverlayBounds?.top ?: (gestureOrigin.y + playerHeightPx)) - gestureOrigin.y)
+                    .coerceAtLeast(0f).toDp()
+            }
+            val promptVisible = acceptsInput && state.ready && !state.controlsLocked &&
+                state.error == null && state.panel == PlayerPanel.NONE && !state.showTrackInfoDialog &&
+                !state.showPlaylistPickerDialog && !state.showEndBehaviorDialog &&
+                (!state.controlsVisible || topControls != null) &&
+                promptBottom - maxOf(promptTop, animatedPromptTop) >= 48.dp
+            PlayerResumePrompt(
+                offer = state.resumeOffer,
+                visible = promptVisible,
+                playing = state.playing,
+                onAccept = viewModel::acceptResumeOffer,
+                onDismiss = viewModel::dismissResumeOffer,
+                onBoundsChanged = { resumePromptBounds = it },
+                modifier = Modifier.align(Alignment.TopEnd)
+                    .windowInsetsPadding(safeDrawing.only(WindowInsetsSides.Horizontal))
+                    .padding(top = maxOf(promptTop, animatedPromptTop), start = 16.dp, end = if (landscape) 16.dp else 12.dp)
+            )
 
             if (acceptsInput) {
                 if (state.showEndBehaviorDialog) {

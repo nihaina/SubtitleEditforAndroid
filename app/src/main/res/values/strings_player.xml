@@ -131,6 +131,9 @@
     <string name="player_sleep_stopped">定时结束，已停止播放</string>
 
     <string name="player_settings_resume">记住播放进度</string>
+    <string name="player_resume_offer">续播 %1$s</string>
+    <string name="player_resume_offer_accessibility">从上次进度 %1$s 继续播放</string>
+    <string name="player_resume_offer_dismiss">关闭续播提示</string>
     <string name="player_settings_loudness_waveform">显示响度波形</string>
     <string name="player_settings_audio_quality">显示音质信息</string>
     <string name="player_settings_default_mode">默认播放模式</string>
