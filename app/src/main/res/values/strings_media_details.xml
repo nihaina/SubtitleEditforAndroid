@@ -3,6 +3,8 @@
     <string name="media_details_video_title">视频信息</string>
     <string name="media_details_audio_title">音频信息</string>
     <string name="media_details_bitrate">比特率</string>
+    <string name="media_details_audio_bitrate">音频比特率</string>
+    <string name="media_details_video_bitrate">视频比特率</string>
     <string name="media_details_sample_rate">采样率</string>
     <string name="media_details_bit_depth">采样精度</string>
     <string name="media_details_format">格式</string>

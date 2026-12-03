@@ -617,6 +617,11 @@ private fun PlayerSettingsPanel(state: PlayerUiState, viewModel: PlayerViewModel
             checked = state.showLoudnessWaveform,
             onCheckedChange = viewModel::setShowLoudnessWaveform
         )
+        PlayerSettingsSwitch(
+            title = stringResource(R.string.player_settings_audio_quality),
+            checked = state.showAudioQualityInfo,
+            onCheckedChange = viewModel::setShowAudioQualityInfo
+        )
     }
     Spacer(Modifier.height(8.dp))
     Text(stringResource(R.string.player_settings_default_mode), color = PlayerColors.OnDarkVariant, fontSize = 13.sp)

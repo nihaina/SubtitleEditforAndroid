@@ -18,7 +18,10 @@ internal object FfprobeMediaInformation {
         require(input.isNotBlank()) { "缺少媒体文件路径" }
         val output = File.createTempFile("ffprobe_", ".json", cacheDirectory)
         try {
-            execute(arrayOf("-v", "error", "-hide_banner", "-print_format", "json",
+            // FFprobe's replacement-mode warning logs the original malformed bytes. A native
+            // log callback can pass those bytes to NewStringUTF and abort the Android process.
+            // Write the raw bytes instead and let the UTF-8 reader replace them safely.
+            execute(arrayOf("-v", "quiet", "-hide_banner", "-print_format", "json=sv=ignore",
                 "-show_format", "-show_streams", "-show_chapters", "-o", output.absolutePath, "-i", input))
             return parse(output.readText(Charsets.UTF_8))
         } finally {

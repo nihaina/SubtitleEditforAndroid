@@ -8,6 +8,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import com.arthenica.ffmpegkit.FFmpegKit
+import com.arthenica.ffmpegkit.ReturnCode
+import com.subtitleedit.library.PlayerTrackMetadataReader
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,17 +31,23 @@ class PlayerSmokeTest {
     @Test fun similarSidecarIsSelectableAndDoesNotCarryOverToAnUnrelatedTrack() {
         val root = File(app.cacheDir, "player-similar-sidecar-${System.nanoTime()}").apply { mkdirs() }
         try {
-            val track = File(root, "abcd.wav").apply { writeBytes(sineWav(440.0, 30.0)) }
+            val track = File(root, "Episode 01.wav").apply { writeBytes(sineWav(440.0, 30.0)) }
             val unrelatedTrack = File(root, "wxyz.wav").apply { writeBytes(sineWav(660.0, 30.0)) }
-            val sidecar = File(root, "abcd.zh.srt").apply {
+            val sidecar = File(root, "Episode 01.zh.srt").apply {
                 writeText("1\n00:00:00,000 --> 00:00:29,900\nsimilar subtitle\n")
+            }
+            val otherEpisode = File(root, "Episode 02.srt").apply {
+                writeText("1\n00:00:00,000 --> 00:00:29,900\nanother episode\n")
             }
             openPlayer(listOf(track, unrelatedTrack)).use { session ->
                 val model = session.model
                 awaitState(model, "similar sidecar appears in the subtitle list") {
-                    it.ready && it.subtitleOptions.any { option -> option.path == sidecar.path }
+                    it.ready && listOf(sidecar.path, otherEpisode.path).all { path ->
+                        it.subtitleOptions.any { option -> option.path == path }
+                    }
                 }
                 assertEquals("none", state(model).selectedSubtitleId)
+                assertEquals("", state(model).subtitleText)
                 val option = state(model).subtitleOptions.single { it.path == sidecar.path }
                 onMain { model.selectSubtitle(option) }
                 awaitState(model, "selected similar sidecar text reaches the engine") {
@@ -51,6 +60,72 @@ class PlayerSmokeTest {
                 }
             }
         } finally { root.deleteRecursively() }
+    }
+
+    @Test fun endingTheSessionOrEmptyingTheQueueClearsTheAudioQualitySummary() {
+        val settings = app.getSharedPreferences("player_settings", Context.MODE_PRIVATE)
+        val settingKey = "show_audio_quality_info"
+        val saved = settings.all[settingKey]
+        val root = File(app.cacheDir, "player-audio-quality-" + System.nanoTime()).apply { mkdirs() }
+        val track = File(root, "track.wav").apply { writeBytes(sineWav(440.0, 30.0)) }
+        try {
+            val clearCurrentTrack = listOf<(PlayerViewModel) -> Unit>(
+                { it.removeQueueTracks(setOf(track.path)) },
+                { it.closeSession() }
+            )
+            for (clear in clearCurrentTrack) {
+                openPlayer(listOf(track)).use { session ->
+                    val model = session.model
+                    onMain { model.setShowAudioQualityInfo(true) }
+                    awaitState(model, "audio quality is available") { it.audioQualitySummary.startsWith("WAV") }
+                    onMain { clear(model) }
+                    val cleared = state(model)
+                    assertNull(cleared.currentTrack)
+                    assertEquals("", cleared.audioQualitySummary)
+                }
+            }
+        } finally {
+            settings.edit().also { restore(it, settingKey, saved) }.commit()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun audioQualityProbeHandlesLegacyFlacTagsWhileMpvIsActive() {
+        val settings = app.getSharedPreferences("player_settings", Context.MODE_PRIVATE)
+        val settingKey = "show_audio_quality_info"
+        val saved = settings.all[settingKey]
+        val root = File(app.cacheDir, "player-legacy-tags-" + System.nanoTime()).apply { check(mkdirs()) }
+        try {
+            val wave = File(root, "source.wav").apply { writeBytes(sineWav(440.0, 5.0)) }
+            val track = File(root, "legacy.flac")
+            val title = "Reリミットマリオネット".toByteArray(charset("windows-31j"))
+            val placeholder = "Q".repeat(title.size)
+            val session = FFmpegKit.executeWithArguments(arrayOf("-v", "error", "-i", wave.path,
+                "-c:a", "flac", "-metadata", "title=$placeholder", track.path))
+            assertTrue(session.getAllLogsAsString(), ReturnCode.isSuccess(session.getReturnCode()))
+
+            val bytes = track.readBytes()
+            val marker = placeholder.toByteArray()
+            val start = (0..bytes.size - marker.size).first { offset ->
+                marker.indices.all { bytes[offset + it] == marker[it] }
+            }
+            title.copyInto(bytes, start)
+            track.writeBytes(bytes)
+
+            check(settings.edit().putBoolean(settingKey, false).commit())
+            openPlayer(listOf(track)).use { player ->
+                awaitState(player.model, "FLAC with a legacy tag is playing") { it.ready }
+                onMain { player.model.setShowAudioQualityInfo(true) }
+                awaitState(player.model, "technical details are available without a native abort") {
+                    it.ready && it.audioQualitySummary.startsWith("FLAC 44.1kHz | 16bit | ") &&
+                        it.audioQualitySummary.endsWith("Kbps")
+                }
+            }
+        } finally {
+            settings.edit().also { restore(it, settingKey, saved) }.commit()
+            root.walkTopDown().filter { it.isFile }.forEach { PlayerTrackMetadataReader.invalidate(it.path) }
+            root.deleteRecursively()
+        }
     }
 
     @Test fun playbackPauseSeekTimersSubtitlesNaturalEndAndReopeningWork() {

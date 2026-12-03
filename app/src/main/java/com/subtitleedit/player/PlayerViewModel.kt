@@ -10,11 +10,13 @@ import com.subtitleedit.library.MediaLibraryRepository
 import com.subtitleedit.library.MediaPlaylist
 import com.subtitleedit.library.PlayerTrackDetails
 import com.subtitleedit.library.PlayerTrackMetadataReader
+import com.subtitleedit.library.SharedMediaCache
 import com.subtitleedit.util.FileTypePolicy
 import com.subtitleedit.util.FileUtils
 import com.subtitleedit.util.RuntimeLogManager
 import com.subtitleedit.util.SettingsBackupManager
 import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.SharedFileCache
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +56,8 @@ internal data class PlayerUiState(
     val volumeGestureActive: Boolean = false,
     val equalizer: PlayerEqualizerState = PlayerEqualizerState(),
     val showLoudnessWaveform: Boolean = true,
+    val showAudioQualityInfo: Boolean = false,
+    val audioQualitySummary: String = "",
     val loudness: Float = 0f,
     val loudnessSampleId: Long = 0L,
     val resumePlayback: Boolean = true,
@@ -122,6 +126,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         speed = preferences.defaultSpeed,
         equalizer = preferences.equalizer,
         showLoudnessWaveform = preferences.showLoudnessWaveform,
+        showAudioQualityInfo = preferences.showAudioQualityInfo,
         resumePlayback = preferences.resumePlayback,
         subtitleFontSize = preferences.subtitleFontSize,
         audioSubtitleLineSpacing = preferences.audioSubtitleLineSpacing,
@@ -233,6 +238,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
     private var externalSubtitles: List<PlayerSubtitleOption> = emptyList()
     private val pickedSubtitles = mutableMapOf<String, List<PlayerSubtitleOption>>()
     private var subtitleDiscoveryJob: Job? = null
+    private var audioQualityJob: Job? = null
     private var lyricLoadJob: Job? = null
     private var subtitleImportJob: Job? = null
     private var subtitleImportVersion = 0L
@@ -393,6 +399,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         host?.let(::detach)
         subtitleImportVersion++
         subtitleImportJob?.cancel()
+        audioQualityJob?.cancel()
         lyricLoadJob?.cancel()
         tagEditResume = null
         detachedPosition = null
@@ -403,6 +410,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
             ready = false, playing = false, positionMs = 0L, durationMs = 0L, error = null,
             controlsLocked = false, lyricsVisible = false, lyricLines = emptyList(),
             isVideo = false, muted = false, mirrored = false, audioMode = false,
+            audioQualitySummary = "",
             subtitleOptions = emptyList(), subtitleText = "", subtitleCueTiming = null, gestureHint = null)
         if (!preserveForRestore) clearMainSession()
     }
@@ -448,6 +456,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
             mode = (initialMode ?: _state.value.mode).let { if (_state.value.endBehavior.enabled) it.asSimpleMode() else it },
             shuffleOrder = PlayerPlaylistOrder.newShuffleOrder(tracks.size, index),
             isVideo = currentTrack?.isVideo == true,
+            audioQualitySummary = "",
             bookmarks = currentTrack?.let { bookmarkStore.load(it.path) }.orEmpty(),
             isFavorite = false,
             error = if (tracks.isEmpty()) applicationText(R.string.player_playlist_empty) else null
@@ -549,6 +558,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         engineJob?.cancel()
         tickerJob?.cancel()
         subtitleDiscoveryJob?.cancel()
+        audioQualityJob?.cancel()
         lyricLoadJob?.cancel()
         lyricRequest = null
         engine?.release()
@@ -816,6 +826,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         subtitleImportVersion++
         subtitleImportJob?.cancel()
         subtitleDiscoveryJob?.cancel()
+        audioQualityJob?.cancel()
         lyricLoadJob?.cancel()
         lyricRequest = null
         externalSubtitles = emptyList()
@@ -824,6 +835,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
             positionMs = 0L, durationMs = 0L, ready = false, playing = false, usbStalled = false, error = null,
             isVideo = replacement?.isVideo == true, bookmarks = emptyList(), isFavorite = false,
             seekPreviewMs = null, loudness = 0f, loudnessSampleId = 0L,
+            audioQualitySummary = "",
             lyricLines = emptyList(), lyricsLoading = false, subtitleOptions = emptyList(),
             subtitleText = "", subtitleCueTiming = null, selectedSubtitleId = "none", showEndBehaviorDialog = false
         )
@@ -858,7 +870,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         if (index !in _state.value.playlist.indices) return
         rememberPosition()
         cancelScheduledStart()
-        _state.value = _state.value.copy(currentIndex = index)
+        _state.value = _state.value.copy(currentIndex = index, audioQualitySummary = "")
         loadCurrent(resume = _state.value.resumePlayback, autoplay = true)
     }
 
@@ -888,9 +900,8 @@ internal class PlayerViewModel @JvmOverloads constructor(
         selectListening(track.path, preservePlayback)
         closeTrackInfoDialog()
         closePlaylistPickerDialog()
-        val exactSubtitles = FileUtils.getPossibleSubtitleFiles(track.file).filter { it.isFile }
-            .map { it.toExternalSubtitleOption() }
-        externalSubtitles = (exactSubtitles +
+        externalSubtitles = (FileUtils.getPossibleSubtitleFiles(track.file)
+            .filter { it.isFile }.map { it.toExternalSubtitleOption() } +
             pickedSubtitles[track.path].orEmpty().filter { File(it.path).isFile }).distinctBy { it.id }
         lyricLoadJob?.cancel()
         lyricRequest = null
@@ -904,6 +915,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
             lyricLines = emptyList(), lyricsLoading = false,
             lyricsVisible = current.lyricsVisible && (!track.isVideo || current.audioMode),
             bookmarks = bookmarkStore.load(track.path), seekPreviewMs = null,
+            audioQualitySummary = "",
             loudness = 0f, loudnessSampleId = 0L,
             volumeGestureActive = false,
             isFavorite = false,
@@ -938,10 +950,8 @@ internal class PlayerViewModel @JvmOverloads constructor(
                 (File(it.path).isFile && File(it.path).canRead())
         } ?: pickedSubtitles[track.path]?.lastOrNull { picked -> externalSubtitles.any { it.id == picked.id } }
         restoredSubtitle?.let(session::selectSubtitle)
-        discoverSimilarSubtitles(
-            track.file,
-            hadFallbackOrRestored = exactSubtitles.isNotEmpty() || restoredSubtitle != null
-        )
+        discoverSimilarSubtitles(track.file)
+        refreshAudioQualityInfo()
         val queuePaths = current.playlist.map { it.path }
         val queueIdx = current.currentIndex
         PlayerLibraryWriter.submit {
@@ -949,10 +959,9 @@ internal class PlayerViewModel @JvmOverloads constructor(
         }
     }
 
-    private fun discoverSimilarSubtitles(mediaFile: File, hadFallbackOrRestored: Boolean) {
+    private fun discoverSimilarSubtitles(mediaFile: File) {
         subtitleDiscoveryJob?.cancel()
         val discoveryLoadId = loadId
-        val selectionVersion = subtitleImportVersion
         subtitleDiscoveryJob = viewModelScope.launch {
             val matches = withContext(Dispatchers.IO) {
                 FileUtils.findSimilarSubtitleFiles(mediaFile).map { it.toExternalSubtitleOption() }
@@ -961,9 +970,6 @@ internal class PlayerViewModel @JvmOverloads constructor(
             if (matches.isEmpty() || discoveryLoadId != loadId || current.currentTrack?.file != mediaFile) return@launch
             externalSubtitles = (externalSubtitles + matches).distinctBy { it.id }
             _state.value = current.copy(subtitleOptions = (current.subtitleOptions + matches).distinctBy { it.id })
-            if (!hadFallbackOrRestored && subtitleImportVersion == selectionVersion) {
-                engine?.setFallbackSubtitle(matches.first(), discoveryLoadId)
-            }
             refreshLyricLines()
         }
     }
@@ -1216,6 +1222,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
             speed = preferences.defaultSpeed,
             equalizer = preferences.equalizer,
             showLoudnessWaveform = preferences.showLoudnessWaveform,
+            showAudioQualityInfo = preferences.showAudioQualityInfo,
             resumePlayback = preferences.resumePlayback,
             subtitleFontSize = preferences.subtitleFontSize,
             audioSubtitleLineSpacing = preferences.audioSubtitleLineSpacing,
@@ -1232,7 +1239,13 @@ internal class PlayerViewModel @JvmOverloads constructor(
         if (current.showLoudnessWaveform != next.showLoudnessWaveform) {
             engine?.setLoudnessEnabled(next.showLoudnessWaveform && !next.isVideo)
         }
-        _state.value = next.copy(loudness = if (next.showLoudnessWaveform) current.loudness else 0f)
+        _state.value = next.copy(
+            loudness = if (next.showLoudnessWaveform) current.loudness else 0f,
+            audioQualitySummary = if (next.showAudioQualityInfo && !next.isVideo) current.audioQualitySummary else ""
+        )
+        if (current.showAudioQualityInfo != next.showAudioQualityInfo && next.showAudioQualityInfo) {
+            refreshAudioQualityInfo()
+        }
     }
 
     fun setSpeed(speed: Float) {
@@ -1431,6 +1444,38 @@ internal class PlayerViewModel @JvmOverloads constructor(
         preferences.showLoudnessWaveform = enabled
         engine?.setLoudnessEnabled(enabled && !_state.value.isVideo)
         _state.value = _state.value.copy(showLoudnessWaveform = enabled, loudness = 0f)
+    }
+
+    fun setShowAudioQualityInfo(enabled: Boolean) {
+        preferences.showAudioQualityInfo = enabled
+        _state.value = _state.value.copy(
+            showAudioQualityInfo = enabled,
+            audioQualitySummary = if (enabled) _state.value.audioQualitySummary else ""
+        )
+        if (enabled) refreshAudioQualityInfo() else audioQualityJob?.cancel()
+    }
+
+    private fun refreshAudioQualityInfo() {
+        audioQualityJob?.cancel()
+        val current = _state.value
+        val track = current.currentTrack
+        if (!current.showAudioQualityInfo || track == null || track.isVideo) return
+        val expectedLoadId = loadId
+        val app = getApplication<Application>()
+        audioQualityJob = viewModelScope.launch {
+            val summary = withContext(Dispatchers.IO) {
+                runCatching {
+                    SharedFileCache.attributes.get(track.file)
+                        ?.let { SharedMediaCache.technicalDetails(it, app.cacheDir) }
+                        ?.audioQualitySummary()
+                        .orEmpty()
+                }.getOrDefault("")
+            }
+            val latest = _state.value
+            if (expectedLoadId == loadId && latest.currentTrack?.path == track.path && latest.showAudioQualityInfo) {
+                _state.value = latest.copy(audioQualitySummary = summary)
+            }
+        }
     }
 
     fun setSubtitleFontSize(size: Int) {

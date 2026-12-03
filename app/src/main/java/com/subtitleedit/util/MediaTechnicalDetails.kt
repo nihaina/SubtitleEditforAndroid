@@ -5,6 +5,7 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import com.arthenica.ffmpegkit.MediaInformation
 import com.arthenica.ffmpegkit.StreamInformation
+import com.subtitleedit.MediaConvertVideoBitrate
 import com.subtitleedit.R
 import java.io.File
 import java.util.Locale
@@ -13,7 +14,8 @@ import kotlin.math.roundToLong
 
 internal data class MediaTechnicalDetails(
     val durationMs: Long = 0L,
-    private val bitrate: Long? = null,
+    private val videoBitrate: Long? = null,
+    private val audioBitrate: Long? = null,
     private val sampleRate: Int? = null,
     private val bitDepth: Int? = null,
     private val format: String = "",
@@ -23,9 +25,33 @@ internal data class MediaTechnicalDetails(
     private val resolution: String? = null,
     private val frameRate: Double? = null
 ) {
+    fun withAudioBitrateFallback(measure: () -> Long?): MediaTechnicalDetails {
+        if (audioBitrate != null) return this
+        val measured = measure()?.takeIf { it > 0L } ?: return this
+        return copy(audioBitrate = measured)
+    }
+
+    fun audioQualitySummary(): String? {
+        val formatLabel = format.trim().takeIf { it.isNotBlank() }?.uppercase(Locale.ROOT)
+        val sampleRateLabel = sampleRate?.takeIf { it > 0 }?.let { hz ->
+            if (hz % 1000 == 0) "${hz / 1000}kHz"
+            else String.format(Locale.US, "%.3f", hz / 1000.0).trimEnd('0') + "kHz"
+        }
+        val lead = listOfNotNull(formatLabel, sampleRateLabel).joinToString(" ").takeIf { it.isNotBlank() }
+        val depthLabel = bitDepth?.takeIf { it > 0 }?.let { "${it}bit" }
+        val bitrateLabel = audioBitrate?.let { formatBitrate(it, compact = true) }
+        return listOfNotNull(lead, depthLabel, bitrateLabel)
+            .takeIf { it.isNotEmpty() }
+            ?.joinToString(" | ")
+    }
+
     fun properties(isVideo: Boolean): List<PropertyDetail> = buildList {
-        bitrate?.let { add(PropertyDetail(R.string.media_details_bitrate, "${it / 1000L} kbps")) }
+        audioBitrate?.let {
+            val label = if (isVideo) R.string.media_details_audio_bitrate else R.string.media_details_bitrate
+            add(PropertyDetail(label, formatBitrate(it)))
+        }
         if (isVideo) {
+            videoBitrate?.let { add(PropertyDetail(R.string.media_details_video_bitrate, formatBitrate(it))) }
             resolution?.let { add(PropertyDetail(R.string.media_details_resolution, it)) }
             frameRate?.let { add(PropertyDetail(R.string.media_details_frame_rate,
                 if (it % 1.0 == 0.0) "${it.toInt()} fps" else String.format(Locale.US, "%.2f fps", it))) }
@@ -47,8 +73,23 @@ internal data class MediaTechnicalDetails(
         }
     }
 
+    private fun formatBitrate(bps: Long, compact: Boolean = false): String {
+        val value = if (bps >= 1_000L) bps / 1_000L else bps
+        val unit = when {
+            bps < 1_000L -> "bps"
+            compact -> "Kbps"
+            else -> "kbps"
+        }
+        return if (compact) "$value$unit" else "$value $unit"
+    }
+
     companion object {
-        fun fromProbe(file: File, info: MediaInformation, audio: StreamInformation?, video: StreamInformation?): MediaTechnicalDetails {
+        fun fromProbe(
+            file: File,
+            info: MediaInformation,
+            audio: StreamInformation?,
+            video: StreamInformation?
+        ): MediaTechnicalDetails {
             val audioProperties = audio?.getAllProperties()
             val videoProperties = video?.getAllProperties()
             val rotationData = videoProperties?.optJSONArray("side_data_list")
@@ -58,8 +99,8 @@ internal data class MediaTechnicalDetails(
             return MediaTechnicalDetails(
                 durationMs = ((info.getDuration()?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
                     ?: 0.0) * 1000).roundToLong(),
-                bitrate = info.getBitrate()?.toLongOrNull()?.takeIf { it > 0 }
-                    ?: (video ?: audio)?.getBitrate()?.toLongOrNull()?.takeIf { it > 0 },
+                videoBitrate = video?.reportedBitrate(),
+                audioBitrate = audio?.reportedBitrate(),
                 sampleRate = audio?.getSampleRate()?.toIntOrNull()?.takeIf { it > 0 },
                 bitDepth = audioProperties?.positiveInt("bits_per_raw_sample")
                     ?: audioProperties?.positiveInt("bits_per_sample"),
@@ -76,7 +117,7 @@ internal data class MediaTechnicalDetails(
             val retriever = MediaMetadataRetriever()
             val metadata = try {
                 retriever.setDataSource(file.absolutePath)
-                listOf(MediaMetadataRetriever.METADATA_KEY_DURATION, MediaMetadataRetriever.METADATA_KEY_BITRATE,
+                listOf(MediaMetadataRetriever.METADATA_KEY_DURATION,
                     MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH, MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT,
                     MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION, MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE)
                     .associateWith(retriever::extractMetadata)
@@ -96,10 +137,11 @@ internal data class MediaTechnicalDetails(
             }
             val audio = streams.firstOrNull { it.mime()?.startsWith("audio/") == true }
             val video = if (isVideo) streams.firstOrNull { it.mime()?.startsWith("video/") == true } else null
+            val audioBitrate = audio?.positiveInt(MediaFormat.KEY_BIT_RATE)?.toLong()
             return MediaTechnicalDetails(
                 durationMs = metadata[MediaMetadataRetriever.METADATA_KEY_DURATION]?.toLongOrNull() ?: 0L,
-                bitrate = metadata[MediaMetadataRetriever.METADATA_KEY_BITRATE]?.toLongOrNull()?.takeIf { it > 0 }
-                    ?: (video ?: audio)?.positiveInt(MediaFormat.KEY_BIT_RATE)?.toLong(),
+                videoBitrate = video?.positiveInt(MediaFormat.KEY_BIT_RATE)?.toLong(),
+                audioBitrate = audioBitrate,
                 sampleRate = audio?.positiveInt(MediaFormat.KEY_SAMPLE_RATE),
                 format = file.extension.uppercase(Locale.ROOT),
                 audioCodec = audio?.mime()?.let(::displayCodec),
@@ -112,6 +154,13 @@ internal data class MediaTechnicalDetails(
                 ),
                 frameRate = metadata[MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE]?.let(::parseFrameRate)
                     ?: video?.positiveInt(MediaFormat.KEY_FRAME_RATE)?.toDouble()
+            )
+        }
+
+        private fun StreamInformation.reportedBitrate(): Long? {
+            val tags = getTags()
+            return MediaConvertVideoBitrate.sourceBitsPerSecond(
+                getBitrate(), tags?.optString("BPS"), tags?.optString("BPS-eng")
             )
         }
 

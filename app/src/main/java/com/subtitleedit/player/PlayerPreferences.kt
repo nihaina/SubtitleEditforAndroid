@@ -345,6 +345,10 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
         get() = prefs.getBoolean(KEY_LOUDNESS_WAVEFORM, true)
         set(value) = prefs.edit().putBoolean(KEY_LOUDNESS_WAVEFORM, value).apply()
 
+    var showAudioQualityInfo: Boolean
+        get() = prefs.getBoolean(KEY_AUDIO_QUALITY_INFO, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUDIO_QUALITY_INFO, value).apply()
+
     fun lastPosition(mediaPath: String): Long = prefs.getLong("$KEY_LAST_POS$mediaPath", 0L).coerceAtLeast(0L)
 
     fun saveLastPosition(mediaPath: String, positionMs: Long) {
@@ -396,7 +400,8 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
             KEY_USB_VOLUME_MODE to usbVolumeMode.name,
             KEY_USB_SAMPLE_RATE to usbSampleRate.hz,
             KEY_USB_BIT_DEPTH to usbBitDepth.name,
-            KEY_LOUDNESS_WAVEFORM to showLoudnessWaveform
+            KEY_LOUDNESS_WAVEFORM to showLoudnessWaveform,
+            KEY_AUDIO_QUALITY_INFO to showAudioQualityInfo
         )
     }
 
@@ -462,6 +467,7 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
         private const val KEY_USB_BIT_DEPTH = "usb_bit_depth"
         private const val KEY_HIDE_BACKGROUND_PLAYBACK_GUIDE = "hide_background_playback_guide"
         private const val KEY_LOUDNESS_WAVEFORM = "show_loudness_waveform"
+        private const val KEY_AUDIO_QUALITY_INFO = "show_audio_quality_info"
         private const val KEY_LAST_POS = "last_position_"
 
         private fun legacyLeftMargin(alignment: String?): Int? = when (alignment) {

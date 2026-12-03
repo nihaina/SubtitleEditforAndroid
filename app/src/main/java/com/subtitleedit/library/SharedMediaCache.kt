@@ -10,6 +10,7 @@ import com.subtitleedit.MediaConvertMetadata
 import com.subtitleedit.MediaConvertMetadataField
 import com.subtitleedit.MediaTagAudioRepository
 import com.subtitleedit.model.BrowserFileMetadata
+import com.subtitleedit.util.AudioStreamBitrateReader
 import com.subtitleedit.util.FfprobeMediaInformation
 import com.subtitleedit.util.FileTypePolicy
 import com.subtitleedit.util.FileUtils
@@ -22,7 +23,7 @@ internal data class SharedMediaPreview(val bitmap: Bitmap?, val durationMs: Long
 private data class SoftwareMediaTags(
     val value: MediaConvertMetadata = MediaConvertMetadata(),
     val supported: Boolean = false,
-    val technical: MediaTechnicalDetails? = null
+    val technical: Lazy<MediaTechnicalDetails?>? = null
 )
 
 /** Application-wide media data; directory previews and library scans enrich the same version. */
@@ -40,8 +41,9 @@ internal object SharedMediaCache {
         // Matroska's Segment Info title and FFmpeg's ALBUM_ARTIST are outside
         // TagLib's normalized property map even when it recognizes the container.
         val needsProbe = !data.tags.supported || metadata.file.extension.lowercase(Locale.ROOT) in matroskaExtensions
-        val tags = if (needsProbe) cacheDirectory?.let { softwareDetails(metadata, it)?.value } ?: data.tags.value
-            else data.tags.value
+        val tags = if (needsProbe && cacheDirectory != null) {
+            softwareDetails(metadata, cacheDirectory)?.takeIf { it.supported }?.value ?: data.tags.value
+        } else data.tags.value
         return SharedMediaMetadata(tags, data.durationMs)
     }
 
@@ -69,7 +71,7 @@ internal object SharedMediaCache {
     fun readInfo(metadata: BrowserFileMetadata, cacheDirectory: File?): SharedMediaMetadata {
         val snapshot = read(metadata, cacheDirectory)
         if (!metadata.isRegularFile || !FileTypePolicy.isVideo(metadata.file) || cacheDirectory == null) return snapshot
-        val videoTags = softwareDetails(metadata, cacheDirectory)?.value ?: return snapshot
+        val videoTags = softwareDetails(metadata, cacheDirectory)?.takeIf { it.supported }?.value ?: return snapshot
         val fields = MediaConvertMetadata.audioFields + MediaConvertMetadataField.AUTHOR
         val tags = fields.fold(snapshot.tags) { current, field ->
             val value = videoTags.value(field)
@@ -81,15 +83,15 @@ internal object SharedMediaCache {
     fun technicalDetails(metadata: BrowserFileMetadata, cacheDirectory: File?): MediaTechnicalDetails? {
         val isVideo = FileTypePolicy.isVideo(metadata.file)
         if (!metadata.isRegularFile || (!isVideo && !FileUtils.isAudioFile(metadata.file))) return null
-        return cacheDirectory?.let { softwareDetails(metadata, it)?.technical }
-            ?: MediaTechnicalDetails.fromPlatform(metadata.file, isVideo)
+        if (cacheDirectory == null) return MediaTechnicalDetails.fromPlatform(metadata.file, isVideo)
+        return softwareDetails(metadata, cacheDirectory)?.technical?.value
     }
 
     private fun softwareDetails(metadata: BrowserFileMetadata, cacheDirectory: File): SoftwareMediaTags? =
         cache.details(metadata) {
             runCatching {
-                val info = ParcelFileDescriptor.open(metadata.file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
-                    FfprobeMediaInformation.read("/proc/self/fd/${descriptor.fd}", cacheDirectory)
+                val info = withProbeInput(metadata.file) { input ->
+                    FfprobeMediaInformation.read(input, cacheDirectory)
                 }
                 val primaryVideo = info.getStreams().firstOrNull { stream ->
                     stream.getType() == "video" &&
@@ -97,13 +99,38 @@ internal object SharedMediaCache {
                 }
                 val primaryAudio = info.getStreams().firstOrNull { it.getType() == "audio" }
                 val sources = listOfNotNull(info.getTags(), primaryVideo?.getTags(), primaryAudio?.getTags())
-                SoftwareMediaTags(MediaConvertMetadata.fromTags { key ->
+                val tags = MediaConvertMetadata.fromTags { key ->
                     sources.firstNotNullOfOrNull { tags ->
                         tags.keys().asSequence().firstOrNull { it.equals(key, ignoreCase = true) }
                             ?.let { tags.optString(it).takeIf { value -> value.isNotBlank() && !value.equals("null", true) } }
                     }
-                }, supported = true, technical = MediaTechnicalDetails.fromProbe(metadata.file, info, primaryAudio, primaryVideo))
-            }.getOrNull()
+                }
+                val technical = MediaTechnicalDetails.fromProbe(metadata.file, info, primaryAudio, primaryVideo)
+                val audioIndex = primaryAudio?.getIndex()
+                val audioDuration = primaryAudio?.getAllProperties()?.optString("duration")?.toDoubleOrNull()
+                // Library tag reads defer audio packet scans until a technical detail is requested.
+                SoftwareMediaTags(tags, supported = true, technical = lazy {
+                    technical.withAudioBitrateFallback {
+                        if (audioIndex == null) return@withAudioBitrateFallback null
+                        runCatching {
+                            withProbeInput(metadata.file) { input ->
+                                AudioStreamBitrateReader.read(input, cacheDirectory, audioIndex, audioDuration)
+                            }
+                        }.getOrNull()
+                    }
+                })
+            }.getOrElse {
+                SoftwareMediaTags(technical = lazy {
+                    runCatching {
+                        MediaTechnicalDetails.fromPlatform(metadata.file, FileTypePolicy.isVideo(metadata.file))
+                    }.getOrNull()
+                })
+            }
+        }
+
+    private fun <T> withProbeInput(file: File, read: (String) -> T): T =
+        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+            read("/proc/self/fd/${descriptor.fd}")
         }
 
     fun invalidate(path: String) = cache.invalidate(path)

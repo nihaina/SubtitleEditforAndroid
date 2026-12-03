@@ -132,6 +132,7 @@
 
     <string name="player_settings_resume">记住播放进度</string>
     <string name="player_settings_loudness_waveform">显示响度波形</string>
+    <string name="player_settings_audio_quality">显示音质信息</string>
     <string name="player_settings_default_mode">默认播放模式</string>
     <string name="player_settings_subtitle_size">字幕字号 %1$d</string>
 

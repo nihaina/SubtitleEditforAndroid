@@ -576,16 +576,6 @@ internal class PlayerEngine(
         if (ready) applySubtitle(option) else pendingSubtitle = option
     }
 
-    fun setFallbackSubtitle(option: PlayerSubtitleOption, expectedLoadId: Long) = post {
-        if (_state.value.loadId != expectedLoadId || fallbackSubtitle != null) return@post
-        fallbackSubtitle = option
-        if (ready && pendingSubtitle == null &&
-            _state.value.selectedSubtitleId.let { it.isBlank() || it == "none" }
-        ) {
-            applySubtitle(option)
-        }
-    }
-
     fun release() {
         if (!released.compareAndSet(false, true)) return
         generation.incrementAndGet()

@@ -665,6 +665,23 @@ private fun PlayerControls(state: PlayerUiState, viewModel: PlayerViewModel, lan
             .padding(bottom = if (landscape) 6.dp else 8.dp)
     ) {
         if (!landscape) {
+            if (state.currentTrack != null && !state.isVideo &&
+                state.showAudioQualityInfo && state.audioQualitySummary.isNotBlank()
+            ) {
+                Text(
+                    text = state.audioQualitySummary,
+                    color = Color(0xFFCBB892),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 2.dp)
+                        .testTag("player-audio-quality-info")
+                )
+            }
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).offset(y = 8.dp).zIndex(1f),
                 verticalAlignment = Alignment.CenterVertically) {
                 PlayerQuickActionsRow(state, viewModel)

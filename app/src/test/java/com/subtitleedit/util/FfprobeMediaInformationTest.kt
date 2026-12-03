@@ -16,6 +16,8 @@ class FfprobeMediaInformationTest {
         lateinit var output: File
         val info = FfprobeMediaInformation.read(input, temporary.root) { arguments ->
             assertEquals(input, arguments.last())
+            assertEquals("quiet", arguments[arguments.indexOf("-v") + 1])
+            assertEquals("json=sv=ignore", arguments[arguments.indexOf("-print_format") + 1])
             output = File(arguments[arguments.indexOf("-o") + 1])
             assertEquals(temporary.root.canonicalFile, requireNotNull(output.parentFile).canonicalFile)
             output.writeText("""{"streams":[{"index":0,"codec_type":"subtitle","codec_name":"subrip"}]}""")
@@ -23,6 +25,18 @@ class FfprobeMediaInformationTest {
         }
         assertEquals("subrip", info.getStreams().single().getCodec())
         assertFalse(output.exists())
+    }
+
+    @Test fun malformedUtf8InTheOutputFileIsReplacedByTheJvmReader() {
+        val info = FfprobeMediaInformation.read("legacy.flac", temporary.root) { arguments ->
+            val output = File(arguments[arguments.indexOf("-o") + 1])
+            output.writeBytes(
+                """{"streams":[{"index":0,"codec_type":"audio","codec_name":"flac"}],"format":{"tags":{"title":"Re""".toByteArray() +
+                    byteArrayOf(0x83.toByte(), 0x49) + "\"}}}".toByteArray()
+            )
+        }
+        assertEquals("flac", info.getStreams().single().getCodec())
+        assertEquals("Re\uFFFDI", info.getTags()?.getString("title"))
     }
 
     @Test fun failedOrEmptyProbesRemoveTheirPrivateJsonAndKeepTheSource() {
