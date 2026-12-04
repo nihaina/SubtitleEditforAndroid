@@ -1,7 +1,7 @@
 {
-  "versionCode": 17,
-  "versionName": "1.2.7",
+  "versionCode": 18,
+  "versionName": "1.2.8",
   "downloadUrl": "https://github.com/nihaina/SubtitleEditforAndroid/releases/latest",
-  "releaseNotes": "1. 优化软件流畅度\n2. 添加离线快速翻译预览，用于翻译目录文件名和文本内容（需下载语言包）\n3. 音声模式添加文件夹分类\n4. 支持悬浮窗字幕和状态栏字幕\n5. 修复部分视频格式无法正常读取封面",
+  "releaseNotes": "1. 支持USB独占\n2. 适配流体云\n3. Sensevoice新增双路并行，开启后提速30%左右，默认关闭\n4. AI字幕处理可以同时处理多个任务\n5. 字幕格式转换新增高级选项\n6. 音视频文件显示音质标识",
   "forceUpdate": false
 }
