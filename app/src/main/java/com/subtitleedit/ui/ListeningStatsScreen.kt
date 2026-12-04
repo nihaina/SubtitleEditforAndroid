@@ -16,7 +16,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -389,7 +392,7 @@ internal fun ListeningStatsScreen(
         if (sessions.isEmpty()) {
             item(key = "timeline-empty") {
                 traceStats("Stats:timeline-empty:compose") {
-                    TimelineStatus(when {
+                    TimelineStatus(Modifier.animateItem(fadeInSpec = tween(220), fadeOutSpec = tween(160)), when {
                         timelineReady -> R.string.stats_day_empty
                         failedQuery == query -> R.string.error
                         else -> R.string.loading
@@ -403,7 +406,8 @@ internal fun ListeningStatsScreen(
                 contentType = { _, _ -> "session" }
             ) { index, session ->
                 traceStats("Stats:timeline-row:compose") {
-                    Box(Modifier.traceStatsMeasure("Stats:timeline-row:measure")
+                    Box(Modifier.animateItem(fadeInSpec = tween(220), fadeOutSpec = tween(160))
+                        .traceStatsMeasure("Stats:timeline-row:measure")
                         .padding(bottom = if (index == sessions.lastIndex) 16.dp else 8.dp)) {
                         TimelineRow(
                             session = session,
@@ -522,7 +526,7 @@ private fun LazyListScope.playbackInsightsItems(
         (selectedTab == PlaybackInsightTab.NEVER_PLAYED && neverPlayed == null)
     ) {
         item(key = "insights-pending") {
-            InsightCardPart(last = true) {
+            InsightCardPart(last = true, modifier = Modifier.animateItem(fadeInSpec = tween(220), fadeOutSpec = tween(160))) {
                 InsightEmptyText(if (loadFailed) R.string.error else R.string.loading)
             }
         }
@@ -537,7 +541,7 @@ private fun LazyListScope.playbackInsightsItems(
             val hasMore = shown.size < tracks.size
             if (shown.isEmpty()) {
                 item(key = "insights-empty") {
-                    InsightCardPart(last = true) {
+                    InsightCardPart(last = true, modifier = Modifier.animateItem(fadeInSpec = tween(220), fadeOutSpec = tween(160))) {
                         InsightEmptyText(R.string.stats_never_played_empty)
                         Spacer(Modifier.height(10.dp))
                         Text(
@@ -549,7 +553,7 @@ private fun LazyListScope.playbackInsightsItems(
                 }
             } else {
                 itemsIndexed(shown, key = { _, track -> "insight:never:${track.path}" }, contentType = { _, _ -> "insight-row" }) { index, track ->
-                    InsightCardPart(last = index == shown.lastIndex && !hasMore) {
+                    InsightCardPart(last = index == shown.lastIndex && !hasMore, modifier = Modifier.animateItem(fadeInSpec = tween(220), fadeOutSpec = tween(160))) {
                         PlaybackInsightRow(
                             track = track,
                             label = listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · "),
@@ -559,7 +563,7 @@ private fun LazyListScope.playbackInsightsItems(
                 }
                 if (hasMore) {
                     item(key = "insights-more") {
-                        InsightCardPart(last = true) {
+                        InsightCardPart(last = true, modifier = Modifier.animateItem(fadeInSpec = tween(220), fadeOutSpec = tween(160))) {
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                 TextButton(onClick = onShowMore) { Text(stringResource(R.string.stats_show_more)) }
                             }
@@ -576,7 +580,7 @@ private fun LazyListScope.playbackInsightsItems(
     }
     if (entries.isEmpty()) {
         item(key = "insights-empty") {
-            InsightCardPart(last = true) {
+            InsightCardPart(last = true, modifier = Modifier.animateItem(fadeInSpec = tween(220), fadeOutSpec = tween(160))) {
                 InsightEmptyText(if (selectedTab == PlaybackInsightTab.RECENT) R.string.stats_recent_empty else R.string.stats_most_played_empty)
             }
         }
@@ -585,7 +589,7 @@ private fun LazyListScope.playbackInsightsItems(
             val track = remember(entry) {
                 MediaLibraryTrack(entry.path, entry.title, entry.artist, entry.album, entry.isVideo, entry.durationMs, entry.playedAtMs)
             }
-            InsightCardPart(last = index == entries.lastIndex) {
+            InsightCardPart(last = index == entries.lastIndex, modifier = Modifier.animateItem(fadeInSpec = tween(220), fadeOutSpec = tween(160))) {
                 PlaybackInsightRow(
                     track = track,
                     label = if (selectedTab == PlaybackInsightTab.RECENT) timeFormat.format(Date(entry.playedAtMs))
@@ -599,12 +603,12 @@ private fun LazyListScope.playbackInsightsItems(
 }
 
 @Composable
-private fun InsightCardPart(first: Boolean = false, last: Boolean = false, content: @Composable () -> Unit) {
+private fun InsightCardPart(first: Boolean = false, last: Boolean = false, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val composition = if (first) "Stats:insights-header:compose" else "Stats:insights-row:compose"
     val measurement = if (first) "Stats:insights-header:measure" else "Stats:insights-row:measure"
     traceStats(composition) {
         Surface(
-            modifier = Modifier.traceStatsMeasure(measurement).fillMaxWidth().padding(bottom = if (last) 32.dp else 0.dp),
+            modifier = modifier.traceStatsMeasure(measurement).fillMaxWidth().padding(bottom = if (last) 32.dp else 0.dp),
             shape = RoundedCornerShape(
                 topStart = if (first) 18.dp else 0.dp, topEnd = if (first) 18.dp else 0.dp,
                 bottomStart = if (last) 18.dp else 0.dp, bottomEnd = if (last) 18.dp else 0.dp
@@ -1172,78 +1176,96 @@ private fun TopWorksSection(
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            if (items.isEmpty()) InsightEmptyText(statusRes)
-            items.forEachIndexed { index, item ->
-                val cover by produceState<Bitmap?>(initialValue = null, key1 = item.mediaPath) {
-                    value = withContext(Dispatchers.IO) { loadStatsArtwork(item.mediaPath, 128) }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onItemClick(item) }
-                        .padding(vertical = 4.dp, horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "${index + 1}",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = if (index == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.width(18.dp),
-                        textAlign = TextAlign.Center
+            AnimatedContent(
+                targetState = items,
+                contentKey = { it.map { item -> item.mediaPath } },
+                transitionSpec = {
+                    (fadeIn(tween(220)) togetherWith fadeOut(tween(160))).using(
+                        SizeTransform(clip = true) { _, _ -> spring(stiffness = Spring.StiffnessMediumLow) }
                     )
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val bmp = cover
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = null,
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                        } else {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_file_audio),
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                },
+                label = "stats-top-works-list"
+            ) { displayedItems ->
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (displayedItems.isEmpty()) InsightEmptyText(statusRes)
+                    displayedItems.forEachIndexed { index, item ->
+                        TopWorksItemRow(item, index, onItemClick)
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = item.title.ifBlank { File(item.mediaPath).nameWithoutExtension },
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val meta = listOf(item.artist, item.album).filter { it.isNotBlank() }.joinToString(" · ")
-                        if (meta.isNotBlank()) {
-                            Text(
-                                text = meta,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    Text(
-                        text = formatStatsDuration(item.totalDurationMs),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TopWorksItemRow(item: TopListeningItem, index: Int, onItemClick: (TopListeningItem) -> Unit) {
+    val cover by produceState<Bitmap?>(initialValue = null, key1 = item.mediaPath) {
+        value = withContext(Dispatchers.IO) { loadStatsArtwork(item.mediaPath, 128) }
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onItemClick(item) }
+            .padding(vertical = 4.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = "${index + 1}",
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            color = if (index == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(18.dp),
+            textAlign = TextAlign.Center
+        )
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center
+        ) {
+            val bmp = cover
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop
+                )
+            } else {
+                Icon(
+                    painter = painterResource(R.drawable.ic_file_audio),
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.title.ifBlank { File(item.mediaPath).nameWithoutExtension },
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val meta = listOf(item.artist, item.album).filter { it.isNotBlank() }.joinToString(" · ")
+            if (meta.isNotBlank()) {
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Text(
+            text = formatStatsDuration(item.totalDurationMs),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary
+        )
     }
 }
 
@@ -1273,9 +1295,9 @@ private fun DayTimelineHeader(date: String) {
 }
 
 @Composable
-private fun TimelineStatus(message: Int) {
+private fun TimelineStatus(modifier: Modifier = Modifier, message: Int) {
     Card(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+        modifier = modifier.fillMaxWidth().padding(bottom = 16.dp),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.cardContainer)
     ) {
