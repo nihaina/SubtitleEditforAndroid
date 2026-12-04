@@ -1,5 +1,6 @@
 package com.subtitleedit.ui
 
+import com.subtitleedit.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,14 +13,24 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 internal val STATS_HEATMAP_CELL_SIZE = 13.dp
 internal val STATS_HEATMAP_CELL_GAP = 3.dp
@@ -34,7 +45,9 @@ private class HeatmapCellStyles(colors: ColorScheme) {
         Modifier.clip(HeatmapCellShape).background(heatmapColor(colors, level))
     }
     private val empty = fills[0].border(0.5.dp, colors.outlineVariant.copy(alpha = 0.5f), HeatmapCellShape)
-    private val selected = fills.map { it.border(1.5.dp, colors.primary, HeatmapCellShape) }
+    private val selected = fills.mapIndexed { index, fill ->
+        fill.border(1.5.dp, if (index == fills.lastIndex) colors.onPrimary else colors.primary, HeatmapCellShape)
+    }
 
     fun forDay(level: Int, isSelected: Boolean): Modifier {
         val index = if (level in fills.indices) level else fills.lastIndex
@@ -48,10 +61,14 @@ internal fun StatsHeatmapGrid(
     columns: List<List<StatsHeatmapDay?>>,
     visibleColumns: IntRange,
     selectedDate: String,
+    currentDate: String? = null,
+    hasData: Boolean = true,
     onDayClick: (String) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val styles = remember(colors) { HeatmapCellStyles(colors) }
+    val locale = LocalLocale.current.platformLocale
+    val dateFormat = remember(locale) { DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale) }
     val cells = remember(columns, visibleColumns) {
         buildList {
             for (column in visibleColumns) {
@@ -87,7 +104,11 @@ internal fun StatsHeatmapGrid(
             // the original calendar positions without a keyed group for every single day.
             key(column) {
                 columns[column].forEach { day ->
-                    if (day != null) StatsHeatmapCell(day.date, styles.forDay(day.level, day.date == selectedDate), onDayClick)
+                    if (day != null) {
+                        val isSelected = day.date == selectedDate
+                        StatsHeatmapCell(day, styles.forDay(day.level, isSelected), isSelected, day.date == currentDate,
+                            hasData, dateFormat, onDayClick)
+                    }
                 }
             }
         }
@@ -95,13 +116,44 @@ internal fun StatsHeatmapGrid(
 }
 
 @Composable
-private fun StatsHeatmapCell(date: String, appearance: Modifier, onDayClick: (String) -> Unit) {
+private fun StatsHeatmapCell(
+    day: StatsHeatmapDay,
+    appearance: Modifier,
+    isSelected: Boolean,
+    isToday: Boolean,
+    hasData: Boolean,
+    dateFormat: DateTimeFormatter,
+    onDayClick: (String) -> Unit,
+) {
+    val dateLabel = remember(day.date, dateFormat) { LocalDate.parse(day.date).format(dateFormat) }
+    val duration = if (hasData) statsDayDurationText(day.durationMs) else stringResource(R.string.loading)
+    val label = stringResource(if (isToday) R.string.stats_heatmap_today_cell else R.string.stats_heatmap_day_cell, dateLabel, duration)
+    val colors = MaterialTheme.colorScheme
+    val todayColor = if (day.level >= 4) colors.onPrimary else colors.tertiary
     // The grid already supplies exact pixel constraints, including clipped final rows.
     Box(
-        Modifier.testTag("stats-heatmap-day:$date")
+        Modifier.testTag("stats-heatmap-day:${day.date}")
+            .semantics { contentDescription = label; selected = isSelected }
             .then(appearance)
-            .clickable { onDayClick(date) }
+            .then(if (isToday) Modifier.drawWithContent {
+                drawContent()
+                val inset = 4.dp.toPx()
+                drawCircle(todayColor, radius = 1.5.dp.toPx(), center = Offset(size.width - inset, size.height - inset))
+            } else Modifier)
+            .clickable { onDayClick(day.date) }
     )
+}
+
+@Composable
+internal fun statsDayDurationText(durationMs: Long): String {
+    val minutes = durationMs / 60_000L
+    return when {
+        minutes >= 60 -> stringResource(R.string.stats_day_hours_minutes, minutes / 60, minutes % 60)
+        minutes > 0 -> stringResource(R.string.stats_day_minutes, minutes)
+        durationMs >= 1_000L -> stringResource(R.string.stats_day_seconds, durationMs / 1_000L)
+        durationMs > 0L -> stringResource(R.string.stats_day_under_second)
+        else -> stringResource(R.string.stats_day_no_activity)
+    }
 }
 
 @Composable

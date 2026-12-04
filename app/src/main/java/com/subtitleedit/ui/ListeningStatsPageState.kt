@@ -16,12 +16,17 @@ internal class ListeningStatsPageState(currentDate: String = ListeningDay.curren
     var selectedYear by mutableIntStateOf(currentDate.take(4).toInt())
     var selectedDate by mutableStateOf(currentDate)
     var previousCurrentDate by mutableStateOf(currentDate)
-    var content by mutableStateOf<ListeningStatsContent?>(null)
-    internal var loadedQuery: ListeningStatsQuery? = null
+    private var snapshot by mutableStateOf<Pair<ListeningStatsQuery, ListeningStatsContent>?>(null)
+    val content: ListeningStatsContent? get() = snapshot?.second
+    internal val loadedQuery: ListeningStatsQuery? get() = snapshot?.first
     internal var mostPlayed by mutableStateOf<InsightSnapshot<PlaybackHistoryEntry>?>(null)
     internal var neverPlayed by mutableStateOf<InsightSnapshot<MediaLibraryTrack>?>(null)
     private val heatmapScrollStates = mutableMapOf<Int, ScrollState>()
     val listState = LazyListState()
+
+    fun publish(query: ListeningStatsQuery, content: ListeningStatsContent) {
+        snapshot = query to content
+    }
 
     fun heatmapScrollState(year: Int): ScrollState =
         heatmapScrollStates.getOrPut(year) { ScrollState(Int.MAX_VALUE) }

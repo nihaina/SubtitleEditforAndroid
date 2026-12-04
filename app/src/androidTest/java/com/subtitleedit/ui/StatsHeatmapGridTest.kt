@@ -31,6 +31,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -38,6 +42,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.subtitleedit.R
 import com.subtitleedit.library.ListeningDay
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 import java.util.concurrent.atomic.AtomicInteger
@@ -109,6 +114,24 @@ class StatsHeatmapGridTest {
             assertEquals("2024-02-15", selected.value)
             assertEquals("Only the previous and new selection should execute", 2, cellCalls.get())
         }
+    }
+
+    @Test fun todayAndSelectionAreAnnouncedIndependently() {
+        val today = "2024-02-02"
+        val otherDay = "2024-02-03"
+        val selected = mutableStateOf(today)
+        val columns = StatsCalculator.buildHeatmapColumns(days("2024-02-01", "2024-02-07"))
+        compose.setContent {
+            SubtitleEditComposeTheme {
+                StatsHeatmapGrid(columns, columns.indices, selected.value, currentDate = today) { selected.value = it }
+            }
+        }
+        val todayNode = compose.onNodeWithTag("stats-heatmap-day:$today")
+        val otherNode = compose.onNodeWithTag("stats-heatmap-day:$otherDay")
+        todayNode.assertIsSelected().assert(hasContentDescription("今日", substring = true))
+        otherNode.performClick().assertIsSelected().assert(hasContentDescription(
+            compose.activity.getString(R.string.stats_day_minutes, 2), substring = true))
+        todayNode.assertIsNotSelected().assert(hasContentDescription("今日", substring = true))
     }
 
     @Test fun viewportReplacementAndUpdatedValuesKeepEveryDayInTheCorrectPosition() {
@@ -218,7 +241,8 @@ private fun OriginalHeatmapGrid(columns: List<List<StatsHeatmapDay?>>, visible: 
                             val shape = RoundedCornerShape(3.dp)
                             Box(Modifier.size(cellSize).testTag("stats-heatmap-day:${day.date}")
                                 .clip(shape).background(heatmapColor(day.level)).then(
-                                if (day.date == selectedDate) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, shape)
+                                if (day.date == selectedDate) Modifier.border(1.5.dp,
+                                    if (day.level >= 4) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary, shape)
                                 else if (day.level == 0) Modifier.border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), shape)
                                 else Modifier
                             ).clickable {})

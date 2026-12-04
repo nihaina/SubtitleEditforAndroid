@@ -69,6 +69,16 @@
     <string name="stats_ref_last_month">上月</string>
     <string name="stats_ref_last_year">去年</string>
     <string name="stats_heatmap_title">收听热度</string>
+    <string name="stats_heatmap_date_pattern">M月d日</string>
+    <string name="stats_heatmap_selection">%1$s · %2$s</string>
+    <string name="stats_heatmap_day_cell">%1$s，%2$s</string>
+    <string name="stats_heatmap_today_cell">%1$s，今日，%2$s</string>
+    <string name="stats_view_day">查看当天记录</string>
+    <string name="stats_day_hours_minutes">收听 %1$d 小时 %2$d 分钟</string>
+    <string name="stats_day_minutes">收听 %1$d 分钟</string>
+    <string name="stats_day_seconds">收听 %1$d 秒</string>
+    <string name="stats_day_under_second">收听不足 1 秒</string>
+    <string name="stats_day_no_activity">无收听记录</string>
     <string name="stats_no_records">暂无收听记录</string>
     <string name="stats_legend_less">少</string>
     <string name="stats_legend_more">多</string>

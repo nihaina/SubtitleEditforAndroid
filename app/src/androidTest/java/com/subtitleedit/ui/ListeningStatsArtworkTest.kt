@@ -20,6 +20,7 @@ import com.arthenica.ffmpegkit.ReturnCode
 import com.subtitleedit.MediaConvertCoverMode
 import com.subtitleedit.MediaConvertMetadata
 import com.subtitleedit.MediaTagAudioRepository
+import com.subtitleedit.R
 import com.subtitleedit.library.ListeningDayStat
 import com.subtitleedit.library.SharedMediaCache
 import com.subtitleedit.util.SharedFileCache
@@ -33,6 +34,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeNotNull
@@ -95,7 +97,7 @@ class ListeningStatsArtworkTest {
         assertNoArtworkDuring()
     }
 
-    @Test fun switchingPeriodsHidesThePreviousCoverWhileTheNewQueryIsPending() {
+    @Test fun switchingPeriodsKeepsTheCoverUntilAConfirmedWinnerHasNoCover() {
         val root = fixtureRoot()
         val covered = createWave(root, "day winner.wav").also { attachCover(it, AndroidColor.RED, root) }
         val blank = createWave(root, "week winner.wav")
@@ -122,13 +124,44 @@ class ListeningStatsArtworkTest {
         compose.runOnIdle { state.granularity = requireNotNull(nextPeriod) }
         compose.waitUntil(5_000L) { weekReadStarted.get() }
         try {
-            assertNoArtworkDuring()
+            waitForArtworkColor(Color.Red)
             assertTrue("The next period must still be waiting for its query", !weekGate.isCompleted)
         } finally {
             weekGate.complete(Unit)
         }
         compose.waitUntil(5_000L) { state.content?.topItems?.firstOrNull()?.mediaPath == blank.path }
         assertNoArtworkDuring()
+    }
+
+    @Test fun sameWinningTrackKeepsTheArtworkNodeAcrossPeriodChanges() {
+        val root = fixtureRoot()
+        val winner = createWave(root, "shared winner.wav").also { attachCover(it, AndroidColor.BLUE, root) }
+        val state = ListeningStatsPageState()
+        val dayRange = StatsCalculator.currentRange(state.selectedDate, StatsGranularity.DAY)
+        val nextPeriod = StatsGranularity.entries.firstOrNull {
+            StatsCalculator.currentRange(state.selectedDate, it) != dayRange
+        }
+        assumeNotNull(nextPeriod)
+        val period = requireNotNull(nextPeriod)
+        val gate = CompletableDeferred<Unit>()
+        showStatistics(state) { today, _, mode, _ ->
+            if (mode == period) gate.await()
+            content(today, listOf(item(winner, if (mode == period) 240_000L else 120_000L)))
+        }
+
+        waitForArtworkColor(Color.Blue)
+        val artwork = compose.onNodeWithTag("stats-summary-artwork", useUnmergedTree = true)
+        val artworkNode = artwork.fetchSemanticsNode().id
+        compose.runOnIdle { state.granularity = period }
+        try {
+            assertEquals(artworkNode, artwork.fetchSemanticsNode().id)
+            waitForArtworkColor(Color.Blue)
+        } finally {
+            gate.complete(Unit)
+        }
+        compose.waitUntil(5_000L) { state.loadedQuery?.granularity == period }
+        assertEquals(artworkNode, artwork.fetchSemanticsNode().id)
+        waitForArtworkColor(Color.Blue)
     }
 
     private fun showStatistics(state: ListeningStatsPageState, loader: ListeningStatsLoader) {
@@ -157,13 +190,21 @@ class ListeningStatsArtworkTest {
             val pixels = compose.onNodeWithTag("stats-summary-artwork", useUnmergedTree = true)
                 .captureToImage().toPixelMap()
             // The middle lies in the gap between the four metric cards, over the cover itself.
-            val actual = pixels[pixels.width / 2, pixels.height / 2]
-            val channels = listOf(actual.red, actual.green, actual.blue)
-            val selected = listOf(expected.red, expected.green, expected.blue)
-            selected.indices.all { high ->
-                selected[high] < 0.5f || selected.indices.all { low ->
-                    selected[low] >= 0.5f || channels[high] > channels[low] + 0.06f
-                }
+            artworkHueIsVisible(pixels[pixels.width / 2, pixels.height / 2], expected)
+        }
+        val card = compose.onNodeWithTag("stats-summary-metric:${R.drawable.ic_schedule}", useUnmergedTree = true)
+        val cardPixels = card.captureToImage().toPixelMap()
+        val insideCard = cardPixels[cardPixels.width * 7 / 8, cardPixels.height * 7 / 8]
+        assertTrue("Cover tint must be visible through the metric card: $insideCard",
+            artworkHueIsVisible(insideCard, expected))
+    }
+
+    private fun artworkHueIsVisible(actual: Color, expected: Color): Boolean {
+        val channels = listOf(actual.red, actual.green, actual.blue)
+        val selected = listOf(expected.red, expected.green, expected.blue)
+        return selected.indices.all { high ->
+            selected[high] < 0.5f || selected.indices.all { low ->
+                selected[low] >= 0.5f || channels[high] > channels[low] + 0.12f
             }
         }
     }
@@ -173,7 +214,7 @@ class ListeningStatsArtworkTest {
         val deadline = SystemClock.uptimeMillis() + 500L
         compose.waitUntil(2_000L) {
             assertTrue(
-                "A missing or pending winner must leave the summary background empty",
+                "A confirmed winner with no cover must leave the summary background empty",
                 compose.onAllNodesWithTag("stats-summary-artwork", useUnmergedTree = true)
                     .fetchSemanticsNodes().isEmpty(),
             )
