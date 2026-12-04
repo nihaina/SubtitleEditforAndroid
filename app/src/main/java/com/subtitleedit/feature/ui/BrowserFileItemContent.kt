@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -18,11 +19,16 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -32,6 +38,7 @@ import com.subtitleedit.model.FileBrowserViewMode
 import com.subtitleedit.ui.components.StatusBadge
 import com.subtitleedit.ui.theme.AppMotion
 import com.subtitleedit.util.FileUtils
+import com.subtitleedit.util.MediaAudioQuality
 import java.text.SimpleDateFormat
 import java.util.Date
 
@@ -70,6 +77,7 @@ internal fun BrowserFileItem(
     supportingContent: (@Composable () -> Unit)? = null,
     horizontalContentPadding: Dp? = null,
     showFullFileName: Boolean = false,
+    audioQuality: MediaAudioQuality? = null,
 ) {
     val locale = LocalLocale.current.platformLocale
     val modifiedTime = remember(entry.modifiedTimeMillis, locale) {
@@ -91,11 +99,15 @@ internal fun BrowserFileItem(
         modifiedTime = if (entry.isParentDirectory) "" else modifiedTime,
         extension = if (entry.isDirectory) "" else entry.name.substringAfterLast('.', "").uppercase(locale)
     )
+    val quality = audioQuality?.takeIf { !entry.isDirectory && !loadingDuration && details.duration.isNotEmpty() }
     Box(modifier.browserFileItemContainer(viewMode, isSelected, alpha, directoryPageStyle).then(interactionModifier)) {
         when (viewMode) {
-            FileBrowserViewMode.DETAILED -> DetailedFileRowContent(entry, preview, details, restricted, loadingDuration, isSelected, directoryPageStyle, supportingContent, horizontalContentPadding, showFullFileName)
-            FileBrowserViewMode.COMPACT -> CompactFileRowContent(entry, preview, details, restricted, isSelected, directoryPageStyle, horizontalContentPadding, showFullFileName)
-            FileBrowserViewMode.GRID -> GridFileItemContent(entry, preview, details, restricted, isSelected, directoryPageStyle, showFullFileName)
+            FileBrowserViewMode.DETAILED -> DetailedFileRowContent(entry, preview, details, restricted, loadingDuration,
+                isSelected, directoryPageStyle, supportingContent, horizontalContentPadding, showFullFileName, quality)
+            FileBrowserViewMode.COMPACT -> CompactFileRowContent(entry, preview, details, restricted, isSelected,
+                directoryPageStyle, horizontalContentPadding, showFullFileName, quality)
+            FileBrowserViewMode.GRID -> GridFileItemContent(entry, preview, details, restricted, isSelected,
+                directoryPageStyle, showFullFileName, quality)
         }
     }
 }
@@ -151,6 +163,7 @@ private fun DetailedFileRowContent(
     supportingContent: (@Composable () -> Unit)?,
     horizontalContentPadding: Dp?,
     showFullFileName: Boolean,
+    audioQuality: MediaAudioQuality?,
 ) {
     Row(Modifier.fillMaxWidth().padding(horizontal = horizontalContentPadding ?: if (directoryPageStyle) 16.dp else 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         BrowserFileIcon(entry.name, entry.isDirectory, 42.dp, preview?.bitmap, restricted)
@@ -159,12 +172,12 @@ private fun DetailedFileRowContent(
             if (!entry.isParentDirectory) {
                 if (showFullFileName) {
                     Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        DetailedFileSummary(details, loadingDuration, Modifier.weight(1f))
+                        DetailedFileSummary(details, loadingDuration, Modifier.weight(1f), audioQuality)
                         FileTypeBadge(details.extension, directoryPageStyle)
                         FileModifiedTime(details.modifiedTime, Modifier.padding(start = 6.dp))
                     }
                 } else {
-                    DetailedFileSummary(details, loadingDuration, Modifier.padding(top = 4.dp))
+                    DetailedFileSummary(details, loadingDuration, Modifier.padding(top = 4.dp), audioQuality)
                 }
             }
             supportingContent?.invoke()
@@ -181,17 +194,83 @@ private fun DetailedFileRowContent(
 }
 
 @Composable
-private fun DetailedFileSummary(details: BrowserFileDetails, loadingDuration: Boolean, modifier: Modifier) {
+private fun DetailedFileSummary(
+    details: BrowserFileDetails,
+    loadingDuration: Boolean,
+    modifier: Modifier,
+    audioQuality: MediaAudioQuality?,
+) {
+    if (audioQuality != null) {
+        DetailedFileSummaryWithQuality(details, audioQuality, modifier)
+        return
+    }
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Text(details.summary, style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, minLines = 1, maxLines = 1,
-            overflow = TextOverflow.Ellipsis)
+        DetailedFileSize(details.summary)
         if (loadingDuration || details.duration.isNotEmpty()) {
             Text(if (loadingDuration) "00:00" else details.duration,
                 modifier = Modifier.padding(start = 12.dp).width(72.dp).alpha(if (loadingDuration) 0f else 1f),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1)
         }
+    }
+}
+
+@Composable
+private fun DetailedFileSize(summary: String) {
+    Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        minLines = 1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+private fun DetailedFileSummaryWithQuality(details: BrowserFileDetails, quality: MediaAudioQuality, modifier: Modifier) {
+    Layout(modifier = modifier, content = {
+        DetailedFileSize(details.summary)
+        Text(details.duration, Modifier.widthIn(min = 36.dp), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+        AudioQualityBadge(quality)
+    }) { (size, time, badge), constraints ->
+        val limits = constraints.copy(minWidth = 0, minHeight = 0)
+        val duration = time.measure(limits)
+        val sizeGap = 12.dp.roundToPx()
+        val badgeGap = 8.dp.roundToPx()
+        val badgeRoom = (limits.maxWidth - duration.width - badgeGap).coerceAtLeast(0)
+        // Give the duration and complete badge priority over the size. Skip the badge
+        // if the metadata column cannot fit it even with the size omitted.
+        val marker = badge.takeIf { it.maxIntrinsicWidth(limits.maxHeight) <= badgeRoom }
+            ?.measure(limits.copy(maxWidth = badgeRoom))
+        val trailingWidth = duration.width + (marker?.let { it.width + badgeGap } ?: 0)
+        val fileSize = size.measure(limits.copy(maxWidth = (limits.maxWidth - trailingWidth - sizeGap).coerceAtLeast(0)))
+        val durationStart = if (fileSize.width > 0) fileSize.width + sizeGap else 0
+        val width = (durationStart + trailingWidth).coerceIn(constraints.minWidth, constraints.maxWidth)
+        val height = maxOf(fileSize.height, duration.height, marker?.height ?: 0, constraints.minHeight)
+        layout(width, height) {
+            if (fileSize.width > 0) fileSize.placeRelative(0, (height - fileSize.height) / 2)
+            duration.placeRelative(durationStart, (height - duration.height) / 2)
+            marker?.placeRelative(durationStart + duration.width + badgeGap, (height - marker.height) / 2)
+        }
+    }
+}
+
+@Composable
+private fun AudioQualityBadge(quality: MediaAudioQuality, underlay: Color = Color.Transparent) {
+    val colors = MaterialTheme.colorScheme
+    val (label, description) = when (quality) {
+        MediaAudioQuality.HQ -> "HQ" to R.string.media_audio_quality_hq
+        MediaAudioQuality.SQ -> "SQ" to R.string.media_audio_quality_sq
+        MediaAudioQuality.HI_RES -> "Hi-Res" to R.string.media_audio_quality_hi_res
+    }
+    val (background, border, foreground) = when (quality) {
+        MediaAudioQuality.HQ -> Triple(colors.surfaceVariant.copy(alpha = 0.35f), colors.outline.copy(alpha = 0.65f), colors.onSurfaceVariant)
+        MediaAudioQuality.SQ -> Triple(colors.primaryContainer.copy(alpha = 0.40f), colors.primary.copy(alpha = 0.65f), colors.primary)
+        MediaAudioQuality.HI_RES -> Triple(colors.tertiaryContainer.copy(alpha = 0.45f), colors.tertiary.copy(alpha = 0.75f), colors.tertiary)
+    }
+    val accessibilityLabel = stringResource(description)
+    val shape = RoundedCornerShape(4.dp)
+    Box(Modifier.heightIn(min = 16.dp).background(background.compositeOver(underlay), shape).border(1.dp, border, shape)
+        .padding(horizontal = 4.dp, vertical = 1.dp).clearAndSetSemantics { contentDescription = accessibilityLabel },
+        contentAlignment = Alignment.Center) {
+        Text(label, color = foreground, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp,
+            lineHeight = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.2.sp), maxLines = 1, softWrap = false)
     }
 }
 
@@ -287,6 +366,7 @@ private fun CompactFileRowContent(
     directoryPageStyle: Boolean,
     horizontalContentPadding: Dp?,
     showFullFileName: Boolean,
+    audioQuality: MediaAudioQuality?,
 ) {
     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = horizontalContentPadding ?: if (directoryPageStyle) 16.dp else 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         BrowserFileIcon(entry.name, entry.isDirectory, 30.dp, preview?.bitmap, restricted)
@@ -296,6 +376,10 @@ private fun CompactFileRowContent(
         if (details.summary.isNotEmpty()) {
             Text(details.summary, style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f), maxLines = 1)
+            Spacer(Modifier.width(6.dp))
+        }
+        if (audioQuality != null) {
+            AudioQualityBadge(audioQuality)
             Spacer(Modifier.width(6.dp))
         }
         FileTypeBadge(details.extension, directoryPageStyle)
@@ -312,6 +396,7 @@ private fun GridFileItemContent(
     isSelected: Boolean,
     directoryPageStyle: Boolean,
     showFullFileName: Boolean,
+    audioQuality: MediaAudioQuality?,
 ) {
     Column(Modifier.fillMaxWidth().padding(4.dp)) {
         Box(
@@ -335,7 +420,8 @@ private fun GridFileItemContent(
                 left = if (entry.isDirectory) "" else details.summary,
                 right = if (entry.isDirectory) details.summary else details.duration,
                 directoryPageStyle = directoryPageStyle,
-                modifier = Modifier.align(Alignment.BottomStart)
+                modifier = Modifier.align(Alignment.BottomStart),
+                audioQuality = audioQuality
             )
         }
         Spacer(Modifier.height(4.dp))
@@ -351,7 +437,13 @@ private fun GridFileItemContent(
 }
 
 @Composable
-private fun GridFileMetadata(left: String, right: String, directoryPageStyle: Boolean, modifier: Modifier = Modifier) {
+private fun GridFileMetadata(
+    left: String,
+    right: String,
+    directoryPageStyle: Boolean,
+    modifier: Modifier = Modifier,
+    audioQuality: MediaAudioQuality? = null,
+) {
     if (left.isEmpty() && right.isEmpty()) return
     val textStyle = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 14.sp)
     Row(
@@ -363,8 +455,10 @@ private fun GridFileMetadata(left: String, right: String, directoryPageStyle: Bo
         Text(left, modifier = Modifier.weight(1f), style = textStyle, color = Color.White,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (right.isNotEmpty()) {
-            Text(right, style = textStyle, color = Color.White,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(right, style = textStyle, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (audioQuality != null) AudioQualityBadge(audioQuality, underlay = MaterialTheme.colorScheme.surface)
+            }
         }
     }
 }

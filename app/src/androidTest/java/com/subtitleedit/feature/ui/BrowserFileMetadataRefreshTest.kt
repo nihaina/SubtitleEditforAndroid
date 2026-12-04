@@ -9,10 +9,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.subtitleedit.R
 import com.subtitleedit.model.BrowserFileMetadata
+import com.subtitleedit.model.FileBrowserViewMode
+import com.subtitleedit.util.MediaAudioQuality
 import com.subtitleedit.util.SharedFileCache
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 import java.io.File
@@ -20,6 +24,7 @@ import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,6 +39,32 @@ class BrowserFileMetadataRefreshTest {
         override fun isDirectory(): Boolean = error("Rendering must use the cached type")
         override fun exists(): Boolean = error("Rendering must not probe cached files")
         override fun canRead(): Boolean = error("Rendering must not probe cached files")
+    }
+
+    @Test
+    fun audioQualityBadgeFollowsTheLoadedDuration() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val label = context.getString(R.string.media_audio_quality_sq)
+        val ready = mutableStateOf(false)
+        compose.setContent {
+            SubtitleEditComposeTheme {
+                BrowserFileItem(
+                    entry = BrowserFileEntry("track.flac", isDirectory = false, size = 84L),
+                    viewMode = FileBrowserViewMode.DETAILED,
+                    preview = MainFilePreview(mediaDuration = if (ready.value) "1:01:11" else ""),
+                    loadingDuration = !ready.value,
+                    directoryPageStyle = true,
+                    audioQuality = MediaAudioQuality.SQ,
+                )
+            }
+        }
+        val badge = compose.onNodeWithContentDescription(label)
+        badge.assertDoesNotExist()
+        compose.runOnIdle { ready.value = true }
+        badge.assertIsDisplayed()
+        val duration = compose.onNodeWithText("1:01:11").fetchSemanticsNode().boundsInRoot
+        assertTrue(badge.fetchSemanticsNode().boundsInRoot.left > duration.right)
+        compose.onNodeWithText("FLAC").assertIsDisplayed()
     }
 
     @Test

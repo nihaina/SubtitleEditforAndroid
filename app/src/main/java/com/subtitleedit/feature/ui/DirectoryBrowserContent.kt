@@ -214,7 +214,8 @@ private fun DirectoryBrowserPage(
                     onLongClick = { if (!state.isDirectoryNavigationPending) onFileLongClick(file) },
                     viewMode = state.viewMode,
                     directoryPageStyle = true,
-                    showFullFileName = state.showFullFileNames
+                    showFullFileName = state.showFullFileNames,
+                    showAudioQuality = true
                 )
             }
         } else {

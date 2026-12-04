@@ -1057,7 +1057,8 @@ internal fun FilesTabContent(
                                     }
                                 },
                                 viewMode = FileBrowserViewMode.DETAILED,
-                                directoryPageStyle = true
+                                directoryPageStyle = true,
+                                showAudioQuality = true
                             )
                         }
                     }

@@ -281,6 +281,7 @@ private fun MediaFolderDetail(
                     BrowserFileRow(
                         modifier = Modifier.testTag("$tag:${row.path}"),
                         file = row.file, relativePathRoot = null, metadata = row, directoryPageStyle = true,
+                        showAudioQuality = isTrack,
                         directoryArtwork = directoryArtwork,
                         isSelected = isTrack && selection?.contains(row.path) == true, isSelectionMode = isSelecting,
                         onClick = {

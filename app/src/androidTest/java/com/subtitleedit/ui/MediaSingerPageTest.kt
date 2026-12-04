@@ -11,6 +11,8 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
@@ -33,6 +35,8 @@ import com.subtitleedit.library.SingerSortField
 import com.subtitleedit.library.buildMediaAlbums
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.UUID
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -48,6 +52,28 @@ class MediaSingerPageTest {
     private var fixtureDirectory: File? = null
 
     @After fun removeFixture() { fixtureDirectory?.deleteRecursively() }
+
+    @Test fun albumAndSingerFileRowsShowAudioQuality() {
+        val harness = showPage(withLosslessTracks = true)
+        val path = harness.singerPaths.first()
+        val description = compose.activity.getString(R.string.media_audio_quality_sq)
+
+        fun assertBadge(tagPrefix: String) {
+            val rowTag = "$tagPrefix-track:$path"
+            compose.onNodeWithTag("$tagPrefix-tracks").performScrollToNode(hasTestTag(rowTag))
+            val badge = hasContentDescription(description) and hasAnyAncestor(hasTestTag(rowTag))
+            compose.waitUntil(8_000) {
+                compose.onAllNodes(badge, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNode(badge, useUnmergedTree = true).assertIsDisplayed()
+        }
+
+        compose.onNodeWithTag("album-item:alpha").performClick()
+        assertBadge("album")
+        pressBack()
+        openSinger()
+        assertBadge("singer")
+    }
 
     @Test fun searchIsIndependentOfAlbumsAndIncludesOnlyIndexedPerformers() {
         showPage()
@@ -271,13 +297,14 @@ class MediaSingerPageTest {
         assertTrue("$first should appear before $second", firstTop < secondTop)
     }
 
-    private fun showPage(options: MediaSingerViewOptions = MediaSingerViewOptions()): Harness {
+    private fun showPage(options: MediaSingerViewOptions = MediaSingerViewOptions(), withLosslessTracks: Boolean = false): Harness {
         val root = File(compose.activity.cacheDir, "singer-page-test-${UUID.randomUUID()}").apply { mkdirs() }
         fixtureDirectory = root
-        val fixture = InstrumentationRegistry.getInstrumentation().context.assets
+        val extension = if (withLosslessTracks) "wav" else "m4a"
+        val fixture = if (withLosslessTracks) pcmFixture() else InstrumentationRegistry.getInstrumentation().context.assets
             .open("media-tags/preservation.m4a").use { it.readBytes() }
         val tracks = (1..5).map { index ->
-            val file = File(root, "Track $index.m4a").apply { writeBytes(fixture) }
+            val file = File(root, "Track $index.$extension").apply { writeBytes(fixture) }
             MediaAlbumTrack(
                 track = MediaLibraryTrack(file.path, "Track $index", when (index) {
                     4 -> "Singer B"
@@ -294,7 +321,7 @@ class MediaSingerPageTest {
             )
         }
         // A readable file outside the passed indexed catalog must not appear in singer browsing.
-        File(root, "Not indexed singer.m4a").writeBytes(fixture)
+        File(root, "Not indexed singer.$extension").writeBytes(fixture)
         val harness = Harness(buildMediaAlbums(tracks), tracks.take(3).map { it.track.path }, mutableStateOf(options))
         compose.setContent {
             SubtitleEditComposeTheme {
@@ -315,6 +342,15 @@ class MediaSingerPageTest {
             }
         }
         return harness
+    }
+
+    private fun pcmFixture(): ByteArray {
+        val rate = 8_000
+        val pcmSize = rate * 2
+        return ByteBuffer.allocate(44 + pcmSize).order(ByteOrder.LITTLE_ENDIAN)
+            .put("RIFF".toByteArray()).putInt(36 + pcmSize).put("WAVEfmt ".toByteArray())
+            .putInt(16).putShort(1).putShort(1).putInt(rate).putInt(rate * 2)
+            .putShort(2).putShort(16).put("data".toByteArray()).putInt(pcmSize).array()
     }
 
     private class Harness(

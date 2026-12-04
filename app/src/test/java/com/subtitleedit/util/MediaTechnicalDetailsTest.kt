@@ -4,6 +4,7 @@ import com.subtitleedit.R
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class MediaTechnicalDetailsTest {
@@ -95,6 +96,7 @@ class MediaTechnicalDetailsTest {
         assertEquals("MP3 44.1kHz | 128Kbps", details.audioQualitySummary())
         assertEquals("128 kbps", details.properties(isVideo = false)
             .single { it.label == R.string.media_details_bitrate }.value)
+        assertNull(details.audioQuality())
     }
 
     @Test fun audioQualitySummaryOmitsUnknownStreamBitrate() {
@@ -121,5 +123,21 @@ class MediaTechnicalDetailsTest {
         assertEquals("FLAC | 800bps", details.audioQualitySummary())
         assertEquals("800 bps", details.properties(isVideo = false)
             .single { it.label == R.string.media_details_bitrate }.value)
+    }
+
+    @Test fun audioBadgesUseAudioStreamCodecAndNativeResolution() {
+        val info = FfprobeMediaInformation.parse("""
+            {"streams":[
+              {"index":0,"codec_type":"audio","codec_name":"alac","sample_rate":"96000","bits_per_raw_sample":"24"},
+              {"index":1,"codec_type":"audio","codec_name":"flac","sample_rate":"44100","bits_per_raw_sample":"16"},
+              {"index":2,"codec_type":"audio","codec_name":"aac","sample_rate":"96000","bit_rate":"320000"},
+              {"index":3,"codec_type":"audio","codec_name":"pcm_mulaw","sample_rate":"8000"},
+              {"index":4,"codec_type":"audio","codec_name":"dsd_lsbf_planar","sample_rate":"352800"},
+              {"index":5,"codec_type":"audio","codec_name":"opus","sample_rate":"48000"}
+            ],"format":{"bit_rate":"8000000"}}
+        """.trimIndent())
+        val badges = info.getStreams().map { MediaTechnicalDetails.fromProbe(File("track.m4a"), info, it, null).audioQuality() }
+        assertEquals(listOf(MediaAudioQuality.HI_RES, MediaAudioQuality.SQ, MediaAudioQuality.HQ,
+            null, MediaAudioQuality.HI_RES, null), badges)
     }
 }

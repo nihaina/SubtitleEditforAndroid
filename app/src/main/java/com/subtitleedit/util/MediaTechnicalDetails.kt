@@ -23,8 +23,12 @@ internal data class MediaTechnicalDetails(
     private val videoCodec: String? = null,
     private val channels: Int? = null,
     private val resolution: String? = null,
-    private val frameRate: Double? = null
+    private val frameRate: Double? = null,
+    private val audioCodecId: String? = null,
 ) {
+    fun audioQuality(): MediaAudioQuality? =
+        MediaAudioQuality.fromStream(audioCodecId, audioBitrate, sampleRate, bitDepth)
+
     fun withAudioBitrateFallback(measure: () -> Long?): MediaTechnicalDetails {
         if (audioBitrate != null) return this
         val measured = measure()?.takeIf { it > 0L } ?: return this
@@ -109,7 +113,8 @@ internal data class MediaTechnicalDetails(
                 videoCodec = videoProperties?.value("codec_long_name") ?: video?.getCodec(),
                 channels = audioProperties?.positiveInt("channels"),
                 resolution = resolution(videoProperties?.positiveInt("width"), videoProperties?.positiveInt("height"), rotation),
-                frameRate = video?.getAverageFrameRate()?.let(::parseFrameRate)
+                frameRate = video?.getAverageFrameRate()?.let(::parseFrameRate),
+                audioCodecId = audio?.getCodec(),
             )
         }
 
@@ -153,7 +158,17 @@ internal data class MediaTechnicalDetails(
                     metadata[MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION]?.toIntOrNull() ?: 0
                 ),
                 frameRate = metadata[MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE]?.let(::parseFrameRate)
-                    ?: video?.positiveInt(MediaFormat.KEY_FRAME_RATE)?.toDouble()
+                    ?: video?.positiveInt(MediaFormat.KEY_FRAME_RATE)?.toDouble(),
+                audioCodecId = when (audio?.mime()) {
+                    "audio/mp4a-latm" -> "aac"
+                    "audio/mpeg" -> "mp3"
+                    "audio/flac" -> "flac"
+                    "audio/alac" -> "alac"
+                    "audio/opus" -> "opus"
+                    "audio/vorbis" -> "vorbis"
+                    "audio/raw" -> "pcm"
+                    else -> null
+                },
             )
         }
 

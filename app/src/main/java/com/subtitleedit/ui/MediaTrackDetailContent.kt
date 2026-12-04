@@ -135,7 +135,8 @@ internal fun MediaTrackDetailContent(
                             if (globalSelection != null) globalSelection.select(item.track.path)
                             else selectedPaths = selectedPaths + item.track.path
                         },
-                        directoryPageStyle = true
+                        directoryPageStyle = true,
+                        showAudioQuality = true
                     )
                 }
             }

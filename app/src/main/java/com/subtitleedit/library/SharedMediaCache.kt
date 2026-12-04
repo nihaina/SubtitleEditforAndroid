@@ -14,6 +14,7 @@ import com.subtitleedit.util.AudioStreamBitrateReader
 import com.subtitleedit.util.FfprobeMediaInformation
 import com.subtitleedit.util.FileTypePolicy
 import com.subtitleedit.util.FileUtils
+import com.subtitleedit.util.MediaAudioQuality
 import com.subtitleedit.util.MediaTechnicalDetails
 import java.io.File
 import java.util.Locale
@@ -23,7 +24,8 @@ internal data class SharedMediaPreview(val bitmap: Bitmap?, val durationMs: Long
 private data class SoftwareMediaTags(
     val value: MediaConvertMetadata = MediaConvertMetadata(),
     val supported: Boolean = false,
-    val technical: Lazy<MediaTechnicalDetails?>? = null
+    val technical: Lazy<MediaTechnicalDetails?>? = null,
+    val completeTechnical: Lazy<MediaTechnicalDetails?>? = technical,
 )
 
 /** Application-wide media data; directory previews and library scans enrich the same version. */
@@ -84,7 +86,16 @@ internal object SharedMediaCache {
         val isVideo = FileTypePolicy.isVideo(metadata.file)
         if (!metadata.isRegularFile || (!isVideo && !FileUtils.isAudioFile(metadata.file))) return null
         if (cacheDirectory == null) return MediaTechnicalDetails.fromPlatform(metadata.file, isVideo)
-        return softwareDetails(metadata, cacheDirectory)?.technical?.value
+        return softwareDetails(metadata, cacheDirectory)?.completeTechnical?.value
+    }
+
+    fun audioQuality(metadata: BrowserFileMetadata, cacheDirectory: File): MediaAudioQuality? {
+        if (!metadata.isRegularFile ||
+            (!FileUtils.isAudioFile(metadata.file) && !FileTypePolicy.isVideo(metadata.file))) return null
+        val details = softwareDetails(metadata, cacheDirectory) ?: return null
+        // Reuse a measured bitrate if another consumer already requested it.
+        val complete = details.completeTechnical?.takeIf { it.isInitialized() }
+        return (complete ?: details.technical)?.value?.audioQuality()
     }
 
     private fun softwareDetails(metadata: BrowserFileMetadata, cacheDirectory: File): SoftwareMediaTags? =
@@ -109,7 +120,7 @@ internal object SharedMediaCache {
                 val audioIndex = primaryAudio?.getIndex()
                 val audioDuration = primaryAudio?.getAllProperties()?.optString("duration")?.toDoubleOrNull()
                 // Library tag reads defer audio packet scans until a technical detail is requested.
-                SoftwareMediaTags(tags, supported = true, technical = lazy {
+                SoftwareMediaTags(tags, supported = true, technical = lazyOf(technical), completeTechnical = lazy {
                     technical.withAudioBitrateFallback {
                         if (audioIndex == null) return@withAudioBitrateFallback null
                         runCatching {

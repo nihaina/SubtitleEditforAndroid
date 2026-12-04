@@ -11,6 +11,8 @@ import androidx.compose.ui.unit.dp
 import com.subtitleedit.model.FileBrowserViewMode
 import com.subtitleedit.model.BrowserFileMetadata
 import com.subtitleedit.library.MediaLibraryFileObserver
+import com.subtitleedit.library.SharedMediaCache
+import com.subtitleedit.util.MediaAudioQuality
 import com.subtitleedit.util.SharedFileCache
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +40,7 @@ internal fun BrowserFileRow(
     directoryArtwork: Bitmap? = null,
     translatedName: String? = null,
     showFullFileName: Boolean = false,
+    showAudioQuality: Boolean = false,
 ) {
     val context = LocalContext.current
     // FavoritesFragment historically used FileListAdapter without an
@@ -67,6 +70,17 @@ internal fun BrowserFileRow(
         } else null
         rowData = BrowserFileRowData(preview, count)
     }
+    val audioQuality = if (showAudioQuality && !restricted && fileMetadata?.isRegularFile == true &&
+        !rowData?.preview?.mediaDuration.isNullOrEmpty()) {
+        key(previewKey) {
+            val quality by produceState<MediaAudioQuality?>(null) {
+                value = withContext(audioQualityDispatcher) {
+                    SharedMediaCache.audioQuality(fileMetadata, context.cacheDir)
+                }
+            }
+            quality
+        }
+    } else null
     val displayName = remember(file.absolutePath, relativePathRoot?.absolutePath) {
         relativePathRoot?.let { root -> runCatching { file.relativeTo(root).path }.getOrDefault(file.name) }
             ?: file.name
@@ -100,9 +114,13 @@ internal fun BrowserFileRow(
         isSelected = isSelected,
         alpha = alpha,
         directoryPageStyle = directoryPageStyle,
-        showFullFileName = showFullFileName
+        showFullFileName = showFullFileName,
+        audioQuality = audioQuality
     )
 }
+
+// Leave a slot in the shared metadata cache available for thumbnail and tag reads.
+private val audioQualityDispatcher = Dispatchers.IO.limitedParallelism(1)
 
 private data class BrowserFileRowData(val preview: MainFilePreview, val directoryCount: Int?)
 

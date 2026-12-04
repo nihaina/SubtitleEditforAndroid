@@ -5,6 +5,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -14,12 +17,15 @@ import androidx.compose.ui.test.longClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.subtitleedit.DirectoryScrollPosition
+import com.subtitleedit.R
 import com.subtitleedit.model.FileBrowserViewMode
 import com.subtitleedit.model.FileSortDirection
 import com.subtitleedit.model.FileSortField
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 import com.subtitleedit.util.SettingsManager
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -95,5 +101,30 @@ class DirectoryViewMenuTest {
                 assertEquals(mode.name, settings.exportSettingsSnapshot()["file_view_mode"])
             }
         } finally { settings.setFileViewMode(previous) }
+    }
+
+    @Test fun directoryMediaShowsAudioQualityInEveryView() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = File.createTempFile("directory-quality-", ".wav", context.cacheDir)
+        try {
+            val sampleRate = 8_000
+            val pcmSize = sampleRate * 2
+            file.writeBytes(ByteBuffer.allocate(44 + pcmSize).order(ByteOrder.LITTLE_ENDIAN)
+                .put("RIFF".toByteArray()).putInt(36 + pcmSize).put("WAVEfmt ".toByteArray())
+                .putInt(16).putShort(1).putShort(1).putInt(sampleRate).putInt(sampleRate * 2)
+                .putShort(2).putShort(16).put("data".toByteArray()).putInt(pcmSize).array())
+            val mode = mutableStateOf(FileBrowserViewMode.DETAILED)
+            compose.setContent { SubtitleEditComposeTheme {
+                val state = MainActivityScreenState(files = listOf(file), viewMode = mode.value)
+                DirectoryBrowserContent(state, {}, { false }, {}, {})
+            } }
+            val badge = hasContentDescription(context.getString(R.string.media_audio_quality_sq)) and
+                hasAnyAncestor(hasTestTag("directory-file:${file.absolutePath}"))
+            for (view in FileBrowserViewMode.entries) {
+                compose.runOnIdle { mode.value = view }
+                compose.waitUntil(8_000) { compose.onAllNodes(badge, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(badge, useUnmergedTree = true).assertIsDisplayed()
+            }
+        } finally { file.delete() }
     }
 }

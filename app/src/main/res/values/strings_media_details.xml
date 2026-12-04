@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="media_audio_quality_hq">高音质 HQ</string>
+    <string name="media_audio_quality_sq">无损音质 SQ</string>
+    <string name="media_audio_quality_hi_res">高解析度无损 Hi-Res</string>
     <string name="media_details_video_title">视频信息</string>
     <string name="media_details_audio_title">音频信息</string>
     <string name="media_details_bitrate">比特率</string>
