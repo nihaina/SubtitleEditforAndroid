@@ -37,6 +37,8 @@ internal data class VideoSwipeControlsUiState(
     val edgeZoneWidthPercent: Int = DEFAULT_EDGE_WIDTH_PERCENT,
     val topZoneHeightPercent: Int = DEFAULT_TOP_HEIGHT_PERCENT,
     val brightnessSensitivityPercent: Int = DEFAULT_SENSITIVITY_PERCENT,
+    val rememberBrightness: Boolean,
+    val autoBrightnessGestureEnabled: Boolean,
     val volumeSensitivityPercent: Int = DEFAULT_SENSITIVITY_PERCENT,
     val speedSensitivityPercent: Int = DEFAULT_SENSITIVITY_PERCENT,
     /** Null represents "device default". */
@@ -85,6 +87,8 @@ internal interface PlayerSwipeControlsCallbacks {
     fun onEdgeZoneWidthChange(percent: Int)
     fun onTopZoneHeightChange(percent: Int)
     fun onBrightnessSensitivityChange(percent: Int)
+    fun onRememberBrightnessChange(enabled: Boolean)
+    fun onAutoBrightnessGestureEnabledChange(enabled: Boolean)
     fun onVolumeSensitivityChange(percent: Int)
     fun onSpeedSensitivityChange(percent: Int)
     fun onVolumeStepChange(step: Int?)
@@ -132,6 +136,12 @@ internal fun rememberPlayerSwipeControlsBinding(): Pair<VideoSwipeControlsUiStat
                 copy(brightnessSensitivityPercent = percent)
             }
 
+            override fun onRememberBrightnessChange(enabled: Boolean) = update { copy(rememberBrightness = enabled) }
+
+            override fun onAutoBrightnessGestureEnabledChange(enabled: Boolean) = update {
+                copy(autoBrightnessGestureEnabled = enabled)
+            }
+
             override fun onVolumeSensitivityChange(percent: Int) = update { copy(volumeSensitivityPercent = percent) }
 
             override fun onSpeedSensitivityChange(percent: Int) = update { copy(speedSensitivityPercent = percent) }
@@ -152,6 +162,8 @@ internal fun rememberPlayerSwipeControlsBinding(): Pair<VideoSwipeControlsUiStat
         edgeZoneWidthPercent = settings.sideWidthPercent,
         topZoneHeightPercent = settings.topHeightPercent,
         brightnessSensitivityPercent = settings.brightnessSensitivityPercent,
+        rememberBrightness = settings.rememberBrightness,
+        autoBrightnessGestureEnabled = settings.autoBrightnessGestureEnabled,
         volumeSensitivityPercent = settings.volumeSensitivityPercent,
         speedSensitivityPercent = settings.speedSensitivityPercent,
         volumeStep = settings.volumeSteps.takeIf { it != PlayerVideoSwipeSettings.DEVICE_VOLUME_STEPS },

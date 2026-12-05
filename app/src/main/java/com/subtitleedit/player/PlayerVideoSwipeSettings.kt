@@ -11,6 +11,8 @@ internal data class PlayerVideoSwipeSettings(
     val sideWidthPercent: Int = 37,
     val topHeightPercent: Int = 30,
     val brightnessSensitivityPercent: Int = 100,
+    val rememberBrightness: Boolean = false,
+    val autoBrightnessGestureEnabled: Boolean = false,
     val volumeSensitivityPercent: Int = 100,
     val speedSensitivityPercent: Int = 100,
     val speedStep: Float = DEFAULT_SPEED_STEP,

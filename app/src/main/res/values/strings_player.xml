@@ -161,9 +161,13 @@
     <string name="player_swipe_seek_desc">在全屏播放器上向左或向右滑动以移动进度条，然后松开以跳转</string>
     <string name="player_swipe_seek_sensitivity_title">快进/快退滑动灵敏度</string>
     <string name="player_swipe_seek_sensitivity_value">每次滑动时进度条移动的距离 · 当前 %1$d%%</string>
-    <string name="player_swipe_group_sensitivity">灵敏度与音量</string>
+    <string name="player_swipe_group_sensitivity">灵敏度、亮度与音量</string>
     <string name="player_swipe_brightness_sensitivity_title">亮度滑动灵敏度</string>
     <string name="player_swipe_brightness_sensitivity_value">较高的值需要每个亮度级别更多地滑动 · 当前 %1$d%%</string>
+    <string name="player_swipe_remember_brightness_title">保存并恢复亮度</string>
+    <string name="player_swipe_remember_brightness_desc">进入全屏视频时恢复上次手势设置的亮度，退出时恢复进入前的亮度</string>
+    <string name="player_swipe_auto_brightness_title">启用自动亮度手势</string>
+    <string name="player_swipe_auto_brightness_desc">向下滑到最低时恢复系统亮度控制（跟随系统当前亮度模式）</string>
     <string name="player_swipe_volume_sensitivity_title">音量滑动灵敏度</string>
     <string name="player_swipe_volume_sensitivity_value">数值越高，每个音量步进所需的滑动次数越多 · 当前 %1$d%%</string>
     <string name="player_swipe_volume_step_title">音量步进</string>

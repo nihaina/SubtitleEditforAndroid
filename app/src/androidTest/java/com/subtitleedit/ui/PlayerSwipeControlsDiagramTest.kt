@@ -7,6 +7,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
@@ -14,6 +16,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
@@ -106,6 +109,16 @@ class PlayerSwipeControlsDiagramTest {
             tapZone("right", y = 0.9f)
             dialogText(R.string.player_swipe_right_title).assertIsDisplayed()
             dialogText(R.string.cancel).performClick()
+
+            compose.runOnIdle { preferences.videoSwipeSettings = PlayerVideoSwipeSettings() }
+            compose.onNodeWithText(compose.activity.getString(R.string.player_swipe_remember_brightness_title))
+                .performScrollTo().assertIsOff().performClick().assertIsOn()
+            compose.onNodeWithText(compose.activity.getString(R.string.player_swipe_auto_brightness_title))
+                .performScrollTo().assertIsOff().performClick().assertIsOn()
+            compose.runOnIdle {
+                assertTrue(preferences.videoSwipeSettings.rememberBrightness)
+                assertTrue(preferences.videoSwipeSettings.autoBrightnessGestureEnabled)
+            }
         } finally {
             compose.runOnUiThread {
                 val editor = raw.edit()

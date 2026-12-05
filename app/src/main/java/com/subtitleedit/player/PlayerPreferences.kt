@@ -143,6 +143,8 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
                 sideWidthPercent = prefs.getInt(KEY_VIDEO_SWIPE_SIDE_WIDTH, sideWidthPercent),
                 topHeightPercent = prefs.getInt(KEY_VIDEO_SWIPE_TOP_HEIGHT, topHeightPercent),
                 brightnessSensitivityPercent = prefs.getInt(KEY_VIDEO_SWIPE_BRIGHTNESS_SENSITIVITY, brightnessSensitivityPercent),
+                rememberBrightness = prefs.getBoolean(KEY_VIDEO_SWIPE_REMEMBER_BRIGHTNESS, rememberBrightness),
+                autoBrightnessGestureEnabled = prefs.getBoolean(KEY_VIDEO_SWIPE_AUTO_BRIGHTNESS, autoBrightnessGestureEnabled),
                 volumeSensitivityPercent = prefs.getInt(KEY_VIDEO_SWIPE_VOLUME_SENSITIVITY, volumeSensitivityPercent),
                 speedSensitivityPercent = prefs.getInt(KEY_VIDEO_SWIPE_SPEED_SENSITIVITY, speedSensitivityPercent),
                 speedStep = prefs.getFloat(KEY_VIDEO_SWIPE_SPEED_STEP, speedStep),
@@ -155,6 +157,20 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
     val videoSwipeSettingsChanges: Flow<PlayerVideoSwipeSettings> = observe(DEFAULT_VIDEO_SWIPE_SNAPSHOT.keys) {
         videoSwipeSettings
     }
+
+    /** The last locally selected video-window brightness, with -1 meaning follow the system. */
+    var videoSwipeBrightness: Float?
+        get() = prefs.getFloat(KEY_VIDEO_SWIPE_BRIGHTNESS, Float.NaN)
+            .takeIf { it == -1f || it in 0.01f..1f }
+        set(value) {
+            val editor = prefs.edit()
+            if (value != null && (value == -1f || value in 0.01f..1f)) {
+                editor.putFloat(KEY_VIDEO_SWIPE_BRIGHTNESS, value)
+            } else {
+                editor.remove(KEY_VIDEO_SWIPE_BRIGHTNESS)
+            }
+            editor.apply()
+        }
 
     private fun readSwipeAction(key: String, default: PlayerSwipeAction): PlayerSwipeAction {
         val stored = prefs.getString(key, null)
@@ -474,6 +490,9 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
         private const val KEY_VIDEO_SWIPE_SIDE_WIDTH = "video_swipe_side_width_percent"
         private const val KEY_VIDEO_SWIPE_TOP_HEIGHT = "video_swipe_top_height_percent"
         private const val KEY_VIDEO_SWIPE_BRIGHTNESS_SENSITIVITY = "video_swipe_brightness_sensitivity_percent"
+        private const val KEY_VIDEO_SWIPE_REMEMBER_BRIGHTNESS = "video_swipe_remember_brightness"
+        private const val KEY_VIDEO_SWIPE_AUTO_BRIGHTNESS = "video_swipe_auto_brightness_gesture_enabled"
+        private const val KEY_VIDEO_SWIPE_BRIGHTNESS = "video_swipe_brightness"
         private const val KEY_VIDEO_SWIPE_VOLUME_SENSITIVITY = "video_swipe_volume_sensitivity_percent"
         private const val KEY_VIDEO_SWIPE_SPEED_SENSITIVITY = "video_swipe_speed_sensitivity_percent"
         private const val KEY_VIDEO_SWIPE_SPEED_STEP = "video_swipe_speed_step"
@@ -529,6 +548,8 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
             KEY_VIDEO_SWIPE_SIDE_WIDTH to sideWidthPercent,
             KEY_VIDEO_SWIPE_TOP_HEIGHT to topHeightPercent,
             KEY_VIDEO_SWIPE_BRIGHTNESS_SENSITIVITY to brightnessSensitivityPercent,
+            KEY_VIDEO_SWIPE_REMEMBER_BRIGHTNESS to rememberBrightness,
+            KEY_VIDEO_SWIPE_AUTO_BRIGHTNESS to autoBrightnessGestureEnabled,
             KEY_VIDEO_SWIPE_VOLUME_SENSITIVITY to volumeSensitivityPercent,
             KEY_VIDEO_SWIPE_SPEED_SENSITIVITY to speedSensitivityPercent,
             KEY_VIDEO_SWIPE_SPEED_STEP to speedStep,

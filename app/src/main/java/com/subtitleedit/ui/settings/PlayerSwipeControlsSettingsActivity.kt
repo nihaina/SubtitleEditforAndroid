@@ -214,6 +214,29 @@ internal fun PlayerSwipeControlsSettingsPage(
                 onClick = { activeDialog = ActiveSwipeDialog.BRIGHTNESS_SENSITIVITY }
             )
             SettingsTileRow(
+                title = stringResource(R.string.player_swipe_speed_sensitivity_title),
+                value = stringResource(
+                    R.string.player_swipe_speed_sensitivity_value,
+                    state.speedSensitivityPercent
+                ),
+                valueBelow = true,
+                enabled = state.hasSpeedGesture,
+                onClick = { activeDialog = ActiveSwipeDialog.SPEED_SENSITIVITY }
+            )
+            SettingsTileSwitchRow(
+                title = stringResource(R.string.player_swipe_remember_brightness_title),
+                description = stringResource(R.string.player_swipe_remember_brightness_desc),
+                checked = state.rememberBrightness,
+                onCheckedChange = callbacks::onRememberBrightnessChange
+            )
+            SettingsTileSwitchRow(
+                title = stringResource(R.string.player_swipe_auto_brightness_title),
+                description = stringResource(R.string.player_swipe_auto_brightness_desc),
+                checked = state.autoBrightnessGestureEnabled,
+                enabled = state.hasBrightnessGesture,
+                onCheckedChange = callbacks::onAutoBrightnessGestureEnabledChange
+            )
+            SettingsTileRow(
                 title = stringResource(R.string.player_swipe_volume_sensitivity_title),
                 value = stringResource(
                     R.string.player_swipe_volume_sensitivity_value,
@@ -236,16 +259,6 @@ internal fun PlayerSwipeControlsSettingsPage(
                 checked = state.volumeBoostEnabled,
                 enabled = state.hasVolumeGesture,
                 onCheckedChange = callbacks::onVolumeBoostEnabledChange
-            )
-            SettingsTileRow(
-                title = stringResource(R.string.player_swipe_speed_sensitivity_title),
-                value = stringResource(
-                    R.string.player_swipe_speed_sensitivity_value,
-                    state.speedSensitivityPercent
-                ),
-                valueBelow = true,
-                enabled = state.hasSpeedGesture,
-                onClick = { activeDialog = ActiveSwipeDialog.SPEED_SENSITIVITY }
             )
         }
     }

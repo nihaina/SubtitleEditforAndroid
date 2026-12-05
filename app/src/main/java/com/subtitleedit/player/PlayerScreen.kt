@@ -1,6 +1,7 @@
 package com.subtitleedit.player
 
 import android.content.Intent
+import android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
@@ -103,6 +104,7 @@ import com.subtitleedit.R
 import com.subtitleedit.ui.MediaCategoryRevealRequest
 import com.subtitleedit.ui.settings.PlayerSwipeControlsSettingsActivity
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 internal fun PlayerScreen(
@@ -138,8 +140,18 @@ internal fun PlayerScreen(
     val brightness = remember(window) { window?.let(::PlayerWindowBrightness) }
     val context = LocalContext.current
     val videoSwipe by viewModel.videoSwipeSettingsChanges.collectAsState(initial = viewModel.videoSwipeSettings)
+    fun savePlayerBrightness() {
+        val level = brightness?.takeChangedLevel() ?: return
+        if (viewModel.videoSwipeSettings.rememberBrightness) viewModel.videoSwipeBrightness = level
+    }
     LifecycleResumeEffect(brightness, state.showsVideo, acceptsInput) {
-        onPauseOrDispose { brightness?.restore() }
+        if (state.showsVideo && acceptsInput && viewModel.videoSwipeSettings.rememberBrightness) {
+            viewModel.videoSwipeBrightness?.let { brightness?.applySavedBrightness(it) }
+        }
+        onPauseOrDispose {
+            savePlayerBrightness()
+            brightness?.restore()
+        }
     }
     LaunchedEffect(acceptsInput, state.showsVideo, videoSwipe.volumeBoostEnabled) {
         if (acceptsInput && state.showsVideo && !videoSwipe.volumeBoostEnabled) viewModel.clearVideoSwipeBoost()
@@ -268,6 +280,7 @@ internal fun PlayerScreen(
                                 }
                             },
                             onDragEnd = {
+                                if (action == PlayerDragAction.BRIGHTNESS) savePlayerBrightness()
                                 if (action == PlayerDragAction.VOLUME) viewModel.endVolumeGesture(completed = true)
                                 if (action == PlayerDragAction.SEEK) {
                                     viewModel.state.value.seekPreviewMs?.let { viewModel.seekTo(it) }
@@ -276,6 +289,7 @@ internal fun PlayerScreen(
                                 action = PlayerDragAction.NONE
                             },
                             onDragCancel = {
+                                if (action == PlayerDragAction.BRIGHTNESS) savePlayerBrightness()
                                 if (action == PlayerDragAction.VOLUME) viewModel.endVolumeGesture()
                                 if (action == PlayerDragAction.SEEK) viewModel.clearSeekPreview()
                                 action = PlayerDragAction.NONE
@@ -295,8 +309,14 @@ internal fun PlayerScreen(
                                 }
                                 PlayerDragAction.BRIGHTNESS -> if (size.height > 0) {
                                     val delta = -amount.y / size.height * (100f / videoSwipe.brightnessSensitivityPercent)
-                                    brightness?.adjust(delta)?.let { percent ->
-                                        viewModel.hint(context.getString(R.string.player_swipe_brightness_value, percent))
+                                    brightness?.adjust(delta, videoSwipe.autoBrightnessGestureEnabled)?.let { level ->
+                                        if (level == BRIGHTNESS_OVERRIDE_NONE) {
+                                            viewModel.hint(R.string.player_swipe_brightness_system)
+                                        } else {
+                                            viewModel.hint(context.getString(
+                                                R.string.player_swipe_brightness_value, (level * 100f).roundToInt()
+                                            ))
+                                        }
                                     }
                                 }
                                 PlayerDragAction.SPEED_HORIZONTAL, PlayerDragAction.SPEED_VERTICAL -> {
@@ -324,6 +344,7 @@ internal fun PlayerScreen(
                             }
                         }
                     } finally {
+                        if (action == PlayerDragAction.BRIGHTNESS) savePlayerBrightness()
                         if (action == PlayerDragAction.VOLUME) viewModel.endVolumeGesture()
                         if (action == PlayerDragAction.SEEK) viewModel.clearSeekPreview()
                     }

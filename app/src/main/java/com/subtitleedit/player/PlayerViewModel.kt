@@ -120,6 +120,9 @@ internal class PlayerViewModel @JvmOverloads constructor(
     private val preferences = PlayerPreferences.getInstance(application)
     val videoSwipeSettings get() = preferences.videoSwipeSettings
     val videoSwipeSettingsChanges get() = preferences.videoSwipeSettingsChanges
+    var videoSwipeBrightness: Float?
+        get() = preferences.videoSwipeBrightness
+        set(value) { preferences.videoSwipeBrightness = value }
     private val usbDevices by lazy { PlayerUsbDeviceMonitor.get(application) }
     private var settingsRevision = SettingsBackupManager.playerSettingsRevision.value
     private val bookmarkStore = PlayerBookmarkStore.create(application.filesDir)
