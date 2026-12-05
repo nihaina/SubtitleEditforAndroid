@@ -66,14 +66,7 @@ class PlayerSeekGestureTest {
 
     @Test fun videoSwipeMustStartOutsideMasksAndContinuesWhenEnteringOrReleasingInside() {
         Fixture().use { fixture ->
-            val video = File(fixture.root, "video.mkv")
-            val generated = FFmpegKit.executeWithArguments(arrayOf(
-                "-y", "-f", "lavfi", "-i", "color=c=red:s=320x180:r=8:d=40",
-                "-f", "lavfi", "-i", "sine=frequency=440:duration=40",
-                "-map", "0:v", "-map", "1:a", "-c:v", "mpeg4", "-q:v", "5", "-c:a", "aac", video.path
-            ))
-            assertTrue(generated.getAllLogsAsString().takeLast(2000), ReturnCode.isSuccess(generated.getReturnCode()))
-            openPlayer(video).use { session ->
+            openPlayer(fixture.createVideo()).use { session ->
                 session.pauseAt(10_000L)
                 val model = session.model
                 val viewport = session.viewport()
@@ -82,6 +75,10 @@ class PlayerSeekGestureTest {
                 val centerY = (top.bottom + bottom.top) / 2f
                 val fromX = viewport.left + viewport.width() * 0.3f
                 val toX = viewport.left + viewport.width() * 0.6f
+
+                assertNoSwipeSeek(session, "Video swipe seek must respect the off setting",
+                    listOf(Point(fromX, centerY), Point(toX, centerY)))
+                fixture.enableSwipeSeek()
 
                 assertNoSwipeSeek(session, "Blank top-overlay space must not seek",
                     listOf(Point(fromX, top.exactCenterY()), Point(toX, top.exactCenterY())))
@@ -145,6 +142,44 @@ class PlayerSeekGestureTest {
         }
     }
 
+    @Test fun topSpeedSwipesTakePriorityAcrossBothSideZones() {
+        Fixture().use { fixture ->
+            fixture.enableSwipeSeek()
+            fixture.enableFullWidthTopSpeed()
+            openPlayer(fixture.createVideo()).use { session ->
+                session.pauseAt(10_000L)
+                val model = session.model
+                onMain { model.setControlsVisible(false) }
+                await("video controls finish hiding") { boundsOrNull("player-play") == null }
+                Thread.sleep(100L)
+
+                val viewport = session.viewport()
+                val topY = viewport.top + viewport.height() * 0.23f
+                fun point(xFraction: Float, y: Float) = Point(viewport.left + viewport.width() * xFraction, y)
+                val topSwipes = listOf(
+                    listOf(point(0.12f, topY), point(0.40f, topY)),
+                    listOf(point(0.60f, topY), point(0.88f, topY)),
+                )
+                topSwipes.forEach { points ->
+                    onMain { model.setSpeed(1f) }
+                    assertNoSwipeSeek(session, "A horizontal swipe in the top region adjusts only speed", points)
+                    assertTrue("Both halves of the top region must adjust speed", state(model).speed > 1f)
+                }
+
+                onMain { model.setSpeed(1f) }
+                val lowerY = viewport.top + viewport.height() * 0.60f
+                var sawPreview = false
+                swipe(listOf(point(0.12f, lowerY), point(0.40f, lowerY))) {
+                    if (state(model).seekPreviewMs != null) sawPreview = true
+                }
+                assertTrue("A horizontal swipe below the top region must still preview a seek", sawPreview)
+                awaitState(model, "A horizontal swipe below the top region still seeks") {
+                    !it.playing && it.seekPreviewMs == null && it.positionMs > 18_000L && it.speed == 1f
+                }
+            }
+        }
+    }
+
     private fun assertNoSwipeSeek(session: Session, label: String, points: List<Point>) {
         val before = state(session.model).positionMs
         var sawPreview = false
@@ -192,12 +227,42 @@ class PlayerSeekGestureTest {
     private inner class Fixture : Closeable {
         val root = File(app.cacheDir, "player-seek-gesture-${System.nanoTime()}").apply { mkdirs() }
         private val preferences = app.getSharedPreferences("player_settings", Context.MODE_PRIVATE)
-        private val keys = listOf("default_play_mode", "default_speed", "resume_playback", "eq_enabled", "show_loudness_waveform")
+        private val keys = listOf(
+            "default_play_mode", "default_speed", "resume_playback", "eq_enabled", "show_loudness_waveform",
+            "video_swipe_seek_enabled", "video_swipe_seek_sensitivity_percent",
+            "video_swipe_top_action", "video_swipe_top_height_percent", "video_swipe_side_width_percent",
+            "video_swipe_speed_sensitivity_percent", "video_swipe_speed_step",
+        )
         private val saved = keys.associateWith { preferences.all[it] }
         init {
             assertTrue(preferences.edit().putString("default_play_mode", PlayerPlayMode.SEQUENCE.name)
                 .putFloat("default_speed", 1f).putBoolean("resume_playback", false)
-                .putBoolean("eq_enabled", false).putBoolean("show_loudness_waveform", false).commit())
+                .putBoolean("eq_enabled", false).putBoolean("show_loudness_waveform", false)
+                .putBoolean("video_swipe_seek_enabled", false)
+                .putString("video_swipe_top_action", PlayerSwipeAction.OFF.name)
+                .putInt("video_swipe_seek_sensitivity_percent", 100).commit())
+        }
+        fun enableSwipeSeek() {
+            onMain { assertTrue(preferences.edit().putBoolean("video_swipe_seek_enabled", true).commit()) }
+        }
+        fun enableFullWidthTopSpeed() {
+            assertTrue(preferences.edit()
+                .putString("video_swipe_top_action", PlayerSwipeAction.SPEED.name)
+                .putInt("video_swipe_top_height_percent", 45)
+                .putInt("video_swipe_side_width_percent", 50)
+                .putInt("video_swipe_speed_sensitivity_percent", 100)
+                .putFloat("video_swipe_speed_step", 0.25f)
+                .commit())
+        }
+        fun createVideo(): File {
+            val file = File(root, "video.mkv")
+            val generated = FFmpegKit.executeWithArguments(arrayOf(
+                "-y", "-f", "lavfi", "-i", "color=c=red:s=320x180:r=8:d=40",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=40",
+                "-map", "0:v", "-map", "1:a", "-c:v", "mpeg4", "-q:v", "5", "-c:a", "aac", file.path
+            ))
+            assertTrue(generated.getAllLogsAsString().takeLast(2000), ReturnCode.isSuccess(generated.getReturnCode()))
+            return file
         }
         override fun close() {
             val editor = preferences.edit()

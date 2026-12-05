@@ -11,15 +11,20 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.subtitleedit.R
 import com.subtitleedit.library.MediaLibraryRepository
 import com.subtitleedit.library.MediaLibraryTrack
+import com.subtitleedit.ui.settings.PlayerSwipeControlsSettingsActivity
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -137,6 +142,29 @@ class PlayerAdvancedOptionsUiTest {
         }
         pauseAtZeroVolume.performScrollTo().assertIsOn().performClick().assertIsOff()
         compose.runOnIdle { assertFalse(PlayerPreferences(fixture.preferences).pauseAtZeroVolume) }
+    }
+
+    @Test fun swipeControlsOpenFromTheVideoPlaybackSettingsOnly() {
+        val fixture = showPlayer()
+        val gear = compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_panel_settings))
+        val swipeControls = compose.onNodeWithText(compose.activity.getString(R.string.player_swipe_controls_title))
+
+        gear.performClick()
+        swipeControls.assertDoesNotExist()
+        compose.runOnIdle {
+            fixture.model.closePanel()
+            val video = File(fixture.directory, "fixture.mp4").apply { writeBytes(byteArrayOf(0)) }
+            fixture.model.openQueue(listOf(PlayerTrack(video.path, video.name, true)), 0)
+        }
+        gear.performClick()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val activityMonitor = instrumentation.addMonitor(PlayerSwipeControlsSettingsActivity::class.java.name, null, true)
+        try {
+            swipeControls.performScrollTo().assertIsDisplayed().performClick()
+            compose.runOnIdle { assertEquals(1, activityMonitor.hits) }
+        } finally {
+            instrumentation.removeMonitor(activityMonitor)
+        }
     }
 
     private fun assertBehavior(fixture: Fixture, mode: PlayerPlayMode, behavior: PlayerEndBehavior) {

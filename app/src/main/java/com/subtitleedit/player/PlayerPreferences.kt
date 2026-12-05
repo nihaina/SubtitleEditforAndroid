@@ -132,6 +132,35 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
             .apply()
     }
 
+    var videoSwipeSettings: PlayerVideoSwipeSettings
+        get() = DEFAULT_VIDEO_SWIPE_SETTINGS.run {
+            copy(
+                leftAction = readSwipeAction(KEY_VIDEO_SWIPE_LEFT_ACTION, leftAction),
+                rightAction = readSwipeAction(KEY_VIDEO_SWIPE_RIGHT_ACTION, rightAction),
+                topAction = readSwipeAction(KEY_VIDEO_SWIPE_TOP_ACTION, topAction),
+                seekEnabled = prefs.getBoolean(KEY_VIDEO_SWIPE_SEEK_ENABLED, seekEnabled),
+                seekSensitivityPercent = prefs.getInt(KEY_VIDEO_SWIPE_SEEK_SENSITIVITY, seekSensitivityPercent),
+                sideWidthPercent = prefs.getInt(KEY_VIDEO_SWIPE_SIDE_WIDTH, sideWidthPercent),
+                topHeightPercent = prefs.getInt(KEY_VIDEO_SWIPE_TOP_HEIGHT, topHeightPercent),
+                brightnessSensitivityPercent = prefs.getInt(KEY_VIDEO_SWIPE_BRIGHTNESS_SENSITIVITY, brightnessSensitivityPercent),
+                volumeSensitivityPercent = prefs.getInt(KEY_VIDEO_SWIPE_VOLUME_SENSITIVITY, volumeSensitivityPercent),
+                speedSensitivityPercent = prefs.getInt(KEY_VIDEO_SWIPE_SPEED_SENSITIVITY, speedSensitivityPercent),
+                speedStep = prefs.getFloat(KEY_VIDEO_SWIPE_SPEED_STEP, speedStep),
+                volumeSteps = prefs.getInt(KEY_VIDEO_SWIPE_VOLUME_STEPS, volumeSteps),
+                volumeBoostEnabled = prefs.getBoolean(KEY_VIDEO_SWIPE_VOLUME_BOOST, volumeBoostEnabled),
+            ).normalized()
+        }
+        set(value) = prefs.restoreSettingsSnapshot(value.normalized().toSnapshot(), DEFAULT_VIDEO_SWIPE_SNAPSHOT)
+
+    val videoSwipeSettingsChanges: Flow<PlayerVideoSwipeSettings> = observe(DEFAULT_VIDEO_SWIPE_SNAPSHOT.keys) {
+        videoSwipeSettings
+    }
+
+    private fun readSwipeAction(key: String, default: PlayerSwipeAction): PlayerSwipeAction {
+        val stored = prefs.getString(key, null)
+        return PlayerSwipeAction.entries.firstOrNull { it.name == stored } ?: default
+    }
+
     var defaultSpeed: Float
         get() = prefs.getFloat(KEY_SPEED, 1f).takeIf { it.isFinite() }?.coerceIn(MIN_SPEED, MAX_SPEED) ?: 1f
         set(value) = prefs.edit().putFloat(KEY_SPEED, value.takeIf { it.isFinite() }?.coerceIn(MIN_SPEED, MAX_SPEED) ?: 1f).apply()
@@ -409,7 +438,7 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
             KEY_USB_BIT_DEPTH to usbBitDepth.name,
             KEY_LOUDNESS_WAVEFORM to showLoudnessWaveform,
             KEY_AUDIO_QUALITY_INFO to showAudioQualityInfo
-        )
+        ) + videoSwipeSettings.toSnapshot()
     }
 
     override fun restoreSettingsSnapshot(values: Map<String, Any>) {
@@ -437,6 +466,19 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
 
         private const val KEY_PLAYER_MODE = "player_mode_enabled"
         private const val KEY_MODE = "default_play_mode"
+        private const val KEY_VIDEO_SWIPE_LEFT_ACTION = "video_swipe_left_action"
+        private const val KEY_VIDEO_SWIPE_RIGHT_ACTION = "video_swipe_right_action"
+        private const val KEY_VIDEO_SWIPE_TOP_ACTION = "video_swipe_top_action"
+        private const val KEY_VIDEO_SWIPE_SEEK_ENABLED = "video_swipe_seek_enabled"
+        private const val KEY_VIDEO_SWIPE_SEEK_SENSITIVITY = "video_swipe_seek_sensitivity_percent"
+        private const val KEY_VIDEO_SWIPE_SIDE_WIDTH = "video_swipe_side_width_percent"
+        private const val KEY_VIDEO_SWIPE_TOP_HEIGHT = "video_swipe_top_height_percent"
+        private const val KEY_VIDEO_SWIPE_BRIGHTNESS_SENSITIVITY = "video_swipe_brightness_sensitivity_percent"
+        private const val KEY_VIDEO_SWIPE_VOLUME_SENSITIVITY = "video_swipe_volume_sensitivity_percent"
+        private const val KEY_VIDEO_SWIPE_SPEED_SENSITIVITY = "video_swipe_speed_sensitivity_percent"
+        private const val KEY_VIDEO_SWIPE_SPEED_STEP = "video_swipe_speed_step"
+        private const val KEY_VIDEO_SWIPE_VOLUME_STEPS = "video_swipe_volume_steps"
+        private const val KEY_VIDEO_SWIPE_VOLUME_BOOST = "video_swipe_volume_boost_enabled"
         private const val KEY_SPEED = "default_speed"
         private const val KEY_EQ_ENABLED = "eq_enabled"
         private const val KEY_EQ_GAINS = "eq_gains"
@@ -477,6 +519,25 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
         private const val KEY_LOUDNESS_WAVEFORM = "show_loudness_waveform"
         private const val KEY_AUDIO_QUALITY_INFO = "show_audio_quality_info"
         private const val KEY_LAST_POS = "last_position_"
+
+        private fun PlayerVideoSwipeSettings.toSnapshot(): Map<String, Any> = linkedMapOf(
+            KEY_VIDEO_SWIPE_LEFT_ACTION to leftAction.name,
+            KEY_VIDEO_SWIPE_RIGHT_ACTION to rightAction.name,
+            KEY_VIDEO_SWIPE_TOP_ACTION to topAction.name,
+            KEY_VIDEO_SWIPE_SEEK_ENABLED to seekEnabled,
+            KEY_VIDEO_SWIPE_SEEK_SENSITIVITY to seekSensitivityPercent,
+            KEY_VIDEO_SWIPE_SIDE_WIDTH to sideWidthPercent,
+            KEY_VIDEO_SWIPE_TOP_HEIGHT to topHeightPercent,
+            KEY_VIDEO_SWIPE_BRIGHTNESS_SENSITIVITY to brightnessSensitivityPercent,
+            KEY_VIDEO_SWIPE_VOLUME_SENSITIVITY to volumeSensitivityPercent,
+            KEY_VIDEO_SWIPE_SPEED_SENSITIVITY to speedSensitivityPercent,
+            KEY_VIDEO_SWIPE_SPEED_STEP to speedStep,
+            KEY_VIDEO_SWIPE_VOLUME_STEPS to volumeSteps,
+            KEY_VIDEO_SWIPE_VOLUME_BOOST to volumeBoostEnabled,
+        )
+
+        private val DEFAULT_VIDEO_SWIPE_SETTINGS = PlayerVideoSwipeSettings()
+        private val DEFAULT_VIDEO_SWIPE_SNAPSHOT = DEFAULT_VIDEO_SWIPE_SETTINGS.toSnapshot()
 
         private fun legacyLeftMargin(alignment: String?): Int? = when (alignment) {
             PlayerSubtitleAlignment.LEFT.name -> 0

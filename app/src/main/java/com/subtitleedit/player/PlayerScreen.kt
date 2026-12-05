@@ -1,6 +1,8 @@
 package com.subtitleedit.player
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -76,6 +78,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import android.content.res.Configuration
@@ -98,6 +101,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.subtitleedit.R
 import com.subtitleedit.ui.MediaCategoryRevealRequest
+import com.subtitleedit.ui.settings.PlayerSwipeControlsSettingsActivity
 import kotlin.math.abs
 
 @Composable
@@ -130,6 +134,16 @@ internal fun PlayerScreen(
     val density = LocalDensity.current
     val view = LocalView.current
     val volumeHaptics = remember(view) { PlayerVolumeHaptics(view) }
+    val window = LocalActivity.current?.window
+    val brightness = remember(window) { window?.let(::PlayerWindowBrightness) }
+    val context = LocalContext.current
+    val videoSwipe by viewModel.videoSwipeSettingsChanges.collectAsState(initial = viewModel.videoSwipeSettings)
+    LifecycleResumeEffect(brightness, state.showsVideo, acceptsInput) {
+        onPauseOrDispose { brightness?.restore() }
+    }
+    LaunchedEffect(acceptsInput, state.showsVideo, videoSwipe.volumeBoostEnabled) {
+        if (acceptsInput && state.showsVideo && !videoSwipe.volumeBoostEnabled) viewModel.clearVideoSwipeBoost()
+    }
     var playerHeightPx by remember { mutableStateOf(0) }
     var topOverlayBounds by remember { mutableStateOf<Rect?>(null) }
     var bottomOverlayBounds by remember { mutableStateOf<Rect?>(null) }
@@ -199,14 +213,12 @@ internal fun PlayerScreen(
                             }
                         }
                     })
-                .pointerInput(state.currentTrack?.path, state.isVideo, state.durationMs, state.controlsLocked,
-                    acceptsInput, collapseGestureHeightPx) {
+                .pointerInput(state.currentTrack?.path, state.showsVideo, state.durationMs, state.controlsLocked,
+                    acceptsInput, collapseGestureHeightPx, brightness, videoSwipe) {
                     if (!acceptsInput) return@pointerInput
-                    var axis: Int? = null
-                    var volumeGestureStarted = false
+                    var action = PlayerDragAction.NONE
                     var lastVolumeHapticAt = 0L
-                    var canSeek = false
-                    var canAdjustVolume = false
+                    val steps = PlayerSwipeSteps()
                     fun outsideOverlays(position: Offset): Boolean {
                         val point = position + currentGestureOrigin
                         return currentTopOverlay?.contains(point) != true &&
@@ -216,37 +228,57 @@ internal fun PlayerScreen(
                     try {
                         detectDragGestures(
                             orientationLock = null,
-                            onDragStart = { down, _, _ ->
-                                axis = null
+                            onDragStart = start@{ down, slopTrigger, _ ->
+                                action = PlayerDragAction.NONE
                                 val current = viewModel.state.value
-                                volumeGestureStarted = false
                                 lastVolumeHapticAt = 0L
+                                steps.reset()
                                 // Only the initial press is excluded by the controls; an accepted
                                 // video drag keeps ownership as it crosses into either overlay.
-                                val outsideCollapseHandle = down.position.y >= collapseGestureHeightPx
-                                canSeek = outsideCollapseHandle && current.isVideo && !current.controlsLocked && current.ready && current.panel == PlayerPanel.NONE &&
-                                    outsideOverlays(down.position)
-                                // Vertical swipes in the audio lyric list belong to the list.
                                 val point = down.position + currentGestureOrigin
-                                canAdjustVolume = outsideCollapseHandle && !current.controlsLocked && current.panel == PlayerPanel.NONE &&
-                                    !current.showTrackInfoDialog && !current.showPlaylistPickerDialog && !current.showEndBehaviorDialog &&
-                                    outsideOverlays(down.position) && currentAudioEdge?.contains(point) != true &&
-                                    currentVideoEdge?.contains(point) != true && (current.showsVideo || !current.lyricsVisible)
+                                if (current.controlsLocked || current.panel != PlayerPanel.NONE || !outsideOverlays(down.position) ||
+                                    current.showTrackInfoDialog || current.showPlaylistPickerDialog || current.showEndBehaviorDialog ||
+                                    currentAudioEdge?.contains(point) == true || currentVideoEdge?.contains(point) == true) return@start
+                                val motion = slopTrigger.position - down.position
+                                val horizontal = abs(motion.x) >= abs(motion.y)
+                                val outsideCollapse = down.position.y >= collapseGestureHeightPx
+                                val region = videoSwipe.regionAt(down.position.x, size.width)
+                                action = when {
+                                    horizontal && current.showsVideo && current.ready &&
+                                        videoSwipe.topAction == PlayerSwipeAction.SPEED &&
+                                        down.position.y < size.height * videoSwipe.topHeightPercent / 100f -> PlayerDragAction.SPEED_HORIZONTAL
+                                    !outsideCollapse -> PlayerDragAction.NONE
+                                    horizontal && current.isVideo && current.ready && (!current.showsVideo || videoSwipe.seekEnabled) -> PlayerDragAction.SEEK
+                                    horizontal -> PlayerDragAction.NONE
+                                    current.showsVideo -> {
+                                        when (region) {
+                                            PlayerSwipeRegion.LEFT -> videoSwipe.leftAction
+                                            PlayerSwipeRegion.RIGHT -> videoSwipe.rightAction
+                                            PlayerSwipeRegion.CENTER -> PlayerSwipeAction.OFF
+                                        }.toDragAction()
+                                    }
+                                    // Vertical swipes in the audio lyric list belong to the list.
+                                    !current.lyricsVisible -> PlayerDragAction.VOLUME
+                                    else -> PlayerDragAction.NONE
+                                }
+                                when (action) {
+                                    PlayerDragAction.BRIGHTNESS -> brightness?.begin()
+                                    PlayerDragAction.VOLUME -> viewModel.beginVolumeGesture()
+                                    else -> Unit
+                                }
                             },
                             onDragEnd = {
-                                viewModel.endVolumeGesture(completed = true)
-                                if (axis == AXIS_SEEK) {
-                                    if (canSeek) {
-                                        viewModel.state.value.seekPreviewMs?.let { viewModel.seekTo(it) }
-                                    }
+                                if (action == PlayerDragAction.VOLUME) viewModel.endVolumeGesture(completed = true)
+                                if (action == PlayerDragAction.SEEK) {
+                                    viewModel.state.value.seekPreviewMs?.let { viewModel.seekTo(it) }
                                     viewModel.clearSeekPreview()
                                 }
-                                axis = null
+                                action = PlayerDragAction.NONE
                             },
                             onDragCancel = {
-                                viewModel.endVolumeGesture()
-                                viewModel.clearSeekPreview()
-                                axis = null
+                                if (action == PlayerDragAction.VOLUME) viewModel.endVolumeGesture()
+                                if (action == PlayerDragAction.SEEK) viewModel.clearSeekPreview()
+                                action = PlayerDragAction.NONE
                             }
                         ) { change, amount ->
                             val current = viewModel.state.value
@@ -254,21 +286,32 @@ internal fun PlayerScreen(
                                 change.consume()
                                 return@detectDragGestures
                             }
-                            if (axis == null) axis = if (abs(amount.x) >= abs(amount.y)) AXIS_SEEK else AXIS_VOLUME
-                            when (axis) {
-                                AXIS_SEEK -> if (canSeek && current.durationMs > 0) {
-                                    change.consume()
-                                    val delta = (amount.x / size.width * current.durationMs * 1.6f).toLong()
+                            when (action) {
+                                PlayerDragAction.SEEK -> if (current.durationMs > 0 && size.width > 0) {
+                                    val sensitivity = if (current.showsVideo) videoSwipe.seekSensitivityPercent / 100f else 1f
+                                    val delta = (amount.x / size.width * current.durationMs * 1.6f * sensitivity).toLong()
                                     val base = current.seekPreviewMs ?: current.positionMs
                                     viewModel.seekTo((base + delta).coerceIn(0, current.durationMs), fromGesture = true)
                                 }
-                                AXIS_VOLUME -> if (canAdjustVolume) {
-                                    change.consume()
-                                    if (!volumeGestureStarted) {
-                                        viewModel.beginVolumeGesture()
-                                        volumeGestureStarted = true
+                                PlayerDragAction.BRIGHTNESS -> if (size.height > 0) {
+                                    val delta = -amount.y / size.height * (100f / videoSwipe.brightnessSensitivityPercent)
+                                    brightness?.adjust(delta)?.let { percent ->
+                                        viewModel.hint(context.getString(R.string.player_swipe_brightness_value, percent))
                                     }
-                                    val result = viewModel.adjustVolumeGesture(-amount.y / 14f)
+                                }
+                                PlayerDragAction.SPEED_HORIZONTAL, PlayerDragAction.SPEED_VERTICAL -> {
+                                    val distance = if (action == PlayerDragAction.SPEED_HORIZONTAL) amount.x else -amount.y
+                                    val speedSteps = steps.take(distance, 32.dp.toPx() * videoSwipe.speedSensitivityPercent / 100f)
+                                    if (speedSteps != 0) viewModel.adjustVideoSwipeSpeed(speedSteps * videoSwipe.speedStep)
+                                }
+                                PlayerDragAction.VOLUME -> {
+                                    val sensitivity = if (current.showsVideo) videoSwipe.volumeSensitivityPercent / 100f else 1f
+                                    val delta = if (current.showsVideo && videoSwipe.volumeSteps > 0) {
+                                        val volumeSteps = steps.take(-amount.y, 16.dp.toPx() * sensitivity)
+                                        volumeSteps * 100f / videoSwipe.volumeSteps
+                                    } else -amount.y / 14f / sensitivity
+                                    if (delta == 0f) return@detectDragGestures
+                                    val result = viewModel.adjustVolumeGesture(delta, videoSwipe.volumeBoostEnabled.takeIf { current.showsVideo })
                                     val now = SystemClock.uptimeMillis()
                                     if (result.feedback == PlayerVolumeFeedback.BOUNDARY ||
                                         result.feedback == PlayerVolumeFeedback.LIGHT &&
@@ -277,10 +320,12 @@ internal fun PlayerScreen(
                                         lastVolumeHapticAt = now
                                     }
                                 }
+                                PlayerDragAction.NONE -> Unit
                             }
                         }
                     } finally {
-                        viewModel.endVolumeGesture()
+                        if (action == PlayerDragAction.VOLUME) viewModel.endVolumeGesture()
+                        if (action == PlayerDragAction.SEEK) viewModel.clearSeekPreview()
                     }
                 }
                 .pointerInput(state.currentTrack?.path, acceptsInput) {
@@ -476,7 +521,14 @@ internal fun PlayerScreen(
                         onConfirm = viewModel::applyEndBehavior
                     )
                 }
-                PlayerPanelSheet(state, viewModel, onPickSubtitle = onPickSubtitle)
+                PlayerPanelSheet(
+                    state = state,
+                    viewModel = viewModel,
+                    onPickSubtitle = onPickSubtitle,
+                    onOpenSwipeControls = {
+                        context.startActivity(Intent(context, PlayerSwipeControlsSettingsActivity::class.java))
+                    }
+                )
 
                 PlayerTrackInfoDialog(
                     state = state,
@@ -579,8 +631,14 @@ private object PlayerControlColors {
     val PlayForeground: Color @Composable get() = if (LocalVideoControls.current) Color.Black else PlayerColors.Background
 }
 
-private const val AXIS_SEEK = 0
-private const val AXIS_VOLUME = 1
+private enum class PlayerDragAction { NONE, SEEK, VOLUME, BRIGHTNESS, SPEED_HORIZONTAL, SPEED_VERTICAL }
+
+private fun PlayerSwipeAction.toDragAction(): PlayerDragAction = when (this) {
+    PlayerSwipeAction.OFF -> PlayerDragAction.NONE
+    PlayerSwipeAction.VOLUME -> PlayerDragAction.VOLUME
+    PlayerSwipeAction.BRIGHTNESS -> PlayerDragAction.BRIGHTNESS
+    PlayerSwipeAction.SPEED -> PlayerDragAction.SPEED_VERTICAL
+}
 
 @Composable
 private fun playerTopCutoutInsets(landscape: Boolean): WindowInsets =

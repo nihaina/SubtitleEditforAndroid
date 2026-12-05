@@ -47,6 +47,29 @@ class PlayerVolumeGestureTest {
         assertEquals(110, g.actual)
     }
 
+    @Test fun anEnabledVideoSwitchAllowsBoostOnlyAfterTheSystemReachesUnity() {
+        val gesture = PlayerVolumeGesture()
+        val firstMove = gesture.adjust(30f, 90, boostEnabledBySetting = true) { target ->
+            assertEquals(100, target)
+            100
+        }
+        assertEquals(PlayerVolumeGestureResult(PlayerVolumeFeedback.BOUNDARY), firstMove)
+        val secondMove = gesture.adjust(10f, 100, boostEnabledBySetting = true) { target ->
+            assertEquals(110, target)
+            110
+        }
+        assertEquals(PlayerVolumeGestureResult(PlayerVolumeFeedback.LIGHT), secondMove)
+    }
+
+    @Test fun disabledVideoBoostCapsRequestsAtUnityWithoutAWarning() {
+        val gesture = PlayerVolumeGesture()
+        val result = gesture.adjust(50f, 100, maximumPercent = 100) { target ->
+            assertEquals(100, target)
+            target
+        }
+        assertEquals(PlayerVolumeGestureResult(), result)
+    }
+
     @Test fun cancellationCannotAcknowledgeTheWarning() {
         val g = Gesture(100)
         assertTrue(g.move(1f).blockedAtUnity)

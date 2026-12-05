@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="player_swipe_brightness_value">亮度 %1$d%%</string>
+    <string name="player_swipe_speed_value">倍速 %1$.2f×</string>
+</resources>

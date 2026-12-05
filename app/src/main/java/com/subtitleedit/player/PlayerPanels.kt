@@ -80,7 +80,8 @@ import kotlinx.coroutines.launch
 internal fun PlayerPanelSheet(
     state: PlayerUiState,
     viewModel: PlayerViewModel,
-    onPickSubtitle: () -> Unit = {}
+    onPickSubtitle: () -> Unit = {},
+    onOpenSwipeControls: () -> Unit = {}
 ) {
     if (state.panel == PlayerPanel.NONE) return
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -173,7 +174,7 @@ internal fun PlayerPanelSheet(
                 PlayerPanel.BOOKMARK -> PlayerBookmarkPanel(state, viewModel)
                 PlayerPanel.TIMER -> PlayerTimerPanel(state, viewModel)
                 PlayerPanel.SPEED -> PlayerSpeedPanel(state, viewModel)
-                PlayerPanel.SETTINGS -> PlayerSettingsPanel(state, viewModel)
+                PlayerPanel.SETTINGS -> PlayerSettingsPanel(state, viewModel, onOpenSwipeControls)
                 PlayerPanel.NONE -> Unit
             }
         }
@@ -605,7 +606,11 @@ private fun PlayerSpeedPanel(state: PlayerUiState, viewModel: PlayerViewModel) {
 }
 
 @Composable
-private fun PlayerSettingsPanel(state: PlayerUiState, viewModel: PlayerViewModel) {
+private fun PlayerSettingsPanel(
+    state: PlayerUiState,
+    viewModel: PlayerViewModel,
+    onOpenSwipeControls: () -> Unit
+) {
     PlayerSettingsSwitch(
         title = stringResource(R.string.player_settings_resume),
         checked = state.resumePlayback,
@@ -652,6 +657,43 @@ private fun PlayerSettingsPanel(state: PlayerUiState, viewModel: PlayerViewModel
         onCheckedChange = viewModel::setAdvancedPlaybackEnabled,
         switchModifier = Modifier.testTag("player-settings-advanced-options")
     )
+    if (state.showsVideo) {
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(PlayerColors.SurfaceHigh.copy(alpha = 0.65f))
+                .clickable(role = Role.Button) {
+                    viewModel.closePanel()
+                    onOpenSwipeControls()
+                }
+                .testTag("player-settings-swipe-controls")
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_swipe_controls),
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = PlayerColors.OnDark
+            )
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = stringResource(R.string.player_swipe_controls_title),
+                color = PlayerColors.OnDark,
+                fontSize = 15.sp,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                painter = painterResource(R.drawable.ic_arrow_right),
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = PlayerColors.OnDarkVariant
+            )
+        }
+    }
 }
 
 @Composable

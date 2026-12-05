@@ -34,7 +34,10 @@ class PlayerVolumeGestureUiTest {
 
     @After fun removeFixture() {
         fixture?.let { fixture ->
-            compose.runOnIdle { fixture.store.clear() }
+            compose.runOnIdle {
+                fixture.store.clear()
+                fixture.restoreSwipeSettings()
+            }
             runBlocking { PlayerLibraryWriter.execute {} }
             fixture.repository.close()
             compose.activity.deleteDatabase(fixture.database)
@@ -79,8 +82,11 @@ class PlayerVolumeGestureUiTest {
             assertEquals(50, fixture.model.state.value.volumePercent)
             assertFalse("Dragging the lock button must not activate its click", fixture.model.state.value.controlsLocked)
         }
-        val start = freePoint()
-        swipeFromRoot(start, start.copy(y = start.y - 140f))
+        val left = freePoint()
+        swipeFromRoot(left, left.copy(y = left.y - 140f))
+        assertVolume(fixture, 50)
+        val right = freePoint(right = true)
+        swipeFromRoot(right, right.copy(y = right.y - 140f))
         compose.runOnIdle { assertTrue(fixture.model.state.value.volumePercent > 50) }
     }
 
@@ -148,14 +154,15 @@ class PlayerVolumeGestureUiTest {
 
     private fun bounds(tag: String): Rect = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
 
-    private fun freePoint(): Offset {
+    private fun freePoint(right: Boolean = false): Offset {
         val root = bounds("player-screen")
         val top = bounds("player-top-overlay")
         val bottom = bounds("player-bottom-overlay")
         val density = compose.activity.resources.displayMetrics.density
         // The audio artwork's tap target is centered; stay in its left margin and below the collapse handle.
         val freeTop = maxOf(top.bottom, root.top + 112f * density)
-        return Offset(root.left + 16f * density, (freeTop + bottom.top) / 2f)
+        val x = if (right) root.right - 60f * density else root.left + 16f * density
+        return Offset(x, (freeTop + bottom.top) / 2f)
     }
 
     private fun local(point: Offset): Offset = point - bounds("player-screen").topLeft
@@ -194,6 +201,16 @@ class PlayerVolumeGestureUiTest {
     }
 
     private inner class Fixture(video: Boolean, volume: Int) {
+        private val preferences = PlayerPreferences.getInstance(compose.activity)
+        private val previousSwipeSettings = preferences.videoSwipeSettings.takeIf { video }
+        init {
+            if (video) compose.runOnIdle { preferences.videoSwipeSettings = PlayerVideoSwipeSettings() }
+        }
+
+        fun restoreSwipeSettings() {
+            previousSwipeSettings?.let { preferences.videoSwipeSettings = it }
+        }
+
         val database = "player-volume-gesture-ui-${System.nanoTime()}.db"
         val directory = File(compose.activity.cacheDir, "player-volume-gesture-ui-${System.nanoTime()}")
             .apply { check(mkdirs()) }

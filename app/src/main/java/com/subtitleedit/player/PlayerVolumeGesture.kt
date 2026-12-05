@@ -30,6 +30,8 @@ internal class PlayerVolumeGesture {
         delta: Float,
         actualPercent: Int,
         synchronizeWithActual: Boolean = true,
+        maximumPercent: Int = 200,
+        boostEnabledBySetting: Boolean = false,
         apply: (Int) -> Int,
     ): PlayerVolumeGestureResult {
         if (!active) begin(actualPercent)
@@ -41,14 +43,14 @@ internal class PlayerVolumeGesture {
         }
         // Asynchronous DAC readbacks can arrive during a drag without changing its accumulated target.
         val previousPercent = lastApplied
-        var target = (value + delta).coerceIn(0f, 200f)
-        if (!allowBoost && target > 100f) {
+        var target = (value + delta).coerceIn(0f, maximumPercent.toFloat())
+        if (target > 100f && previousPercent < 100) {
             target = 100f
-            if (previousPercent == 100) {
-                value = 100f
-                warned = true
-                return PlayerVolumeGestureResult(blockedAtUnity = true)
-            }
+        } else if (!allowBoost && !boostEnabledBySetting && target > 100f) {
+            target = 100f
+            value = 100f
+            warned = true
+            return PlayerVolumeGestureResult(blockedAtUnity = true)
         }
         // A fast movement must still land on the unity boundary before going below it.
         if (previousPercent > 100 && target < 100f) target = 100f

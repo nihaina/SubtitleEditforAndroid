@@ -77,6 +77,7 @@ class SettingsPageLayoutTest {
         usbSwitch.assertDoesNotExist()
         usbExclusive.assertIsDisplayed().performClick()
         usbSwitch.assertDoesNotExist()
+        compose.onNodeWithText(compose.activity.getString(R.string.player_swipe_controls_title)).assertDoesNotExist()
         compose.runOnIdle {
             assertEquals(1, subtitleSettingsOpened)
             assertEquals(1, usbSettingsOpened)
@@ -172,6 +173,7 @@ class SettingsPageLayoutTest {
         checkHardwareDecodingSwitch()
         compose.onNodeWithText(compose.activity.getString(R.string.player_allow_concurrent_playback)).assertDoesNotExist()
         compose.onNodeWithText(compose.activity.getString(R.string.player_usb_exclusive_title)).assertDoesNotExist()
+        compose.onNodeWithText(compose.activity.getString(R.string.player_swipe_controls_title)).assertDoesNotExist()
         compose.onNode(hasScrollAction()).performScrollToNode(hasText(backup))
         val row = compose.onNodeWithText(backup)
         val before = row.fetchSemanticsNode().boundsInRoot

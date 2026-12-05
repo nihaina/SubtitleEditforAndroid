@@ -118,6 +118,8 @@ internal class PlayerViewModel @JvmOverloads constructor(
     systemVolume: PlayerSystemVolume = AndroidPlayerSystemVolume(application)
 ) : AndroidViewModel(application) {
     private val preferences = PlayerPreferences.getInstance(application)
+    val videoSwipeSettings get() = preferences.videoSwipeSettings
+    val videoSwipeSettingsChanges get() = preferences.videoSwipeSettingsChanges
     private val usbDevices by lazy { PlayerUsbDeviceMonitor.get(application) }
     private var settingsRevision = SettingsBackupManager.playerSettingsRevision.value
     private val bookmarkStore = PlayerBookmarkStore.create(application.filesDir)
@@ -1319,6 +1321,15 @@ internal class PlayerViewModel @JvmOverloads constructor(
         _state.value = _state.value.copy(speed = value)
     }
 
+    fun adjustVideoSwipeSpeed(delta: Float) {
+        val current = _state.value
+        if (!current.showsVideo || !current.ready) return
+        val target = (current.speed + delta).coerceIn(PlayerPreferences.MIN_SPEED, PlayerPreferences.MAX_SPEED)
+        if (target == current.speed) return
+        setSpeed(target)
+        hint(getApplication<Application>().getString(R.string.player_swipe_speed_value, _state.value.speed))
+    }
+
     fun setMode(mode: PlayerPlayMode) {
         applyEndBehavior(mode, _state.value.endBehavior)
     }
@@ -1458,13 +1469,16 @@ internal class PlayerViewModel @JvmOverloads constructor(
         volumeGesture.begin(refreshSystemVolume())
     }
 
-    fun adjustVolumeGesture(deltaPercent: Float): PlayerVolumeGestureResult {
+    fun adjustVolumeGesture(deltaPercent: Float, videoBoostEnabled: Boolean? = null): PlayerVolumeGestureResult {
         val current = _state.value
         _state.value = current.copy(volumeGestureActive = true)
+        val videoCanBoost = videoBoostEnabled == true && !current.usbHardwareVolume && engine?.usesDirectUsb != true
         val result = volumeGesture.adjust(
             deltaPercent,
             current.volumePercent,
             synchronizeWithActual = !current.usbHardwareVolume,
+            maximumPercent = if (videoBoostEnabled == null || videoCanBoost) 200 else 100,
+            boostEnabledBySetting = videoCanBoost,
         ) { requested ->
             if (current.usbHardwareVolume) setHardwareVolume(requested)
             else {
@@ -1480,6 +1494,12 @@ internal class PlayerViewModel @JvmOverloads constructor(
             }
         }
         return result
+    }
+
+    fun clearVideoSwipeBoost() {
+        if (_state.value.showsVideo && !_state.value.usbHardwareVolume && volumeController.snapshot.softwarePercent > 100) {
+            refreshSystemVolume(resetBoost = true)
+        }
     }
 
     private fun showVolumeHint(volume: PlayerVolumeSnapshot) {

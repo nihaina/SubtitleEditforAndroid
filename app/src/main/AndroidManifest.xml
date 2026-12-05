@@ -357,6 +357,12 @@
             android:theme="@style/Theme.SubtitleEditforAndroid.Compose" />
 
         <activity
+            android:name=".ui.settings.PlayerSwipeControlsSettingsActivity"
+            android:exported="false"
+            android:configChanges="uiMode"
+            android:theme="@style/Theme.SubtitleEditforAndroid.Compose" />
+
+        <activity
             android:name=".player.PlayerFloatingSubtitleSettingsActivity"
             android:exported="false"
             android:theme="@style/Theme.SubtitleEditforAndroid.Compose" />
