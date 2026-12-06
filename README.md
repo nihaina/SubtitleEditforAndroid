@@ -1,149 +1,147 @@
-# TsumugiSub
+# TsumugiSub (SubtitleEditforAndroid)
 
-![Android](https://img.shields.io/badge/Android-3DDC84?style=for-the-badge&logo=android&logoColor=white)
-![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
-![API](https://img.shields.io/badge/API-26%2B-brightgreen?style=for-the-badge)
+[![Android](https://img.shields.io/badge/Android-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/nihaina/SubtitleEditforAndroid/releases)
+[![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](https://kotlinlang.org/)
+[![Jetpack Compose](<https://img.shields.io/badge/Jetpack%20Compose-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white>)](https://developer.android.com/jetpack/compose)
+[![API](https://img.shields.io/badge/API-26%2B-brightgreen?style=for-the-badge)](https://developer.android.com/about/versions/oreo)
+[![License](https://img.shields.io/badge/License-GPL--3.0-blue?style=for-the-badge)](LICENSE)
 
-给音声字幕翻译的时候，不方便用电脑，在手机上改发现没有合适的软件
+> 一款专为 Android 端打造、功能丰富的开源字幕编辑与音视频处理工具。
+> [在线项目主页](https://nihaina.github.io/SubtitleEditforAndroid/) · [Releases 下载](https://github.com/nihaina/SubtitleEditforAndroid/releases) · [问题反馈 (Issues)](https://github.com/nihaina/SubtitleEditforAndroid/issues)
 
-就借助AI做了一个，功能参考了subtitle edit，操作逻辑主要根据个人使用习惯来做
+给音声与视频制作、翻译字幕时，往往不方便随时使用电脑，而在手机上又缺少顺手的专业工具。**TsumugiSub** 参考了桌面端 *Subtitle Edit* 的核心理念，并针对移动端触控与个人使用习惯深度优化。目前项目已发展为集**字幕波形编辑、离线语音识别、本地人声分离、AI 翻译、音视频处理、音声模式播放**于一体的综合型移动端工具。
 
-目前主要完善基础的字幕编辑功能，一边做新功能一边优化操作逻辑一边修bug
+---
 
-新功能想到啥做啥，有需求可以提issue，看到了会优先考虑实现
+## 界面预览
 
-## 主要功能
+以下截图均采集自实机运行环境（Android，v1.2.8）：
 
-### 字幕编辑
+### 核心编辑与工具入口
 
-- **多格式支持**: 支持 SRT、LRC、WebVTT、TXT 格式
-- **可视化编辑**: 点击即可编辑时间轴和字幕文本
-- **时间偏移**: 支持批量的毫秒/秒/分/时级别的时间调整
-- **多选操作**: 支持批量选择、复制、粘贴、删除
-- **源视图模式**: 直接查看编辑原始文本内容
-- **格式转换**:支持批量转换 SRT、LRC、WebVTT 字幕格式，支持视频格式转化
-- **音频对照**:可打开音频，根据波形图快速调整字幕时间轴，支持mp3，wav，flac等格式
-- **快速打轴**:可以在波形图界面快速插入字幕
-- **快速转录**:可以针对部分字幕所在时间段进行局部的语音转文字，用于对照参考
-- **快速翻译**:编辑界面对于选中字幕快速翻译和修改应用
-- **快速TTS**:朗读选中字幕，用于对照参考
+| 目录浏览 | 字幕与波形编辑（波形图） |
+| :------: | :----------------------: |
+|          |                          |
 
-### 语音转字幕
+| 字幕与波形编辑（频谱图） | 工具箱 |
+| :----------------------: | :----: |
+|                          |        |
 
-- **多模型支持**:支持 Whisper、SenseVoice 等 sherpa-onnx ASR 模型
-- **多媒体输入**:支持选择音频或视频文件，可进行批量处理
-- **多格式输出**:支持生成 SRT、LRC、TXT 字幕
-- **语音分段**:支持使用 VAD 检测语音片段，也可调整相关识别参数
-- **运行控制**:显示识别进度和详细日志，支持运行中取消
+### AI 识别、翻译与音视频处理
 
-### 人声分离
+| 语音转字幕 | 人声分离 | AI 字幕处理 |
+| :--------: | :------: | :---------: |
+|            |          |            |
 
-- **本地分离**:使用 HTDemucs ONNX 模型在设备本地进行音轨分离
-- **多音轨输出**:支持输出 Vocals、Drums、Bass、Other
-- **模型兼容**:支持通用四轨模型和 FT 单音轨模型
-- **智能选择**:单音轨优先使用对应 FT 模型，多音轨使用通用模型一次输出
-- **运行控制**:显示分块进度和详细日志，支持运行中取消
+| 文稿匹配 | 音视频处理 | 设置中心 |
+| :------: | :--------: | :------: |
+|          |            |          |
 
-### 音视频转换
+### 音声模式与听音统计
 
-- **格式转换**:支持常用音频和视频格式之间的转换
-- **音频提取**:支持从视频文件中提取音频
-- **输出管理**:可选择输出目录并处理同名文件冲突
+| 媒体库 | 听音数据统计 |
+| :----: | :----------: |
+|        |              |
 
-### AI 功能
+---
 
-- **快速翻译**:对选中的字幕进行翻译、预览和应用
-- **服务配置**:支持配置 AI 平台、API Key、模型和语言
-- **流式翻译**:字幕顺序发送，并在同一对话上下文中继续翻译
+## 主要功能详细说明
 
-### 文稿匹配
+### 1. 字幕编辑与波形打轴
 
-- **文本转字幕**:提供txt文本和对应音频文件,可以一键输出带准确时间戳的字幕文件
+- **多格式与多编码支持**：原生支持 `SRT`、`LRC`、`WebVTT`、`TXT` 等常见字幕格式；内置自动字符集检测（支持 UTF-8、GBK、BIG5 等多种编码），避免乱码。
+- **可视化与源码双视图**：支持点击条目直接编辑时间轴与正文，也可一键切换至源码视图进行纯文本级微调并同步预览差异。
+- **批量编辑与撤销重做**：支持多选字幕条目进行批量复制、粘贴、删除，支持毫秒/秒/分/小时级别的批量时间偏移，以及完整的操作历史记录（Undo/Redo）。
+- **波形图与频谱打轴**：支持打开 `mp3`、`wav`、`flac` 等音频或视频文件，实时渲染波形与频谱；支持在波形图上直接拖拽调整起止时间、长按快速打轴、快速拆分当前字幕、调节波形增益及倍速播放对照。
+- **编辑器内快捷辅助**：支持针对选中字幕片段进行**局部快速语音转录**、**快速 AI 翻译**、**TTS 语音朗读对照**，以及 WebVTT 样式（字体、颜色、对齐、坐标）可视化编辑。
+- **草稿箱**：支持手动保存编辑草稿并在草稿列表中预览或随时恢复，防止误操作丢失进度。
 
-### 文件管理
+### 2. 语音转字幕与文稿匹配（离线 ASR）
 
-- 内置文件浏览器，方便查找文件
-- 支持多种文本编码 (UTF-8, GBK, BIG5 等)
-- 音频文件对于同名的多个字幕格式可以选择性打开
+- **多引擎本地识别**：基于 `sherpa-onnx` 集成 **Whisper**、**SenseVoice**、**Parakeet**、**Qwen3-ASR** 等多种本地离线语音识别模型。
+- **VAD 语音分段**：支持配置与更换 VAD 模型及分段参数，精准切分长音频中的有效语音段，提升识别准确率。
+- **QNN NPU 硬件加速**：提供专门的 `QNN` 构建版本，可在兼容的高通骁龙设备上利用 NPU 加速 SenseVoice 等模型推理。
+- **文稿匹配（强制对齐）**：提供纯文本文稿（`.txt`）与对应音频文件，基于 Qwen 强制对齐能力一键输出带精确时间戳的字幕文件。
+- **批量与任务控制**：支持同时选择多个音视频文件批量处理，实时查看进度与详细运行日志，支持随时中断取消。
 
-### 草稿箱
+### 3. 本地人声分离（HTDemucs ONNX）
 
-- 手动保存编辑草稿
-- 随时恢复未完成的编辑
+- **完全离线分离**：通过 ONNX Runtime 在手机本地运行 HTDemucs 模型，无需上传云端。
+- **多音轨输出**：支持输出 **Vocals（人声）**、**Drums（鼓组）**、**Bass（贝斯）**、**Other（其他伴奏）** 四个独立音轨。
+- **智能模型调度**：兼容通用四轨模型与 FT 单音轨模型；导出单音轨时优先调用对应 FT 模型以获得更佳质量，多音轨输出时自动使用通用模型一次生成。
 
-## 环境要求
+### 4. AI 翻译与本地大模型
 
-- JDK 17
-- Android SDK Platform 37.0、Build Tools 36.0.0（应用最低支持 API 26）
-- Android NDK 28.2.13676358、CMake 3.22.1
+- **云端 AI 翻译**：支持自定义 AI 服务平台、API Key、模型名称与目标语言；采用顺序发送与上下文延续策略，支持在编辑器内对选中字幕进行即时翻译预览，也可在「AI 字幕处理」中对多个字幕文件一键批量翻译。
+- **本地离线 LLM**：集成 `llama.cpp` 独立进程运行时（`:llama`），支持导入 GGUF 格式本地大模型进行离线对话与辅助处理，避免主界面受模型推理异常影响。
+- **离线文本与目录翻译**：集成 `foxlet-translate` 与 ML Kit 语言识别，下载对应语言包后，可在文件浏览时离线预览外语文件夹名称及文本内容译文。
 
-### 构建步骤
+### 5. 音视频处理与格式转换
 
-1. 克隆项目
+- **音视频转换与混流**：基于 `FFmpegKitNext`，支持常见音频、视频格式互转（含硬件编解码器选择）、从视频中提取音频、音视频流合并（Mux）以及音量、声道、码率、分辨率调节。
+- **音频标签与封面编辑**：基于 `TagLib`，支持查看和修改音频文件的元数据标签（标题、艺术家、专辑等）、内嵌歌词及专辑封面导出/替换。
+- **字幕批量转换与格式整理**：支持批量转换 `SRT / LRC / WebVTT` 格式，并提供「格式编辑器」用于批量处理全角/半角转换、空格替换、符号规范化等操作。
 
-   ```bash
-   git clone https://github.com/nihaina/SubtitleEditforAndroid
-   cd SubtitleEditforAndroid
-   ```
-2. 打开项目
-3. 同步 Gradle 依赖
-4. 构建 Debug APK（普通版或 QNN 版）
+### 6. 音声模式（内置播放器与媒体库）
 
-   ```bash
-   bash ./gradlew :app:assembleStandardDebug  # 不包含 QNN 运行库
-   bash ./gradlew :app:assembleQnnDebug      # arm64 QNN 版
-   ```
+- **目录直连与媒体库分类**：开启「音声模式」后，既可从目录直接点播本地音视频，也可添加常听文件夹至媒体库，自动按**专辑、歌手/艺术家、文件夹、收藏**整理曲目。
+- **同步字幕与多形态显示**：基于 `mpv-android` 播放内核，播放时自动加载并高亮同步字幕/LRC 歌词，支持点击字幕跳转进度；支持**桌面悬浮窗字幕**、**状态栏歌词**及**画中画（PiP）**模式。
+- **丰富播放控制**：支持倍速播放、自定义均衡器、响度控制、定时关闭、USB 音频设备输出支持，以及可自定义的视频滑动手势（亮度记忆/自动亮度、音量、进度调节）。
+- **听音数据统计**：自动记录播放历史与时长，以热力图及排行形式展示每日听音统计与常听曲目。
 
-   Release 构建使用对应的 `assembleStandardRelease` 和
-   `assembleQnnRelease` 任务。导出的 APK 位于
-   `app/build/outputs/apk/<flavor>/<buildType>/export/`，普通版提供所有
-   ABI，QNN 版仅提供 arm64-v8a APK。
-5. 运行应用
+### 7. 文件管理与压缩包支持
 
-## 使用说明
+- **内置文件浏览器**：支持多路径快速切换、收藏常用目录、目录内搜索、批量重命名（含历史记录与冲突处理）及文件详细属性查看。
+- **原生 7-Zip 支持**：内置 `7zip` 原生库，支持直接预览压缩包内目录结构、输入密码解压以及本地打包压缩，无需频繁切换外部解压软件。
 
-### 编辑字幕
+---
 
-1. 在主界面浏览并选择字幕或音频文件
-2. 点击文件进入编辑界面
-3. 点击时间轴或文本进行编辑
-4. 长按字幕显示更多操作选项
-5. 选择字幕后点击“对勾选字幕操作”进入二级菜单，只对选择字幕修改
-6. 无论有没有选择字幕，只要没有通过“对勾选字幕操作”进行修改，所有修改将只对当前长按字幕有影响
-7. 如果有音频文件，可以在波形图视图拖拽字幕快速修改时间戳
-8. 在波形图视图长按快速打轴按钮，移动播放头，即可快速打轴
-9. 记得用草稿箱备份并及时保存
+## 版本选择与安装
 
-### 批量转换
+应用最低支持 **Android 8.0（API 26）**，可在 [Releases 页面](https://github.com/nihaina/SubtitleEditforAndroid/releases) 下载对应 APK：
 
-1. 进入批量转换页面
-2. 选择目标格式
-3. 选择要转换的文件
-4. 选择输出路径
-5. 点击开始转换
+- **普通版（Standard）**：适合绝大多数设备。现代手机通常选择 `arm64-v8a`；若不确定设备架构，可选择 `universal` 通用包。
+- **QNN 版（QNN）**：仅提供 `arm64-v8a` 架构，适合搭载兼容高通骁龙处理器、希望使用 NPU 加速运行 SenseVoice 语音识别的设备。
 
-### AI 翻译
+---
 
-1. 在设置中配置 AI API Key
-2. 在编辑器中选择要翻译的字幕
-3. 长按选择"AI 翻译"
-4. 预览并应用翻译结果
+## 本地构建
 
-### 使用语音转字幕
+### 环境要求
 
-1. 根据帮助下载对应模型文件：[sherpa-onnx ASR 模型](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models)
-2. 将模型文件解压并放入方便查找的文件夹
-3. 在模型配置中选择对应的模型文件
-4. 可根据实际需求在模型设置中设置 VAD 参数或更换 VAD 模型
-5. 选择需要转录的音频或视频文件，根据需求选择语言、格式和输出目录，然后开始转换
+- **JDK**: 17
+- **Android SDK**: Platform 37，Build Tools 36.0.0（`minSdk = 26`，`targetSdk = 34`）
+- **NDK & CMake**: NDK `28.2.13676358`，CMake `3.22.1`
 
-## 权限说明
+### 构建命令
 
-欢迎提交 Issue 和 Pull Request！
+```bash
+# 1. 克隆仓库
+git clone https://github.com/nihaina/SubtitleEditforAndroid.git
+cd SubtitleEditforAndroid
 
-本项目采用 **[GPL-3.0 License](https://www.gnu.org/licenses/gpl-3.0.html)** 授权
+# 2. 构建 Debug APK
+./gradlew :app:assembleStandardDebug   # 普通版
+./gradlew :app:assembleQnnDebug        # arm64 QNN 版
 
-第三方组件的版权与许可信息见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+# 3. 构建 Release APK
+./gradlew :app:assembleStandardRelease # 普通版
+./gradlew :app:assembleQnnRelease      # arm64 QNN 版
+```
+
+构建完成后，导出的 APK 位于 `app/build/outputs/apk/<flavor>/<buildType>/export/` 目录（命名格式如 `TsumugiSub-release-<version>-<abi>[-qnn].apk`）。
+
+## 快速使用指南
+
+1. **编辑字幕与波形打轴**：在「目录」页点击字幕或音视频文件进入编辑器。点击条目可修改时间轴与文本；长按条目可唤出更多菜单；勾选多条后点击「对勾选字幕操作」可进行批量处理。打开关联音频后，可在上方波形图拖动字幕边界或长按快速打轴按钮进行打轴，建议随时使用「草稿箱」保存进度。
+2. **使用语音转字幕**：前往 sherpa-onnx ASR 模型发布页下载所需模型并解压至手机目录；在「工具 → 语音转字幕」或「设置 → 模型管理」中选择对应模型与 VAD 参数，添加音视频文件并设置输出格式与路径即可开始转录。
+3. **配置 AI 翻译**：在「设置」中配置 AI 服务地址、API Key 与模型后，即可在编辑器中长按字幕进行单条/多选翻译，或在「工具 → AI 字幕处理」中批量翻译整个字幕文件。
+4. **开启音声模式**：在「目录」页右上角点击音声模式图标（或在「设置」中开启），底部导航栏将切换为「媒体库」与「数据统计」，在「媒体库 → 文件」中添加本地文件夹即可自动扫描归类并播放。
+
+## 开源协议与鸣谢
+
+本项目采用 **GPL-3.0 License** 开源协议授权。项目中使用的第三方开源组件版权与许可信息请参阅 `THIRD_PARTY_NOTICES.md`。
+
 
 ## 鸣谢
 
@@ -172,3 +170,6 @@
 部分功能使用悬浮窗进行快捷操作
 
 ......
+
+
+欢迎提交 Issue 反馈问题或建议，也欢迎提交 Pull Request 共同完善！
