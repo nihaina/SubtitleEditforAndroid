@@ -21,27 +21,27 @@
 
 | 目录浏览 | 字幕与波形编辑（波形图） |
 | :------: | :----------------------: |
-|          |                          |
+| <img src="docs/assets/screenshots/screen_01_current.png" alt="目录浏览" width="220"> | <img src="docs/assets/screenshots/screen_11_editor.png" alt="字幕与波形编辑（波形图）" width="220"> |
 
 | 字幕与波形编辑（频谱图） | 工具箱 |
 | :----------------------: | :----: |
-|                          |        |
+| <img src="docs/assets/screenshots/screen_12_spectrogram.png" alt="字幕与波形编辑（频谱图）" width="220"> | <img src="docs/assets/screenshots/screen_02_tools.png" alt="工具箱" width="220"> |
 
 ### AI 识别、翻译与音视频处理
 
 | 语音转字幕 | 人声分离 | AI 字幕处理 |
 | :--------: | :------: | :---------: |
-|            |          |            |
+| <img src="docs/assets/screenshots/screen_03_asr.png" alt="语音转字幕" width="220"> | <img src="docs/assets/screenshots/screen_04_vocal_sep.png" alt="人声分离" width="220"> | <img src="docs/assets/screenshots/screen_05_ai_translate.png" alt="AI 字幕处理" width="220"> |
 
 | 文稿匹配 | 音视频处理 | 设置中心 |
 | :------: | :--------: | :------: |
-|          |            |          |
+| <img src="docs/assets/screenshots/screen_06_transcript_match.png" alt="文稿匹配" width="220"> | <img src="docs/assets/screenshots/screen_07_media_process.png" alt="音视频处理" width="220"> | <img src="docs/assets/screenshots/screen_08_settings.png" alt="设置中心" width="220"> |
 
 ### 音声模式与听音统计
 
 | 媒体库 | 听音数据统计 |
 | :----: | :----------: |
-|        |              |
+| <img src="docs/assets/screenshots/screen_09_media_library.png" alt="媒体库" width="220"> | <img src="docs/assets/screenshots/screen_10_stats.png" alt="听音数据统计" width="220"> |
 
 ---
 
