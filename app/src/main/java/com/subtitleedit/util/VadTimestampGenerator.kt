@@ -224,7 +224,7 @@ class VadTimestampGenerator(private val context: Context) {
                         VadSegment(
                             startTime = startTime,
                             endTime = endTime,
-                            startSample = startSample,
+                            startSample = startSample.toInt(),
                             sampleCount = speechSegment.samples.size
                         )
                     )
@@ -249,7 +249,7 @@ class VadTimestampGenerator(private val context: Context) {
                     VadSegment(
                         startTime = startTime,
                         endTime = endTime,
-                        startSample = startSample,
+                        startSample = startSample.toInt(),
                         sampleCount = speechSegment.samples.size
                     )
                 )

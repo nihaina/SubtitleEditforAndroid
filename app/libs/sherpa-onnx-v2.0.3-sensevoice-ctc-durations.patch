@@ -30,27 +30,22 @@ index 59d16f5..1dba665 100644
        prev_id = y;
      }  // for (int32_t t = 0; ...)
 diff --git a/sherpa-onnx/csrc/offline-recognizer-ctc-impl.h b/sherpa-onnx/csrc/offline-recognizer-ctc-impl.h
-index 8647e65..e9962c9 100644
+index c932766..2fb1a2c 100644
 --- a/sherpa-onnx/csrc/offline-recognizer-ctc-impl.h
 +++ b/sherpa-onnx/csrc/offline-recognizer-ctc-impl.h
-@@ -30,9 +30,12 @@ OfflineRecognitionResult Convert(const OfflineCtcDecoderResult &src,
+@@ -30,6 +30,7 @@ inline OfflineRecognitionResult Convert(const OfflineCtcDecoderResult &src,
    OfflineRecognitionResult r;
    r.tokens.reserve(src.tokens.size());
    r.timestamps.reserve(src.timestamps.size());
 +  r.durations.reserve(src.durations.size());
  
    std::string text;
- 
-+  float frame_shift_s = frame_shift_ms / 1000. * subsampling_factor;
-+
-   for (int32_t i = 0; i != src.tokens.size(); ++i) {
-     if (sym_table.Contains("SIL") && src.tokens[i] == sym_table["SIL"]) {
-       // tdnn models from yesno have a SIL token, we should remove it.
-@@ -57,6 +60,13 @@ OfflineRecognitionResult Convert(const OfflineCtcDecoderResult &src,
+   float frame_shift_s = frame_shift_ms / 1000. * subsampling_factor;
+@@ -58,7 +59,12 @@ inline OfflineRecognitionResult Convert(const OfflineCtcDecoderResult &src,
      }
  
      r.tokens.push_back(std::move(sym));
-+
+-    r.timestamps.push_back(frame_shift_s * src.timestamps[i]);
 +    if (i < src.timestamps.size()) {
 +      r.timestamps.push_back(frame_shift_s * src.timestamps[i]);
 +    }
@@ -60,24 +55,11 @@ index 8647e65..e9962c9 100644
    }
  
    if (sym_table.IsByteBpe()) {
-@@ -69,12 +79,6 @@ OfflineRecognitionResult Convert(const OfflineCtcDecoderResult &src,
- 
-   r.text = std::move(text);
- 
--  float frame_shift_s = frame_shift_ms / 1000. * subsampling_factor;
--  for (auto t : src.timestamps) {
--    float time = frame_shift_s * t;
--    r.timestamps.push_back(time);
--  }
--
-   r.words = std::move(src.words);
- 
-   return r;
 diff --git a/sherpa-onnx/csrc/offline-recognizer-sense-voice-impl.h b/sherpa-onnx/csrc/offline-recognizer-sense-voice-impl.h
-index 8b9cffa..d714b51 100644
+index d3612b5..19240e3 100644
 --- a/sherpa-onnx/csrc/offline-recognizer-sense-voice-impl.h
 +++ b/sherpa-onnx/csrc/offline-recognizer-sense-voice-impl.h
-@@ -31,6 +31,7 @@ OfflineRecognitionResult ConvertSenseVoiceResult(
+@@ -31,6 +31,7 @@ inline OfflineRecognitionResult ConvertSenseVoiceResult(
    OfflineRecognitionResult r;
    r.tokens.reserve(src.tokens.size());
    r.timestamps.reserve(src.timestamps.size());
@@ -85,7 +67,7 @@ index 8b9cffa..d714b51 100644
  
    std::string text;
  
-@@ -52,6 +53,10 @@ OfflineRecognitionResult ConvertSenseVoiceResult(
+@@ -52,6 +53,10 @@ inline OfflineRecognitionResult ConvertSenseVoiceResult(
      r.timestamps.push_back(time);
    }
  
@@ -93,14 +75,14 @@ index 8b9cffa..d714b51 100644
 +    r.durations.push_back(frame_shift_s * src.durations[i]);
 +  }
 +
-   r.words = std::move(src.words);
+   r.words = src.words;
  
    if (!is_funasr_nano) {
 diff --git a/sherpa-onnx/csrc/offline-stream.h b/sherpa-onnx/csrc/offline-stream.h
-index 4ff7834..0ed0f69 100644
+index cb4f6a7..129df0c 100644
 --- a/sherpa-onnx/csrc/offline-stream.h
 +++ b/sherpa-onnx/csrc/offline-stream.h
-@@ -38,8 +38,9 @@ struct OfflineRecognitionResult {
+@@ -45,8 +45,9 @@ struct OfflineRecognitionResult {
    /// timestamps[i] records the time in seconds when tokens[i] is decoded.
    std::vector<float> timestamps;
  
@@ -127,7 +109,7 @@ index 264246c..4c2a0cd 100644
      prev_id = y;
    }  // for (int32_t t = 0; ...)
 diff --git a/sherpa-onnx/kotlin-api/OfflineRecognizer.kt b/sherpa-onnx/kotlin-api/OfflineRecognizer.kt
-index fc65f44..a6ea9e8 100644
+index 1205404..e7aa823 100644
 --- a/sherpa-onnx/kotlin-api/OfflineRecognizer.kt
 +++ b/sherpa-onnx/kotlin-api/OfflineRecognizer.kt
 @@ -10,7 +10,7 @@ data class OfflineRecognizerResult(
@@ -137,5 +119,5 @@ index fc65f44..a6ea9e8 100644
 -    // valid only for TDT models
 +    // Valid for TDT and supported CTC greedy search models.
      val durations: FloatArray,
- )
  
+     // The decoded word IDs. Empty for greedy search decoding, non-empty when

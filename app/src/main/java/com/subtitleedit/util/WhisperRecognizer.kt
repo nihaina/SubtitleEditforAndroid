@@ -1934,7 +1934,7 @@ class WhisperRecognizer(
                     val endTime = (endSample * 1000L) / SAMPLE_RATE
 
                     segments.add(VadSegment(
-                        startSample = startSample,
+                        startSample = startSample.toInt(),
                         sampleCount = speechSegment.samples.size,
                         startTime = startTime,
                         endTime = endTime
@@ -1960,7 +1960,7 @@ class WhisperRecognizer(
                 val endTime = (endSample * 1000L) / SAMPLE_RATE
 
                 segments.add(VadSegment(
-                    startSample = startSample,
+                    startSample = startSample.toInt(),
                     sampleCount = speechSegment.samples.size,
                     startTime = startTime,
                     endTime = endTime

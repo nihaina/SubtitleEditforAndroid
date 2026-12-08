@@ -73,7 +73,7 @@ https://github.com/csukuangfj/onnxruntime-libs/releases/download/v1.28.2/onnxrun
 
 ## ✅ 集成已完成
 
-sherpa-onnx v1.13.8 及项目内的 SenseVoice CTC duration 补丁已成功集成。
+sherpa-onnx v2.0.3 集成了项目内的 CTC duration 补丁。
 
 ### 集成内容
 
@@ -84,7 +84,8 @@ sherpa-onnx v1.13.8 及项目内的 SenseVoice CTC duration 补丁已成功集�
 2. **Native 库文件**
 
    - 位置：`app/src/main/jniLibs/`
-   - 四个 ABI 的 `libsherpa-onnx-jni.so`、`libsherpa-onnx-c-api.so` 和 `libsherpa-onnx-cxx-api.so` 均由 v1.13.8 应用项目补丁后重新构建，并移除调试符号
+   - 四个 ABI 的 `libsherpa-onnx-jni.so`、`libsherpa-onnx-c-api.so` 和 `libsherpa-onnx-cxx-api.so` 均由 v2.0.3 应用项目补丁后重新构建，并移除调试符号
+   - 使用 Android NDK `28.2.13676358`，链接项目内的 ONNX Runtime `1.28.2`
    - arm64-v8a 额外启用 `SHERPA_ONNX_ENABLE_QNN=ON`
    - 支持架构：
      - arm64-v8a (主流 64 位设备)
@@ -104,17 +105,14 @@ val recognizer = OfflineRecognizer(config)
 
 ### 源文件
 
-- 原始包：`sherpa-onnx-v1.13.8-android.tar.bz2` (46MB)
-- 下载地址：https://github.com/k2-fsa/sherpa-onnx/releases/tag/v1.13.8
-- 源码提交：`11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf`
-- JNI 补丁：`app/libs/sherpa-onnx-v1.13.8-sensevoice-ctc-durations.patch`
+- 发布页：https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.3
+- 源码提交：`38016c6e0622e90bf417c35e8b47e0eb805af417`
+- CTC 补丁：`app/libs/sherpa-onnx-v2.0.3-sensevoice-ctc-durations.patch`
 
-原始包 SHA-256：`2FF63469A71CB6009AA2E3ED5F4A670F8ABDCBE4BB9FFD23776AFC792A6B4F44`
-
-在 sherpa-onnx v1.13.8 源码根目录应用补丁：
+在 sherpa-onnx v2.0.3 源码根目录应用补丁：
 
 ```bash
-git apply /path/to/SubtitleEditforAndroid/app/libs/sherpa-onnx-v1.13.8-sensevoice-ctc-durations.patch
+git apply /path/to/SubtitleEditforAndroid/app/libs/sherpa-onnx-v2.0.3-sensevoice-ctc-durations.patch
 ```
 
 补丁统计 CTC greedy search 中连续相同非 blank token 的帧数，并由通用 CTC 结果转换器输出秒单位的
