@@ -281,21 +281,21 @@ internal class PlayerEngine(
     }
 
     fun setVolume(snapshot: PlayerVolumeSnapshot) = post {
+        val wasAtZero = isAtZeroVolume()
         volume = snapshot.softwarePercent
         systemVolumePercent = snapshot.percent
         if (initialized) applyVolume()
-        pauseForZeroVolumeIfNeeded()
+        if (!wasAtZero && isAtZeroVolume()) pauseForZeroVolume()
     }
 
     fun setPauseAtZeroVolume(enabled: Boolean) = post {
         pauseAtZeroVolume = enabled
-        pauseForZeroVolumeIfNeeded()
     }
 
-    private fun pauseForZeroVolumeIfNeeded() {
+    private fun isAtZeroVolume() = if (usesDirectUsb) outputVolume() == 0 else systemVolumePercent == 0
+
+    private fun pauseForZeroVolume() {
         if (!pauseAtZeroVolume || !ready || !playRequested || usbAudio.awaitingPermission) return
-        val atZero = if (usesDirectUsb) outputVolume() == 0 else systemVolumePercent == 0
-        if (!atZero) return
         pausePlayback()
         val mediaRequest = mediaGeneration
         val playRequest = handledPlayRequest
@@ -307,10 +307,7 @@ internal class PlayerEngine(
         }
     }
 
-    private fun shouldPlay(): Boolean {
-        pauseForZeroVolumeIfNeeded()
-        return playRequested && !usbAudio.awaitingPermission
-    }
+    private fun shouldPlay(): Boolean = playRequested && !usbAudio.awaitingPermission
 
     private fun applyVolume() {
         MPVLib.setPropertyDouble("volume", PlayerVolumePolicy.mpvVolume(outputVolume()))
@@ -327,7 +324,6 @@ internal class PlayerEngine(
         if (initialized && usesDirectUsb) {
             applyVolume()
             if (PlayerUsbDiagnostics.active.value) readUsbHardwareVolume()
-            pauseForZeroVolumeIfNeeded()
         }
     }
 
@@ -388,7 +384,6 @@ internal class PlayerEngine(
             if (previous != null) {
                 resetUsbHardwareVolume()
                 applyVolume()
-                pauseForZeroVolumeIfNeeded()
                 PlayerUsbDiagnostics.record("DAC hardware volume unavailable; using software volume")
             }
             return
@@ -414,7 +409,7 @@ internal class PlayerEngine(
         val settledRequest = usbHardwareVolume.readBack(percent, SystemClock.elapsedRealtime())
         if (previous != percent) {
             applyVolume()
-            pauseForZeroVolumeIfNeeded()
+            if (previous != null && percent == 0) pauseForZeroVolume()
         }
         if (previous == null || settledRequest != null) {
             val requested = settledRequest?.let { ", requested $it%" }.orEmpty()

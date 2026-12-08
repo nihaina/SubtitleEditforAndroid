@@ -9,39 +9,37 @@
 > 一款专为 Android 端打造、功能丰富的开源字幕编辑与音视频处理工具。
 > [在线项目主页](https://nihaina.github.io/SubtitleEditforAndroid/) · [Releases 下载](https://github.com/nihaina/SubtitleEditforAndroid/releases) · [问题反馈 (Issues)](https://github.com/nihaina/SubtitleEditforAndroid/issues)
 
-给音声与视频制作、翻译字幕时，往往不方便随时使用电脑，而在手机上又缺少顺手的专业工具。**TsumugiSub** 参考了桌面端 *Subtitle Edit* 的核心理念，并针对移动端触控与个人使用习惯深度优化。目前项目已发展为集**字幕波形编辑、离线语音识别、本地人声分离、AI 翻译、音视频处理、音声模式播放**于一体的综合型移动端工具。
+由于本人在翻译音声时，不方便使用电脑，想在手机上修改发现手机上没有可用的字幕工具。于是根据个人的使用需求制作了该软件。该项目的操作逻辑主要按照我个人的使用习惯来做，需要什么功能或者有什么bug可以提，看到了会及时回应
 
 ---
 
 ## 界面预览
 
-以下截图均采集自实机运行环境（Android，v1.2.8）：
-
 ### 核心编辑与工具入口
 
 | 目录浏览 | 字幕与波形编辑（波形图） |
 | :------: | :----------------------: |
-| <img src="docs/assets/screenshots/screen_01_current.png" alt="目录浏览" width="220"> | <img src="docs/assets/screenshots/screen_11_editor.png" alt="字幕与波形编辑（波形图）" width="220"> |
+|          |                          |
 
 | 字幕与波形编辑（频谱图） | 工具箱 |
 | :----------------------: | :----: |
-| <img src="docs/assets/screenshots/screen_12_spectrogram.png" alt="字幕与波形编辑（频谱图）" width="220"> | <img src="docs/assets/screenshots/screen_02_tools.png" alt="工具箱" width="220"> |
+|                          |        |
 
 ### AI 识别、翻译与音视频处理
 
 | 语音转字幕 | 人声分离 | AI 字幕处理 |
 | :--------: | :------: | :---------: |
-| <img src="docs/assets/screenshots/screen_03_asr.png" alt="语音转字幕" width="220"> | <img src="docs/assets/screenshots/screen_04_vocal_sep.png" alt="人声分离" width="220"> | <img src="docs/assets/screenshots/screen_05_ai_translate.png" alt="AI 字幕处理" width="220"> |
+|            |          |            |
 
 | 文稿匹配 | 音视频处理 | 设置中心 |
 | :------: | :--------: | :------: |
-| <img src="docs/assets/screenshots/screen_06_transcript_match.png" alt="文稿匹配" width="220"> | <img src="docs/assets/screenshots/screen_07_media_process.png" alt="音视频处理" width="220"> | <img src="docs/assets/screenshots/screen_08_settings.png" alt="设置中心" width="220"> |
+|          |            |          |
 
 ### 音声模式与听音统计
 
 | 媒体库 | 听音数据统计 |
 | :----: | :----------: |
-| <img src="docs/assets/screenshots/screen_09_media_library.png" alt="媒体库" width="220"> | <img src="docs/assets/screenshots/screen_10_stats.png" alt="听音数据统计" width="220"> |
+|        |              |
 
 ---
 
@@ -85,7 +83,7 @@
 ### 6. 音声模式（内置播放器与媒体库）
 
 - **目录直连与媒体库分类**：开启「音声模式」后，既可从目录直接点播本地音视频，也可添加常听文件夹至媒体库，自动按**专辑、歌手/艺术家、文件夹、收藏**整理曲目。
-- **同步字幕与多形态显示**：基于 `mpv-android` 播放内核，播放时自动加载并高亮同步字幕/LRC 歌词，支持点击字幕跳转进度；支持**桌面悬浮窗字幕**、**状态栏歌词**及**画中画（PiP）**模式。
+- **同步字幕与多形态显示**：基于 `mpv-android` 播放内核，播放时自动加载并高亮同步字幕/LRC 歌词，支持点击字幕跳转进度；支持**桌面悬浮窗字幕**、**状态栏歌词**及**画中画（PiP**模式。
 - **丰富播放控制**：支持倍速播放、自定义均衡器、响度控制、定时关闭、USB 音频设备输出支持，以及可自定义的视频滑动手势（亮度记忆/自动亮度、音量、进度调节）。
 - **听音数据统计**：自动记录播放历史与时长，以热力图及排行形式展示每日听音统计与常听曲目。
 
@@ -140,8 +138,7 @@ cd SubtitleEditforAndroid
 
 ## 开源协议与鸣谢
 
-本项目采用 **GPL-3.0 License** 开源协议授权。项目中使用的第三方开源组件版权与许可信息请参阅 `THIRD_PARTY_NOTICES.md`。
-
+本项目采用 **GPL-3.0 License** 开源协议授权。项目中使用的第三方开源组件版权与许可信息请参阅 `THIRD_PARTY_NOTICES.md 。`
 
 ## 鸣谢
 
@@ -170,6 +167,5 @@ cd SubtitleEditforAndroid
 部分功能使用悬浮窗进行快捷操作
 
 ......
-
 
 欢迎提交 Issue 反馈问题或建议，也欢迎提交 Pull Request 共同完善！

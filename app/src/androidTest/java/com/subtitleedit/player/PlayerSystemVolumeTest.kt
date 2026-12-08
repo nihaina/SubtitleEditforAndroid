@@ -110,7 +110,7 @@ class PlayerSystemVolumeTest {
         }
     }
 
-    @Test fun zeroSystemVolumePausesAndRaisingItRequiresManualPlay() = Fixture().use { fixture ->
+    @Test fun loweringSystemVolumeToZeroPausesOnceAndAllowsManualPlayAtZero() = Fixture().use { fixture ->
         val prefs = app.getSharedPreferences("player_settings", Context.MODE_PRIVATE)
         val keys = listOf("pause_at_zero_volume", "usb_exclusive_enabled")
         val saved = keys.associateWith { prefs.all[it] as? Boolean }
@@ -133,27 +133,42 @@ class PlayerSystemVolumeTest {
                 fixture.model.configure(listOf(PlayerTrack(media.path, media.name, false)), 0)
                 fixture.model.attach(view)
             }
-            awaitPlayback(fixture.model) { it.ready && it.volumePercent == 0 && !it.playing }
+            awaitPlayback(fixture.model) { it.ready && it.pauseAtZeroVolume && it.volumePercent == 0 && it.playing }
 
             onMain { fixture.model.setVolume(40) }
-            awaitPlayback(fixture.model) { it.ready && it.volumePercent == 40 && !it.playing }
-            val pausedPosition = fixture.model.state.value.positionMs
-            SystemClock.sleep(350L)
-            assertEquals(pausedPosition, fixture.model.state.value.positionMs)
-            onMain { fixture.model.play() }
-            awaitPlayback(fixture.model) { it.playing && it.positionMs > 100 }
+            awaitPlayback(fixture.model) { it.volumePercent == 40 && it.playing && it.positionMs > 100L }
 
             onMain {
                 fixture.stream.setIndex(0)
                 fixture.model.refreshSystemVolume()
             }
             awaitPlayback(fixture.model) { it.ready && it.volumePercent == 0 && !it.playing }
+            val firstPausePosition = fixture.model.state.value.positionMs
+            onMain { fixture.model.play() }
+            awaitPlayback(fixture.model) { it.volumePercent == 0 && it.playing && it.positionMs > firstPausePosition }
+
+            val resumedPosition = fixture.model.state.value.positionMs
+            onMain { fixture.model.setVolume(0) }
+            awaitPlayback(fixture.model) { it.playing && it.positionMs > resumedPosition + 150L }
+
             onMain { fixture.model.setPauseAtZeroVolume(false) }
             awaitPlayback(fixture.model) { !it.pauseAtZeroVolume }
-            onMain { fixture.model.play() }
-            awaitPlayback(fixture.model) { it.volumePercent == 0 && it.playing }
+            val positionBeforeEnabling = fixture.model.state.value.positionMs
             onMain { fixture.model.setPauseAtZeroVolume(true) }
-            awaitPlayback(fixture.model) { it.pauseAtZeroVolume && !it.playing }
+            awaitPlayback(fixture.model) {
+                it.pauseAtZeroVolume && it.playing && it.positionMs > positionBeforeEnabling + 150L
+            }
+
+            onMain { fixture.model.setVolume(40) }
+            awaitPlayback(fixture.model) { it.volumePercent == 40 && it.playing }
+            onMain { fixture.model.setVolume(0) }
+            awaitPlayback(fixture.model) { it.volumePercent == 0 && !it.playing }
+
+            onMain { fixture.model.setVolume(40) }
+            awaitPlayback(fixture.model) { it.volumePercent == 40 && !it.playing }
+            val pausedPosition = fixture.model.state.value.positionMs
+            SystemClock.sleep(350L)
+            assertEquals(pausedPosition, fixture.model.state.value.positionMs)
         } finally {
             onMain {
                 fixture.model.detach(view)
