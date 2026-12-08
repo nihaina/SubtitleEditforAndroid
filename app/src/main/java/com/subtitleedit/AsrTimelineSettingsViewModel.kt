@@ -14,7 +14,6 @@ internal class AsrTimelineSettingsViewModel(
     private val modelType: String
 ) : AppViewModel<AsrTimelineSettingsState, Nothing>(application, AsrTimelineSettingsState()) {
     private val settingsManager = SettingsManager.getInstance(application)
-    private val maxFixedSegmentSeconds = settingsManager.getSpeechMaxFixedSegmentSeconds(modelType)
 
     init {
         setState { loadSettings() }
@@ -29,7 +28,6 @@ internal class AsrTimelineSettingsViewModel(
             dynamicPaddingEnabled = settingsManager.isSpeechVadDynamicPaddingEnabled(modelType),
             fixedSegmentSeconds = fixedSegmentSeconds,
             fixedSegmentSecondsText = String.format(Locale.US, "%d", fixedSegmentSeconds),
-            maxFixedSegmentSeconds = maxFixedSegmentSeconds,
             fixedVadSegmentation = settingsManager.isSpeechFixedVadSegmentationEnabled(modelType),
             tokenTimestampModelAvailable = tokenTimestampModelAvailable,
             tokenTimestampEnabled = tokenTimestampModelAvailable &&
@@ -67,7 +65,7 @@ internal class AsrTimelineSettingsViewModel(
     }
 
     fun setFixedSegmentSeconds(value: Float) {
-        val seconds = value.roundToInt().coerceIn(5, maxFixedSegmentSeconds)
+        val seconds = value.roundToInt().coerceIn(SettingsManager.FIXED_SEGMENT_SECONDS_RANGE)
         setState {
             copy(
                 fixedSegmentSeconds = seconds,
@@ -78,12 +76,14 @@ internal class AsrTimelineSettingsViewModel(
     }
 
     fun setFixedSegmentSecondsText(text: String) {
-        setState { copy(fixedSegmentSecondsText = text) }
-        val value = text.toIntOrNull() ?: return
-        val clamped = value.coerceIn(5, maxFixedSegmentSeconds)
-        val snapped = (((clamped + 2) / 5) * 5).coerceIn(5, maxFixedSegmentSeconds)
-        setState { copy(fixedSegmentSeconds = snapped) }
-        settingsManager.setSpeechFixedSegmentSeconds(clamped, modelType)
+        val seconds = text.toIntOrNull()?.coerceIn(SettingsManager.FIXED_SEGMENT_SECONDS_RANGE)
+        setState {
+            copy(
+                fixedSegmentSecondsText = text,
+                fixedSegmentSeconds = seconds ?: fixedSegmentSeconds,
+            )
+        }
+        if (seconds != null) settingsManager.setSpeechFixedSegmentSeconds(seconds, modelType)
     }
 
     fun setFixedVadSegmentation(enabled: Boolean) {

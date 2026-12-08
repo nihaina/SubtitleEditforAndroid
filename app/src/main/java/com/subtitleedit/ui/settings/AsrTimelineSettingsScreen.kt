@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.subtitleedit.R
 import com.subtitleedit.util.AsrPunctuationOptions
+import com.subtitleedit.util.SettingsManager
 
 data class AsrTimelineSettingsState(
     val useVadTimestamp: Boolean = false,
@@ -24,7 +25,6 @@ data class AsrTimelineSettingsState(
     val mergeGapMs: Int = 500,
     val mergeGapText: String = "500",
     val parallelRecognitionEnabled: Boolean = false,
-    val maxFixedSegmentSeconds: Int = 120,
 )
 
 @Composable
@@ -139,13 +139,14 @@ fun AsrTimelineSettingsScreen(
                         checked = state.fixedVadSegmentation,
                         onCheckedChange = onFixedVadSegmentationChanged,
                     )
+                    val fixedSegmentRange = SettingsManager.FIXED_SEGMENT_SECONDS_RANGE
                     ModelSettingsSliderTile(
                         title = stringResource(R.string.activity_speech_to_subtitle_settings_text_02),
                         description = stringResource(R.string.activity_speech_to_subtitle_settings_text_03),
                         value = state.fixedSegmentSeconds.toFloat(),
                         onValueChange = onFixedSegmentSecondsChanged,
-                        valueRange = 5f..state.maxFixedSegmentSeconds.toFloat(),
-                        steps = state.maxFixedSegmentSeconds / 5 - 2,
+                        valueRange = fixedSegmentRange.first.toFloat()..fixedSegmentRange.last.toFloat(),
+                        steps = fixedSegmentRange.last - fixedSegmentRange.first - 1,
                         input = {
                             AsrNumberInput(
                                 value = state.fixedSegmentSecondsText,

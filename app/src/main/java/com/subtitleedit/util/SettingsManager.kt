@@ -193,6 +193,7 @@ class SettingsManager private constructor(context: Context) {
         const val ASR_MODEL_PARAKEET_TDT = "parakeet_tdt"
         const val ASR_MODEL_PARAKEET_CTC_JA = "parakeet_ctc_ja"
         const val ASR_MODEL_QWEN3_ASR = "qwen3_asr"
+        internal val FIXED_SEGMENT_SECONDS_RANGE = 1..30
 
         /** Local LLM model families available from the model manager. */
         const val LLM_MODEL_INDEX_TRANSLATE = "index_translate"
@@ -1330,23 +1331,24 @@ class SettingsManager private constructor(context: Context) {
         val key = timelineKey("fixed_segment_seconds", type)
         val fallback = when {
             type == ASR_MODEL_QWEN3_ASR -> 30
+            type == ASR_MODEL_HAAS || type == ASR_MODEL_PARAKEET_TDT || type == ASR_MODEL_PARAKEET_CTC_JA -> 5
             key != null -> 10
             type == ASR_MODEL_WHISPER ->
                 prefs.getInt(KEY_STT_FIXED_SEGMENT_SECONDS, 30)
             else -> 30
         }
         return (key?.let { prefs.getInt(it, fallback) } ?: fallback)
-            .coerceIn(5, getSpeechMaxFixedSegmentSeconds(type))
+            .coerceIn(getSpeechFixedSegmentSecondsRange(type))
     }
 
-    internal fun getSpeechMaxFixedSegmentSeconds(type: String): Int =
-        if (type == ASR_MODEL_HAAS) HAAS_MAX_SEGMENT_SECONDS else 120
+    private fun getSpeechFixedSegmentSecondsRange(type: String): IntRange =
+        if (type == ASR_MODEL_WHISPER) 5..120 else FIXED_SEGMENT_SECONDS_RANGE
 
     fun setSpeechFixedSegmentSeconds(seconds: Int, type: String = getAsrModelType()) {
         val key = timelineKey("fixed_segment_seconds", type)
             ?: if (type == ASR_MODEL_WHISPER) KEY_STT_FIXED_SEGMENT_SECONDS else null
         key?.let {
-            prefs.edit().putInt(it, seconds.coerceIn(5, getSpeechMaxFixedSegmentSeconds(type))).apply()
+            prefs.edit().putInt(it, seconds.coerceIn(getSpeechFixedSegmentSecondsRange(type))).apply()
         }
     }
 
