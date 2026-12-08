@@ -349,6 +349,7 @@ class TokenTimestampGenerator(context: Context) {
 
         internal fun modelDisplayName(modelType: String): String = when (modelType) {
             SettingsManager.ASR_MODEL_SENSEVOICE -> "SenseVoice"
+            SettingsManager.ASR_MODEL_HAAS -> "Haas-ja-v1.0"
             SettingsManager.ASR_MODEL_PARAKEET_TDT -> "Parakeet TDT"
             SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> "Parakeet CTC 日语"
             SettingsManager.ASR_MODEL_QWEN3_ASR -> "Qwen3-ForcedAligner"
@@ -407,6 +408,13 @@ class TokenTimestampGenerator(context: Context) {
                     encoderPath = settings.getSenseVoiceModelPath(),
                     tokensPath = settings.getSenseVoiceTokensPath()
                 )
+                SettingsManager.ASR_MODEL_HAAS -> ModelConfig(
+                    modelType = modelType,
+                    encoderPath = settings.getHaasEncoderPath(),
+                    decoderPath = settings.getHaasDecoderPath(),
+                    joinerPath = settings.getHaasJoinerPath(),
+                    tokensPath = settings.getHaasTokensPath(),
+                )
                 SettingsManager.ASR_MODEL_PARAKEET_TDT -> ModelConfig(
                     modelType = modelType,
                     encoderPath = settings.getParakeetTdtEncoderPath(),
@@ -440,7 +448,9 @@ class TokenTimestampGenerator(context: Context) {
             val requiredPaths = buildList {
                 add(config.encoderPath)
                 add(config.tokensPath)
-                if (config.modelType == SettingsManager.ASR_MODEL_PARAKEET_TDT) {
+                if (config.modelType == SettingsManager.ASR_MODEL_HAAS ||
+                    config.modelType == SettingsManager.ASR_MODEL_PARAKEET_TDT
+                ) {
                     add(config.decoderPath)
                     add(config.joinerPath)
                 }

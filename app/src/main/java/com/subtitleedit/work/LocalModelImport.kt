@@ -24,6 +24,8 @@ internal fun canImportModelLocally(
     DownloadAsrModelUseCase.KIND_PARAKEET ->
         ModelDownloader.PARAKEET_MODELS.firstOrNull { it.modelType == optionId }
             ?.let { ModelDownloader.canImportParakeetLocally(root, it) } ?: false
+    DownloadAsrModelUseCase.KIND_HAAS ->
+        ModelDownloader.HAAS_MODEL.let { it.modelType == optionId && ModelDownloader.canImportParakeetLocally(root, it) }
     DownloadAsrModelUseCase.KIND_QWEN3_ASR ->
         ModelDownloader.QWEN3_ASR_MODELS.firstOrNull { it.id == optionId }
             ?.let { ModelDownloader.canImportQwen3AsrLocally(root, it) } ?: false

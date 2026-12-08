@@ -60,17 +60,24 @@ internal class AsrModelDownloadInstaller(
             }
             is DownloadedAsrModel.Parakeet -> {
                 val files = downloaded.files
-                when (downloaded.option.architecture) {
-                    ModelDownloader.ParakeetArchitecture.TDT -> {
+                when (downloaded.option.modelType) {
+                    SettingsManager.ASR_MODEL_HAAS -> {
+                        settings.setHaasEncoderPath(Uri.fromFile(requireNotNull(files.encoder)).toString())
+                        settings.setHaasDecoderPath(Uri.fromFile(requireNotNull(files.decoder)).toString())
+                        settings.setHaasJoinerPath(Uri.fromFile(requireNotNull(files.joiner)).toString())
+                        settings.setHaasTokensPath(Uri.fromFile(files.tokens).toString())
+                    }
+                    SettingsManager.ASR_MODEL_PARAKEET_TDT -> {
                         settings.setParakeetTdtEncoderPath(Uri.fromFile(requireNotNull(files.encoder)).toString())
                         settings.setParakeetTdtDecoderPath(Uri.fromFile(requireNotNull(files.decoder)).toString())
                         settings.setParakeetTdtJoinerPath(Uri.fromFile(requireNotNull(files.joiner)).toString())
                         settings.setParakeetTdtTokensPath(Uri.fromFile(files.tokens).toString())
                     }
-                    ModelDownloader.ParakeetArchitecture.CTC -> {
+                    SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> {
                         settings.setParakeetCtcModelPath(Uri.fromFile(requireNotNull(files.model)).toString())
                         settings.setParakeetCtcTokensPath(Uri.fromFile(files.tokens).toString())
                     }
+                    else -> error("不支持的模型：${downloaded.option.modelType}")
                 }
                 settings.setAsrModelType(downloaded.option.modelType)
             }

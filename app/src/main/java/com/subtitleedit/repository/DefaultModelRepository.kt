@@ -12,6 +12,8 @@ internal class DefaultModelRepository : ModelRepository {
         get() = ModelDownloader.SENSEVOICE_NPU_MODELS
     override val whisperModels: List<ModelDownloader.WhisperModelOption>
         get() = ModelDownloader.WHISPER_MODELS
+    override val haasModel: ModelDownloader.ParakeetModelOption
+        get() = ModelDownloader.HAAS_MODEL
     override val parakeetTdtModel: ModelDownloader.ParakeetModelOption
         get() = ModelDownloader.PARAKEET_TDT_MODEL
     override val parakeetCtcJaModel: ModelDownloader.ParakeetModelOption

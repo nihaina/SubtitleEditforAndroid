@@ -68,6 +68,11 @@ class SenseVoiceSettingsActivity : AsrTimelineSettingsActivity() {
     override val modelName = "SenseVoice"
 }
 
+class HaasSettingsActivity : AsrTimelineSettingsActivity() {
+    override val modelType = SettingsManager.ASR_MODEL_HAAS
+    override val modelName = "Haas-ja-v1.0"
+}
+
 class ParakeetSettingsActivity : AsrTimelineSettingsActivity() {
     override val modelType: String by lazy {
         SettingsManager.getInstance(this).getAsrModelType()

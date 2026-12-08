@@ -24,6 +24,7 @@ data class AsrTimelineSettingsState(
     val mergeGapMs: Int = 500,
     val mergeGapText: String = "500",
     val parallelRecognitionEnabled: Boolean = false,
+    val maxFixedSegmentSeconds: Int = 120,
 )
 
 @Composable
@@ -143,8 +144,8 @@ fun AsrTimelineSettingsScreen(
                         description = stringResource(R.string.activity_speech_to_subtitle_settings_text_03),
                         value = state.fixedSegmentSeconds.toFloat(),
                         onValueChange = onFixedSegmentSecondsChanged,
-                        valueRange = 5f..120f,
-                        steps = 22,
+                        valueRange = 5f..state.maxFixedSegmentSeconds.toFloat(),
+                        steps = state.maxFixedSegmentSeconds / 5 - 2,
                         input = {
                             AsrNumberInput(
                                 value = state.fixedSegmentSecondsText,

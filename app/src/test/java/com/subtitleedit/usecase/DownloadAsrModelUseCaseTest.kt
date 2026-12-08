@@ -66,6 +66,20 @@ class DownloadAsrModelUseCaseTest {
     }
 
     @Test
+    fun haasDownloadsItsOwnFourFileTransducerBundle() = runBlocking {
+        val repository = FakeRepository()
+        val selected = mutableListOf<DownloadedAsrModel>()
+        val option = repository.haasModel
+        val output = useCase(repository, selected)(DownloadAsrModelUseCase.KIND_HAAS, option.modelType) { }
+
+        val result = selected.single() as DownloadedAsrModel.Parakeet
+        assertEquals(listOf(option.modelType), repository.requestedOptions)
+        assertEquals(option, result.option)
+        assertEquals(result.files.encoder, output)
+        assertEquals(4, result.requiredFiles.size)
+    }
+
+    @Test
     fun qwen3AsrVariantsDownloadAndSelectCompleteModelBundles() = runBlocking {
         val repository = FakeRepository()
         val selected = mutableListOf<DownloadedAsrModel>()

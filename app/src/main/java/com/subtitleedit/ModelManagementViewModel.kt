@@ -252,6 +252,7 @@ internal class ModelManagementViewModel(
     private fun scanModels(): List<ModelItem> {
         val senseVoice = string(R.string.model_mgmt_category_sensevoice)
         val whisper = string(R.string.model_mgmt_category_whisper)
+        val haas = string(R.string.model_mgmt_category_haas)
         val parakeet = string(R.string.model_mgmt_category_parakeet)
         val qwen3Asr = string(R.string.model_mgmt_category_qwen3_asr)
         val qwen3Aligner = string(R.string.model_mgmt_category_qwen3_aligner)
@@ -285,6 +286,14 @@ internal class ModelManagementViewModel(
                             items += ModelItem(
                                 whisper,
                                 "Whisper ${formatVariantName(variant)}",
+                                file,
+                                calculateSize(file)
+                            )
+                        }
+                        file.isDirectory && file.name == modelRepository.haasModel.directoryName -> {
+                            items += ModelItem(
+                                haas,
+                                modelRepository.haasModel.displayName,
                                 file,
                                 calculateSize(file)
                             )
@@ -383,12 +392,13 @@ internal class ModelManagementViewModel(
         val categoryOrder = mapOf(
             senseVoice to 0,
             whisper to 1,
-            parakeet to 2,
-            qwen3Asr to 3,
-            qwen3Aligner to 4,
-            llm to 5,
-            separation to 6,
-            other to 7
+            haas to 2,
+            parakeet to 3,
+            qwen3Asr to 4,
+            qwen3Aligner to 5,
+            llm to 6,
+            separation to 7,
+            other to 8
         )
         return items.sortedWith(
             compareBy<ModelItem> { categoryOrder[it.category] ?: Int.MAX_VALUE }
@@ -490,6 +500,15 @@ internal class ModelManagementViewModel(
             if (senseVoicePaths.any { pointsInsideTarget(it, target) }) {
                 settingsManager.clearSenseVoiceModelPaths(provider)
             }
+        }
+        val haasPaths = listOf(
+            settingsManager.getHaasEncoderPath(),
+            settingsManager.getHaasDecoderPath(),
+            settingsManager.getHaasJoinerPath(),
+            settingsManager.getHaasTokensPath()
+        )
+        if (haasPaths.any { pointsInsideTarget(it, target) }) {
+            settingsManager.clearHaasModelPaths()
         }
         val parakeetTdtPaths = listOf(
             settingsManager.getParakeetTdtEncoderPath(),

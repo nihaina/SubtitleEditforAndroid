@@ -285,6 +285,10 @@
              android:exported="false"
              android:theme="@style/Theme.SubtitleEditforAndroid.Compose" />
           <activity
+             android:name=".HaasSettingsActivity"
+             android:exported="false"
+             android:theme="@style/Theme.SubtitleEditforAndroid.Compose" />
+          <activity
              android:name=".ParakeetSettingsActivity"
              android:exported="false"
              android:theme="@style/Theme.SubtitleEditforAndroid.Compose" />

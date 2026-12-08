@@ -97,6 +97,10 @@ class SettingsManager private constructor(context: Context) {
         private const val KEY_SENSEVOICE_NPU_TOKENS_PATH = "sensevoice_npu_tokens_path"
         private const val KEY_SENSEVOICE_NPU_DURATION_SECONDS =
             "sensevoice_npu_duration_seconds"
+        private const val KEY_HAAS_ENCODER_PATH = "haas_encoder_path"
+        private const val KEY_HAAS_DECODER_PATH = "haas_decoder_path"
+        private const val KEY_HAAS_JOINER_PATH = "haas_joiner_path"
+        private const val KEY_HAAS_TOKENS_PATH = "haas_tokens_path"
         private const val KEY_PARAKEET_TDT_ENCODER_PATH = "parakeet_tdt_encoder_path"
         private const val KEY_PARAKEET_TDT_DECODER_PATH = "parakeet_tdt_decoder_path"
         private const val KEY_PARAKEET_TDT_JOINER_PATH = "parakeet_tdt_joiner_path"
@@ -184,6 +188,8 @@ class SettingsManager private constructor(context: Context) {
 
         const val ASR_MODEL_WHISPER = "whisper"
         const val ASR_MODEL_SENSEVOICE = "sensevoice"
+        const val ASR_MODEL_HAAS = "haas"
+        internal const val HAAS_MAX_SEGMENT_SECONDS = 30
         const val ASR_MODEL_PARAKEET_TDT = "parakeet_tdt"
         const val ASR_MODEL_PARAKEET_CTC_JA = "parakeet_ctc_ja"
         const val ASR_MODEL_QWEN3_ASR = "qwen3_asr"
@@ -209,6 +215,7 @@ class SettingsManager private constructor(context: Context) {
         val ASR_MODEL_TYPES = setOf(
             ASR_MODEL_WHISPER,
             ASR_MODEL_SENSEVOICE,
+            ASR_MODEL_HAAS,
             ASR_MODEL_PARAKEET_TDT,
             ASR_MODEL_PARAKEET_CTC_JA,
             ASR_MODEL_QWEN3_ASR
@@ -334,6 +341,7 @@ class SettingsManager private constructor(context: Context) {
         listOf(
             ASR_MODEL_WHISPER,
             ASR_MODEL_SENSEVOICE,
+            ASR_MODEL_HAAS,
             ASR_MODEL_PARAKEET_TDT,
             ASR_MODEL_PARAKEET_CTC_JA,
             ASR_MODEL_QWEN3_ASR
@@ -348,6 +356,7 @@ class SettingsManager private constructor(context: Context) {
         // page yet. Parakeet variants intentionally share one key.
         listOf(
             ASR_MODEL_SENSEVOICE,
+            ASR_MODEL_HAAS,
             ASR_MODEL_PARAKEET_TDT,
             ASR_MODEL_PARAKEET_CTC_JA,
             ASR_MODEL_QWEN3_ASR
@@ -898,6 +907,39 @@ class SettingsManager private constructor(context: Context) {
         }
     }
 
+    fun getHaasEncoderPath(): String = prefs.getString(KEY_HAAS_ENCODER_PATH, "") ?: ""
+
+    fun setHaasEncoderPath(path: String) {
+        prefs.edit().putString(KEY_HAAS_ENCODER_PATH, path).apply()
+    }
+
+    fun getHaasDecoderPath(): String = prefs.getString(KEY_HAAS_DECODER_PATH, "") ?: ""
+
+    fun setHaasDecoderPath(path: String) {
+        prefs.edit().putString(KEY_HAAS_DECODER_PATH, path).apply()
+    }
+
+    fun getHaasJoinerPath(): String = prefs.getString(KEY_HAAS_JOINER_PATH, "") ?: ""
+
+    fun setHaasJoinerPath(path: String) {
+        prefs.edit().putString(KEY_HAAS_JOINER_PATH, path).apply()
+    }
+
+    fun getHaasTokensPath(): String = prefs.getString(KEY_HAAS_TOKENS_PATH, "") ?: ""
+
+    fun setHaasTokensPath(path: String) {
+        prefs.edit().putString(KEY_HAAS_TOKENS_PATH, path).apply()
+    }
+
+    fun clearHaasModelPaths() {
+        prefs.edit()
+            .putString(KEY_HAAS_ENCODER_PATH, "")
+            .putString(KEY_HAAS_DECODER_PATH, "")
+            .putString(KEY_HAAS_JOINER_PATH, "")
+            .putString(KEY_HAAS_TOKENS_PATH, "")
+            .apply()
+    }
+
     fun getParakeetTdtEncoderPath(): String = prefs.getString(KEY_PARAKEET_TDT_ENCODER_PATH, "") ?: ""
 
     fun setParakeetTdtEncoderPath(path: String) {
@@ -1262,6 +1304,7 @@ class SettingsManager private constructor(context: Context) {
 
     private fun timelineModel(type: String = getAsrModelType()): String? = when (type) {
         ASR_MODEL_SENSEVOICE -> ASR_MODEL_SENSEVOICE
+        ASR_MODEL_HAAS -> ASR_MODEL_HAAS
         ASR_MODEL_PARAKEET_TDT, ASR_MODEL_PARAKEET_CTC_JA -> "parakeet"
         ASR_MODEL_QWEN3_ASR -> ASR_MODEL_QWEN3_ASR
         else -> null
@@ -1272,7 +1315,11 @@ class SettingsManager private constructor(context: Context) {
 
     fun isAsrVadTimestampEnabled(type: String = getAsrModelType()): Boolean {
         val key = timelineKey("vad_enabled", type) ?: return true
-        return prefs.getBoolean(key, type != ASR_MODEL_SENSEVOICE && type != ASR_MODEL_QWEN3_ASR)
+        val default = when (type) {
+            ASR_MODEL_SENSEVOICE, ASR_MODEL_HAAS, ASR_MODEL_QWEN3_ASR -> false
+            else -> true
+        }
+        return prefs.getBoolean(key, default)
     }
 
     fun setAsrVadTimestampEnabled(type: String, enabled: Boolean) {
@@ -1288,19 +1335,23 @@ class SettingsManager private constructor(context: Context) {
                 prefs.getInt(KEY_STT_FIXED_SEGMENT_SECONDS, 30)
             else -> 30
         }
-        return (key?.let { prefs.getInt(it, fallback) } ?: fallback).coerceIn(5, 120)
+        return (key?.let { prefs.getInt(it, fallback) } ?: fallback)
+            .coerceIn(5, getSpeechMaxFixedSegmentSeconds(type))
     }
+
+    internal fun getSpeechMaxFixedSegmentSeconds(type: String): Int =
+        if (type == ASR_MODEL_HAAS) HAAS_MAX_SEGMENT_SECONDS else 120
 
     fun setSpeechFixedSegmentSeconds(seconds: Int, type: String = getAsrModelType()) {
         val key = timelineKey("fixed_segment_seconds", type)
             ?: if (type == ASR_MODEL_WHISPER) KEY_STT_FIXED_SEGMENT_SECONDS else null
         key?.let {
-            prefs.edit().putInt(it, seconds.coerceIn(5, 120)).apply()
+            prefs.edit().putInt(it, seconds.coerceIn(5, getSpeechMaxFixedSegmentSeconds(type))).apply()
         }
     }
 
     fun isSpeechFixedVadSegmentationEnabled(type: String = getAsrModelType()): Boolean {
-        if (type != ASR_MODEL_SENSEVOICE && type != ASR_MODEL_PARAKEET_TDT &&
+        if (type != ASR_MODEL_SENSEVOICE && type != ASR_MODEL_HAAS && type != ASR_MODEL_PARAKEET_TDT &&
             type != ASR_MODEL_PARAKEET_CTC_JA
         ) return false
         val key = timelineKey("fixed_vad_segmentation", type) ?: return false
@@ -1308,7 +1359,7 @@ class SettingsManager private constructor(context: Context) {
     }
 
     fun setSpeechFixedVadSegmentationEnabled(type: String, enabled: Boolean) {
-        if (type != ASR_MODEL_SENSEVOICE && type != ASR_MODEL_PARAKEET_TDT &&
+        if (type != ASR_MODEL_SENSEVOICE && type != ASR_MODEL_HAAS && type != ASR_MODEL_PARAKEET_TDT &&
             type != ASR_MODEL_PARAKEET_CTC_JA
         ) return
         timelineKey("fixed_vad_segmentation", type)?.let {
@@ -1471,7 +1522,7 @@ class SettingsManager private constructor(context: Context) {
         val key = timelineKey("token_enabled", type) ?: return false
         val fallback = when (type) {
             ASR_MODEL_SENSEVOICE -> prefs.getBoolean(KEY_STT_TOKEN_TIMESTAMP_ENABLED, true)
-            ASR_MODEL_QWEN3_ASR -> true
+            ASR_MODEL_HAAS, ASR_MODEL_QWEN3_ASR -> true
             else -> false
         }
         return prefs.getBoolean(key, fallback)

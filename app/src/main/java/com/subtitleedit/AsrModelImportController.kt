@@ -204,10 +204,12 @@ internal class AsrModelImportController(
         if (isSenseVoiceNpu() && !ensureQnnRuntimeAvailable()) return
         when (modelType) {
             SettingsManager.ASR_MODEL_SENSEVOICE -> showSenseVoiceDownloadOptions()
+            SettingsManager.ASR_MODEL_HAAS ->
+                confirmAsrArchiveDownload(modelRepository.haasModel, DownloadAsrModelUseCase.KIND_HAAS)
             SettingsManager.ASR_MODEL_PARAKEET_TDT ->
-                confirmParakeetDownload(modelRepository.parakeetTdtModel)
+                confirmAsrArchiveDownload(modelRepository.parakeetTdtModel, DownloadAsrModelUseCase.KIND_PARAKEET)
             SettingsManager.ASR_MODEL_PARAKEET_CTC_JA ->
-                confirmParakeetDownload(modelRepository.parakeetCtcJaModel)
+                confirmAsrArchiveDownload(modelRepository.parakeetCtcJaModel, DownloadAsrModelUseCase.KIND_PARAKEET)
             SettingsManager.ASR_MODEL_QWEN3_ASR ->
                 showQwen3AsrDownloadModelPicker()
             else -> showWhisperDownloadModelPicker()
@@ -246,7 +248,7 @@ internal class AsrModelImportController(
         )
     }
 
-    private fun confirmParakeetDownload(option: ModelDownloader.ParakeetModelOption) {
+    private fun confirmAsrArchiveDownload(option: ModelDownloader.ParakeetModelOption, kind: String) {
         showMessageDialog(
             title = host.text(R.string.model_mgmt_download_import_title, option.displayName),
             message = host.text(
@@ -258,7 +260,7 @@ internal class AsrModelImportController(
             confirmLabel = host.text(R.string.model_mgmt_download_and_import),
             dismissLabel = host.text(R.string.cancel),
             onConfirm = {
-                runWithModelStorageAccess { startParakeetDownload(option) }
+                runWithModelStorageAccess { startAsrModelDownload(kind, option.modelType) }
             }
         )
     }
@@ -373,10 +375,6 @@ internal class AsrModelImportController(
 
     private fun startWhisperDownload(option: ModelDownloader.WhisperModelOption) {
         startAsrModelDownload(DownloadAsrModelUseCase.KIND_WHISPER, option.id)
-    }
-
-    private fun startParakeetDownload(option: ModelDownloader.ParakeetModelOption) {
-        startAsrModelDownload(DownloadAsrModelUseCase.KIND_PARAKEET, option.modelType)
     }
 
     private fun startQwen3AsrDownload(option: ModelDownloader.Qwen3AsrModelOption) {
@@ -515,6 +513,7 @@ internal class AsrModelImportController(
     private fun resetCurrentAsrModel() {
         when (modelType) {
             SettingsManager.ASR_MODEL_SENSEVOICE -> settingsManager.clearSenseVoiceModelPaths()
+            SettingsManager.ASR_MODEL_HAAS -> settingsManager.clearHaasModelPaths()
             SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.clearParakeetTdtModelPaths()
             SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> settingsManager.clearParakeetCtcModelPaths()
             SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.clearQwen3AsrModelPaths()
@@ -628,6 +627,7 @@ internal class AsrModelImportController(
         encoderPath = uri.toString()
         when (modelType) {
             SettingsManager.ASR_MODEL_SENSEVOICE -> settingsManager.setSenseVoiceModelPath(encoderPath)
+            SettingsManager.ASR_MODEL_HAAS -> settingsManager.setHaasEncoderPath(encoderPath)
             SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.setParakeetTdtEncoderPath(encoderPath)
             SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> settingsManager.setParakeetCtcModelPath(encoderPath)
             SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrEncoderPath(encoderPath)
@@ -758,6 +758,7 @@ internal class AsrModelImportController(
 
             decoderPath = uri.toString()
             when (modelType) {
+                SettingsManager.ASR_MODEL_HAAS -> settingsManager.setHaasDecoderPath(decoderPath)
                 SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.setParakeetTdtDecoderPath(decoderPath)
                 SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrDecoderPath(decoderPath)
                 else -> settingsManager.setWhisperDecoderPath(decoderPath)
@@ -781,8 +782,11 @@ internal class AsrModelImportController(
                 return
             }
             joinerPath = uri.toString()
-            if (isQwen3Asr()) settingsManager.setQwen3AsrConvFrontendPath(joinerPath)
-            else settingsManager.setParakeetTdtJoinerPath(joinerPath)
+            when (modelType) {
+                SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrConvFrontendPath(joinerPath)
+                SettingsManager.ASR_MODEL_HAAS -> settingsManager.setHaasJoinerPath(joinerPath)
+                else -> settingsManager.setParakeetTdtJoinerPath(joinerPath)
+            }
             updateAsrModelUi()
         } catch (e: Exception) {
             showSelectFileFailed(e)
@@ -808,6 +812,7 @@ internal class AsrModelImportController(
             tokensPath = uri.toString()
             when (modelType) {
                 SettingsManager.ASR_MODEL_SENSEVOICE -> settingsManager.setSenseVoiceTokensPath(tokensPath)
+                SettingsManager.ASR_MODEL_HAAS -> settingsManager.setHaasTokensPath(tokensPath)
                 SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.setParakeetTdtTokensPath(tokensPath)
                 SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> settingsManager.setParakeetCtcTokensPath(tokensPath)
                 else -> settingsManager.setWhisperTokensPath(tokensPath)
@@ -1007,6 +1012,7 @@ internal class AsrModelImportController(
                 } else {
                     host.text(R.string.model_mgmt_asr_guide_sensevoice_cpu)
                 }
+            SettingsManager.ASR_MODEL_HAAS -> host.text(R.string.model_mgmt_asr_guide_haas)
             SettingsManager.ASR_MODEL_PARAKEET_TDT -> host.text(R.string.model_mgmt_asr_guide_parakeet_tdt)
             SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> host.text(R.string.model_mgmt_asr_guide_parakeet_ctc)
             SettingsManager.ASR_MODEL_QWEN3_ASR -> host.text(R.string.model_mgmt_asr_guide_qwen3)
@@ -1029,6 +1035,8 @@ internal class AsrModelImportController(
             onAuxiliary = {
                 val url = if (isQwenGuide) {
                     ModelDownloader.QWEN3_ASR_MODELSCOPE_URL
+                } else if (modelType == SettingsManager.ASR_MODEL_HAAS) {
+                    "https://github.com/third-intelligence/Haas-ASR"
                 } else if (
                     modelType == SettingsManager.ASR_MODEL_SENSEVOICE &&
                     settingsManager.getSenseVoiceProvider() == SettingsManager.SENSEVOICE_PROVIDER_NPU
@@ -1043,31 +1051,23 @@ internal class AsrModelImportController(
     }
 
     private fun showAsrModelPicker() {
-        val types = arrayOf(
-            SettingsManager.ASR_MODEL_SENSEVOICE,
-            SettingsManager.ASR_MODEL_QWEN3_ASR,
-            SettingsManager.ASR_MODEL_PARAKEET_TDT,
-            SettingsManager.ASR_MODEL_WHISPER
+        val options = listOf(
+            SettingsManager.ASR_MODEL_SENSEVOICE to host.text(R.string.model_mgmt_asr_type_sensevoice_recommended),
+            SettingsManager.ASR_MODEL_QWEN3_ASR to "Qwen3-ASR",
+            SettingsManager.ASR_MODEL_HAAS to host.text(R.string.model_mgmt_asr_haas),
+            SettingsManager.ASR_MODEL_PARAKEET_TDT to "Parakeet",
+            SettingsManager.ASR_MODEL_WHISPER to "Whisper"
         )
-        val labels = arrayOf(
-            host.text(R.string.model_mgmt_asr_type_sensevoice_recommended),
-            "Qwen3-ASR",
-            "Parakeet",
-            "Whisper"
-        )
-        val checked = when (modelType) {
-            SettingsManager.ASR_MODEL_SENSEVOICE -> 0
-            SettingsManager.ASR_MODEL_QWEN3_ASR -> 1
-            SettingsManager.ASR_MODEL_PARAKEET_TDT,
-            SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> 2
-            else -> 3
-        }
+        val selectedFamily = if (modelType == SettingsManager.ASR_MODEL_PARAKEET_CTC_JA) {
+            SettingsManager.ASR_MODEL_PARAKEET_TDT
+        } else modelType
         showOptionsDialog(
             host.text(R.string.model_mgmt_asr_select_type_title),
-            labels.toList(),
-            selectedIndex = checked
+            options.map { it.second },
+            selectedIndex = options.indexOfFirst { it.first == selectedFamily }.takeIf { it >= 0 }
+                ?: options.lastIndex
         ) { which ->
-                val selectedType = types[which]
+                val selectedType = options[which].first
                 if (selectedType != modelType) {
                     modelType = selectedType
                     settingsManager.setAsrModelType(selectedType)
@@ -1107,6 +1107,12 @@ internal class AsrModelImportController(
                 joinerPath = ""
                 tokensPath = settingsManager.getSenseVoiceTokensPath()
             }
+            SettingsManager.ASR_MODEL_HAAS -> {
+                encoderPath = settingsManager.getHaasEncoderPath()
+                decoderPath = settingsManager.getHaasDecoderPath()
+                joinerPath = settingsManager.getHaasJoinerPath()
+                tokensPath = settingsManager.getHaasTokensPath()
+            }
             SettingsManager.ASR_MODEL_PARAKEET_TDT -> {
                 encoderPath = settingsManager.getParakeetTdtEncoderPath()
                 decoderPath = settingsManager.getParakeetTdtDecoderPath()
@@ -1142,6 +1148,7 @@ internal class AsrModelImportController(
             encoderPath = ""
             when (modelType) {
                 SettingsManager.ASR_MODEL_SENSEVOICE -> settingsManager.setSenseVoiceModelPath("")
+                SettingsManager.ASR_MODEL_HAAS -> settingsManager.setHaasEncoderPath("")
                 SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.setParakeetTdtEncoderPath("")
                 SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> settingsManager.setParakeetCtcModelPath("")
                 SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrEncoderPath("")
@@ -1152,6 +1159,7 @@ internal class AsrModelImportController(
         if (decoderPath.isNotBlank() && !canReadSavedUri(decoderPath)) {
             decoderPath = ""
             when (modelType) {
+                SettingsManager.ASR_MODEL_HAAS -> settingsManager.setHaasDecoderPath("")
                 SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.setParakeetTdtDecoderPath("")
                 SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrDecoderPath("")
                 else -> settingsManager.setWhisperDecoderPath("")
@@ -1160,14 +1168,18 @@ internal class AsrModelImportController(
         }
         if (joinerPath.isNotBlank() && !canReadSavedUri(joinerPath)) {
             joinerPath = ""
-            if (isQwen3Asr()) settingsManager.setQwen3AsrConvFrontendPath("")
-            else settingsManager.setParakeetTdtJoinerPath("")
+            when (modelType) {
+                SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrConvFrontendPath("")
+                SettingsManager.ASR_MODEL_HAAS -> settingsManager.setHaasJoinerPath("")
+                else -> settingsManager.setParakeetTdtJoinerPath("")
+            }
             discarded = true
         }
         if (tokensPath.isNotBlank() && !canReadSavedUri(tokensPath)) {
             tokensPath = ""
             when (modelType) {
                 SettingsManager.ASR_MODEL_SENSEVOICE -> settingsManager.setSenseVoiceTokensPath("")
+                SettingsManager.ASR_MODEL_HAAS -> settingsManager.setHaasTokensPath("")
                 SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.setParakeetTdtTokensPath("")
                 SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> settingsManager.setParakeetCtcTokensPath("")
                 SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrTokenizerPath("")
@@ -1242,6 +1254,7 @@ internal class AsrModelImportController(
         val senseVoice = modelType == SettingsManager.ASR_MODEL_SENSEVOICE
         val senseVoiceNpu = senseVoice &&
             settingsManager.getSenseVoiceProvider() == SettingsManager.SENSEVOICE_PROVIDER_NPU
+        val haas = modelType == SettingsManager.ASR_MODEL_HAAS
         val parakeetTdt = modelType == SettingsManager.ASR_MODEL_PARAKEET_TDT
         val parakeetCtc = modelType == SettingsManager.ASR_MODEL_PARAKEET_CTC_JA
         val parakeet = parakeetTdt || parakeetCtc
@@ -1286,6 +1299,7 @@ internal class AsrModelImportController(
             )
         }
         val modelTitleRes = when {
+            haas -> R.string.model_import_haas_model
             parakeet -> R.string.model_import_parakeet_model
             qwen3Asr -> R.string.model_import_qwen3_model
             senseVoice -> R.string.model_import_sensevoice_model
@@ -1344,7 +1358,7 @@ internal class AsrModelImportController(
                 else -> getFileNameFromUri(Uri.parse(tokensPath))
             },
             showDecoder = !senseVoice && !parakeetCtc,
-            showJoiner = parakeetTdt || qwen3Asr,
+            showJoiner = haas || parakeetTdt || qwen3Asr,
             showForcedAligner = qwen3Asr,
             forcedAlignerComplete = alignerUi.complete,
             forcedAlignerTokenizerReady = qwen3Asr && hasSharedQwenTokenizer(),
@@ -1478,6 +1492,7 @@ internal class AsrModelImportController(
 
     private fun currentModelDisplayName(): String = when (modelType) {
         SettingsManager.ASR_MODEL_SENSEVOICE -> "SenseVoice"
+        SettingsManager.ASR_MODEL_HAAS -> modelRepository.haasModel.displayName
         SettingsManager.ASR_MODEL_PARAKEET_TDT -> "Parakeet TDT 0.6B v3"
         SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> host.text(R.string.model_mgmt_asr_name_parakeet_ctc_ja)
         SettingsManager.ASR_MODEL_QWEN3_ASR -> "Qwen3-ASR"

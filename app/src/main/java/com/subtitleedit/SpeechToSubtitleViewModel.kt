@@ -42,6 +42,7 @@ internal sealed interface SpeechToSubtitleEvent {
 
 // 语言选项
 private val languageOptions = SettingsManager.TRANSCRIPTION_LANGUAGE_OPTIONS.map { AppOption(it, it) }
+private val haasLanguageOptions = languageOptions.filter { it.id == "日语" }
 
 // 输出格式选项
 private val formatOptions = listOf("SRT", "LRC", "TXT").map { AppOption(it, it) }
@@ -108,7 +109,11 @@ internal class SpeechToSubtitleViewModel(
         get() = currentState.selectedFormat.ifBlank { formatOptions.first().id }
 
     private val selectedLanguage: String
-        get() = currentState.selectedLanguage.ifBlank { languageOptions.first().id }
+        get() = if (modelType == SettingsManager.ASR_MODEL_HAAS) {
+            haasLanguageOptions.single().id
+        } else {
+            currentState.selectedLanguage.ifBlank { languageOptions.first().id }
+        }
 
     init {
         setState { copy(saveToSourceDirectory = settingsManager.isSaveToSourceDirectoryEnabled(OUTPUT_DIRECTORY_KEY)) }
@@ -159,6 +164,12 @@ internal class SpeechToSubtitleViewModel(
                 decoderPath = ""
                 joinerPath = ""
                 tokensPath = settingsManager.getSenseVoiceTokensPath()
+            }
+            SettingsManager.ASR_MODEL_HAAS -> {
+                encoderPath = settingsManager.getHaasEncoderPath()
+                decoderPath = settingsManager.getHaasDecoderPath()
+                joinerPath = settingsManager.getHaasJoinerPath()
+                tokensPath = settingsManager.getHaasTokensPath()
             }
             SettingsManager.ASR_MODEL_PARAKEET_TDT -> {
                 encoderPath = settingsManager.getParakeetTdtEncoderPath()
@@ -291,6 +302,7 @@ internal class SpeechToSubtitleViewModel(
         setState {
             copy(
                 asrModelReady = hasAsrModel,
+                languageOptions = if (modelType == SettingsManager.ASR_MODEL_HAAS) haasLanguageOptions else languageOptions,
                 startEnabled = !restoringWork && !isConverting && selectedMediaFiles.isNotEmpty() && hasAsrModel,
             )
         }
@@ -466,7 +478,11 @@ internal class SpeechToSubtitleViewModel(
             copy(
                 outputDirectory = DirectoryDisplayPath.fromUri(app, request.outputDirectory),
                 saveToSourceDirectory = request.saveToSourceDirectory,
-                selectedLanguage = request.language,
+                selectedLanguage = if (request.modelType == SettingsManager.ASR_MODEL_HAAS) {
+                    this.selectedLanguage
+                } else {
+                    request.language
+                },
                 selectedFormat = request.format,
                 isTxtSelected = request.format == "TXT",
                 disableVadForTxt = request.disableVadForTxt,
@@ -598,6 +614,7 @@ internal class SpeechToSubtitleViewModel(
         return when (modelType) {
             SettingsManager.ASR_MODEL_SENSEVOICE,
             SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> true
+            SettingsManager.ASR_MODEL_HAAS,
             SettingsManager.ASR_MODEL_PARAKEET_TDT -> decoderPath.isNotBlank() && joinerPath.isNotBlank()
             SettingsManager.ASR_MODEL_QWEN3_ASR ->
                 decoderPath.isNotBlank() && joinerPath.isNotBlank() && tokensPath.isNotBlank()

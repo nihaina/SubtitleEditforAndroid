@@ -44,6 +44,22 @@ class LocalModelImportTest {
         })
     }
 
+    @Test fun haasAcceptsOnlyItsOwnCompleteTransducerBundle() {
+        val haas = ModelDownloader.HAAS_MODEL
+        val parakeet = ModelDownloader.PARAKEET_TDT_MODEL
+        val kind = DownloadAsrModelUseCase.KIND_HAAS
+        val required = ModelDownloader.parakeetRequiredFileNames(haas.architecture)
+
+        required.forEach { sizedFile("${parakeet.directoryName}/$it") }
+        assertFalse(canImportModelLocally(root, kind, haas.modelType))
+
+        required.filterNot { it == "tokens.txt" }.forEach { sizedFile("${haas.directoryName}/$it") }
+        assertFalse(canImportModelLocally(root, kind, haas.modelType))
+        File(root, "${haas.directoryName}/tokens.txt").writeText("word 0")
+        assertTrue(canImportModelLocally(root, kind, haas.modelType))
+        assertFalse(canImportModelLocally(root, kind, parakeet.modelType))
+    }
+
     @Test fun qwenStagingRequiresTheFullBundleForTheRequestedVariant() {
         val option = ModelDownloader.QWEN3_ASR_MODELS.first()
         val staging = ".qwen3_${option.id}_modelscope_downloading"

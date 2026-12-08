@@ -8,12 +8,13 @@ import com.subtitleedit.util.TokenTimestampGenerator
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/** Shared timeline settings for SenseVoice / Parakeet; [modelType] is fixed per page instance. */
+/** Shared timeline settings for SenseVoice, Haas and Parakeet. */
 internal class AsrTimelineSettingsViewModel(
     application: Application,
     private val modelType: String
 ) : AppViewModel<AsrTimelineSettingsState, Nothing>(application, AsrTimelineSettingsState()) {
     private val settingsManager = SettingsManager.getInstance(application)
+    private val maxFixedSegmentSeconds = settingsManager.getSpeechMaxFixedSegmentSeconds(modelType)
 
     init {
         setState { loadSettings() }
@@ -28,6 +29,7 @@ internal class AsrTimelineSettingsViewModel(
             dynamicPaddingEnabled = settingsManager.isSpeechVadDynamicPaddingEnabled(modelType),
             fixedSegmentSeconds = fixedSegmentSeconds,
             fixedSegmentSecondsText = String.format(Locale.US, "%d", fixedSegmentSeconds),
+            maxFixedSegmentSeconds = maxFixedSegmentSeconds,
             fixedVadSegmentation = settingsManager.isSpeechFixedVadSegmentationEnabled(modelType),
             tokenTimestampModelAvailable = tokenTimestampModelAvailable,
             tokenTimestampEnabled = tokenTimestampModelAvailable &&
@@ -65,7 +67,7 @@ internal class AsrTimelineSettingsViewModel(
     }
 
     fun setFixedSegmentSeconds(value: Float) {
-        val seconds = value.roundToInt().coerceIn(5, 120)
+        val seconds = value.roundToInt().coerceIn(5, maxFixedSegmentSeconds)
         setState {
             copy(
                 fixedSegmentSeconds = seconds,
@@ -78,8 +80,8 @@ internal class AsrTimelineSettingsViewModel(
     fun setFixedSegmentSecondsText(text: String) {
         setState { copy(fixedSegmentSecondsText = text) }
         val value = text.toIntOrNull() ?: return
-        val clamped = value.coerceIn(5, 120)
-        val snapped = (((clamped + 2) / 5) * 5).coerceIn(5, 120)
+        val clamped = value.coerceIn(5, maxFixedSegmentSeconds)
+        val snapped = (((clamped + 2) / 5) * 5).coerceIn(5, maxFixedSegmentSeconds)
         setState { copy(fixedSegmentSeconds = snapped) }
         settingsManager.setSpeechFixedSegmentSeconds(clamped, modelType)
     }

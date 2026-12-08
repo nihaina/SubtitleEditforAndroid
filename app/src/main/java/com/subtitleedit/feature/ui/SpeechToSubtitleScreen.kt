@@ -154,9 +154,10 @@ fun SpeechToSubtitleScreen(
             SpeechToSubtitleOptionRow(
                 label = stringResource(R.string.activity_speech_to_subtitle_text_03),
                 iconRes = R.drawable.ic_mic,
-                value = state.languageOptions.firstOrNull { it.id == state.selectedLanguage }?.label.orEmpty(),
+                value = (state.languageOptions.singleOrNull()
+                    ?: state.languageOptions.firstOrNull { it.id == state.selectedLanguage })?.label.orEmpty(),
                 options = state.languageOptions,
-                enabled = canModifyFiles,
+                enabled = canModifyFiles && state.languageOptions.size != 1,
                 onSelected = onLanguageSelected
             )
         }

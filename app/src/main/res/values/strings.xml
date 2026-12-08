@@ -826,6 +826,7 @@
     <string name="model_import_not_selected">未选择</string>
     <string name="model_import_whisper_model">Whisper 模型</string>
     <string name="model_import_sensevoice_model">SenseVoice 模型</string>
+    <string name="model_import_haas_model">Haas-ja 模型</string>
     <string name="model_import_parakeet_model">Parakeet 模型</string>
     <string name="model_import_qwen3_model">Qwen3-ASR 模型</string>
     <string name="model_import_encoder_model">Encoder 模型</string>

@@ -267,7 +267,7 @@ internal class SpeechToSubtitleRunner(
             appendConfigLog("Encoder", displayModelPath(request.encoderPath))
             appendConfigLog("Decoder", displayModelPath(request.decoderPath))
         }
-        if (modelType == SettingsManager.ASR_MODEL_PARAKEET_TDT) {
+        if (modelType == SettingsManager.ASR_MODEL_HAAS || modelType == SettingsManager.ASR_MODEL_PARAKEET_TDT) {
             appendConfigLog("Joiner", displayModelPath(request.joinerPath))
         }
         if (modelType == SettingsManager.ASR_MODEL_QWEN3_ASR) {
@@ -402,6 +402,7 @@ internal class SpeechToSubtitleRunner(
 
     private fun currentAsrModelDisplayName(): String = when (modelType) {
         SettingsManager.ASR_MODEL_SENSEVOICE -> "SenseVoice"
+        SettingsManager.ASR_MODEL_HAAS -> "Haas-ja-v1.0"
         SettingsManager.ASR_MODEL_PARAKEET_TDT -> "Parakeet TDT 0.6B v3"
         SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> string(R.string.speech_to_subtitle_model_parakeet_ctc_ja)
         SettingsManager.ASR_MODEL_QWEN3_ASR -> "Qwen3-ASR"

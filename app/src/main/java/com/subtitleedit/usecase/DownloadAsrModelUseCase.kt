@@ -89,6 +89,11 @@ internal class DownloadAsrModelUseCase(
                 requireNotNull(option) { "不支持的 Parakeet 模型：$optionId" }
                 DownloadedAsrModel.Parakeet(option, repository.downloadParakeet(option, onProgress))
             }
+            KIND_HAAS -> {
+                val option = repository.haasModel
+                require(option.modelType == optionId) { "不支持的 Haas 模型：$optionId" }
+                DownloadedAsrModel.Parakeet(option, repository.downloadParakeet(option, onProgress))
+            }
             KIND_QWEN3_ASR -> {
                 val option = repository.qwen3AsrModels.firstOrNull { it.id == optionId }
                 requireNotNull(option) { "不支持的 Qwen3-ASR 模型：$optionId" }
@@ -107,8 +112,9 @@ internal class DownloadAsrModelUseCase(
     companion object {
         const val KIND_SENSEVOICE = "sensevoice"
         const val KIND_WHISPER = "whisper"
+        const val KIND_HAAS = "haas"
         const val KIND_PARAKEET = "parakeet"
         const val KIND_QWEN3_ASR = "qwen3_asr"
-        val KINDS = setOf(KIND_SENSEVOICE, KIND_WHISPER, KIND_PARAKEET, KIND_QWEN3_ASR)
+        val KINDS = setOf(KIND_SENSEVOICE, KIND_WHISPER, KIND_HAAS, KIND_PARAKEET, KIND_QWEN3_ASR)
     }
 }

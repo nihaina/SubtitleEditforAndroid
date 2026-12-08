@@ -9,6 +9,7 @@ internal interface ModelRepository {
     val senseVoiceCpuModel: ModelDownloader.SenseVoiceModelOption
     val senseVoiceNpuModels: List<ModelDownloader.SenseVoiceModelOption>
     val whisperModels: List<ModelDownloader.WhisperModelOption>
+    val haasModel: ModelDownloader.ParakeetModelOption
     val parakeetTdtModel: ModelDownloader.ParakeetModelOption
     val parakeetCtcJaModel: ModelDownloader.ParakeetModelOption
     val parakeetModels: List<ModelDownloader.ParakeetModelOption>

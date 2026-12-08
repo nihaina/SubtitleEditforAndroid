@@ -84,6 +84,8 @@ object ModelDirectoryMigration {
                 ModelDownloader.hasWhisperModel(entry, it.id) }) return true
         if (ModelDownloader.PARAKEET_MODELS.any { it.directoryName == entry.name &&
                 ModelDownloader.hasParakeetModel(entry, it.architecture) }) return true
+        val haas = ModelDownloader.HAAS_MODEL
+        if (entry.name == haas.directoryName && ModelDownloader.hasParakeetModel(entry, haas.architecture)) return true
         if (ModelDownloader.QWEN3_ASR_MODELS.any { it.directoryName == entry.name &&
                 ModelDownloader.hasQwen3AsrModel(entry) }) return true
         if (entry.name == Qwen3ForcedAlignerModelFiles.DIRECTORY_NAME &&

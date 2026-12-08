@@ -109,12 +109,14 @@ val recognizer = OfflineRecognizer(config)
 - 源码提交：`38016c6e0622e90bf417c35e8b47e0eb805af417`
 - CTC 补丁：`app/libs/sherpa-onnx-v2.0.3-sensevoice-ctc-durations.patch`
 - Qwen3 语言补丁：`app/libs/sherpa-onnx-v2.0.3-qwen3-asr-detected-language.patch`
+- Haas TDT 兼容补丁：`app/libs/sherpa-onnx-v2.0.3-haas-tdt.patch`（上游 #4310）
 
 在 sherpa-onnx v2.0.3 源码根目录应用补丁：
 
 ```bash
 git apply /path/to/SubtitleEditforAndroid/app/libs/sherpa-onnx-v2.0.3-sensevoice-ctc-durations.patch
 git apply /path/to/SubtitleEditforAndroid/app/libs/sherpa-onnx-v2.0.3-qwen3-asr-detected-language.patch
+git apply /path/to/SubtitleEditforAndroid/app/libs/sherpa-onnx-v2.0.3-haas-tdt.patch
 ```
 
 补丁统计 CTC greedy search 中连续相同非 blank token 的帧数，并由通用 CTC 结果转换器输出秒单位的

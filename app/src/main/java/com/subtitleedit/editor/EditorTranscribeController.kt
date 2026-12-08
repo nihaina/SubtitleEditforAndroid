@@ -72,6 +72,12 @@ internal class EditorTranscribeController(
                 joinerPath = ""
                 tokensPath = settings.getSenseVoiceTokensPath()
             }
+            SettingsManager.ASR_MODEL_HAAS -> {
+                encoderPath = settings.getHaasEncoderPath()
+                decoderPath = settings.getHaasDecoderPath()
+                joinerPath = settings.getHaasJoinerPath()
+                tokensPath = settings.getHaasTokensPath()
+            }
             SettingsManager.ASR_MODEL_PARAKEET_TDT -> {
                 encoderPath = settings.getParakeetTdtEncoderPath()
                 decoderPath = settings.getParakeetTdtDecoderPath()
@@ -100,7 +106,7 @@ internal class EditorTranscribeController(
         }
         if (encoderPath.isBlank() || tokensPath.isBlank() ||
             (modelType == SettingsManager.ASR_MODEL_WHISPER && decoderPath.isBlank()) ||
-            (modelType == SettingsManager.ASR_MODEL_PARAKEET_TDT &&
+            ((modelType == SettingsManager.ASR_MODEL_HAAS || modelType == SettingsManager.ASR_MODEL_PARAKEET_TDT) &&
                 (decoderPath.isBlank() || joinerPath.isBlank())) ||
             (modelType == SettingsManager.ASR_MODEL_QWEN3_ASR &&
                 (decoderPath.isBlank() || joinerPath.isBlank()))
@@ -109,8 +115,10 @@ internal class EditorTranscribeController(
             return
         }
 
+        val fixedJapanese = modelType == SettingsManager.ASR_MODEL_HAAS
         val (dialogView, languageSpinner) =
-            createLanguageView(selectedEntries.size, sourceLanguageId)
+            createLanguageView(selectedEntries.size, if (fixedJapanese) "ja" else sourceLanguageId)
+        languageSpinner.isEnabled = !fixedJapanese
         AlertDialog.Builder(activity)
             .setTitle("快速转录")
             .setView(dialogView)
@@ -121,7 +129,7 @@ internal class EditorTranscribeController(
                         SettingsManager.TRANSCRIPTION_LANGUAGE_IDS.lastIndex
                     )
                 ]
-                settings.setQuickTranscribeSourceLanguageId(selectedLanguageId)
+                if (!fixedJapanese) settings.setQuickTranscribeSourceLanguageId(selectedLanguageId)
                 startTranscription(
                     selectedEntries,
                     timelineEntries,

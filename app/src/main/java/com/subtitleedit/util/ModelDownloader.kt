@@ -266,6 +266,16 @@ object ModelDownloader {
 
     val PARAKEET_MODELS = listOf(PARAKEET_TDT_MODEL, PARAKEET_CTC_JA_MODEL)
 
+    val HAAS_MODEL = ParakeetModelOption(
+        modelType = SettingsManager.ASR_MODEL_HAAS,
+        displayName = "Haas-ja-v1.0 INT8",
+        description = "面向日语语音转写，支持 token 时间戳。",
+        architecture = ParakeetArchitecture.TDT,
+        directoryName = "sherpa-onnx-nemo-haas-ja-v1.0-int8",
+        url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-haas-ja-v1.0-int8.tar.bz2",
+        sizeLabel = "约 541 MB"
+    )
+
     val QWEN3_ASR_0_6B_MODEL = Qwen3AsrModelOption(
         id = "0.6b",
         displayName = "0.6B INT8",
@@ -499,7 +509,7 @@ object ModelDownloader {
 
             val stagingDir = File(modelsDir, ".parakeet_${option.modelType}_extracting")
             if (stagingDir.exists()) stagingDir.deleteRecursively()
-            if (!stagingDir.mkdirs()) throw IOException("无法创建 Parakeet 解压临时目录")
+            if (!stagingDir.mkdirs()) throw IOException("无法创建 ${option.displayName} 解压临时目录")
 
             try {
                 val progressMessage = "正在解压 ${option.displayName} 模型"
@@ -526,7 +536,7 @@ object ModelDownloader {
                 if (stagingDir.exists()) stagingDir.deleteRecursively()
 
                 val installedFiles = findParakeetFiles(targetDir, option.architecture)
-                    ?: throw IOException("Parakeet 模型解压完成，但模型文件校验失败")
+                    ?: throw IOException("${option.displayName} 模型解压完成，但模型文件校验失败")
                 archive.delete()
                 onProgress(Progress("${option.displayName} 模型已下载并解压"))
                 installedFiles
@@ -1181,12 +1191,12 @@ object ModelDownloader {
         val backup = File(destination.parentFile, ".parakeet_${option.modelType}_backup")
         backup.deleteRecursively()
         if (destination.exists() && !destination.renameTo(backup)) {
-            throw IOException("无法备份旧的 Parakeet 模型目录")
+            throw IOException("无法备份旧的 ${option.displayName} 模型目录")
         }
         try {
             moveDirectory(source, destination)
             if (findParakeetFiles(destination, option.architecture) == null) {
-                throw IOException("安装后的 Parakeet 模型校验失败")
+                throw IOException("安装后的 ${option.displayName} 模型校验失败")
             }
             backup.deleteRecursively()
         } catch (e: Exception) {

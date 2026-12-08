@@ -212,7 +212,7 @@ class WhisperRecognizer(
             } else {
                 null
             }
-            val joinerFile = if (isParakeetTdt() || isQwen3Asr()) {
+            val joinerFile = if (isNemoTransducer() || isQwen3Asr()) {
                 resolveModelPath(
                     joinerPath,
                     if (isQwen3Asr()) "conv_frontend.onnx" else "joiner.int8.onnx"
@@ -229,7 +229,7 @@ class WhisperRecognizer(
             if (requiresDecoder() && decoderFile == null) {
                 return Result.failure(Exception("无法读取 decoder 文件"))
             }
-            if (isParakeetTdt() && joinerFile == null) {
+            if (isNemoTransducer() && joinerFile == null) {
                 return Result.failure(Exception("无法读取 joiner 文件"))
             }
             if (isQwen3Asr() && joinerFile == null) {
@@ -316,7 +316,7 @@ class WhisperRecognizer(
                         provider = if (qnn) "qnn" else "cpu"
                     )
                 }
-                isParakeetTdt() -> OfflineModelConfig(
+                isNemoTransducer() -> OfflineModelConfig(
                     transducer = OfflineTransducerModelConfig(
                         encoder = encoderFile,
                         decoder = decoderFile!!,
@@ -804,7 +804,7 @@ class WhisperRecognizer(
                     val segmentDurationSeconds = fixedSegmentDurationSeconds()
                     val segmentDurationSamples = segmentDurationSeconds.toLong() * SAMPLE_RATE
                     val useFixedVadSegmentation = !useVad &&
-                        (isSenseVoice() || isParakeet()) &&
+                        (isSenseVoice() || isParakeet() || isHaas()) &&
                         settingsManager().isSpeechFixedVadSegmentationEnabled(modelType)
                     val segmentRanges = if (useFixedVadSegmentation) {
                         progressCallback(0, "正在用 VAD 查找相对静音切点...", null)
@@ -814,10 +814,13 @@ class WhisperRecognizer(
                             periodSamples = segmentDurationSamples,
                             probabilities = probabilities,
                             frameSamples = FIXED_CUT_VAD_FRAME_SAMPLES,
-                            maxSegmentSamples = if (isSenseVoiceNpu()) {
-                                segmentDurationSamples
-                            } else {
-                                segmentDurationSamples + segmentDurationSamples / 2L
+                            maxSegmentSamples = when {
+                                isSenseVoiceNpu() -> segmentDurationSamples
+                                isHaas() -> minOf(
+                                    segmentDurationSamples + segmentDurationSamples / 2L,
+                                    SettingsManager.HAAS_MAX_SEGMENT_SECONDS.toLong() * SAMPLE_RATE,
+                                )
+                                else -> segmentDurationSamples + segmentDurationSamples / 2L
                             },
                             checkCancelled = {
                                 if (isCancelled()) throw CancellationException("用户取消")
@@ -983,10 +986,10 @@ class WhisperRecognizer(
         rec: OfflineRecognizer? = recognizer,
     ): List<SubtitleSegment> {
         if (isCancelled()) throw CancellationException("用户取消")
-        val maxSamples = senseVoiceNpuMaxSamples()
+        val maxSamples = maxRecognitionSamples()
         if (maxSamples != null && audioData.size > maxSamples) {
             val input = RecognitionInput(audioData, startTimeMs, segmentResultTimeRange)
-            return splitNpuInput(input, maxSamples).flatMap { chunk ->
+            return splitFixedLengthInput(input, maxSamples).flatMap { chunk ->
                 decodeSegment(chunk.audioData, chunk.startTimeMs, chunk.resultRange, isCancelled, rec)
             }.toList()
         }
@@ -1166,7 +1169,7 @@ class WhisperRecognizer(
         return segments
     }
 
-    private fun splitNpuInput(input: RecognitionInput, maxSamples: Int): Sequence<RecognitionInput> = sequence {
+    private fun splitFixedLengthInput(input: RecognitionInput, maxSamples: Int): Sequence<RecognitionInput> = sequence {
         if (input.audioData.size <= maxSamples) {
             yield(input)
             return@sequence
@@ -1208,7 +1211,7 @@ class WhisperRecognizer(
         }
 
         val primary = checkNotNull(recognizer)
-        val maxSamples = senseVoiceNpuMaxSamples()
+        val maxSamples = maxRecognitionSamples()
         val isQnn = primary.config.modelConfig.provider == "qnn"
         val jobs = sequence {
             repeat(count) { index ->
@@ -1216,7 +1219,7 @@ class WhisperRecognizer(
                 val input = readInput(index)
                 val chunks = when {
                     input == null -> emptySequence()
-                    maxSamples != null -> splitNpuInput(input, maxSamples)
+                    maxSamples != null -> splitFixedLengthInput(input, maxSamples)
                     else -> sequenceOf(input)
                 }.iterator()
                 if (!chunks.hasNext()) yield(ParallelSegment(index, null, lastInWindow = true))
@@ -1532,13 +1535,17 @@ class WhisperRecognizer(
         settingsManager().getSpeechFixedSegmentSeconds(modelType)
     }
 
-    private fun senseVoiceNpuMaxSamples(): Int? = if (isSenseVoiceNpu()) {
-        settingsManager().getSenseVoiceNpuDurationSeconds() * SAMPLE_RATE
-    } else {
-        null
+    private fun maxRecognitionSamples(): Int? = when {
+        isSenseVoiceNpu() -> settingsManager().getSenseVoiceNpuDurationSeconds() * SAMPLE_RATE
+        isHaas() -> SettingsManager.HAAS_MAX_SEGMENT_SECONDS * SAMPLE_RATE
+        else -> null
     }
 
+    private fun isHaas(): Boolean = modelType == SettingsManager.ASR_MODEL_HAAS
+
     private fun isParakeetTdt(): Boolean = modelType == SettingsManager.ASR_MODEL_PARAKEET_TDT
+
+    private fun isNemoTransducer(): Boolean = isParakeetTdt() || isHaas()
 
     private fun isParakeetCtc(): Boolean = modelType == SettingsManager.ASR_MODEL_PARAKEET_CTC_JA
 
@@ -1547,7 +1554,7 @@ class WhisperRecognizer(
     private fun isParakeet(): Boolean = isParakeetTdt() || isParakeetCtc()
 
     private fun usesSegmentLevelResult(): Boolean =
-        (isSenseVoice() && !shouldUseTokenTimestampExperiment()) || isParakeet() || isQwen3Asr()
+        (isSenseVoice() && !shouldUseTokenTimestampExperiment()) || isHaas() || isParakeet() || isQwen3Asr()
 
     private fun shouldUseTokenTimestampExperiment(): Boolean =
         tokenTimestampExperiment &&
@@ -1567,6 +1574,7 @@ class WhisperRecognizer(
 
     private fun modelDisplayName(): String = when (modelType) {
         SettingsManager.ASR_MODEL_SENSEVOICE -> "SenseVoice"
+        SettingsManager.ASR_MODEL_HAAS -> "Haas-ja-v1.0"
         SettingsManager.ASR_MODEL_PARAKEET_TDT -> "Parakeet TDT"
         SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> "Parakeet CTC 日语"
         SettingsManager.ASR_MODEL_QWEN3_ASR -> "Qwen3-ASR"

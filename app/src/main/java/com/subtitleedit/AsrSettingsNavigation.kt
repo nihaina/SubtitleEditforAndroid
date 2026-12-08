@@ -10,6 +10,7 @@ internal object AsrSettingsNavigation {
     fun open(context: Context, settings: SettingsManager = SettingsManager.getInstance(context)) {
         val destination = when (settings.getAsrModelType()) {
             SettingsManager.ASR_MODEL_SENSEVOICE -> SenseVoiceSettingsActivity::class.java
+            SettingsManager.ASR_MODEL_HAAS -> HaasSettingsActivity::class.java
             SettingsManager.ASR_MODEL_PARAKEET_TDT,
             SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> ParakeetSettingsActivity::class.java
             SettingsManager.ASR_MODEL_QWEN3_ASR -> Qwen3AsrSettingsActivity::class.java
