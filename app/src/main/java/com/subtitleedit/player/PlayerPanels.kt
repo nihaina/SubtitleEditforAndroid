@@ -635,7 +635,12 @@ private fun PlayerSettingsPanel(
         )
     }
     Spacer(Modifier.height(8.dp))
-    Text(stringResource(R.string.player_settings_default_mode), color = PlayerColors.OnDarkVariant, fontSize = 13.sp)
+    PlayerSettingsSwitch(
+        title = stringResource(R.string.player_settings_advanced_options),
+        checked = state.endBehavior.enabled,
+        onCheckedChange = viewModel::setAdvancedPlaybackEnabled,
+        switchModifier = Modifier.testTag("player-settings-advanced-options")
+    )
     Spacer(Modifier.height(6.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
         val modes = if (state.endBehavior.enabled) PlayerPlayMode.simpleModes else PlayerPlayMode.entries
@@ -650,13 +655,6 @@ private fun PlayerSettingsPanel(
             }
         }
     }
-    Spacer(Modifier.height(8.dp))
-    PlayerSettingsSwitch(
-        title = stringResource(R.string.player_settings_advanced_options),
-        checked = state.endBehavior.enabled,
-        onCheckedChange = viewModel::setAdvancedPlaybackEnabled,
-        switchModifier = Modifier.testTag("player-settings-advanced-options")
-    )
     if (state.showsVideo) {
         Spacer(Modifier.height(8.dp))
         Row(

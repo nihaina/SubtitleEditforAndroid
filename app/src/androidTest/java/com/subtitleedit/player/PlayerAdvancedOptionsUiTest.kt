@@ -68,14 +68,14 @@ class PlayerAdvancedOptionsUiTest {
 
         val advanced = compose.onNodeWithTag("player-settings-advanced-options")
         advanced.performScrollTo().assertIsOff()
-        compose.onNodeWithTag("player-settings-mode-REPEAT_ALL").assertIsDisplayed()
+        val repeatAll = compose.onNodeWithTag("player-settings-mode-REPEAT_ALL")
+        repeatAll.performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("player-settings-mode-SHUFFLE").assertIsDisplayed()
         compose.onNodeWithTag("player-settings-mode-SEQUENCE").assertIsDisplayed()
         compose.onNodeWithTag("player-settings-mode-REPEAT_ONE").assertIsDisplayed()
-        val modeBounds = compose.onNodeWithTag("player-settings-mode-REPEAT_ALL")
-            .fetchSemanticsNode().boundsInRoot
-        assertTrue("Advanced options appear below the default playback modes",
-            advanced.fetchSemanticsNode().boundsInRoot.top >= modeBounds.bottom)
+        val modeBounds = repeatAll.fetchSemanticsNode().boundsInRoot
+        assertTrue("Advanced options appear above the default playback modes",
+            advanced.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.bottom <= modeBounds.top)
 
         advanced.performClick().assertIsOn()
         compose.onNodeWithTag("player-settings-mode-SEQUENCE").assertDoesNotExist()
@@ -88,7 +88,7 @@ class PlayerAdvancedOptionsUiTest {
             fixture.model.openPanel(PlayerPanel.SETTINGS)
         }
         advanced.performScrollTo().performClick().assertIsOff()
-        compose.onNodeWithTag("player-settings-mode-SEQUENCE").assertIsDisplayed()
+        compose.onNodeWithTag("player-settings-mode-SEQUENCE").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("player-settings-mode-REPEAT_ONE").assertIsDisplayed()
         compose.runOnIdle {
             fixture.model.closePanel()
