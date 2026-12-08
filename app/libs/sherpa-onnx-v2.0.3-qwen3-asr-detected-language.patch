@@ -1,0 +1,24 @@
+diff --git a/sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.cc b/sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.cc
+index bd11716..85d7af5 100644
+--- a/sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.cc
++++ b/sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.cc
+@@ -1115,8 +1115,17 @@ OfflineRecognitionResult OfflineRecognizerQwen3ASRImpl::GenerateText(
+       std::vector<int64_t> prefix_ids(generated_ids.begin(),
+                                       std::next(asr_text_it));
+       std::string prefix_text = tokenizer_->Decode(prefix_ids);
+-      if (prefix_text.rfind("language ", 0) == 0 && prefix_text.size() >= 10 &&
+-          prefix_text.compare(prefix_text.size() - 10, 10, "<asr_text>") == 0) {
++      constexpr char kLanguagePrefix[] = "language ";
++      constexpr char kAsrTextMarker[] = "<asr_text>";
++      constexpr size_t kLanguagePrefixSize = sizeof(kLanguagePrefix) - 1;
++      constexpr size_t kAsrTextMarkerSize = sizeof(kAsrTextMarker) - 1;
++      if (prefix_text.rfind(kLanguagePrefix, 0) == 0 &&
++          prefix_text.size() >= kLanguagePrefixSize + kAsrTextMarkerSize &&
++          prefix_text.compare(prefix_text.size() - kAsrTextMarkerSize,
++                              kAsrTextMarkerSize, kAsrTextMarker) == 0) {
++        result.lang = prefix_text.substr(
++            kLanguagePrefixSize,
++            prefix_text.size() - kLanguagePrefixSize - kAsrTextMarkerSize);
+         cleaned_ids.assign(std::next(asr_text_it), generated_ids.end());
+       }
+     }

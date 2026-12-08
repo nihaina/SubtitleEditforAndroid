@@ -3,8 +3,10 @@
 This crate builds the experimental `libqwen_tokenizer.so` used by the Android
 Qwen3 forced-alignment path. It embeds the HuggingFace `tokenizers` Rust crate
 and loads the official Qwen tokenizer assets. It accepts `tokenizer.json` when a converted bundle
-contains one, and otherwise reconstructs the ByteLevel BPE from `vocab.json`, `merges.txt` and
-`tokenizer_config.json` (the format published by the current Qwen3 repositories).
+contains one, and otherwise reconstructs the tokenizer from `vocab.json`, `merges.txt` and
+`tokenizer_config.json` (the format published by the current Qwen3 repositories). The
+reconstruction applies the official NFC normalization and pre-tokenization regex before
+ByteLevel encoding.
 
 The app's ASR tokenizer ends at `<asr_text>=151704`, while the official
 ForcedAligner tokenizer adds `<timestamp>=151705`. For this compatible ASR
@@ -35,7 +37,8 @@ upstream model and embedded as a 9.8 MB compressed asset; Python and DyNet are
 not part of the Android runtime. Tests compare the native output with
 `nagisa.tagging(text).words`. Korean uses the official Qwen
 `korean_dict_jieba.dict` resource bundled in this crate and the equivalent
-`soynlp.LTokenizer` longest-prefix rule. The HuggingFace BPE tokenizer remains
+`soynlp.LTokenizer` longest-prefix rule, keeping the whole word when no prefix matches.
+The HuggingFace BPE tokenizer remains
 the source of all token IDs in every language.
 
 The model asset can be regenerated with Python 3, NumPy, and Nagisa 0.3.0:

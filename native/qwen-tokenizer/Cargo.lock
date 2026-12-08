@@ -488,6 +488,7 @@ dependencies = [
  "ahash",
  "flate2",
  "jni",
+ "regex",
  "serde_json",
  "tokenizers",
  "unicode-normalization",

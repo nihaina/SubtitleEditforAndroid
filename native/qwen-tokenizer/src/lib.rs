@@ -2,6 +2,7 @@ use ahash::AHashMap;
 use jni::objects::{JClass, JObject, JString};
 use jni::sys::{jlong, jobjectArray};
 use jni::JNIEnv;
+use regex::Regex;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::ffi::{CStr, CString};
@@ -10,10 +11,21 @@ use std::os::raw::{c_char, c_void};
 use std::path::Path;
 use std::sync::OnceLock;
 use tokenizers::models::bpe::BPE;
+use tokenizers::normalizers::unicode::NFC;
 use tokenizers::pre_tokenizers::byte_level::ByteLevel;
-use tokenizers::{AddedToken, Tokenizer};
+use tokenizers::pre_tokenizers::sequence::Sequence;
+use tokenizers::pre_tokenizers::split::{Split, SplitPattern};
+use tokenizers::{AddedToken, SplitDelimiterBehavior, Tokenizer};
 
 mod nagisa;
+
+// Pattern installed by Transformers 4.57.6 for the official aligner's
+// AutoProcessor.from_pretrained(..., fix_mistral_regex=True).
+const QWEN_PRETOKENIZER_PATTERN: &str = concat!(
+    r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+|",
+    r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*|",
+    r"\p{N}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+",
+);
 
 #[repr(C)]
 pub struct QwenEncoded {
@@ -97,9 +109,19 @@ fn load_tokenizer(directory: &Path) -> Result<Tokenizer, String> {
         .byte_fallback(true)
         .build()
         .map_err(|error| format!("构建 Qwen BPE 失败：{error}"))?;
+    let split = Split::new(
+        SplitPattern::Regex(QWEN_PRETOKENIZER_PATTERN.to_owned()),
+        SplitDelimiterBehavior::Isolated,
+        false,
+    )
+    .map_err(|error| format!("构建 Qwen 预分词器失败：{error}"))?;
     let mut tokenizer = Tokenizer::new(bpe);
     tokenizer
-        .with_pre_tokenizer(Some(ByteLevel::default().add_prefix_space(false)))
+        .with_normalizer(Some(NFC))
+        .with_pre_tokenizer(Some(Sequence::new(vec![
+            split.into(),
+            ByteLevel::new(false, true, false).into(),
+        ])))
         .with_decoder(Some(ByteLevel::default()));
     tokenizer.add_tokens(&added_tokens);
     prepare_forced_aligner_tokenizer(tokenizer)
@@ -176,8 +198,9 @@ pub extern "C" fn qwen_tokenizer_destroy(handle: *mut c_void) {
     }
 }
 
-fn is_kept_char(ch: char) -> bool {
-    ch == '\'' || ch.is_alphanumeric()
+fn is_text_separator(ch: char) -> bool {
+    // Python str.split() also considers the four ASCII information separators whitespace.
+    ch.is_whitespace() || ('\u{001c}'..='\u{001f}').contains(&ch)
 }
 
 fn is_cjk_char(ch: char) -> bool {
@@ -192,7 +215,12 @@ fn is_cjk_char(ch: char) -> bool {
 }
 
 fn clean_token(text: &str) -> String {
-    text.chars().filter(|ch| is_kept_char(*ch)).collect()
+    static FILTERED_CHARS: OnceLock<Regex> = OnceLock::new();
+    // Qwen's processor only keeps Unicode category L or N and ASCII apostrophes.
+    FILTERED_CHARS
+        .get_or_init(|| Regex::new(r"[^\p{L}\p{N}']").expect("valid alignment character regex"))
+        .replace_all(text, "")
+        .into_owned()
 }
 
 fn split_segment_with_chinese(segment: &str) -> Vec<String> {
@@ -229,29 +257,22 @@ fn korean_words() -> &'static HashSet<&'static str> {
 
 /// Equivalent to the official `soynlp.tokenizer.LTokenizer` with the bundled Qwen scores.
 /// The official dictionary assigns the same score to every entry, so the selected split is
-/// the longest dictionary prefix (and a two-character prefix when no entry matches).
+/// the longest dictionary prefix or the whole word when no entry matches.
 fn split_korean(text: &str) -> Vec<String> {
     let dictionary = korean_words();
-    text.split_whitespace()
-        .flat_map(|segment| {
-            let chars: Vec<char> = segment.chars().collect();
-            if chars.len() <= 2 {
-                return vec![clean_token(segment)];
-            }
-            let mut best = 2usize;
-            for end in 2..=chars.len() {
-                let candidate: String = chars[..end].iter().collect();
-                if dictionary.contains(candidate.as_str()) {
-                    best = end;
-                }
-            }
-            let left: String = chars[..best].iter().collect();
-            let right: String = chars[best..].iter().collect();
-            [clean_token(&left), clean_token(&right)]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect()
+    text.split(is_text_separator)
+        .flat_map(|word| {
+            let end = word
+                .char_indices()
+                .skip(2)
+                .map(|(offset, _)| offset)
+                .chain(std::iter::once(word.len()))
+                .filter(|&offset| dictionary.contains(&word[..offset]))
+                .last()
+                .unwrap_or(word.len());
+            [clean_token(&word[..end]), clean_token(&word[end..])]
         })
+        .filter(|unit| !unit.is_empty())
         .collect()
 }
 
@@ -259,10 +280,7 @@ fn split_korean(text: &str) -> Vec<String> {
 fn split_units(text: &str, language: &str) -> Result<Vec<String>, String> {
     let language = language.trim().to_ascii_lowercase();
     if language == "korean" || language == "韩语" || language == "ko" {
-        return Ok(split_korean(text)
-            .into_iter()
-            .filter(|unit| !unit.is_empty())
-            .collect());
+        return Ok(split_korean(text));
     }
 
     if language == "japanese" || language == "日语" || language == "ja" {
@@ -270,7 +288,7 @@ fn split_units(text: &str, language: &str) -> Result<Vec<String>, String> {
     }
 
     Ok(text
-        .split_whitespace()
+        .split(is_text_separator)
         .flat_map(|segment| {
             let cleaned = clean_token(segment);
             split_segment_with_chinese(&cleaned)
@@ -580,8 +598,29 @@ mod tests {
     #[test]
     fn matches_official_korean_ltokenizer_example() {
         assert_eq!(
-            split_units("안녕하세요 세계", "Korean").unwrap(),
-            ["안녕", "하세요", "세계"]
+            split_units(
+                "안녕하세요 세계 오늘 날씨가 좋습니다 AI2024년이에요",
+                "Korean"
+            )
+            .unwrap(),
+            [
+                "안녕",
+                "하세요",
+                "세계",
+                "오늘",
+                "날씨",
+                "가",
+                "좋습니다",
+                "AI2024년이에요"
+            ]
+        );
+    }
+
+    #[test]
+    fn filters_text_like_official_processor() {
+        assert_eq!(
+            split_units("a\u{001c}b नमस्ते î α\u{0345} ²", "English").unwrap(),
+            ["a", "b", "नमसत", "î", "α", "²"]
         );
     }
 
@@ -708,6 +747,15 @@ mod tests {
         let ids = unsafe { std::slice::from_raw_parts(encoded.input_ids, encoded.input_ids_len) };
         assert_eq!(&ids[..3], &[151669, 151676, 151670]);
         super::qwen_tokenizer_free_encoded(encoded);
+
+        let encoded = encode_text(&tokenizer, "WiFi iPhone", "English").unwrap();
+        let ids = unsafe { std::slice::from_raw_parts(encoded.input_ids, encoded.input_ids_len) }
+            .to_vec();
+        super::qwen_tokenizer_free_encoded(encoded);
+        assert_eq!(
+            ids,
+            [151669, 151676, 151670, 58028, 22715, 151705, 151705, 72, 6939, 151705, 151705]
+        );
     }
 
     fn synthetic_asr_tokenizer() -> tokenizers::Tokenizer {

@@ -474,11 +474,7 @@ pub(super) fn split(text: &str) -> Result<Vec<String>, String> {
     Ok(model
         .segment(text)
         .into_iter()
-        .map(|word| {
-            word.chars()
-                .filter(|ch| ch.is_alphanumeric() || *ch == '\'')
-                .collect()
-        })
-        .filter(|word: &String| !word.is_empty())
+        .map(|word| super::clean_token(&word))
+        .filter(|word| !word.is_empty())
         .collect())
 }

@@ -181,9 +181,12 @@ class TokenTimestampGenerator(context: Context) {
                             val samples = segment.audio
                             if (samples.isEmpty()) return@forEachIndexed
                             val features = extractor.extract(samples)
-                            val alignmentText = JapaneseNumberNormalizer.normalize(segment.text, language)
+                            val alignmentLanguage = Qwen3AsrLanguageMapper.forForcedAlignment(
+                                language, segment.detectedLanguage,
+                            )
+                            val alignmentText = JapaneseNumberNormalizer.normalize(segment.text, alignmentLanguage)
                             val encoded = runCatching {
-                                encoder.encode(alignmentText.textForAlignment, language, features.first().size)
+                                encoder.encode(alignmentText.textForAlignment, alignmentLanguage, features.first().size)
                             }.getOrElse { error ->
                                 if (error.message?.contains("没有可对齐") == true) {
                                     Log.w(TAG, "跳过不可对齐的 Qwen 文本段 ${index + 1}/${recognized.size}: ${segment.text}")

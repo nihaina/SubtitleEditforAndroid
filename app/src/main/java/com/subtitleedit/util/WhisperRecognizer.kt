@@ -64,6 +64,7 @@ class WhisperRecognizer(
         val endTimeMs: Long,
         val audio: FloatArray,
         val text: String,
+        val detectedLanguage: String,
     )
 
     fun recognizeQwenChunks(
@@ -86,8 +87,8 @@ class WhisperRecognizer(
                 val end = range.endSample * 1000L / SAMPLE_RATE
                 progressCallback((range.startSample * 100L / total).toInt(),
                     "Qwen 官方流程识别第 ${index + 1}/${ranges.size} 段")
-                val text = decodeQwenText(audio).trim()
-                if (text.isNotEmpty()) chunks += QwenChunkResult(start, end, audio, text)
+                val chunk = decodeQwenChunk(audio, start, end)
+                if (chunk.text.isNotEmpty()) chunks += chunk
             }
         }
         chunks
@@ -1295,14 +1296,21 @@ class WhisperRecognizer(
     ): List<SubtitleSegment> =
         decodeSegment(input.audioData, input.startTimeMs, input.resultRange, isCancelled, recognizer)
 
-    private fun decodeQwenText(audioData: FloatArray): String {
+    private fun decodeQwenChunk(audioData: FloatArray, startTimeMs: Long, endTimeMs: Long): QwenChunkResult {
         val rec = requireNotNull(recognizer) { "Qwen 识别器未初始化" }
         val stream = rec.createStream()
         try {
             Qwen3AsrLanguageMapper.toModelLanguage(language)?.let { stream.setOption("language", it) }
             stream.acceptWaveform(audioData, SAMPLE_RATE)
             rec.decode(stream)
-            return Qwen3AsrTextNormalizer.normalize(rec.getResult(stream).text)
+            val result = rec.getResult(stream)
+            return QwenChunkResult(
+                startTimeMs = startTimeMs,
+                endTimeMs = endTimeMs,
+                audio = audioData,
+                text = Qwen3AsrTextNormalizer.normalize(result.text),
+                detectedLanguage = result.lang,
+            )
         } finally {
             stream.release()
         }

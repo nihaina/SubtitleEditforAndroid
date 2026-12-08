@@ -26,4 +26,10 @@ internal object Qwen3AsrLanguageMapper {
     )
 
     fun toModelLanguage(language: String): String? = modelLanguages[language]
+
+    fun forForcedAlignment(selectedLanguage: String, detectedLanguage: String): String =
+        when (selectedLanguage.trim().lowercase()) {
+            "", "auto", "自动检测" -> detectedLanguage.trim().ifEmpty { selectedLanguage }
+            else -> selectedLanguage
+        }
 }
