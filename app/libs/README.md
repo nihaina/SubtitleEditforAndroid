@@ -136,10 +136,9 @@ Qwen3-ASR 的生成式解码不会返回 token 时间。项目现在包含一个
 编码成两个 timestamp placeholder 位置（开始、结束），推理结果会转换为
 `ForcedAlignmentUnit`，再由 `ForcedAlignmentSegmenter` 按静音间隔生成字幕段。
 
-上游目前发布的是 Transformers/SafeTensors 模型，并没有可直接供 Android 使用的 ONNX 文件；
-因此本接口不会自动下载或启用 Qwen3 对齐实验。还需要先把官方模型导出为上述输入输出契约，
-并提供 Qwen processor 的 log-mel 特征和 tokenizer 输入。模型未配置时，现有 Qwen3-ASR
-仍按语音段生成字幕，不受影响。
+模型管理中的一键下载会从项目 Release 安装 ONNX、外部权重和官方 tokenizer。只做文稿对齐时，
+可直接使用这一组文件；先转录再对齐的流程仍需要配置 Qwen3-ASR 模型。模型未配置时，
+现有 Qwen3-ASR 仍按语音段生成字幕。
 
 仓库中的 `tools/export_qwen3_forced_aligner_onnx.py` 使用官方 `qwen-asr` 和 PyTorch
 导出动态音频/文本长度模型，桌面参考校验见 `tools/README_qwen3_forced_aligner.md`。

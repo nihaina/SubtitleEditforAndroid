@@ -589,6 +589,7 @@
     <string name="activity_model_management_qwen_aligner_hint">点击蓝色按钮一键下载到 Download 模型目录；手动选择可从设备本地任意文件夹多选配套的 .onnx 和 .onnx.data 文件，直接使用原文件，不复制。请保留原文件名；0.6B / 1.7B 共用。</string>
     <string name="activity_model_management_qwen_aligner_select">导入 ONNX + DATA（两个文件）</string>
     <string name="activity_model_management_qwen_aligner_download">一键下载并导入 ForcedAligner 模型</string>
+    <string name="activity_model_management_qwen_aligner_download_tokenizer">下载 Qwen3 tokenizer</string>
     <string name="qwen_aligner_select_pair">请同时选择 .onnx 和配套的同名 .onnx.data 两个文件</string>
     <string name="activity_speech_to_subtitle_settings_text_56">VAD 参数设置</string>
     <string name="activity_speech_to_subtitle_settings_text_57">检测阈值</string>
@@ -660,7 +661,7 @@
     <string name="transcript_match_back_confirm_title">正在处理文稿</string>
     <string name="transcript_match_back_confirm_message">返回后将取消文稿匹配，确定要返回吗？</string>
     <string name="transcript_match_back_and_cancel">返回并取消</string>
-    <string name="transcript_match_tokenizer_required">请先在模型管理中配置 Qwen3 tokenizer</string>
+    <string name="transcript_match_tokenizer_required">请在模型管理中一键导入 ForcedAligner 以下载 Qwen3 tokenizer，或手动选择 tokenizer。</string>
     <string name="transcript_match_aligner_required">请先在模型管理中下载或导入 Qwen3 ForcedAligner 模型</string>
     <string name="transcript_match_vad_required">请先配置 VAD 模型，或启用内置 VAD 模型</string>
     <string name="transcript_match_native_required">当前安装包缺少 Qwen tokenizer 原生库</string>

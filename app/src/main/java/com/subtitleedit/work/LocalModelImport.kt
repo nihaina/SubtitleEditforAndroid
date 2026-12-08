@@ -9,6 +9,7 @@ internal fun canImportModelLocally(
     root: File,
     kind: String,
     optionId: String?,
+    selectedForcedAligner: File? = null,
     hasInstalledSenseVoiceNpuModel: (Int) -> Boolean = { false },
 ): Boolean = when (kind) {
     DownloadAsrModelUseCase.KIND_SENSEVOICE ->
@@ -29,6 +30,9 @@ internal fun canImportModelLocally(
     ModelDownloadWorker.KIND_LLM -> optionId != null && ModelDownloader.canImportLlmLocally(root, optionId)
     ModelDownloadWorker.KIND_DEMIX_GENERAL -> ModelDownloader.canImportDemixLocally(root)
     ModelDownloadWorker.KIND_QWEN3_FORCED_ALIGNER ->
-        Qwen3ForcedAlignerModelFiles.findCompleteGraph(File(root, Qwen3ForcedAlignerModelFiles.DIRECTORY_NAME)) != null
+        Qwen3ForcedAlignerModelFiles.hasSharedTokenizer(root) && (
+            Qwen3ForcedAlignerModelFiles.isComplete(selectedForcedAligner) ||
+                Qwen3ForcedAlignerModelFiles.findCompleteGraph(File(root, Qwen3ForcedAlignerModelFiles.DIRECTORY_NAME)) != null
+            )
     else -> false
 }

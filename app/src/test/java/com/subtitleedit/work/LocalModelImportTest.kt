@@ -78,6 +78,8 @@ class LocalModelImportTest {
         val kind = ModelDownloadWorker.KIND_QWEN3_FORCED_ALIGNER
         assertFalse(canImportModelLocally(root, kind, null))
         Qwen3ForcedAlignerModelFiles.dataFile(graph).writeText("local tensors")
+        assertFalse(canImportModelLocally(root, kind, null))
+        val tokenizer = writeSharedTokenizer()
         assertTrue(canImportModelLocally(root, kind, null))
         val actions = mutableListOf<String>()
         val result = Qwen3ForcedAlignerReleaseDownloader.downloadAndInstall(
@@ -88,8 +90,25 @@ class LocalModelImportTest {
         )
         assertEquals(graph, result)
         assertEquals(listOf("validate", "publish"), actions)
-        assertEquals(listOf(directory.name), root.listFiles()?.map(File::getName))
+        assertEquals(setOf(directory.name, tokenizer.name), root.listFiles()?.map(File::getName)?.toSet())
     }
+
+    @Test fun selectedForcedAlignerInAnotherFolderIsReadyWhenSharedTokenizerExists() {
+        val graph = folder.newFile("forced_aligner.onnx").apply { writeText("local graph") }
+        Qwen3ForcedAlignerModelFiles.dataFile(graph).writeText("local tensors")
+        val modelRoot = folder.newFolder("models")
+        val kind = ModelDownloadWorker.KIND_QWEN3_FORCED_ALIGNER
+        assertFalse(canImportModelLocally(modelRoot, kind, null, graph))
+        writeSharedTokenizer(modelRoot)
+        assertTrue(canImportModelLocally(modelRoot, kind, null, graph))
+    }
+
+    private fun writeSharedTokenizer(modelsRoot: File = root): File =
+        Qwen3ForcedAlignerModelFiles.sharedTokenizerDirectory(modelsRoot).apply {
+            mkdir()
+            listOf("config.json", "tokenizer_config.json", "vocab.json", "merges.txt", "chat_template.json", "preprocessor_config.json")
+                .forEach { File(this, it).writeText("local tokenizer") }
+        }
 
     private fun sizedFile(path: String, size: Long = 1024L * 1024): File = File(root, path).also { file ->
         file.parentFile?.mkdirs()

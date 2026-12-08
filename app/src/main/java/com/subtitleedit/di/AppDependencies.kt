@@ -25,11 +25,13 @@ import com.subtitleedit.usecase.DownloadGeneralModelUseCase
 import com.subtitleedit.usecase.DownloadAsrModelUseCase
 import com.subtitleedit.util.AsrModelDownloadInstaller
 import com.subtitleedit.util.ModelDownloader
+import com.subtitleedit.util.PickedUriAccess
 import com.subtitleedit.util.Qwen3ForcedAlignerOnnx
 import com.subtitleedit.util.Qwen3ForcedAlignerModelFiles
 import com.subtitleedit.util.Qwen3ForcedAlignerReleaseDownloader
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.SenseVoiceNpuModelImporter
+import com.subtitleedit.work.ModelDownloadWorker
 import com.subtitleedit.work.TaskWorkScheduler
 import com.subtitleedit.work.canImportModelLocally
 import java.io.File
@@ -98,6 +100,7 @@ internal class AppDependencies(application: Application) {
         val settings = SettingsManager.getInstance(appContext)
         return Qwen3ForcedAlignerReleaseDownloader.downloadAndInstall(
             modelDirectory = File(modelRepository.modelsDirectory(), Qwen3ForcedAlignerModelFiles.DIRECTORY_NAME),
+            selectedGraph = configuredForcedAlignerGraph(settings),
             validate = { graph -> Qwen3ForcedAlignerOnnx(graph).use { } },
             publish = { graph -> settings.setQwen3ForcedAlignerPath(Uri.fromFile(graph).toString()) },
             onProgress = onProgress,
@@ -105,11 +108,19 @@ internal class AppDependencies(application: Application) {
     }
     val taskWorkScheduler: TaskWorkScheduler by lazy {
         TaskWorkScheduler(appContext, taskStateStore) { kind, optionId ->
-            canImportModelLocally(modelRepository.modelsDirectory(), kind, optionId) { duration ->
+            val selectedGraph = if (kind == ModelDownloadWorker.KIND_QWEN3_FORCED_ALIGNER) {
+                configuredForcedAlignerGraph(SettingsManager.getInstance(appContext))
+            } else null
+            canImportModelLocally(modelRepository.modelsDirectory(), kind, optionId, selectedForcedAligner = selectedGraph) { duration ->
                 SenseVoiceNpuModelImporter(appContext, appContext.contentResolver).findInstalledModel(duration) != null
             }
         }
     }
+
+    private fun configuredForcedAlignerGraph(settings: SettingsManager): File? =
+        Qwen3ForcedAlignerModelFiles.configuredGraph(
+            PickedUriAccess.file(Uri.parse(settings.getQwen3ForcedAlignerPath())), appContext.filesDir,
+        )
 
     fun mediaRepository(cacheDir: File): MediaRepository = DefaultMediaRepository(
         cacheDir = cacheDir,

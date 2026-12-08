@@ -68,6 +68,7 @@ data class AsrModelImportUiState(
     val showJoiner: Boolean = false,
     val showForcedAligner: Boolean = false,
     val forcedAlignerComplete: Boolean = false,
+    val forcedAlignerTokenizerReady: Boolean = false,
     val forcedAlignerStatus: ForcedAlignerImportStatus = ForcedAlignerImportStatus.NOT_CONFIGURED,
     val forcedAlignerGraphName: String? = null,
     val forcedAlignerDataName: String? = null,
@@ -349,13 +350,17 @@ private fun AsrModelImportCard(
                                 softWrap = false
                             )
                         }
-                        if (!state.forcedAlignerComplete) {
+                        if (!state.forcedAlignerComplete || !state.forcedAlignerTokenizerReady) {
                             ModelDownloadButton(
                                 onClick = { onAction(AsrModelImportAction.DownloadForcedAligner) },
                                 enabled = state.actionsEnabled,
-                                description = stringResource(R.string.activity_model_management_qwen_aligner_download)
+                                description = stringResource(
+                                    if (state.forcedAlignerComplete) R.string.activity_model_management_qwen_aligner_download_tokenizer
+                                    else R.string.activity_model_management_qwen_aligner_download,
+                                ),
                             )
-                        } else {
+                        }
+                        if (state.forcedAlignerComplete) {
                             ModelResetButton(
                                 onClick = { onAction(AsrModelImportAction.ResetForcedAligner) },
                                 enabled = state.actionsEnabled

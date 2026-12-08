@@ -13,21 +13,30 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
-/** Downloads the pinned Release volumes, verifies them, and installs the extracted ONNX pair. */
+/** Installs the pinned ONNX pair and the shared Qwen3 tokenizer from the Release. */
 internal object Qwen3ForcedAlignerReleaseDownloader {
     const val PROJECT_URL = "https://github.com/nihaina/Qwen3-ForcedAligner-0.6B-onnx"
-    private const val RELEASE_URL = "$PROJECT_URL/releases/download/v1.0.0"
+    private const val RELEASE_TAG = "v1.1.0"
+    private const val RELEASE_URL = "$PROJECT_URL/releases/download/$RELEASE_TAG"
     private const val ARCHIVE = "forced_aligner-onnx-fp32.7z"
     private const val GRAPH_NAME = "forced_aligner.onnx"
     private const val DATA_NAME = "$GRAPH_NAME.data"
-    private const val GRAPH_SIZE = 7_757_342L
+    private const val GRAPH_SIZE = 7_725_577L
     private const val DATA_SIZE = 3_670_915_584L
-    private const val GRAPH_SHA256 = "13383cd951f5e213604cac59de5ede6f83f457176f4470f21dd3845c888f3da4"
-    private const val DATA_SHA256 = "5c8dca8be24a2d7dc79c037d45e1422cd64393e1aef438a091f0a56dce4f49ad"
+    private const val GRAPH_SHA256 = "414d5221807ba2ebedac0553a3d486d4b19bc9e806328975d1e2ecb58f13f80d"
+    private const val DATA_SHA256 = "b3ff3947b0a61189772509bdb088f5007a112c34540be944c4d74503486e7471"
     private const val BUFFER_SIZE = 1024 * 1024
+    private val tokenizerFiles = listOf(
+        ReleaseAsset("chat_template.json", 1_161L, "75a8cfca24f00de72d796fbfed6858fc9614ef3dabd8696684cc3bc03a9c58ff"),
+        ReleaseAsset("config.json", 5_982L, "d616c65d46c4b90bdc651b0a0963ea932732241140f337f9bb6b0335a9c8ef09"),
+        ReleaseAsset("merges.txt", 1_671_853L, "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"),
+        ReleaseAsset("preprocessor_config.json", 330L, "45e120a4eda2c20c5d7f2ea9354e63536bf35e27aa573fb7cdf78017b378770d"),
+        ReleaseAsset("tokenizer_config.json", 12_666L, "3ab80063f8511deb9566e6ad438d17b7a6277fcffd52d92854112f19d36bd81c"),
+        ReleaseAsset("vocab.json", 2_776_833L, "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"),
+    )
     private val volumes = listOf(
-        Volume("$ARCHIVE.001", 1_048_576_000L, "ce8dd8e27e20496ec917a8b4e0fcc407747525948a35e03e30b9353a8954eed3"),
-        Volume("$ARCHIVE.002", 334_576_448L, "c724c94232377a571b2c45948f35d4b9c2f31056617eb4445f28a9299ce47af2"),
+        ReleaseAsset("$ARCHIVE.001", 1_048_576_000L, "97e1a6050d5e2f865316997b2326f25c2f4a5785d9e5751c9b6b513c16e568e1"),
+        ReleaseAsset("$ARCHIVE.002", 334_569_827L, "596c79fe224e4f2d0a27dbdfbadf2640bcf387598a4bbd01524c1da48d61a34a"),
     )
     private val mutex = Mutex()
     private val downloader = ResumableModelDownload(
@@ -39,41 +48,42 @@ internal object Qwen3ForcedAlignerReleaseDownloader {
             .build()
     )
 
-    private data class Volume(val name: String, val size: Long, val sha256: String)
+    private data class ReleaseAsset(val name: String, val size: Long, val sha256: String)
 
     suspend fun downloadAndInstall(
         modelDirectory: File,
         validate: (File) -> Unit,
         publish: (File) -> Unit,
         onProgress: (ModelDownloader.Progress) -> Unit,
+        selectedGraph: File? = null,
     ): File = withContext(Dispatchers.IO) {
         mutex.withLock {
-            Qwen3ForcedAlignerModelFiles.findCompleteGraph(modelDirectory)?.let { graph ->
+            val parent = requireNotNull(modelDirectory.parentFile)
+            val cache = File(parent, ".forced-aligner-$RELEASE_TAG-download")
+            val localGraph = selectedGraph?.takeIf(Qwen3ForcedAlignerModelFiles::isComplete)
+                ?: Qwen3ForcedAlignerModelFiles.findCompleteGraph(modelDirectory)
+            val tokenizerDirectory = Qwen3ForcedAlignerModelFiles.sharedTokenizerDirectory(parent)
+            val needsTokenizer = !QwenHuggingFaceTokenizer.hasRequiredFiles(tokenizerDirectory)
+            val volumeBytes = if (localGraph == null) volumes.sumOf { it.size } else 0L
+            val tokenizerBytes = if (needsTokenizer) tokenizerFiles.sumOf { it.size } else 0L
+            val totalDownload = volumeBytes + tokenizerBytes
+            if (needsTokenizer) {
+                downloadTokenizer(tokenizerDirectory, totalDownload, onProgress)
+            }
+            localGraph?.let { graph ->
                 onProgress(ModelDownloader.Progress("检测到本地 ForcedAligner 模型，跳过下载并直接导入"))
                 validate(graph)
                 currentCoroutineContext().ensureActive()
                 publish(graph)
                 return@withLock graph
             }
-            val parent = requireNotNull(modelDirectory.parentFile)
-            check(parent.isDirectory || parent.mkdirs()) { "无法创建 ForcedAligner 模型目录" }
-            val cache = File(parent, ".forced-aligner-v1.0.0-download")
             check(cache.isDirectory || cache.mkdirs()) { "无法创建 ForcedAligner 下载目录" }
-            val totalDownload = volumes.sumOf { it.size }
-            var completed = 0L
+            var completed = tokenizerBytes
             for ((index, volume) in volumes.withIndex()) {
                 currentCoroutineContext().ensureActive()
-                val file = File(cache, volume.name)
                 val message = "正在下载 ForcedAligner 分卷 ${index + 1}/${volumes.size}"
-                if (file.length() != volume.size || sha256(file) != volume.sha256) {
-                    if (file.exists() && !file.delete()) throw IOException("无法替换损坏的分卷：${volume.name}")
-                    downloader.download("$RELEASE_URL/${volume.name}", file, message, { progress ->
-                        onProgress(ModelDownloader.Progress(message, completed + progress.downloadedBytes, totalDownload))
-                    }, volume.size)
-                }
-                check(file.length() == volume.size && sha256(file) == volume.sha256) {
-                    file.delete()
-                    "分卷 ${volume.name} 校验失败，请重试下载"
+                downloadVerifiedAsset(volume, cache, message) { progress ->
+                    onProgress(ModelDownloader.Progress(message, completed + progress.downloadedBytes, totalDownload))
                 }
                 completed += volume.size
                 onProgress(ModelDownloader.Progress("ForcedAligner 分卷校验完成", completed, totalDownload))
@@ -83,7 +93,7 @@ internal object Qwen3ForcedAlignerReleaseDownloader {
             if (staging.exists() && !staging.deleteRecursively()) throw IOException("无法清理上次解压的临时文件")
             // OfficialSevenZipArchive expands the split archive before unpacking the two model files.
             // Account for both the temporary archive and the extracted payload.
-            val requiredSpace = totalDownload + GRAPH_SIZE + DATA_SIZE + 128L * 1024 * 1024
+            val requiredSpace = volumeBytes + GRAPH_SIZE + DATA_SIZE + 128L * 1024 * 1024
             check(parent.usableSpace >= requiredSpace) {
                 "空间不足，解压还需约 5.2 GB 可用空间（旧模型在成功安装前会保留）"
             }
@@ -113,6 +123,39 @@ internal object Qwen3ForcedAlignerReleaseDownloader {
             } finally {
                 withContext(NonCancellable) { staging.deleteRecursively() }
             }
+        }
+    }
+
+    private suspend fun downloadTokenizer(
+        directory: File,
+        totalDownload: Long,
+        onProgress: (ModelDownloader.Progress) -> Unit,
+    ) {
+        check(directory.isDirectory || directory.mkdirs()) { "无法创建 Qwen3 tokenizer 目录" }
+        var completed = 0L
+        for ((index, asset) in tokenizerFiles.withIndex()) {
+            currentCoroutineContext().ensureActive()
+            val message = "正在下载 Qwen3 tokenizer ${index + 1}/${tokenizerFiles.size}"
+            downloadVerifiedAsset(asset, directory, message) { progress ->
+                onProgress(ModelDownloader.Progress(message, completed + progress.downloadedBytes, totalDownload))
+            }
+            completed += asset.size
+        }
+        QwenHuggingFaceTokenizer.open(directory).use { }
+        onProgress(ModelDownloader.Progress("Qwen3 tokenizer 校验完成", completed, totalDownload))
+    }
+
+    private suspend fun downloadVerifiedAsset(
+        asset: ReleaseAsset,
+        directory: File,
+        message: String,
+        onProgress: (ModelDownloader.Progress) -> Unit,
+    ) {
+        val file = File(directory, asset.name)
+        if (file.length() == asset.size && sha256(file) == asset.sha256) return
+        if (file.exists() && !file.delete()) throw IOException("无法替换损坏的资源：${asset.name}")
+        downloader.download("$RELEASE_URL/${asset.name}", file, message, onProgress, asset.size) { part ->
+            part.length() == asset.size && sha256(part) == asset.sha256
         }
     }
 

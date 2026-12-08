@@ -6,6 +6,11 @@ import java.io.File
 internal object Qwen3ForcedAlignerModelFiles {
     const val DIRECTORY_NAME = "qwen3-forced-aligner"
 
+    fun sharedTokenizerDirectory(modelsRoot: File): File = File(modelsRoot, "qwen3-asr-tokenizer")
+
+    fun hasSharedTokenizer(modelsRoot: File): Boolean =
+        QwenHuggingFaceTokenizer.hasRequiredFiles(sharedTokenizerDirectory(modelsRoot))
+
     fun findCompleteGraph(directory: File): File? = directory.listFiles()
         ?.firstOrNull { it.name.endsWith(".onnx", ignoreCase = true) && isComplete(it) }
 

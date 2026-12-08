@@ -89,6 +89,10 @@ $qwenPython = Join-Path $PWD '.venv-qwen3-export/Scripts/python.exe'
 
 ## Android 接入
 
+在“模型管理 → Qwen3-ASR”一键下载 ForcedAligner 会把六个官方 tokenizer 文件下载到
+`models/qwen3-asr-tokenizer`，并从该路径直接读取。已有对齐模型时，一键下载可以单独补齐
+tokenizer。文稿对齐可使用这个 tokenizer，无需安装 Qwen3-ASR 权重。
+
 在“模型管理 → Qwen3-ASR”点击“导入 ONNX + DATA（两个文件）”，在系统文件
 选择器中长按、多选同次导出的 `forced_aligner.onnx` 与 `forced_aligner.onnx.data`。
 两个文件保留导出时的原名，一起复制至暂存目录；ONNX Runtime 校验成功后整组

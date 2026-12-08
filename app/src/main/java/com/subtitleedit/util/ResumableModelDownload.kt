@@ -34,7 +34,8 @@ internal class ResumableModelDownload(private val client: OkHttpClient) {
         destination: File,
         message: String,
         onProgress: (ModelDownloader.Progress) -> Unit,
-        minimumSize: Long = 1L
+        minimumSize: Long = 1L,
+        verify: (suspend (File) -> Boolean)? = null,
     ) = withContext<Unit>(Dispatchers.IO) {
         if (currentCoroutineContext()[LocalModelImportOnly.Key] != null) {
             throw IOException("本地模型已不可用，请重新导入或下载")
@@ -153,6 +154,12 @@ internal class ResumableModelDownload(private val client: OkHttpClient) {
             metadataFile.delete()
             throw IOException("下载的模型文件大小异常")
         }
+        if (verify != null && !verify(part)) {
+            part.delete()
+            metadataFile.delete()
+            throw IOException("资源 ${destination.name} 校验失败，请重试下载")
+        }
+        context.ensureActive()
         val hadDestination = destination.exists()
         if (hadDestination && !destination.renameTo(backup)) throw IOException("无法备份旧模型文件")
         if (!part.renameTo(destination)) {

@@ -512,7 +512,7 @@ internal class ModelManagementViewModel(
                 settingsManager.getQwen3AsrEncoderPath(option.id),
                 settingsManager.getQwen3AsrDecoderPath(option.id),
                 settingsManager.getQwen3AsrConvFrontendPath(option.id),
-                settingsManager.getQwen3AsrTokenizerPath(option.id)
+                settingsManager.getSelectedQwen3AsrTokenizerPath(option.id)
             )
             if (qwen3Paths.any { pointsInsideTarget(it, target) }) {
                 settingsManager.clearQwen3AsrModelPaths(option.id)

@@ -2,6 +2,7 @@ package com.subtitleedit.util
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
 import com.subtitleedit.translation.PageTranslationLanguage
 import com.subtitleedit.translation.PageTranslationOptions
 import kotlinx.coroutines.channels.awaitClose
@@ -985,8 +986,19 @@ class SettingsManager private constructor(context: Context) {
         prefs.edit().putString(qwen3AsrPathKey(KEY_QWEN3_ASR_CONV_FRONTEND_PATH, variant), path).apply()
     }
 
-    fun getQwen3AsrTokenizerPath(variant: String = getQwen3AsrModelVariant()): String =
+    internal fun getSelectedQwen3AsrTokenizerPath(variant: String = getQwen3AsrModelVariant()): String =
         prefs.getString(qwen3AsrPathKey(KEY_QWEN3_ASR_TOKENIZER_PATH, variant), "") ?: ""
+
+    fun getQwen3AsrTokenizerPath(variant: String = getQwen3AsrModelVariant()): String {
+        val selected = getSelectedQwen3AsrTokenizerPath(variant)
+        val shared = Qwen3ForcedAlignerModelFiles.sharedTokenizerDirectory(getModelDirectory())
+        if (QwenHuggingFaceTokenizer.hasRequiredFiles(shared) &&
+            (selected.isBlank() || !QwenHuggingFaceTokenizer.hasRequiredFiles(PickedUriAccess.file(Uri.parse(selected))))
+        ) {
+            return Uri.fromFile(shared).toString()
+        }
+        return selected
+    }
 
     fun setQwen3AsrTokenizerPath(path: String, variant: String = getQwen3AsrModelVariant()) {
         prefs.edit().putString(qwen3AsrPathKey(KEY_QWEN3_ASR_TOKENIZER_PATH, variant), path).apply()

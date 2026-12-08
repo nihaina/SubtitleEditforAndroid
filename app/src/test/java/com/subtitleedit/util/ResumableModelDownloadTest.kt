@@ -72,6 +72,25 @@ class ResumableModelDownloadTest {
     }
 
     @Test
+    fun verificationFailureKeepsTheExistingDestination() = runBlocking {
+        destination.writeText("existing model")
+        server.enqueue(MockResponse().setBody("corrupt model"))
+
+        val failure = runCatching {
+            downloader().download(url, destination, "下载模型", {}, verify = { candidate ->
+                assertEquals(destination.parentFile, candidate.parentFile)
+                assertEquals("corrupt model", candidate.readText())
+                false
+            })
+        }.exceptionOrNull()
+
+        assertTrue(failure is IOException)
+        assertEquals("existing model", destination.readText())
+        assertFalse(part.exists())
+        assertFalse(metadata.exists())
+    }
+
+    @Test
     fun interruptedDownloadResumesWithNewDownloaderAndReportsOverallProgress() = runBlocking {
         interruptDownload()
         val offset = part.length()

@@ -306,19 +306,24 @@ internal class AsrModelImportController(
 
     private fun confirmQwen3ForcedAlignerDownload() {
         if (modelDownloadJob?.isActive == true) return
-        if (adoptAvailableQwenForcedAligner()) {
-            host.showToast(R.string.model_mgmt_asr_aligner_found)
-            return
+        val configured = hasConfiguredQwen3ForcedAligner()
+        if (hasSharedQwenTokenizer()) {
+            if (configured) {
+                host.showToast(R.string.model_mgmt_asr_aligner_already_imported)
+                return
+            }
+            if (adoptAvailableQwenForcedAligner()) {
+                host.showToast(R.string.model_mgmt_asr_aligner_found)
+                return
+            }
         }
-        if (hasConfiguredQwen3ForcedAligner()) {
-            host.showToast(R.string.model_mgmt_asr_aligner_already_imported)
-            return
-        }
+        val reuseModel = configured || (hasModelStorageAccess() &&
+            Qwen3ForcedAlignerModelFiles.findCompleteGraph(qwen3ForcedAlignerDirectory()) != null)
         showMessageDialog(
             title = host.text(R.string.model_mgmt_asr_aligner_download_title),
-            message = host.text(
-                R.string.model_mgmt_asr_aligner_download_message,
-                Qwen3ForcedAlignerModelFiles.DIRECTORY_NAME
+            message = if (reuseModel) host.text(R.string.model_mgmt_asr_aligner_tokenizer_download_message)
+            else host.text(
+                R.string.model_mgmt_asr_aligner_download_message, Qwen3ForcedAlignerModelFiles.DIRECTORY_NAME,
             ),
             confirmLabel = host.text(R.string.model_mgmt_download_and_import),
             dismissLabel = host.text(R.string.cancel),
@@ -329,8 +334,9 @@ internal class AsrModelImportController(
     }
 
     private fun startQwen3ForcedAlignerDownload() {
-        if (adoptAvailableQwenForcedAligner()) return
-        if (hasConfiguredQwen3ForcedAligner()) return
+        if (hasSharedQwenTokenizer() && (hasConfiguredQwen3ForcedAligner() || adoptAvailableQwenForcedAligner())) {
+            return
+        }
         startAsrModelDownload(ModelDownloadWorker.KIND_QWEN3_FORCED_ALIGNER)
     }
 
@@ -1240,8 +1246,10 @@ internal class AsrModelImportController(
         val parakeetCtc = modelType == SettingsManager.ASR_MODEL_PARAKEET_CTC_JA
         val parakeet = parakeetTdt || parakeetCtc
         val qwen3Asr = isQwen3Asr()
+        val hasSelectedTokenizer = tokensPath.isNotBlank() &&
+            (!qwen3Asr || tokensPath == settingsManager.getSelectedQwen3AsrTokenizerPath())
         val hasSelectedModel = encoderPath.isNotBlank() || decoderPath.isNotBlank() ||
-            joinerPath.isNotBlank() || tokensPath.isNotBlank()
+            joinerPath.isNotBlank() || hasSelectedTokenizer
         val alignerUi = if (qwen3Asr) {
             val alignerPath = settingsManager.getQwen3ForcedAlignerPath()
             val alignerFile = localFile(alignerPath)
@@ -1339,6 +1347,7 @@ internal class AsrModelImportController(
             showJoiner = parakeetTdt || qwen3Asr,
             showForcedAligner = qwen3Asr,
             forcedAlignerComplete = alignerUi.complete,
+            forcedAlignerTokenizerReady = qwen3Asr && hasSharedQwenTokenizer(),
             forcedAlignerStatus = alignerUi.status,
             forcedAlignerGraphName = alignerUi.graphName,
             forcedAlignerDataName = alignerUi.dataName,
@@ -1416,6 +1425,9 @@ internal class AsrModelImportController(
 
     private fun qwen3ForcedAlignerDirectory(): File =
         File(modelRepository.modelsDirectory(), Qwen3ForcedAlignerModelFiles.DIRECTORY_NAME)
+
+    private fun hasSharedQwenTokenizer(): Boolean =
+        Qwen3ForcedAlignerModelFiles.hasSharedTokenizer(modelRepository.modelsDirectory())
 
     fun refreshForcedAlignerStatus() {
         val selected = Qwen3ForcedAlignerModelFiles.configuredGraph(
