@@ -1332,7 +1332,7 @@ class SettingsManager private constructor(context: Context) {
         val fallback = when {
             type == ASR_MODEL_QWEN3_ASR -> 30
             type == ASR_MODEL_HAAS || type == ASR_MODEL_PARAKEET_TDT || type == ASR_MODEL_PARAKEET_CTC_JA -> 5
-            key != null -> 10
+            type == ASR_MODEL_SENSEVOICE -> 7
             type == ASR_MODEL_WHISPER ->
                 prefs.getInt(KEY_STT_FIXED_SEGMENT_SECONDS, 30)
             else -> 30
