@@ -1317,7 +1317,7 @@ class SettingsManager private constructor(context: Context) {
     fun isAsrVadTimestampEnabled(type: String = getAsrModelType()): Boolean {
         val key = timelineKey("vad_enabled", type) ?: return true
         val default = when (type) {
-            ASR_MODEL_SENSEVOICE, ASR_MODEL_HAAS, ASR_MODEL_QWEN3_ASR -> false
+            ASR_MODEL_SENSEVOICE, ASR_MODEL_QWEN3_ASR -> false
             else -> true
         }
         return prefs.getBoolean(key, default)
