@@ -112,12 +112,13 @@
     <string name="model_mgmt_asr_vad_selected">外部 VAD 模型已选择</string>
     <string name="model_mgmt_asr_guide_title">模型下载指引</string>
     <string name="model_mgmt_asr_guide_open_modelscope">打开魔塔</string>
+    <string name="model_mgmt_asr_guide_open_hugging_face">打开 Hugging Face</string>
     <string name="model_mgmt_asr_guide_open_github">打开 GitHub</string>
     <string name="model_mgmt_asr_guide_aligner_project">%1$s\n\n强制对齐模型项目地址：%2$s</string>
     <string name="model_mgmt_asr_guide_sensevoice_npu">SenseVoice NPU 模型下载指引：\n\n1. 点击蓝色下载按钮选择 5 秒或 10 秒模型，应用会自动下载、解压、生成 model.bin 并选择。5秒的模型一次最长只能识别5秒钟,也就是说单句话超过时间会被强制分段,请根据需要自行选择合适的模型。\n\n2. 手动导入时请先选择 tokens.txt，再选择 libmodel.so；应用会立即生成并索引 model.bin，不会保留对 libmodel.so 的授权。\n\n3. NPU 模型使用 Qualcomm QNN HTP，仅支持兼容的 arm64 骁龙设备,首次使用需要一段时间进行初始化。\n\n4. 请注意,NPU模型的识别的速度不一定比CPU模型快,甚至可能会更慢,但是一定程度上可以减少转录时的设备负载。\n\n5. SenseVoice 支持中文、英语、日语、韩语和粤语，并能识别部分声音事件与情绪。</string>
     <string name="model_mgmt_asr_guide_sensevoice_cpu">SenseVoice CPU 模型下载指引：\n\n1. 推荐点击“选择模型”右侧的蓝色下载按钮，应用会自动下载、解压并选择模型。\n\n2. SenseVoice 支持中文、英语、日语、韩语和粤语，并能识别部分声音事件与情绪。\n\n3. 手动导入需要选择 model.int8.onnx（或 model.onnx）和 tokens.txt。</string>
     <string name="model_mgmt_asr_guide_haas">Haas-ja-v1.0 是日语离线语音识别模型，支持 token 时间戳。\n\n点击下载按钮安装 INT8 版本。手动导入时，选择同一模型包内的 encoder.int8.onnx、decoder.int8.onnx、joiner.int8.onnx 和 tokens.txt。</string>
-    <string name="model_mgmt_asr_haas">Haas</string>
+    <string name="model_mgmt_asr_haas">Haas-ja</string>
     <string name="model_mgmt_asr_guide_parakeet_tdt">Parakeet TDT 0.6B v3 模型说明：\n\n1. 推荐点击蓝色下载按钮一键下载、解压并选择模型，约占用 640 MB。\n\n2. 这是 NVIDIA NeMo FastConformer-TDT 模型，支持英语、法语、德语、西班牙语、意大利语、俄语、乌克兰语等 25 种欧洲语言，可自动识别语言，并输出标点、大小写和时间信息。\n\n3. 当前应用仍按 VAD 或固定时长分段进行离线识别；每个分段内部可利用 TDT 上下文，但不会在分段之间传递解码状态。\n\n4. 手动导入需要选择 encoder.int8.onnx、decoder.int8.onnx、joiner.int8.onnx 和 tokens.txt。\n\n5. 该模型不支持中文和日语。</string>
     <string name="model_mgmt_asr_guide_parakeet_ctc">Parakeet CTC 0.6B 日语模型说明：\n\n1. 推荐点击蓝色下载按钮一键下载、解压并选择模型，约占用 628 MB。\n\n2. 这是 NVIDIA NeMo Parakeet 日语模型导出的 CTC 分支，适合日语音频转写和日语字幕生成。\n\n3. CTC 结构使用单个模型文件，解码和部署比 TDT 简单；该模型只用于日语，不支持中文，也不用于多语自动检测。\n\n4. 手动导入需要选择 model.int8.onnx 和 tokens.txt。</string>
     <string name="model_mgmt_asr_guide_qwen3">Qwen3-ASR 模型说明：\n\n点击 ASR 模型旁的蓝色下载按钮，可从魔塔一键获取 conv_frontend、encoder、decoder 和 tokenizer 文件。\n\nASR 模型手动导入需要选择 conv_frontend.onnx、encoder.int8.onnx、decoder.int8.onnx 和包含六个 tokenizer 配置文件的文件夹。\n\nForcedAligner 一键导入会下载模型和共享 tokenizer。已有完整模型时可只补充 tokenizer，文稿对齐即可独立使用。0.6B 和 1.7B ASR 共用对齐模型。重置仅清除选择，不删除模型文件。\n\n手动导入强制对齐模型时，请同时选择 forced_aligner.onnx 与 forced_aligner.onnx.data 两个文件并保留原名。</string>

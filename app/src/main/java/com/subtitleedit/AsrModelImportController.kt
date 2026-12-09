@@ -1020,6 +1020,7 @@ internal class AsrModelImportController(
         }
 
         val isQwenGuide = modelType == SettingsManager.ASR_MODEL_QWEN3_ASR
+        val isHaasGuide = modelType == SettingsManager.ASR_MODEL_HAAS
         val guideMessage = if (isQwenGuide) {
             val url = Qwen3ForcedAlignerReleaseDownloader.PROJECT_URL
             host.text(R.string.model_mgmt_asr_guide_aligner_project, message, url)
@@ -1029,14 +1030,17 @@ internal class AsrModelImportController(
             message = guideMessage,
             confirmLabel = host.text(R.string.model_mgmt_ok),
             auxiliaryLabel = host.text(
-                if (isQwenGuide) R.string.model_mgmt_asr_guide_open_modelscope
-                else R.string.model_mgmt_asr_guide_open_github
+                when {
+                    isQwenGuide -> R.string.model_mgmt_asr_guide_open_modelscope
+                    isHaasGuide -> R.string.model_mgmt_asr_guide_open_hugging_face
+                    else -> R.string.model_mgmt_asr_guide_open_github
+                }
             ),
             onAuxiliary = {
                 val url = if (isQwenGuide) {
                     ModelDownloader.QWEN3_ASR_MODELSCOPE_URL
-                } else if (modelType == SettingsManager.ASR_MODEL_HAAS) {
-                    "https://github.com/third-intelligence/Haas-ASR"
+                } else if (isHaasGuide) {
+                    "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-haas-ja-v1.0-int8"
                 } else if (
                     modelType == SettingsManager.ASR_MODEL_SENSEVOICE &&
                     settingsManager.getSenseVoiceProvider() == SettingsManager.SENSEVOICE_PROVIDER_NPU
