@@ -30,7 +30,8 @@ class WhisperRecognizer(
     private val contentResolver: ContentResolver,
     private val context: Context,
     private val modelType: String = SettingsManager.ASR_MODEL_WHISPER,
-    private val tokenTimestampExperiment: Boolean = false
+    private val tokenTimestampExperiment: Boolean = false,
+    private val qwen3AsrPrompt: String = "",
 ) {
 
     companion object {
@@ -243,7 +244,8 @@ class WhisperRecognizer(
             }
             qwenChunker = if (isQwen3Asr()) {
                 val cacheLength = Qwen3AsrModelBudget.readCacheLength(File(requireNotNull(decoderFile)))
-                Qwen3AsrChunker(Qwen3AsrBudget.fromCacheLength(cacheLength)).also {
+                val budget = Qwen3AsrBudget.fromCacheLength(cacheLength, hasContext = qwen3AsrPrompt.isNotBlank())
+                Qwen3AsrChunker(budget).also {
                     Log.i(TAG, "Qwen 分块预算：KV=${cacheLength ?: "dynamic"}, " +
                         "总量=${it.budget.totalTokens}, 提示词预留=${it.budget.promptTokens}, " +
                         "生成预留=${it.budget.outputTokens}, 音频=${it.budget.audioTokens}, " +
@@ -1020,9 +1022,7 @@ class WhisperRecognizer(
             openedStream = stream
 
             if (isQwen3Asr()) {
-                Qwen3AsrLanguageMapper.toModelLanguage(language)?.let { qwenLanguage ->
-                    stream.setOption("language", qwenLanguage)
-                }
+                configureQwenStream(stream)
             }
 
             Log.d(TAG, "输入音频数据: ${audioData.size} 个采样点")
@@ -1303,7 +1303,7 @@ class WhisperRecognizer(
         val rec = requireNotNull(recognizer) { "Qwen 识别器未初始化" }
         val stream = rec.createStream()
         try {
-            Qwen3AsrLanguageMapper.toModelLanguage(language)?.let { stream.setOption("language", it) }
+            configureQwenStream(stream)
             stream.acceptWaveform(audioData, SAMPLE_RATE)
             rec.decode(stream)
             val result = rec.getResult(stream)
@@ -1316,6 +1316,15 @@ class WhisperRecognizer(
             )
         } finally {
             stream.release()
+        }
+    }
+
+    private fun configureQwenStream(stream: OfflineStream) {
+        Qwen3AsrLanguageMapper.toModelLanguage(language)?.let { stream.setOption("language", it) }
+        val budget = requireNotNull(qwenChunker).budget
+        if (budget.contextTokens > 0) {
+            stream.setOption("max_context_tokens", budget.contextTokens.toString())
+            stream.setOption("context", qwen3AsrPrompt)
         }
     }
 

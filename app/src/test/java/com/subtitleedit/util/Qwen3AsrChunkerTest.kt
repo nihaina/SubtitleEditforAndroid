@@ -25,6 +25,21 @@ class Qwen3AsrChunkerTest {
     }
 
     @Test
+    fun contextReservesPromptTokensWithoutReducingOutputOrMinimumAudio() {
+        for ((cache, contextTokens) in mapOf(128 to 12, 256 to 44, 512 to 128, 4096 to 128)) {
+            val baseline = Qwen3AsrBudget.fromCacheLength(cache)
+            val budget = Qwen3AsrBudget.fromCacheLength(cache, hasContext = true)
+
+            assertEquals(0, baseline.contextTokens)
+            assertEquals(contextTokens, budget.contextTokens)
+            assertEquals(baseline.outputTokens, budget.outputTokens)
+            assertEquals(baseline.audioTokens - budget.contextTokens, budget.audioTokens)
+            assertTrue(budget.accepts(Qwen3AsrBudget.MIN_SAMPLES))
+            assertTrue(Qwen3AsrChunker(budget).maxSamples < baseline.maxSamples)
+        }
+    }
+
+    @Test
     fun audioTokensMatchOfficialFrameBoundaryFixtures() {
         mapOf(0 to 0, 1 to 1, 8 to 1, 9 to 2, 99 to 13, 100 to 13,
             101 to 14, 199 to 26, 200 to 26, 3000 to 390).forEach { (frames, tokens) ->

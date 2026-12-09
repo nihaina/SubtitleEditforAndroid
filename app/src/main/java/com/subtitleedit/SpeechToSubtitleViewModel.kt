@@ -392,6 +392,9 @@ internal class SpeechToSubtitleViewModel(
             overwriteOutput = overwriteOutput,
             addToAutoTranslate = currentState.addToAutoTranslate,
             disableVadForTxt = currentState.disableVadForTxt,
+            qwen3AsrPrompt = if (modelType == SettingsManager.ASR_MODEL_QWEN3_ASR) {
+                settingsManager.getQwen3AsrPrompt()
+            } else "",
         )
         pendingResult = null
         workId = null

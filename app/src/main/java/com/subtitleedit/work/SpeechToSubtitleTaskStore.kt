@@ -40,6 +40,7 @@ internal data class SpeechToSubtitleRequest(
     val overwriteOutput: Boolean,
     val addToAutoTranslate: Boolean,
     val disableVadForTxt: Boolean,
+    val qwen3AsrPrompt: String = "",
 )
 
 internal data class SpeechToSubtitleContent(val text: String, val segmentCount: Int)
@@ -82,6 +83,7 @@ internal class SpeechToSubtitleTaskStore(private val context: Context, id: UUID)
             .put("overwriteOutput", request.overwriteOutput)
             .put("addToAutoTranslate", request.addToAutoTranslate)
             .put("disableVadForTxt", request.disableVadForTxt)
+            .put("qwen3AsrPrompt", request.qwen3AsrPrompt.takeIf(String::isNotEmpty))
             .toString())
     }
 
@@ -116,6 +118,7 @@ internal class SpeechToSubtitleTaskStore(private val context: Context, id: UUID)
             overwriteOutput = json.getBoolean("overwriteOutput"),
             addToAutoTranslate = json.getBoolean("addToAutoTranslate"),
             disableVadForTxt = json.getBoolean("disableVadForTxt"),
+            qwen3AsrPrompt = json.optString("qwen3AsrPrompt", ""),
         )
     }
 

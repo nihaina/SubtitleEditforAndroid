@@ -21,12 +21,19 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.subtitleedit.Qwen3AsrSettingsActivity
 import com.subtitleedit.R
 import com.subtitleedit.ui.settings.AsrTimelineSettingsScreen
 import com.subtitleedit.ui.settings.AsrTimelineSettingsState
@@ -36,7 +43,10 @@ import com.subtitleedit.ui.settings.SettingsTileSwitchRow
 import com.subtitleedit.ui.settings.WhisperSettingsScreen
 import com.subtitleedit.ui.settings.WhisperSettingsState
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
+import com.subtitleedit.util.SettingsManager
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -150,5 +160,97 @@ class AsrSettingsPresentationTest {
         compose.runOnIdle { assertEquals("Whisper", saved) }
     }
 
+    @Test fun qwenPromptPageOpensBySwipingLeftAndKeepsTheDraftWhenDisabled() {
+        val settings = SettingsManager.getInstance(compose.activity)
+        val originalPrompt = settings.getQwen3AsrPromptText()
+        val originalEnabled = settings.isQwen3AsrPromptEnabled()
+        val draft = "主题是安卓播放器。\n频繁词汇有 USB DAC、采样率。"
+        try {
+            settings.setQwen3AsrPromptEnabled(false)
+            settings.setQwen3AsrPromptText("")
+            compose.setContent {
+                SubtitleEditComposeTheme {
+                    Qwen3AsrSettingsScreen(
+                        settingsManager = settings,
+                        forcedAlignmentAvailable = false,
+                        refreshKey = 0,
+                        onNavigateBack = {},
+                        onOpenVadSettings = {},
+                    )
+                }
+            }
+            compose.onNodeWithText(label(R.string.qwen3_asr_vad_switch)).assertIsDisplayed()
+            compose.onNodeWithTag("qwen3-asr-settings-pager").performTouchInput { swipeLeft() }
+            val toggle = compose.onNodeWithText(label(R.string.qwen3_asr_use_prompt))
+            toggle.assertIsDisplayed().assertIsOff()
+            compose.onNodeWithText(label(R.string.qwen3_asr_prompt_help)).performScrollTo().performClick()
+            compose.onNodeWithText(label(R.string.qwen3_asr_prompt_help_message)).assertIsDisplayed()
+            compose.onNodeWithText(label(R.string.confirm)).performClick()
+            compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement(draft)
+            compose.runOnIdle {
+                assertEquals(draft, settings.getQwen3AsrPromptText())
+                assertEquals("", settings.getQwen3AsrPrompt())
+            }
+            toggle.performScrollTo().performClick().assertIsOn()
+            compose.runOnIdle { assertEquals(draft, settings.getQwen3AsrPrompt()) }
+            toggle.performClick().assertIsOff()
+            compose.runOnIdle {
+                assertEquals(draft, settings.getQwen3AsrPromptText())
+                assertEquals("", settings.getQwen3AsrPrompt())
+            }
+        } finally {
+            settings.setQwen3AsrPromptText(originalPrompt)
+            settings.setQwen3AsrPromptEnabled(originalEnabled)
+        }
+    }
+
     private fun label(id: Int): String = compose.activity.getString(id)
+}
+
+@RunWith(AndroidJUnit4::class)
+class QwenPromptKeyboardTest {
+    @get:Rule val compose = createAndroidComposeRule<Qwen3AsrSettingsActivity>()
+
+    @Test fun keyboardResizesThePromptPageOnce() {
+        val pager = compose.onNodeWithTag("qwen3-asr-settings-pager")
+        pager.performTouchInput { swipeLeft() }
+        val field = compose.onNodeWithTag("qwen3-asr-prompt-input")
+        val closedBounds = pager.fetchSemanticsNode().boundsInWindow
+        val initialBottomInset = compose.runOnIdle {
+            ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
+                ?.getInsets(WindowInsetsCompat.Type.systemBars())?.bottom ?: 0
+        }
+        field.assertIsDisplayed().performTouchInput { click() }
+        var imeInset = 0
+        try {
+            compose.waitUntil(timeoutMillis = 5_000) {
+                imeInset = compose.runOnIdle {
+                    ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
+                        ?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
+                }
+                imeInset > 0
+            }
+        } catch (_: androidx.compose.ui.test.ComposeTimeoutException) {
+            assumeTrue("This test requires a visible soft keyboard", imeInset > 0)
+        }
+        compose.waitUntil(timeoutMillis = 5_000) {
+            pager.fetchSemanticsNode().boundsInWindow.bottom < closedBounds.bottom
+        }
+        val openBounds = pager.fetchSemanticsNode().boundsInWindow
+        val expectedBottom = closedBounds.bottom - (imeInset - initialBottomInset).coerceAtLeast(0)
+        val tolerance = compose.runOnIdle { 12f * compose.activity.resources.displayMetrics.density }
+        assertEquals("Pager bottom should follow the top of the keyboard", expectedBottom, openBounds.bottom, tolerance)
+        assertEquals(closedBounds.top, openBounds.top, tolerance)
+        field.assertIsDisplayed()
+        compose.onNodeWithText(compose.activity.getString(R.string.qwen3_asr_prompt_help))
+            .performScrollTo().assertIsDisplayed()
+        compose.runOnIdle {
+            val window = compose.activity.window
+            WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.ime())
+        }
+        compose.waitUntil(timeoutMillis = 5_000) {
+            pager.fetchSemanticsNode().boundsInWindow.bottom >= closedBounds.bottom - tolerance
+        }
+        assertTrue(field.fetchSemanticsNode().boundsInWindow.height > 0f)
+    }
 }

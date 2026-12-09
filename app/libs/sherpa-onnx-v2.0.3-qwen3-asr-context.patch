@@ -1,0 +1,171 @@
+diff --git a/sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.cc b/sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.cc
+--- a/sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.cc
++++ b/sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.cc
+@@ -46,7 +46,8 @@
+ // row width, and the last dimension of the conv-frontend ONNX input.
+ constexpr int32_t kQwen3MelDim = 128;
+ 
+-// Qwen3-ASR hotwords are placed in the system-role segment of the chat template
++// Free-text context and hotwords occupy the system role of the chat template.
++constexpr int32_t kMaxContextTokens = 128;
+ constexpr char kQwen3SystemPromptPrefix[] = "<|im_start|>system\n";
+ constexpr char kQwen3SystemPromptSuffix[] =
+     "<|im_end|>\n<|im_start|>user\n<|audio_start|>";  // NOLINT
+@@ -56,6 +57,47 @@
+ static std::string Qwen3FormatHotwordsForPrompt(const std::string &csv) {
+   const std::vector<std::string> parts = SplitStringAndTrim(csv, ',');
+   return Join(parts, " ");
++}
++
++// Return an empty vector when the budget cannot accommodate any context.
++static std::vector<int64_t> Qwen3BuildContextPromptHead(
++    QwenAsrTokenizer *tokenizer, const std::string &context,
++    const std::string &hotwords, int32_t max_head_tokens) {
++  auto head = tokenizer->Encode("<|im_start|>");
++  const auto suffix = tokenizer->Encode(
++      hotwords.empty() ? kQwen3SystemPromptSuffix
++                       : "\n" + hotwords + kQwen3SystemPromptSuffix);
++  const int32_t available =
++      max_head_tokens - static_cast<int32_t>(head.size() + suffix.size());
++  if (available <= 0) {
++    return {};
++  }
++
++  // Render the official system message using ordinary text tokens, including
++  // when the context contains a literal chat or audio marker.
++  const std::string role = "system\n";
++  auto content = tokenizer->EncodeOrdinaryText(role + context);
++  if (content.size() > static_cast<size_t>(available)) {
++    content.resize(available);
++    while (!content.empty()) {
++      // Byte-level BPE can split a UTF-8 code point across multiple tokens.
++      const auto text = tokenizer->Decode(content);
++      if (text.size() <= role.size()) {
++        return {};
++      }
++      if (text == RemoveInvalidUtf8Sequences(text)) {
++        break;
++      }
++      content.pop_back();
++    }
++  }
++  if (content.empty()) {
++    return {};
++  }
++
++  head.insert(head.end(), content.begin(), content.end());
++  head.insert(head.end(), suffix.begin(), suffix.end());
++  return head;
+ }
+ 
+ static void Qwen3LogMaxTotalLenSuggestions(int32_t max_seq_len,
+@@ -867,6 +909,32 @@
+     }
+     if (tight) {
+       Qwen3LogMaxTotalLenSuggestions(max_seq_len, model_max_len);
++    }
++  }
++
++  const auto &context = stream->GetOption("context");
++  if (!context.empty()) {
++    // Measure space from the fully built prompt, including language, hotwords
++    // and audio tokens. Context uses only room left after reserving generation.
++    const int32_t room = std::max(0, max_seq_len - context_len);
++    const int32_t context_limit = std::min(
++        room - max_new_tokens,
++        std::clamp(stream->GetOptionInt("max_context_tokens", kMaxContextTokens),
++                   0, kMaxContextTokens));
++    if (context_limit > 0) {
++      auto head = Qwen3BuildContextPromptHead(tokenizer_.get(), context,
++                                             hotwords, before_len + context_limit);
++      if (!head.empty()) {
++        const int32_t added_tokens = static_cast<int32_t>(head.size()) - before_len;
++        source_ids.erase(source_ids.begin(), source_ids.begin() + before_len);
++        source_ids.insert(source_ids.begin(), head.begin(), head.end());
++        before_len += added_tokens;
++        context_len += added_tokens;
++        if (config_.model_config.debug) {
++          SHERPA_ONNX_LOGE("qwen3-asr: free-text context added %d prompt tokens",
++                          added_tokens);
++        }
++      }
+     }
+   }
+ 
+diff --git a/sherpa-onnx/csrc/qwen-asr-tokenizer.cc b/sherpa-onnx/csrc/qwen-asr-tokenizer.cc
+--- a/sherpa-onnx/csrc/qwen-asr-tokenizer.cc
++++ b/sherpa-onnx/csrc/qwen-asr-tokenizer.cc
+@@ -1199,6 +1199,22 @@
+                    ReadTextFile(mgr, config_path), tokenizer_dir);
+ }
+ 
++void QwenAsrTokenizer::AppendOrdinaryTextIds(const std::string &text,
++                                            std::vector<int64_t> *ids) {
++  for (const auto &piece : SplitByQwen3Pattern(text)) {
++    const std::string encoded = ByteLevelEncode(piece, byte_to_unicode_);
++    AppendEncodedPieceIds(encoded, token2id_, merges_rank_, &bpe_cache_,
++                          &bpe_cache_mutex_, unk_token_id_, ids);
++  }
++}
++
++std::vector<int64_t> QwenAsrTokenizer::EncodeOrdinaryText(
++    const std::string &text) {
++  std::vector<int64_t> ids;
++  AppendOrdinaryTextIds(text, &ids);
++  return ids;
++}
++
+ std::vector<int64_t> QwenAsrTokenizer::Encode(const std::string &text) {
+   std::vector<int64_t> ans;
+ 
+@@ -1228,13 +1244,7 @@
+     }
+ 
+     if (next_special_pos > pos) {
+-      std::string chunk = text.substr(pos, next_special_pos - pos);
+-      auto pieces = SplitByQwen3Pattern(chunk);
+-      for (const auto &piece : pieces) {
+-        std::string encoded = ByteLevelEncode(piece, byte_to_unicode_);
+-        AppendEncodedPieceIds(encoded, token2id_, merges_rank_, &bpe_cache_,
+-                              &bpe_cache_mutex_, unk_token_id_, &ans);
+-      }
++      AppendOrdinaryTextIds(text.substr(pos, next_special_pos - pos), &ans);
+     }
+ 
+     pos = next_special_pos;
+diff --git a/sherpa-onnx/csrc/qwen-asr-tokenizer.h b/sherpa-onnx/csrc/qwen-asr-tokenizer.h
+--- a/sherpa-onnx/csrc/qwen-asr-tokenizer.h
++++ b/sherpa-onnx/csrc/qwen-asr-tokenizer.h
+@@ -22,6 +22,7 @@
+   QwenAsrTokenizer(Manager *mgr, const std::string &tokenizer_dir);
+ 
+   std::vector<int64_t> Encode(const std::string &text);
++  std::vector<int64_t> EncodeOrdinaryText(const std::string &text);
+   std::string Decode(const std::vector<int64_t> &token_ids);
+   std::string GetTokenStringStreaming(int64_t token_id,
+                                       std::string *pending_bytes) const;
+@@ -32,6 +33,8 @@
+   int64_t GetImEndTokenId() const { return im_end_token_id_; }
+ 
+  private:
++  void AppendOrdinaryTextIds(const std::string &text,
++                             std::vector<int64_t> *ids);
+   void Init(const std::string &tokenizer_dir);
+   void InitFromContents(const std::string &vocab_content,
+                         const std::string &merges_content,
+diff --git a/sherpa-onnx/jni/offline-stream.cc b/sherpa-onnx/jni/offline-stream.cc
+--- a/sherpa-onnx/jni/offline-stream.cc
++++ b/sherpa-onnx/jni/offline-stream.cc
+@@ -28,11 +28,7 @@
+ JNIEXPORT void JNICALL Java_com_k2fsa_sherpa_onnx_OfflineStream_setOption(
+     JNIEnv *env, jobject /*obj*/, jlong ptr, jstring key, jstring value) {
+   auto stream = reinterpret_cast<sherpa_onnx::OfflineStream *>(ptr);
+-  const char *p_key = env->GetStringUTFChars(key, nullptr);
+-  const char *p_value = env->GetStringUTFChars(value, nullptr);
+-  stream->SetOption(p_key, p_value);
+-  env->ReleaseStringUTFChars(key, p_key);
+-  env->ReleaseStringUTFChars(value, p_value);
++  stream->SetOption(JStringToUtf8(env, key), JStringToUtf8(env, value));
+ }
+ 
+ SHERPA_ONNX_EXTERN_C

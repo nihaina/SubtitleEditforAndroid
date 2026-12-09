@@ -73,7 +73,7 @@ https://github.com/csukuangfj/onnxruntime-libs/releases/download/v1.28.2/onnxrun
 
 ## ✅ 集成已完成
 
-sherpa-onnx v2.0.3 集成了项目内的 CTC duration 补丁。
+sherpa-onnx v2.0.3 集成了 CTC duration 和 Qwen3-ASR 自由文本上下文等项目补丁。
 
 ### 集成内容
 
@@ -109,6 +109,7 @@ val recognizer = OfflineRecognizer(config)
 - 源码提交：`38016c6e0622e90bf417c35e8b47e0eb805af417`
 - CTC 补丁：`app/libs/sherpa-onnx-v2.0.3-sensevoice-ctc-durations.patch`
 - Qwen3 语言补丁：`app/libs/sherpa-onnx-v2.0.3-qwen3-asr-detected-language.patch`
+- Qwen3 上下文补丁：`app/libs/sherpa-onnx-v2.0.3-qwen3-asr-context.patch`
 - Haas TDT 兼容补丁：`app/libs/sherpa-onnx-v2.0.3-haas-tdt.patch`（上游 #4310）
 
 在 sherpa-onnx v2.0.3 源码根目录应用补丁：
@@ -116,12 +117,19 @@ val recognizer = OfflineRecognizer(config)
 ```bash
 git apply /path/to/SubtitleEditforAndroid/app/libs/sherpa-onnx-v2.0.3-sensevoice-ctc-durations.patch
 git apply /path/to/SubtitleEditforAndroid/app/libs/sherpa-onnx-v2.0.3-qwen3-asr-detected-language.patch
+git apply /path/to/SubtitleEditforAndroid/app/libs/sherpa-onnx-v2.0.3-qwen3-asr-context.patch
 git apply /path/to/SubtitleEditforAndroid/app/libs/sherpa-onnx-v2.0.3-haas-tdt.patch
 ```
 
 补丁统计 CTC greedy search 中连续相同非 blank token 的帧数，并由通用 CTC 结果转换器输出秒单位的
 `durations`；SenseVoice、QNN/Ascend CTC 路径也复用这套转换。它不是基于指定文本的强制对齐，
 而是 CTC 贪心解码中每个 token 连续占用的输出帧数，因此 Parakeet CTC 也会返回对应的 `durations`。
+
+### Qwen3-ASR 自由文本上下文
+
+每个识别流通过 `setOption("context", text)` 将自由文本放入 Qwen3-ASR 的系统消息。上游已有的
+`hotwords` 选项仍按逗号分隔解析。可用 `max_context_tokens` 限制上下文增加的 token 数量。
+原生端最多为上下文使用 128 个额外 token，并根据音频和输出所需的 KV 缓存空间保留能放下的开头部分。
 
 ### Qwen3-ForcedAligner 实验接口
 

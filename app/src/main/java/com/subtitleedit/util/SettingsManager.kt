@@ -112,6 +112,8 @@ class SettingsManager private constructor(context: Context) {
         private const val KEY_QWEN3_ASR_CONV_FRONTEND_PATH = "qwen3_asr_conv_frontend_path"
         private const val KEY_QWEN3_ASR_TOKENIZER_PATH = "qwen3_asr_tokenizer_path"
         private const val KEY_QWEN3_ASR_MODEL_VARIANT = "qwen3_asr_model_variant"
+        private const val KEY_QWEN3_ASR_PROMPT_ENABLED = "qwen3_asr_prompt_enabled"
+        private const val KEY_QWEN3_ASR_PROMPT_TEXT = "qwen3_asr_prompt_text"
         private const val KEY_QWEN3_FORCED_ALIGNER_PATH = "qwen3_forced_aligner_path"
         private const val KEY_VAD_MODEL_PATH = "vad_model_path"
         private const val KEY_VAD_USE_BUILT_IN_MODEL = "vad_use_built_in_model"
@@ -992,6 +994,21 @@ class SettingsManager private constructor(context: Context) {
             .putString(KEY_PARAKEET_CTC_TOKENS_PATH, "")
             .apply()
     }
+
+    fun isQwen3AsrPromptEnabled(): Boolean = prefs.getBoolean(KEY_QWEN3_ASR_PROMPT_ENABLED, false)
+
+    fun setQwen3AsrPromptEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_QWEN3_ASR_PROMPT_ENABLED, enabled).apply()
+    }
+
+    fun getQwen3AsrPromptText(): String = prefs.getString(KEY_QWEN3_ASR_PROMPT_TEXT, "").orEmpty()
+
+    fun setQwen3AsrPromptText(text: String) {
+        prefs.edit().putString(KEY_QWEN3_ASR_PROMPT_TEXT, text).apply()
+    }
+
+    fun getQwen3AsrPrompt(): String =
+        if (isQwen3AsrPromptEnabled()) getQwen3AsrPromptText().takeUnless(String::isBlank).orEmpty() else ""
 
     fun getQwen3AsrModelVariant(): String =
         prefs.getString(KEY_QWEN3_ASR_MODEL_VARIANT, ModelDownloader.QWEN3_ASR_0_6B_MODEL.id)

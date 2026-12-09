@@ -44,11 +44,15 @@ class SpeechToSubtitleTaskStoreTest {
             overwriteOutput = false,
             addToAutoTranslate = true,
             disableVadForTxt = false,
+            qwen3AsrPrompt = "术语：Qwen3-ASR\n保留英文专有名词",
         )
         try {
             store.writeRequest(request)
             val reopened = SpeechToSubtitleTaskStore(context, id)
             assertEquals(request, reopened.readRequest())
+            val requestWithoutPrompt = request.copy(qwen3AsrPrompt = "")
+            store.writeRequest(requestWithoutPrompt)
+            assertEquals(requestWithoutPrompt, reopened.readRequest())
 
             val source = request.files.first()
             val baseName = source.fileName.substringBeforeLast('.')

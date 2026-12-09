@@ -2,7 +2,6 @@ package com.subtitleedit.repository
 
 import android.content.ContentResolver
 import android.content.Context
-import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.WhisperRecognizer
 
 internal class DefaultSpeechRecognitionService : SpeechRecognitionService {
@@ -17,7 +16,8 @@ internal class DefaultSpeechRecognitionService : SpeechRecognitionService {
         contentResolver: ContentResolver,
         context: Context,
         modelType: String,
-        tokenTimestampExperiment: Boolean
+        tokenTimestampExperiment: Boolean,
+        qwen3AsrPrompt: String,
     ) = WhisperRecognizer(
         encoderPath = encoderPath,
         decoderPath = decoderPath,
@@ -29,6 +29,7 @@ internal class DefaultSpeechRecognitionService : SpeechRecognitionService {
         contentResolver = contentResolver,
         context = context,
         modelType = modelType,
-        tokenTimestampExperiment = tokenTimestampExperiment
+        tokenTimestampExperiment = tokenTimestampExperiment,
+        qwen3AsrPrompt = qwen3AsrPrompt,
     )
 }

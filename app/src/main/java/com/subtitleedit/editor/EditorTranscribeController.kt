@@ -141,7 +141,10 @@ internal class EditorTranscribeController(
                     modelType,
                     settings.transcriptionLanguageLabel(selectedLanguageId),
                     audioCacheKey,
-                    audioStreamIndex
+                    audioStreamIndex,
+                    qwen3AsrPrompt = if (modelType == SettingsManager.ASR_MODEL_QWEN3_ASR) {
+                        settings.getQwen3AsrPrompt()
+                    } else "",
                 )
             }
             .setNeutralButton("模型管理") { _, _ ->
@@ -204,7 +207,8 @@ internal class EditorTranscribeController(
         modelType: String,
         sourceLanguage: String,
         audioCacheKey: String,
-        audioStreamIndex: Int?
+        audioStreamIndex: Int?,
+        qwen3AsrPrompt: String,
     ) {
         val cachedPcmFile = recognitionPcmCacheFile(audioCacheKey, audioStreamIndex)
         val hasCachedPcm = isRecognitionPcmCacheValid(cachedPcmFile)
@@ -233,7 +237,8 @@ internal class EditorTranscribeController(
                     language = sourceLanguage,
                     contentResolver = activity.contentResolver,
                     context = activity,
-                    modelType = modelType
+                    modelType = modelType,
+                    qwen3AsrPrompt = qwen3AsrPrompt,
                 )
                 val ranges = selectedEntries.map { it.first.startTime..it.first.endTime }
                 val rangeContexts = selectedEntries.map { (entry, position) ->
