@@ -162,7 +162,7 @@ internal class SpeechToSubtitleRunner(
             contentResolver = app.contentResolver,
             context = app,
             modelType = modelType,
-            qwen3AsrPrompt = request.qwen3AsrPrompt,
+            qwen3AsrHotwords = request.qwen3AsrHotwords,
         )
 
     private fun recognizeWithTokenTimeline(
@@ -193,7 +193,7 @@ internal class SpeechToSubtitleRunner(
                 joinerPath = request.joinerPath,
                 tokensPath = request.tokensPath,
                 forcedAlignerPath = request.forcedAlignerPath,
-                qwen3AsrPrompt = request.qwen3AsrPrompt,
+                qwen3AsrHotwords = request.qwen3AsrHotwords,
             ),
         )
         return result.map { segments ->

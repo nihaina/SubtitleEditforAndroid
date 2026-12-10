@@ -73,7 +73,7 @@ fun Qwen3AsrSettingsScreen(
         topBarScrolledContainerColor = background,
     ) {
         PrimaryTabRow(selectedTabIndex = pager.currentPage, containerColor = background) {
-            listOf(R.string.qwen3_asr_transcription_tab, R.string.qwen3_asr_prompt).forEachIndexed { page, label ->
+            listOf(R.string.qwen3_asr_transcription_tab, R.string.qwen3_asr_hotwords).forEachIndexed { page, label ->
                 Tab(
                     selected = pager.currentPage == page,
                     onClick = { scope.launch { pager.animateScrollToPage(page) } },
@@ -102,7 +102,7 @@ fun Qwen3AsrSettingsScreen(
                         onOpenVadSettings = onOpenVadSettings,
                     )
                 } else {
-                    Qwen3AsrPromptSettings(settingsManager, refreshKey)
+                    Qwen3AsrHotwordsSettings(settingsManager, refreshKey)
                 }
             }
         }
@@ -110,36 +110,36 @@ fun Qwen3AsrSettingsScreen(
 }
 
 @Composable
-private fun Qwen3AsrPromptSettings(settingsManager: SettingsManager, refreshKey: Int) {
-    var enabled by remember(settingsManager, refreshKey) { mutableStateOf(settingsManager.isQwen3AsrPromptEnabled()) }
-    var prompt by remember(settingsManager, refreshKey) { mutableStateOf(settingsManager.getQwen3AsrPromptText()) }
+private fun Qwen3AsrHotwordsSettings(settingsManager: SettingsManager, refreshKey: Int) {
+    var enabled by remember(settingsManager, refreshKey) { mutableStateOf(settingsManager.isQwen3AsrHotwordsEnabled()) }
+    var hotwords by remember(settingsManager, refreshKey) { mutableStateOf(settingsManager.getQwen3AsrHotwordsText()) }
     var showHelp by rememberSaveable { mutableStateOf(false) }
 
     SettingsTileGroup {
         SettingsTileSwitchRow(
-            title = stringResource(R.string.qwen3_asr_use_prompt),
+            title = stringResource(R.string.qwen3_asr_use_hotwords),
             checked = enabled,
             onCheckedChange = {
                 enabled = it
-                settingsManager.setQwen3AsrPromptEnabled(it)
+                settingsManager.setQwen3AsrHotwordsEnabled(it)
             },
         )
         SettingsTileCard(grouped = true) {
             OutlinedTextField(
-                value = prompt,
+                value = hotwords,
                 onValueChange = {
-                    prompt = it
-                    settingsManager.setQwen3AsrPromptText(it)
+                    hotwords = it
+                    settingsManager.setQwen3AsrHotwordsText(it)
                 },
-                label = { Text(stringResource(R.string.qwen3_asr_prompt)) },
+                label = { Text(stringResource(R.string.qwen3_asr_hotwords)) },
                 minLines = 4,
                 maxLines = 8,
                 colors = settingsOutlinedTextFieldColors(),
-                modifier = Modifier.fillMaxWidth().testTag("qwen3-asr-prompt-input"),
+                modifier = Modifier.fillMaxWidth().testTag("qwen3-asr-hotwords-input"),
             )
             TextButton(onClick = { showHelp = true }, modifier = Modifier.align(Alignment.End)) {
                 Text(
-                    text = stringResource(R.string.qwen3_asr_prompt_help),
+                    text = stringResource(R.string.qwen3_asr_hotwords_help),
                     color = MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.labelSmall,
                 )
@@ -148,8 +148,8 @@ private fun Qwen3AsrPromptSettings(settingsManager: SettingsManager, refreshKey:
     }
     if (showHelp) {
         AppAlertDialog(
-            title = stringResource(R.string.qwen3_asr_prompt_help_title),
-            message = stringResource(R.string.qwen3_asr_prompt_help_message),
+            title = stringResource(R.string.qwen3_asr_hotwords_help_title),
+            message = stringResource(R.string.qwen3_asr_hotwords_help_message),
             onConfirm = { showHelp = false },
             onDismiss = { showHelp = false },
         )

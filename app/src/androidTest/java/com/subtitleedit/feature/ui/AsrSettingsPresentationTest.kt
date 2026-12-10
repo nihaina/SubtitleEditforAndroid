@@ -160,14 +160,14 @@ class AsrSettingsPresentationTest {
         compose.runOnIdle { assertEquals("Whisper", saved) }
     }
 
-    @Test fun qwenPromptPageOpensBySwipingLeftAndKeepsTheDraftWhenDisabled() {
+    @Test fun qwenHotwordsPageOpensBySwipingLeftAndKeepsTheDraftWhenDisabled() {
         val settings = SettingsManager.getInstance(compose.activity)
-        val originalPrompt = settings.getQwen3AsrPromptText()
-        val originalEnabled = settings.isQwen3AsrPromptEnabled()
-        val draft = "主题是安卓播放器。\n频繁词汇有 USB DAC、采样率。"
+        val originalHotwords = settings.getQwen3AsrHotwordsText()
+        val originalEnabled = settings.isQwen3AsrHotwordsEnabled()
+        val draft = "USB DAC\n采样率"
         try {
-            settings.setQwen3AsrPromptEnabled(false)
-            settings.setQwen3AsrPromptText("")
+            settings.setQwen3AsrHotwordsEnabled(false)
+            settings.setQwen3AsrHotwordsText("")
             compose.setContent {
                 SubtitleEditComposeTheme {
                     Qwen3AsrSettingsScreen(
@@ -181,26 +181,26 @@ class AsrSettingsPresentationTest {
             }
             compose.onNodeWithText(label(R.string.qwen3_asr_vad_switch)).assertIsDisplayed()
             compose.onNodeWithTag("qwen3-asr-settings-pager").performTouchInput { swipeLeft() }
-            val toggle = compose.onNodeWithText(label(R.string.qwen3_asr_use_prompt))
+            val toggle = compose.onNodeWithText(label(R.string.qwen3_asr_use_hotwords))
             toggle.assertIsDisplayed().assertIsOff()
-            compose.onNodeWithText(label(R.string.qwen3_asr_prompt_help)).performScrollTo().performClick()
-            compose.onNodeWithText(label(R.string.qwen3_asr_prompt_help_message)).assertIsDisplayed()
+            compose.onNodeWithText(label(R.string.qwen3_asr_hotwords_help)).performScrollTo().performClick()
+            compose.onNodeWithText(label(R.string.qwen3_asr_hotwords_help_message)).assertIsDisplayed()
             compose.onNodeWithText(label(R.string.confirm)).performClick()
             compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement(draft)
             compose.runOnIdle {
-                assertEquals(draft, settings.getQwen3AsrPromptText())
-                assertEquals("", settings.getQwen3AsrPrompt())
+                assertEquals(draft, settings.getQwen3AsrHotwordsText())
+                assertEquals("", settings.getQwen3AsrHotwords())
             }
             toggle.performScrollTo().performClick().assertIsOn()
-            compose.runOnIdle { assertEquals(draft, settings.getQwen3AsrPrompt()) }
+            compose.runOnIdle { assertEquals("USB DAC,采样率", settings.getQwen3AsrHotwords()) }
             toggle.performClick().assertIsOff()
             compose.runOnIdle {
-                assertEquals(draft, settings.getQwen3AsrPromptText())
-                assertEquals("", settings.getQwen3AsrPrompt())
+                assertEquals(draft, settings.getQwen3AsrHotwordsText())
+                assertEquals("", settings.getQwen3AsrHotwords())
             }
         } finally {
-            settings.setQwen3AsrPromptText(originalPrompt)
-            settings.setQwen3AsrPromptEnabled(originalEnabled)
+            settings.setQwen3AsrHotwordsText(originalHotwords)
+            settings.setQwen3AsrHotwordsEnabled(originalEnabled)
         }
     }
 
@@ -250,17 +250,42 @@ class AsrSettingsPresentationTest {
         }
     }
 
+    @Test fun qwenSenseVoiceTimelineDefaultsOnUntilExplicitlyDisabled() {
+        val settings = SettingsManager.getInstance(compose.activity)
+        val model = SettingsManager.ASR_MODEL_QWEN3_ASR
+        val preferences = compose.activity.getSharedPreferences("subtitle_edit_settings", 0)
+        val timelineKey = "qwen3_asr_sensevoice_timeline_enabled"
+        val hadTimelineSetting = preferences.contains(timelineKey)
+        val originalTimelineSetting = preferences.getBoolean(timelineKey, false)
+        val originalVad = settings.isAsrVadTimestampEnabled(model)
+        try {
+            settings.setAsrVadTimestampEnabled(model, false)
+            preferences.edit().remove(timelineKey).commit()
+            assertTrue(settings.isQwen3AsrSenseVoiceTimelineEnabled())
+
+            preferences.edit().putBoolean(timelineKey, false).commit()
+            assertEquals(false, settings.isQwen3AsrSenseVoiceTimelineEnabled())
+        } finally {
+            if (hadTimelineSetting) {
+                preferences.edit().putBoolean(timelineKey, originalTimelineSetting).commit()
+            } else {
+                preferences.edit().remove(timelineKey).commit()
+            }
+            settings.setAsrVadTimestampEnabled(model, originalVad)
+        }
+    }
+
     private fun label(id: Int): String = compose.activity.getString(id)
 }
 
 @RunWith(AndroidJUnit4::class)
-class QwenPromptKeyboardTest {
+class QwenHotwordsKeyboardTest {
     @get:Rule val compose = createAndroidComposeRule<Qwen3AsrSettingsActivity>()
 
-    @Test fun keyboardResizesThePromptPageOnce() {
+    @Test fun keyboardResizesTheHotwordsPageOnce() {
         val pager = compose.onNodeWithTag("qwen3-asr-settings-pager")
         pager.performTouchInput { swipeLeft() }
-        val field = compose.onNodeWithTag("qwen3-asr-prompt-input")
+        val field = compose.onNodeWithTag("qwen3-asr-hotwords-input")
         val closedBounds = pager.fetchSemanticsNode().boundsInWindow
         val initialBottomInset = compose.runOnIdle {
             ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
@@ -288,7 +313,7 @@ class QwenPromptKeyboardTest {
         assertEquals("Pager bottom should follow the top of the keyboard", expectedBottom, openBounds.bottom, tolerance)
         assertEquals(closedBounds.top, openBounds.top, tolerance)
         field.assertIsDisplayed()
-        compose.onNodeWithText(compose.activity.getString(R.string.qwen3_asr_prompt_help))
+        compose.onNodeWithText(compose.activity.getString(R.string.qwen3_asr_hotwords_help))
             .performScrollTo().assertIsDisplayed()
         compose.runOnIdle {
             val window = compose.activity.window

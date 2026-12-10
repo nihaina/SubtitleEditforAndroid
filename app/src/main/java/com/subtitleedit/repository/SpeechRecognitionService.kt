@@ -18,7 +18,7 @@ internal interface SpeechRecognitionService {
         context: Context,
         modelType: String = SettingsManager.ASR_MODEL_WHISPER,
         tokenTimestampExperiment: Boolean = false,
-        qwen3AsrPrompt: String = "",
+        qwen3AsrHotwords: String = "",
         senseVoiceProvider: String? = null,
         senseVoiceNpuDurationSeconds: Int? = null,
     ): WhisperRecognizer

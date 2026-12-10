@@ -17,7 +17,7 @@ internal class DefaultSpeechRecognitionService : SpeechRecognitionService {
         context: Context,
         modelType: String,
         tokenTimestampExperiment: Boolean,
-        qwen3AsrPrompt: String,
+        qwen3AsrHotwords: String,
         senseVoiceProvider: String?,
         senseVoiceNpuDurationSeconds: Int?,
     ) = WhisperRecognizer(
@@ -32,7 +32,7 @@ internal class DefaultSpeechRecognitionService : SpeechRecognitionService {
         context = context,
         modelType = modelType,
         tokenTimestampExperiment = tokenTimestampExperiment,
-        qwen3AsrPrompt = qwen3AsrPrompt,
+        qwen3AsrHotwords = qwen3AsrHotwords,
         senseVoiceProvider = senseVoiceProvider,
         senseVoiceNpuDurationSeconds = senseVoiceNpuDurationSeconds,
     )

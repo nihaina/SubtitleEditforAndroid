@@ -25,15 +25,15 @@ class Qwen3AsrChunkerTest {
     }
 
     @Test
-    fun contextReservesPromptTokensWithoutReducingOutputOrMinimumAudio() {
-        for ((cache, contextTokens) in mapOf(128 to 12, 256 to 44, 512 to 128, 4096 to 128)) {
+    fun hotwordsReservePromptTokensWithoutReducingOutputOrMinimumAudio() {
+        for ((cache, hotwordTokens) in mapOf(128 to 12, 256 to 44, 512 to 128, 4096 to 128)) {
             val baseline = Qwen3AsrBudget.fromCacheLength(cache)
-            val budget = Qwen3AsrBudget.fromCacheLength(cache, hasContext = true)
+            val budget = Qwen3AsrBudget.fromCacheLength(cache, hasHotwords = true)
 
-            assertEquals(0, baseline.contextTokens)
-            assertEquals(contextTokens, budget.contextTokens)
+            assertEquals(0, baseline.hotwordTokens)
+            assertEquals(hotwordTokens, budget.hotwordTokens)
             assertEquals(baseline.outputTokens, budget.outputTokens)
-            assertEquals(baseline.audioTokens - budget.contextTokens, budget.audioTokens)
+            assertEquals(baseline.audioTokens - budget.hotwordTokens, budget.audioTokens)
             assertTrue(budget.accepts(Qwen3AsrBudget.MIN_SAMPLES))
             assertTrue(Qwen3AsrChunker(budget).maxSamples < baseline.maxSamples)
         }

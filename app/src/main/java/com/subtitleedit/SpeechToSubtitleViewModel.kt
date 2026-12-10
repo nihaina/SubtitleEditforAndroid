@@ -404,8 +404,8 @@ internal class SpeechToSubtitleViewModel(
             overwriteOutput = overwriteOutput,
             addToAutoTranslate = currentState.addToAutoTranslate,
             disableVadForTxt = currentState.disableVadForTxt,
-            qwen3AsrPrompt = if (modelType == SettingsManager.ASR_MODEL_QWEN3_ASR) {
-                settingsManager.getQwen3AsrPrompt()
+            qwen3AsrHotwords = if (modelType == SettingsManager.ASR_MODEL_QWEN3_ASR) {
+                settingsManager.getQwen3AsrHotwords()
             } else "",
             senseVoiceTimeline = if (shouldUseQwenSenseVoiceTimeline()) {
                 val provider = settingsManager.getSenseVoiceProvider()

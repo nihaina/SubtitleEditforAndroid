@@ -40,7 +40,7 @@ internal data class SpeechToSubtitleRequest(
     val overwriteOutput: Boolean,
     val addToAutoTranslate: Boolean,
     val disableVadForTxt: Boolean,
-    val qwen3AsrPrompt: String = "",
+    val qwen3AsrHotwords: String = "",
     val senseVoiceTimeline: SenseVoiceTimelineConfig? = null,
 )
 
@@ -93,7 +93,7 @@ internal class SpeechToSubtitleTaskStore(private val context: Context, id: UUID)
             .put("overwriteOutput", request.overwriteOutput)
             .put("addToAutoTranslate", request.addToAutoTranslate)
             .put("disableVadForTxt", request.disableVadForTxt)
-            .put("qwen3AsrPrompt", request.qwen3AsrPrompt.takeIf(String::isNotEmpty))
+            .put("qwen3AsrHotwords", request.qwen3AsrHotwords.takeIf(String::isNotEmpty))
             .put("senseVoiceTimeline", request.senseVoiceTimeline?.let { timeline ->
                 JSONObject()
                     .put("modelPath", timeline.modelPath)
@@ -137,7 +137,10 @@ internal class SpeechToSubtitleTaskStore(private val context: Context, id: UUID)
             overwriteOutput = json.getBoolean("overwriteOutput"),
             addToAutoTranslate = json.getBoolean("addToAutoTranslate"),
             disableVadForTxt = json.getBoolean("disableVadForTxt"),
-            qwen3AsrPrompt = json.optString("qwen3AsrPrompt", ""),
+            qwen3AsrHotwords = json.optString("qwen3AsrHotwords", "").lineSequence()
+                .map { it.trim() }
+                .filter(String::isNotEmpty)
+                .joinToString(","),
             senseVoiceTimeline = json.optJSONObject("senseVoiceTimeline")?.let { timeline ->
                 SenseVoiceTimelineConfig(
                     modelPath = timeline.getString("modelPath"),

@@ -155,7 +155,7 @@ class TokenTimestampGenerator(context: Context) {
                     contentResolver = appContext.contentResolver,
                     context = appContext,
                     modelType = SettingsManager.ASR_MODEL_QWEN3_ASR,
-                    qwen3AsrPrompt = modelConfig.qwen3AsrPrompt,
+                    qwen3AsrHotwords = modelConfig.qwen3AsrHotwords,
                 )
                 val recognized = recognizer.recognizeQwenChunks(
                     audioFile = pcmFile,
@@ -313,7 +313,7 @@ class TokenTimestampGenerator(context: Context) {
         val joinerPath: String = "",
         val tokensPath: String = "",
         val forcedAlignerPath: String = "",
-        val qwen3AsrPrompt: String = "",
+        val qwen3AsrHotwords: String = "",
     )
 
     companion object {
@@ -445,7 +445,7 @@ class TokenTimestampGenerator(context: Context) {
                         joinerPath = settings.getQwen3AsrConvFrontendPath(variant),
                         tokensPath = settings.getQwen3AsrTokenizerPath(variant),
                         forcedAlignerPath = settings.getQwen3ForcedAlignerPath(),
-                        qwen3AsrPrompt = settings.getQwen3AsrPrompt(),
+                        qwen3AsrHotwords = settings.getQwen3AsrHotwords(),
                     )
                 }
                 else -> ModelConfig(modelType = SettingsManager.ASR_MODEL_WHISPER)

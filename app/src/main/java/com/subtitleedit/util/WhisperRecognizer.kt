@@ -31,7 +31,7 @@ class WhisperRecognizer(
     private val context: Context,
     private val modelType: String = SettingsManager.ASR_MODEL_WHISPER,
     private val tokenTimestampExperiment: Boolean = false,
-    private val qwen3AsrPrompt: String = "",
+    private val qwen3AsrHotwords: String = "",
     private val senseVoiceProvider: String? = null,
     private val senseVoiceNpuDurationSeconds: Int? = null,
 ) {
@@ -246,10 +246,10 @@ class WhisperRecognizer(
             }
             qwenChunker = if (isQwen3Asr()) {
                 val cacheLength = Qwen3AsrModelBudget.readCacheLength(File(requireNotNull(decoderFile)))
-                val budget = Qwen3AsrBudget.fromCacheLength(cacheLength, hasContext = qwen3AsrPrompt.isNotBlank())
+                val budget = Qwen3AsrBudget.fromCacheLength(cacheLength, hasHotwords = qwen3AsrHotwords.isNotBlank())
                 Qwen3AsrChunker(budget).also {
                     Log.i(TAG, "Qwen 分块预算：KV=${cacheLength ?: "dynamic"}, " +
-                        "总量=${it.budget.totalTokens}, 提示词预留=${it.budget.promptTokens}, " +
+                        "总量=${it.budget.totalTokens}, 热词预留=${it.budget.hotwordTokens}, " +
                         "生成预留=${it.budget.outputTokens}, 音频=${it.budget.audioTokens}, " +
                         "块长上限=${it.maxSamples * 1000L / SAMPLE_RATE}ms")
                 }
@@ -1010,11 +1010,11 @@ class WhisperRecognizer(
 
             Log.d(TAG, "创建 stream...")
             val stream = try {
-                val hotwords = if (supportsHotwords()) buildSpeechHotwords() else ""
-                if (hotwords.isEmpty()) {
+                if (isQwen3Asr()) {
                     rec.createStream()
                 } else {
-                    rec.createStream(hotwords)
+                    val hotwords = if (supportsHotwords()) buildSpeechHotwords() else ""
+                    if (hotwords.isEmpty()) rec.createStream() else rec.createStream(hotwords)
                 }
             } catch (e: Exception) {
                 if (isQwen3Asr()) throw e
@@ -1323,11 +1323,7 @@ class WhisperRecognizer(
 
     private fun configureQwenStream(stream: OfflineStream) {
         Qwen3AsrLanguageMapper.toModelLanguage(language)?.let { stream.setOption("language", it) }
-        val budget = requireNotNull(qwenChunker).budget
-        if (budget.contextTokens > 0) {
-            stream.setOption("max_context_tokens", budget.contextTokens.toString())
-            stream.setOption("context", qwen3AsrPrompt)
-        }
+        if (qwen3AsrHotwords.isNotBlank()) stream.setOption("hotwords", qwen3AsrHotwords)
     }
 
     /**

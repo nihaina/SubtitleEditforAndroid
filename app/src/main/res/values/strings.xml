@@ -566,11 +566,11 @@
     <string name="activity_speech_to_subtitle_settings_text_55">ASR转录</string>
     <string name="qwen3_asr_settings_title">Qwen3-ASR 配置</string>
     <string name="qwen3_asr_transcription_tab">转录配置</string>
-    <string name="qwen3_asr_prompt">提示词</string>
-    <string name="qwen3_asr_use_prompt">使用提示词</string>
-    <string name="qwen3_asr_prompt_help">帮助</string>
-    <string name="qwen3_asr_prompt_help_title">如何填写提示词</string>
-    <string name="qwen3_asr_prompt_help_message">简要写下要转录的音频主题，并列出频繁出现的人名、地名、产品名或专业词汇。开启提示词后，Qwen3-ASR 会在转录时参考这些信息。过长的提示词会被截断。\n\n例如，这是一段关于安卓播放器的讨论，常见词汇有 USB DAC、采样率、音量回读。</string>
+    <string name="qwen3_asr_hotwords">热词</string>
+    <string name="qwen3_asr_use_hotwords">启用热词</string>
+    <string name="qwen3_asr_hotwords_help">帮助</string>
+    <string name="qwen3_asr_hotwords_help_title">如何填写热词</string>
+    <string name="qwen3_asr_hotwords_help_message">每行填写一个容易识别错的人名、地名、产品名或专业词汇。Qwen3-ASR 会把这些词作为识别提示，但不保证每个词都能正确识别。热词过多会占用音频上下文空间，建议只填写关键术语。\n\n例如：\nUSB DAC\n采样率\n音量回读</string>
     <string name="llm_settings_title">LLM 配置</string>
     <string name="llm_settings_section">本地 LLM</string>
     <string name="llm_settings_repack_title">启用重打包</string>
