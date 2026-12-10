@@ -21,6 +21,7 @@ class Qwen3AsrSettingsActivity : AppComposeActivity() {
                 Qwen3AsrSettingsScreen(
                     settingsManager = viewModel.settingsManager,
                     forcedAlignmentAvailable = state.forcedAlignmentAvailable,
+                    senseVoiceAvailable = state.senseVoiceAvailable,
                     refreshKey = state.refreshKey,
                     onNavigateBack = { onBackPressedDispatcher.onBackPressed() },
                     onOpenVadSettings = {

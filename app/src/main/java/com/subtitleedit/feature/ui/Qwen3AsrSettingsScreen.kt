@@ -55,7 +55,8 @@ fun Qwen3AsrSettingsScreen(
     forcedAlignmentAvailable: Boolean,
     refreshKey: Int,
     onNavigateBack: () -> Unit,
-    onOpenVadSettings: () -> Unit
+    onOpenVadSettings: () -> Unit,
+    senseVoiceAvailable: Boolean = false,
 ) {
     val pager = rememberPagerState { 2 }
     val scope = rememberCoroutineScope()
@@ -93,7 +94,13 @@ fun Qwen3AsrSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(AppSpacing.CardGap),
             ) {
                 if (page == 0) {
-                    Qwen3AsrTimelineSettings(settingsManager, forcedAlignmentAvailable, refreshKey, onOpenVadSettings)
+                    Qwen3AsrTimelineSettings(
+                        settingsManager = settingsManager,
+                        forcedAlignmentAvailable = forcedAlignmentAvailable,
+                        senseVoiceAvailable = senseVoiceAvailable,
+                        refreshKey = refreshKey,
+                        onOpenVadSettings = onOpenVadSettings,
+                    )
                 } else {
                     Qwen3AsrPromptSettings(settingsManager, refreshKey)
                 }
@@ -153,6 +160,7 @@ private fun Qwen3AsrPromptSettings(settingsManager: SettingsManager, refreshKey:
 private fun Qwen3AsrTimelineSettings(
     settingsManager: SettingsManager,
     forcedAlignmentAvailable: Boolean,
+    senseVoiceAvailable: Boolean,
     refreshKey: Int,
     onOpenVadSettings: () -> Unit,
 ) {
@@ -166,6 +174,7 @@ private fun Qwen3AsrTimelineSettings(
             forcedAlignment = forcedAlignmentAvailable && settingsManager.isSpeechTokenTimestampEnabled(
                 SettingsManager.ASR_MODEL_QWEN3_ASR
             ),
+            senseVoiceTimeline = settingsManager.isQwen3AsrSenseVoiceTimelineEnabled(),
             mergeSegments = settingsManager.isSpeechTokenTimestampMergeEnabled(
                 SettingsManager.ASR_MODEL_QWEN3_ASR
             ),
@@ -191,6 +200,7 @@ private fun Qwen3AsrTimelineSettings(
     var useVadTimestamp by rememberSaveable(refreshKey) { mutableStateOf(initial.useVadTimestamp) }
     var dynamicPaddingEnabled by rememberSaveable(refreshKey) { mutableStateOf(initial.dynamicPaddingEnabled) }
     var forcedAlignment by rememberSaveable(refreshKey) { mutableStateOf(initial.forcedAlignment) }
+    var senseVoiceTimeline by rememberSaveable(refreshKey) { mutableStateOf(initial.senseVoiceTimeline) }
     var mergeSegments by rememberSaveable(refreshKey) { mutableStateOf(initial.mergeSegments) }
     var smartMerge by rememberSaveable(refreshKey) { mutableStateOf(initial.smartMerge) }
     var filterLongMerge by rememberSaveable(refreshKey) { mutableStateOf(initial.filterLongMerge) }
@@ -218,6 +228,7 @@ private fun Qwen3AsrTimelineSettings(
                 if (!enabled) {
                     forcedAlignment = forcedAlignmentAvailable &&
                         settingsManager.isSpeechTokenTimestampEnabled(SettingsManager.ASR_MODEL_QWEN3_ASR)
+                    senseVoiceTimeline = settingsManager.isQwen3AsrSenseVoiceTimelineEnabled()
                 }
             },
         )
@@ -244,10 +255,31 @@ private fun Qwen3AsrTimelineSettings(
                 enabled = forcedAlignmentAvailable,
                 onCheckedChange = { enabled ->
                     forcedAlignment = enabled
+                    if (enabled) senseVoiceTimeline = false
                     settingsManager.setSpeechTokenTimestampEnabled(enabled, SettingsManager.ASR_MODEL_QWEN3_ASR)
                 },
             )
-            if (!forcedAlignmentAvailable) {
+            SettingsTileSwitchRow(
+                title = stringResource(R.string.qwen3_asr_sensevoice_timeline_switch),
+                description = stringResource(R.string.qwen3_asr_sensevoice_timeline_hint),
+                checked = senseVoiceTimeline,
+                enabled = senseVoiceAvailable || senseVoiceTimeline,
+                onCheckedChange = { enabled ->
+                    senseVoiceTimeline = enabled
+                    if (enabled) forcedAlignment = false
+                    settingsManager.setQwen3AsrSenseVoiceTimelineEnabled(enabled)
+                },
+            )
+            if (!senseVoiceAvailable) {
+                SettingsTileCard(grouped = true) {
+                    Text(
+                        text = stringResource(R.string.qwen3_asr_sensevoice_timeline_missing),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            if (!senseVoiceTimeline && !forcedAlignmentAvailable) {
                 SettingsTileCard(grouped = true) {
                     Text(
                         text = stringResource(R.string.qwen3_asr_forced_alignment_missing),
@@ -256,79 +288,81 @@ private fun Qwen3AsrTimelineSettings(
                     )
                 }
             }
-            SettingsTileSwitchRow(
-                title = stringResource(R.string.activity_speech_to_subtitle_settings_text_50),
-                description = stringResource(R.string.qwen3_asr_merge_hint),
-                checked = mergeSegments,
-                enabled = alignerEnabled,
-                onCheckedChange = { enabled ->
-                    mergeSegments = enabled
-                    settingsManager.setSpeechTokenTimestampMergeEnabled(enabled, SettingsManager.ASR_MODEL_QWEN3_ASR)
-                },
-            )
-            AsrMergeGapTile(
-                value = mergeGapMs,
-                valueText = mergeGapText,
-                enabled = mergeEnabled,
-                onValueChange = { value ->
-                    val gap = ((value.roundToInt().coerceIn(0, 5000) + 25) / 50) * 50
-                    mergeGapMs = gap
-                    mergeGapText = gap.toString()
-                    settingsManager.setSpeechTokenTimestampMergeGapMs(gap, SettingsManager.ASR_MODEL_QWEN3_ASR)
-                },
-                onTextChange = { input ->
-                    mergeGapText = input
-                    input.toIntOrNull()?.let { value ->
-                        val snapped = ((value.coerceIn(0, 5000) + 25) / 50) * 50
-                        mergeGapMs = snapped
-                        if (input != snapped.toString()) {
-                            mergeGapText = snapped.toString()
+            if (!senseVoiceTimeline) {
+                SettingsTileSwitchRow(
+                    title = stringResource(R.string.activity_speech_to_subtitle_settings_text_50),
+                    description = stringResource(R.string.qwen3_asr_merge_hint),
+                    checked = mergeSegments,
+                    enabled = alignerEnabled,
+                    onCheckedChange = { enabled ->
+                        mergeSegments = enabled
+                        settingsManager.setSpeechTokenTimestampMergeEnabled(enabled, SettingsManager.ASR_MODEL_QWEN3_ASR)
+                    },
+                )
+                AsrMergeGapTile(
+                    value = mergeGapMs,
+                    valueText = mergeGapText,
+                    enabled = mergeEnabled,
+                    onValueChange = { value ->
+                        val gap = ((value.roundToInt().coerceIn(0, 5000) + 25) / 50) * 50
+                        mergeGapMs = gap
+                        mergeGapText = gap.toString()
+                        settingsManager.setSpeechTokenTimestampMergeGapMs(gap, SettingsManager.ASR_MODEL_QWEN3_ASR)
+                    },
+                    onTextChange = { input ->
+                        mergeGapText = input
+                        input.toIntOrNull()?.let { value ->
+                            val snapped = ((value.coerceIn(0, 5000) + 25) / 50) * 50
+                            mergeGapMs = snapped
+                            if (input != snapped.toString()) {
+                                mergeGapText = snapped.toString()
+                            }
+                            settingsManager.setSpeechTokenTimestampMergeGapMs(snapped, SettingsManager.ASR_MODEL_QWEN3_ASR)
                         }
-                        settingsManager.setSpeechTokenTimestampMergeGapMs(snapped, SettingsManager.ASR_MODEL_QWEN3_ASR)
-                    }
-                },
-            )
-            SettingsTileSwitchRow(
-                title = stringResource(R.string.speech_merge_smart),
-                description = stringResource(R.string.speech_merge_smart_hint),
-                checked = smartMerge,
-                enabled = mergeEnabled,
-                onCheckedChange = { enabled ->
-                    smartMerge = enabled
-                    settingsManager.setSpeechTokenTimestampSmartMergeEnabled(enabled, SettingsManager.ASR_MODEL_QWEN3_ASR)
-                },
-            )
-            SettingsTileSwitchRow(
-                title = stringResource(R.string.speech_merge_filter_long),
-                checked = filterLongMerge,
-                enabled = smartOptionsEnabled,
-                onCheckedChange = { enabled ->
-                    filterLongMerge = enabled
-                    settingsManager.setSpeechTokenTimestampLongSegmentFilterEnabled(enabled, SettingsManager.ASR_MODEL_QWEN3_ASR)
-                },
-            )
-            AsrMergeMaxCharactersTile(
-                value = maxCharacters,
-                enabled = maxCharactersEnabled,
-                onValueChange = { value ->
-                    val count = value.roundToInt().coerceIn(15, 50)
-                    maxCharacters = count
-                    settingsManager.setSpeechTokenTimestampMergeMaxCharacters(count, SettingsManager.ASR_MODEL_QWEN3_ASR)
-                },
-            )
-            AsrPunctuationSplitSettings(
-                checked = punctuationSplit,
-                selectedPunctuation = splitPunctuation,
-                enabled = smartOptionsEnabled,
-                onCheckedChange = { enabled ->
-                    punctuationSplit = enabled
-                    settingsManager.setSpeechTokenTimestampPunctuationSplitEnabled(enabled, SettingsManager.ASR_MODEL_QWEN3_ASR)
-                },
-                onPunctuationChange = { punctuation ->
-                    splitPunctuation = punctuation
-                    settingsManager.setSpeechTokenTimestampSplitPunctuation(punctuation, SettingsManager.ASR_MODEL_QWEN3_ASR)
-                },
-            )
+                    },
+                )
+                SettingsTileSwitchRow(
+                    title = stringResource(R.string.speech_merge_smart),
+                    description = stringResource(R.string.speech_merge_smart_hint),
+                    checked = smartMerge,
+                    enabled = mergeEnabled,
+                    onCheckedChange = { enabled ->
+                        smartMerge = enabled
+                        settingsManager.setSpeechTokenTimestampSmartMergeEnabled(enabled, SettingsManager.ASR_MODEL_QWEN3_ASR)
+                    },
+                )
+                SettingsTileSwitchRow(
+                    title = stringResource(R.string.speech_merge_filter_long),
+                    checked = filterLongMerge,
+                    enabled = smartOptionsEnabled,
+                    onCheckedChange = { enabled ->
+                        filterLongMerge = enabled
+                        settingsManager.setSpeechTokenTimestampLongSegmentFilterEnabled(enabled, SettingsManager.ASR_MODEL_QWEN3_ASR)
+                    },
+                )
+                AsrMergeMaxCharactersTile(
+                    value = maxCharacters,
+                    enabled = maxCharactersEnabled,
+                    onValueChange = { value ->
+                        val count = value.roundToInt().coerceIn(15, 50)
+                        maxCharacters = count
+                        settingsManager.setSpeechTokenTimestampMergeMaxCharacters(count, SettingsManager.ASR_MODEL_QWEN3_ASR)
+                    },
+                )
+                AsrPunctuationSplitSettings(
+                    checked = punctuationSplit,
+                    selectedPunctuation = splitPunctuation,
+                    enabled = smartOptionsEnabled,
+                    onCheckedChange = { enabled ->
+                        punctuationSplit = enabled
+                        settingsManager.setSpeechTokenTimestampPunctuationSplitEnabled(enabled, SettingsManager.ASR_MODEL_QWEN3_ASR)
+                    },
+                    onPunctuationChange = { punctuation ->
+                        splitPunctuation = punctuation
+                        settingsManager.setSpeechTokenTimestampSplitPunctuation(punctuation, SettingsManager.ASR_MODEL_QWEN3_ASR)
+                    },
+                )
+            }
         }
     }
 }
@@ -337,6 +371,7 @@ private data class Qwen3AsrSettingsValues(
     val useVadTimestamp: Boolean,
     val dynamicPaddingEnabled: Boolean,
     val forcedAlignment: Boolean,
+    val senseVoiceTimeline: Boolean,
     val mergeSegments: Boolean,
     val smartMerge: Boolean,
     val filterLongMerge: Boolean,

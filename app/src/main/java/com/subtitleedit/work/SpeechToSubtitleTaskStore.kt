@@ -41,6 +41,16 @@ internal data class SpeechToSubtitleRequest(
     val addToAutoTranslate: Boolean,
     val disableVadForTxt: Boolean,
     val qwen3AsrPrompt: String = "",
+    val senseVoiceTimeline: SenseVoiceTimelineConfig? = null,
+)
+
+internal data class SenseVoiceTimelineConfig(
+    val modelPath: String,
+    val tokensPath: String,
+    val useVad: Boolean,
+    val useTokenTimeline: Boolean,
+    val provider: String,
+    val npuDurationSeconds: Int,
 )
 
 internal data class SpeechToSubtitleContent(val text: String, val segmentCount: Int)
@@ -84,6 +94,15 @@ internal class SpeechToSubtitleTaskStore(private val context: Context, id: UUID)
             .put("addToAutoTranslate", request.addToAutoTranslate)
             .put("disableVadForTxt", request.disableVadForTxt)
             .put("qwen3AsrPrompt", request.qwen3AsrPrompt.takeIf(String::isNotEmpty))
+            .put("senseVoiceTimeline", request.senseVoiceTimeline?.let { timeline ->
+                JSONObject()
+                    .put("modelPath", timeline.modelPath)
+                    .put("tokensPath", timeline.tokensPath)
+                    .put("useVad", timeline.useVad)
+                    .put("useTokenTimeline", timeline.useTokenTimeline)
+                    .put("provider", timeline.provider)
+                    .put("npuDurationSeconds", timeline.npuDurationSeconds)
+            })
             .toString())
     }
 
@@ -119,6 +138,16 @@ internal class SpeechToSubtitleTaskStore(private val context: Context, id: UUID)
             addToAutoTranslate = json.getBoolean("addToAutoTranslate"),
             disableVadForTxt = json.getBoolean("disableVadForTxt"),
             qwen3AsrPrompt = json.optString("qwen3AsrPrompt", ""),
+            senseVoiceTimeline = json.optJSONObject("senseVoiceTimeline")?.let { timeline ->
+                SenseVoiceTimelineConfig(
+                    modelPath = timeline.getString("modelPath"),
+                    tokensPath = timeline.getString("tokensPath"),
+                    useVad = timeline.getBoolean("useVad"),
+                    useTokenTimeline = timeline.getBoolean("useTokenTimeline"),
+                    provider = timeline.getString("provider"),
+                    npuDurationSeconds = timeline.getInt("npuDurationSeconds"),
+                )
+            },
         )
     }
 

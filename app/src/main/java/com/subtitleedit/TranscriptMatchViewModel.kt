@@ -15,6 +15,7 @@ import com.subtitleedit.nativebridge.PcmFormat
 import com.subtitleedit.repository.DefaultSubtitleRepository
 import com.subtitleedit.task.LongTaskController
 import com.subtitleedit.task.TaskProgress
+import com.subtitleedit.util.AsrLanguageCatalog
 import com.subtitleedit.util.DirectoryDisplayPath
 import com.subtitleedit.util.FileUtils
 import com.subtitleedit.util.Qwen3ForcedAlignerModelFiles
@@ -57,13 +58,13 @@ internal class TranscriptMatchViewModel(application: Application) :
             textFileName = application.getString(R.string.transcript_match_unselected),
             audioFileName = application.getString(R.string.transcript_match_unselected),
             outputDirectory = "",
-            selectedLanguage = SettingsManager.TRANSCRIPTION_LANGUAGE_OPTIONS.drop(1).first()
+            selectedLanguage = AsrLanguageCatalog.qwenForcedAlignerOptions.first().label
         )
     ) {
     companion object { private const val OUTPUT_DIRECTORY_KEY = "transcript_match" }
 
     val formats = listOf("SRT", "LRC", "VTT")
-    val languages = SettingsManager.TRANSCRIPTION_LANGUAGE_OPTIONS.drop(1)
+    val languages = AsrLanguageCatalog.qwenForcedAlignerOptions.map { it.label }
     private val settings = SettingsManager.getInstance(application)
     private val taskController = LongTaskController(dependencies.taskStateStore, "transcript-match")
     private var textUri: Uri? = null

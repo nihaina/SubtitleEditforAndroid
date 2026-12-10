@@ -586,10 +586,13 @@
     <string name="qwen3_asr_vad_title">使用 VAD 打轴</string>
     <string name="asr_vad_settings_entry">VAD 配置</string>
     <string name="qwen3_asr_vad_switch">使用 VAD 检测并划分语音段</string>
-    <string name="qwen3_asr_vad_hint">开启后使用 VAD 打轴；关闭后可选择强制对齐模型划分语音段</string>
+    <string name="qwen3_asr_vad_hint">开启后使用 VAD 打轴。关闭后可使用强制对齐模型或 SenseVoice 划分语音段。</string>
     <string name="qwen3_asr_forced_alignment_switch">使用强制对齐模型划分语音段</string>
     <string name="qwen3_asr_forced_alignment_hint">先用 Qwen3-ASR 转录，再用配套的 ForcedAligner 对齐文本并生成时间轴</string>
     <string name="qwen3_asr_forced_alignment_missing">Qwen3-ASR 或 ForcedAligner 模型文件配置不完整，请先在模型导入中完成配置</string>
+    <string name="qwen3_asr_sensevoice_timeline_switch">使用 SenseVoice 模型划分语音段</string>
+    <string name="qwen3_asr_sensevoice_timeline_hint">按 SenseVoice 的 ASR 配置生成字幕，清理标点后用 Qwen3-ASR 逐段重新识别。</string>
+    <string name="qwen3_asr_sensevoice_timeline_missing">当前 SenseVoice 模型不可用，请在模型导入中检查所选运行方式和模型文件。</string>
     <string name="qwen3_asr_merge_hint">开启后，按所选间隔模式合并强制对齐结果中的相邻字幕段，并按顺序拼接文本</string>
     <string name="activity_model_management_qwen_aligner_title">Qwen3 ForcedAligner 模型</string>
     <string name="activity_model_management_qwen_aligner_hint">点击蓝色按钮一键下载到 Download 模型目录；手动选择可从设备本地任意文件夹多选配套的 .onnx 和 .onnx.data 文件，直接使用原文件，不复制。请保留原文件名；0.6B / 1.7B 共用。</string>

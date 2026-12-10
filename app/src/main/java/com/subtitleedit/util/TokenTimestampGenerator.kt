@@ -332,6 +332,13 @@ class TokenTimestampGenerator(context: Context) {
             return isConfigured(context, currentModelConfig(settings))
         }
 
+        internal fun isSenseVoiceConfigured(context: Context): Boolean {
+            val settings = SettingsManager.getInstance(context.applicationContext)
+            val provider = settings.getSenseVoiceProvider()
+            return canReadPath(context, settings.getSenseVoiceModelPath(provider)) &&
+                canReadPath(context, settings.getSenseVoiceTokensPath(provider))
+        }
+
         fun modelPath(settingsManager: SettingsManager): String =
             if (settingsManager.getAsrModelType() == SettingsManager.ASR_MODEL_QWEN3_ASR) {
                 settingsManager.getQwen3ForcedAlignerPath()

@@ -15,6 +15,8 @@ import com.subtitleedit.adapter.TranslationPreviewItem
 import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.repository.DefaultSpeechRecognitionService
 import com.subtitleedit.repository.SpeechRecognitionService
+import com.subtitleedit.util.AsrLanguageCatalog
+import com.subtitleedit.util.AsrLanguageOption
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.WhisperRecognizer
 import java.io.File
@@ -115,21 +117,25 @@ internal class EditorTranscribeController(
             return
         }
 
-        val fixedJapanese = modelType == SettingsManager.ASR_MODEL_HAAS
-        val (dialogView, languageSpinner) =
-            createLanguageView(selectedEntries.size, if (fixedJapanese) "ja" else sourceLanguageId)
-        languageSpinner.isEnabled = !fixedJapanese
+        val languageOptions = AsrLanguageCatalog.optionsFor(modelType)
+        val selectedLanguage = languageOptions.firstOrNull { it.id == sourceLanguageId }
+            ?: languageOptions.first()
+        val fixedLanguage = languageOptions.size == 1
+        val (dialogView, languageSpinner) = createLanguageView(
+            selectedEntries.size,
+            languageOptions,
+            selectedLanguage,
+        )
+        languageSpinner.isEnabled = !fixedLanguage
         AlertDialog.Builder(activity)
             .setTitle("快速转录")
             .setView(dialogView)
             .setPositiveButton("开始转录") { _, _ ->
-                val selectedLanguageId = SettingsManager.TRANSCRIPTION_LANGUAGE_IDS[
-                    languageSpinner.selectedItemPosition.coerceIn(
-                        0,
-                        SettingsManager.TRANSCRIPTION_LANGUAGE_IDS.lastIndex
-                    )
-                ]
-                if (!fixedJapanese) settings.setQuickTranscribeSourceLanguageId(selectedLanguageId)
+                val selectedLanguage = languageOptions[languageSpinner.selectedItemPosition.coerceIn(
+                    0,
+                    languageOptions.lastIndex,
+                )]
+                if (!fixedLanguage) settings.setQuickTranscribeSourceLanguageId(selectedLanguage.id)
                 startTranscription(
                     selectedEntries,
                     timelineEntries,
@@ -139,7 +145,7 @@ internal class EditorTranscribeController(
                     joinerPath,
                     tokensPath,
                     modelType,
-                    settings.transcriptionLanguageLabel(selectedLanguageId),
+                    selectedLanguage.label,
                     audioCacheKey,
                     audioStreamIndex,
                     qwen3AsrPrompt = if (modelType == SettingsManager.ASR_MODEL_QWEN3_ASR) {
@@ -161,7 +167,8 @@ internal class EditorTranscribeController(
 
     private fun createLanguageView(
         selectedCount: Int,
-        sourceLanguageId: String
+        languageOptions: List<AsrLanguageOption>,
+        selectedLanguage: AsrLanguageOption,
     ): Pair<LinearLayout, Spinner> {
         val horizontalPadding = (16 * activity.resources.displayMetrics.density).toInt()
         val container = LinearLayout(activity).apply {
@@ -181,13 +188,12 @@ internal class EditorTranscribeController(
             val spinnerAdapter = ArrayAdapter(
                 activity,
                 android.R.layout.simple_spinner_item,
-                SettingsManager.TRANSCRIPTION_LANGUAGE_OPTIONS
+                languageOptions.map(AsrLanguageOption::label)
             )
             spinnerAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
             adapter = spinnerAdapter
             setSelection(
-                SettingsManager.TRANSCRIPTION_LANGUAGE_IDS.indexOf(sourceLanguageId)
-                    .coerceAtLeast(0)
+                languageOptions.indexOfFirst { it.id == selectedLanguage.id }.coerceAtLeast(0)
             )
         }
         container.addView(summary)

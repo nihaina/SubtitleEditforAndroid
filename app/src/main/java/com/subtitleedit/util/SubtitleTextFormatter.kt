@@ -14,6 +14,13 @@ data class SubtitleFormattingOptions(
 enum class PunctuationReplacementScope { INNER, END }
 
 object SubtitleTextFormatter {
+    internal const val DEFAULT_BOUNDARY_PUNCTUATION = "。．.，,、？?！!：:；;…"
+
+    internal val defaultPunctuationCleanup = SubtitleFormattingOptions(
+        startPunctuation = DEFAULT_BOUNDARY_PUNCTUATION.toSet(),
+        endPunctuation = DEFAULT_BOUNDARY_PUNCTUATION.toSet(),
+    )
+
     fun format(text: String, options: SubtitleFormattingOptions): String {
         if ('\n' !in text) return formatLine(text, options)
 

@@ -60,6 +60,7 @@ import com.subtitleedit.ui.settings.settingsSecondaryTextColor
 import com.subtitleedit.ui.settings.settingsTileColor
 import com.subtitleedit.util.AsrPunctuationOptions
 import com.subtitleedit.util.PunctuationReplacementScope
+import com.subtitleedit.util.SubtitleTextFormatter
 
 data class SubtitleFormatEditorRow(
     val entryPosition: Int,
@@ -79,7 +80,6 @@ data class SubtitleFormatEditorOptions(
 )
 
 private val punctuationOptions = AsrPunctuationOptions.choices.map { it.single() }
-private const val boundaryPunctuationDefaults = "。．.，,、？?！!：:；;…"
 private val addEndPunctuationOptions = listOf("", "。", ".", "！", "!", "？", "?", "，", ",", "…")
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -107,8 +107,8 @@ fun SubtitleFormatEditorScreen(
 ) {
     var removeSpaces by rememberSaveable { mutableStateOf(false) }
     var innerPunctuation by rememberSaveable { mutableStateOf("") }
-    var startPunctuation by rememberSaveable { mutableStateOf(boundaryPunctuationDefaults) }
-    var endPunctuation by rememberSaveable { mutableStateOf(boundaryPunctuationDefaults) }
+    var startPunctuation by rememberSaveable { mutableStateOf(SubtitleTextFormatter.DEFAULT_BOUNDARY_PUNCTUATION) }
+    var endPunctuation by rememberSaveable { mutableStateOf(SubtitleTextFormatter.DEFAULT_BOUNDARY_PUNCTUATION) }
     var replaceFrom by rememberSaveable { mutableStateOf("") }
     var replaceTo by rememberSaveable { mutableStateOf("") }
     var replacementScope by rememberSaveable { mutableStateOf(PunctuationReplacementScope.INNER) }

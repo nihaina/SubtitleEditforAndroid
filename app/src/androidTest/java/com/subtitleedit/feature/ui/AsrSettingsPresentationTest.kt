@@ -204,6 +204,52 @@ class AsrSettingsPresentationTest {
         }
     }
 
+    @Test fun qwenSenseVoiceTimelineAndForcedAlignmentAreMutuallyExclusive() {
+        val settings = SettingsManager.getInstance(compose.activity)
+        val model = SettingsManager.ASR_MODEL_QWEN3_ASR
+        val originalVad = settings.isAsrVadTimestampEnabled(model)
+        settings.setAsrVadTimestampEnabled(model, false)
+        val originalSenseVoice = settings.isQwen3AsrSenseVoiceTimelineEnabled()
+        val originalForcedAlignment = settings.isSpeechTokenTimestampEnabled(model)
+        try {
+            settings.setSpeechTokenTimestampEnabled(true, model)
+            compose.setContent {
+                SubtitleEditComposeTheme {
+                    Qwen3AsrSettingsScreen(
+                        settingsManager = settings,
+                        forcedAlignmentAvailable = true,
+                        senseVoiceAvailable = true,
+                        refreshKey = 0,
+                        onNavigateBack = {},
+                        onOpenVadSettings = {},
+                    )
+                }
+            }
+            val forcedAlignment = compose.onNodeWithText(label(R.string.qwen3_asr_forced_alignment_switch))
+            val senseVoice = compose.onNodeWithText(label(R.string.qwen3_asr_sensevoice_timeline_switch))
+            val merge = compose.onNodeWithText(label(R.string.activity_speech_to_subtitle_settings_text_50))
+            forcedAlignment.performScrollTo().assertIsOn()
+            senseVoice.performScrollTo().assertIsOff().performClick().assertIsOn()
+            forcedAlignment.assertIsOff()
+            merge.assertDoesNotExist()
+            compose.runOnIdle {
+                assertTrue(settings.isQwen3AsrSenseVoiceTimelineEnabled())
+                assertEquals(false, settings.isSpeechTokenTimestampEnabled(model))
+            }
+            forcedAlignment.performScrollTo().performClick().assertIsOn()
+            senseVoice.assertIsOff()
+            merge.performScrollTo().assertIsDisplayed()
+            compose.runOnIdle {
+                assertEquals(false, settings.isQwen3AsrSenseVoiceTimelineEnabled())
+                assertTrue(settings.isSpeechTokenTimestampEnabled(model))
+            }
+        } finally {
+            settings.setQwen3AsrSenseVoiceTimelineEnabled(originalSenseVoice)
+            settings.setSpeechTokenTimestampEnabled(originalForcedAlignment, model)
+            settings.setAsrVadTimestampEnabled(model, originalVad)
+        }
+    }
+
     private fun label(id: Int): String = compose.activity.getString(id)
 }
 

@@ -13,6 +13,7 @@ import com.subtitleedit.feature.ui.SpeechToSubtitleDialogUi
 import com.subtitleedit.feature.ui.SpeechToSubtitleFileUi
 import com.subtitleedit.feature.ui.SpeechToSubtitleUiState
 import com.subtitleedit.ui.components.AppOption
+import com.subtitleedit.util.AsrLanguageCatalog
 import com.subtitleedit.util.DirectoryDisplayPath
 import com.subtitleedit.util.FileUtils
 import com.subtitleedit.util.PickedUriAccess
@@ -23,6 +24,7 @@ import com.subtitleedit.util.TokenTimestampGenerator
 import com.subtitleedit.util.UriDisplayName
 import com.subtitleedit.work.SpeechToSubtitleFile
 import com.subtitleedit.work.SpeechToSubtitleRequest
+import com.subtitleedit.work.SenseVoiceTimelineConfig
 import com.subtitleedit.work.SpeechToSubtitleTaskStore
 import com.subtitleedit.work.SpeechToSubtitleWorker
 import java.io.File
@@ -40,9 +42,8 @@ internal sealed interface SpeechToSubtitleEvent {
     data class OpenAutoTranslate(val files: List<Uri>) : SpeechToSubtitleEvent
 }
 
-// 语言选项
-private val languageOptions = SettingsManager.TRANSCRIPTION_LANGUAGE_OPTIONS.map { AppOption(it, it) }
-private val haasLanguageOptions = languageOptions.filter { it.id == "日语" }
+private fun asrLanguageOptions(modelType: String) =
+    AsrLanguageCatalog.optionsFor(modelType).map { AppOption(it.label, it.label) }
 
 // 输出格式选项
 private val formatOptions = listOf("SRT", "LRC", "TXT").map { AppOption(it, it) }
@@ -57,9 +58,9 @@ internal class SpeechToSubtitleViewModel(
 ) : AppViewModel<SpeechToSubtitleUiState, SpeechToSubtitleEvent>(
     application,
     SpeechToSubtitleUiState(
-        languageOptions = languageOptions,
+        languageOptions = asrLanguageOptions(SettingsManager.ASR_MODEL_SENSEVOICE),
         formatOptions = formatOptions,
-        selectedLanguage = languageOptions.firstOrNull()?.id.orEmpty(),
+        selectedLanguage = AsrLanguageCatalog.automatic.label,
         selectedFormat = formatOptions.firstOrNull()?.id.orEmpty()
     )
 ) {
@@ -109,11 +110,7 @@ internal class SpeechToSubtitleViewModel(
         get() = currentState.selectedFormat.ifBlank { formatOptions.first().id }
 
     private val selectedLanguage: String
-        get() = if (modelType == SettingsManager.ASR_MODEL_HAAS) {
-            haasLanguageOptions.single().id
-        } else {
-            currentState.selectedLanguage.ifBlank { languageOptions.first().id }
-        }
+        get() = AsrLanguageCatalog.normalizeLabel(modelType, currentState.selectedLanguage)
 
     init {
         setState { copy(saveToSourceDirectory = settingsManager.isSaveToSourceDirectoryEnabled(OUTPUT_DIRECTORY_KEY)) }
@@ -135,7 +132,11 @@ internal class SpeechToSubtitleViewModel(
         if (!isConverting) sendEvent(SpeechToSubtitleEvent.OpenAsrSettings)
     }
 
-    fun selectLanguage(language: String) = setState { copy(selectedLanguage = language) }
+    fun selectLanguage(language: String) {
+        if (AsrLanguageCatalog.optionsFor(modelType).any { it.label == language }) {
+            setState { copy(selectedLanguage = language) }
+        }
+    }
 
     fun selectFormat(format: String) {
         setState { copy(selectedFormat = format) }
@@ -299,10 +300,13 @@ internal class SpeechToSubtitleViewModel(
      */
     private fun updateStartButtonState() {
         val hasAsrModel = isCurrentAsrModelComplete()
+        val modelLanguageOptions = asrLanguageOptions(modelType)
         setState {
+            val selectedLanguage = AsrLanguageCatalog.normalizeLabel(modelType, this.selectedLanguage)
             copy(
                 asrModelReady = hasAsrModel,
-                languageOptions = if (modelType == SettingsManager.ASR_MODEL_HAAS) haasLanguageOptions else languageOptions,
+                languageOptions = modelLanguageOptions,
+                selectedLanguage = selectedLanguage,
                 startEnabled = !restoringWork && !isConverting && selectedMediaFiles.isNotEmpty() && hasAsrModel,
             )
         }
@@ -313,6 +317,10 @@ internal class SpeechToSubtitleViewModel(
      */
     fun start() {
         if (restoringWork || isConverting) return
+        if (shouldUseQwenSenseVoiceTimeline() && !TokenTimestampGenerator.isSenseVoiceConfigured(app)) {
+            toast(R.string.qwen3_asr_sensevoice_timeline_missing, duration = Toast.LENGTH_LONG)
+            return
+        }
         if (
             shouldUseTokenTimestampExperiment() &&
             !isTokenTimestampExperimentConfigured()
@@ -331,7 +339,11 @@ internal class SpeechToSubtitleViewModel(
             toast(R.string.speech_to_subtitle_missing_inputs)
             return
         }
-        if (shouldUseVad() && !settingsManager.isVadUseBuiltInModel() && vadModelPath.isBlank()) {
+        val useSenseVoiceVad = shouldUseQwenSenseVoiceTimeline() &&
+            settingsManager.isAsrVadTimestampEnabled(SettingsManager.ASR_MODEL_SENSEVOICE)
+        if ((shouldUseVad() || useSenseVoiceVad) &&
+            !settingsManager.isVadUseBuiltInModel() && vadModelPath.isBlank()
+        ) {
             toast(R.string.speech_to_subtitle_vad_model_required)
             return
         }
@@ -395,6 +407,17 @@ internal class SpeechToSubtitleViewModel(
             qwen3AsrPrompt = if (modelType == SettingsManager.ASR_MODEL_QWEN3_ASR) {
                 settingsManager.getQwen3AsrPrompt()
             } else "",
+            senseVoiceTimeline = if (shouldUseQwenSenseVoiceTimeline()) {
+                val provider = settingsManager.getSenseVoiceProvider()
+                SenseVoiceTimelineConfig(
+                    modelPath = settingsManager.getSenseVoiceModelPath(provider),
+                    tokensPath = settingsManager.getSenseVoiceTokensPath(provider),
+                    useVad = settingsManager.isAsrVadTimestampEnabled(SettingsManager.ASR_MODEL_SENSEVOICE),
+                    useTokenTimeline = settingsManager.isSpeechTokenTimestampEnabled(SettingsManager.ASR_MODEL_SENSEVOICE),
+                    provider = provider,
+                    npuDurationSeconds = settingsManager.getSenseVoiceNpuDurationSeconds(),
+                )
+            } else null,
         )
         pendingResult = null
         workId = null
@@ -481,11 +504,7 @@ internal class SpeechToSubtitleViewModel(
             copy(
                 outputDirectory = DirectoryDisplayPath.fromUri(app, request.outputDirectory),
                 saveToSourceDirectory = request.saveToSourceDirectory,
-                selectedLanguage = if (request.modelType == SettingsManager.ASR_MODEL_HAAS) {
-                    this.selectedLanguage
-                } else {
-                    request.language
-                },
+                selectedLanguage = AsrLanguageCatalog.normalizeLabel(request.modelType, request.language),
                 selectedFormat = request.format,
                 isTxtSelected = request.format == "TXT",
                 disableVadForTxt = request.disableVadForTxt,
@@ -600,6 +619,11 @@ internal class SpeechToSubtitleViewModel(
             shouldPrepareTimeline()
 
     private fun shouldPrepareTimeline(): Boolean = selectedFormat != "TXT" || !currentState.disableVadForTxt
+
+    private fun shouldUseQwenSenseVoiceTimeline(): Boolean =
+        modelType == SettingsManager.ASR_MODEL_QWEN3_ASR &&
+            settingsManager.isQwen3AsrSenseVoiceTimelineEnabled() &&
+            shouldPrepareTimeline()
 
     private fun outputDirectoryFor(sourceUri: Uri, fallback: Uri): Uri =
         if (currentState.saveToSourceDirectory) SourceOutputDirectory.resolve(app, sourceUri) else fallback

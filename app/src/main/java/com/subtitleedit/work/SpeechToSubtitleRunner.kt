@@ -8,9 +8,11 @@ import com.subtitleedit.nativebridge.NativeMediaOperation
 import com.subtitleedit.nativebridge.PcmFormat
 import com.subtitleedit.util.ByteSizeFormat
 import com.subtitleedit.util.DirectoryDisplayPath
+import com.subtitleedit.util.AsrLanguageCatalog
 import com.subtitleedit.util.PickedUriAccess
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.SubtitleParser
+import com.subtitleedit.util.SubtitleTextFormatter
 import com.subtitleedit.util.TokenTimestampGenerator
 import com.subtitleedit.util.WhisperRecognizer
 import java.io.File
@@ -86,10 +88,13 @@ internal class SpeechToSubtitleRunner(
             )
 
             onProgress(string(R.string.speech_to_subtitle_progress_recognize, progressPrefix), 10)
-            val recognition = if (request.useTokenTimeline) {
-                recognizeWithTokenTimeline(pcmFile, progressPrefix) { !taskContext.isActive }
-            } else {
-                recognize(pcmFile, progressPrefix) { !taskContext.isActive }
+            val senseVoiceTimeline = request.senseVoiceTimeline
+            val recognition = when {
+                modelType == SettingsManager.ASR_MODEL_QWEN3_ASR && senseVoiceTimeline != null ->
+                    recognizeWithSenseVoiceTimeline(pcmFile, progressPrefix, senseVoiceTimeline) { !taskContext.isActive }
+                request.useTokenTimeline ->
+                    recognizeWithTokenTimeline(pcmFile, progressPrefix) { !taskContext.isActive }
+                else -> recognize(pcmFile, progressPrefix) { !taskContext.isActive }
             }
             taskContext.ensureActive()
             val segments = recognition.getOrThrow()
@@ -131,19 +136,7 @@ internal class SpeechToSubtitleRunner(
     ): Result<List<WhisperRecognizer.SubtitleSegment>> {
         onLog(string(R.string.speech_to_subtitle_log_init_recognizer, currentAsrModelDisplayName()))
         logSenseVoiceLanguage()
-        val recognizer = speechRecognitionService.createRecognizer(
-            encoderPath = request.encoderPath,
-            decoderPath = request.decoderPath,
-            joinerPath = request.joinerPath,
-            tokensPath = request.tokensPath,
-            vadModelPath = request.vadModelPath,
-            useVad = request.useVad,
-            language = request.language,
-            contentResolver = app.contentResolver,
-            context = app,
-            modelType = modelType,
-            qwen3AsrPrompt = request.qwen3AsrPrompt,
-        )
+        val recognizer = createMainRecognizer(useVad = request.useVad)
         return recognizer.recognize(
             audioFile = pcmFile,
             progressCallback = { progress, status, segment ->
@@ -156,6 +149,21 @@ internal class SpeechToSubtitleRunner(
             isCancelled = isCancelled,
         )
     }
+
+    private fun createMainRecognizer(useVad: Boolean): WhisperRecognizer =
+        speechRecognitionService.createRecognizer(
+            encoderPath = request.encoderPath,
+            decoderPath = request.decoderPath,
+            joinerPath = request.joinerPath,
+            tokensPath = request.tokensPath,
+            vadModelPath = request.vadModelPath,
+            useVad = useVad,
+            language = request.language,
+            contentResolver = app.contentResolver,
+            context = app,
+            modelType = modelType,
+            qwen3AsrPrompt = request.qwen3AsrPrompt,
+        )
 
     private fun recognizeWithTokenTimeline(
         pcmFile: File,
@@ -197,6 +205,78 @@ internal class SpeechToSubtitleRunner(
         }
     }
 
+    private fun recognizeWithSenseVoiceTimeline(
+        pcmFile: File,
+        progressPrefix: String,
+        timeline: SenseVoiceTimelineConfig,
+        isCancelled: () -> Boolean,
+    ): Result<List<WhisperRecognizer.SubtitleSegment>> = runCatching {
+        val timelineName = string(R.string.speech_to_subtitle_timeline_sensevoice)
+        val senseVoiceLanguage = AsrLanguageCatalog.senseVoiceLabel(request.language)
+        onLog(string(R.string.speech_to_subtitle_log_timeline_init, timelineName, "SenseVoice"))
+        logSenseVoiceLanguage(SettingsManager.ASR_MODEL_SENSEVOICE, senseVoiceLanguage)
+        val senseVoice = speechRecognitionService.createRecognizer(
+            encoderPath = timeline.modelPath,
+            decoderPath = "",
+            tokensPath = timeline.tokensPath,
+            vadModelPath = request.vadModelPath,
+            useVad = timeline.useVad && !timeline.useTokenTimeline,
+            language = senseVoiceLanguage,
+            contentResolver = app.contentResolver,
+            context = app,
+            modelType = SettingsManager.ASR_MODEL_SENSEVOICE,
+            tokenTimestampExperiment = timeline.useTokenTimeline,
+            senseVoiceProvider = timeline.provider,
+            senseVoiceNpuDurationSeconds = timeline.npuDurationSeconds,
+        )
+        val initialSegments = senseVoice.recognize(
+            audioFile = pcmFile,
+            progressCallback = { progress, status, _ ->
+                onProgress(
+                    string(R.string.speech_to_subtitle_progress_timeline, progressPrefix, timelineName, status),
+                    10 + progress * 40 / 100,
+                )
+            },
+            isCancelled = isCancelled,
+        ).getOrThrow()
+        if (isCancelled()) throw CancellationException()
+        val ranges = initialSegments.mapNotNull { segment ->
+            if (isCancelled()) throw CancellationException()
+            val cleaned = SubtitleTextFormatter.format(segment.text, SubtitleTextFormatter.defaultPunctuationCleanup)
+            segment.copy(text = cleaned).takeIf { cleaned.isNotBlank() }
+        }
+        if (ranges.isEmpty()) return@runCatching emptyList()
+        val reRecognize = string(R.string.speech_to_subtitle_sensevoice_retranscribe)
+        onLog(string(R.string.speech_to_subtitle_log_sensevoice_ranges_ready, ranges.size))
+        onProgress(string(R.string.speech_to_subtitle_progress_status, progressPrefix, reRecognize), 50)
+        val qwen = createMainRecognizer(useVad = false)
+        val texts = qwen.recognizeRanges(
+            audioFile = pcmFile,
+            ranges = ranges.map { it.startTime..it.endTime },
+            progressCallback = { current, total ->
+                onProgress(
+                    string(R.string.speech_to_subtitle_sensevoice_retranscribe_progress, progressPrefix, current, total),
+                    50 + 40 * current / total,
+                )
+            },
+            isCancelled = isCancelled,
+            useDynamicPadding = false,
+        ).getOrThrow()
+        if (isCancelled()) throw CancellationException()
+        check(texts.size == ranges.size) { string(R.string.speech_to_subtitle_sensevoice_range_mismatch) }
+        val fallbackCount = texts.count(String::isBlank)
+        if (fallbackCount > 0) {
+            onLog(string(R.string.speech_to_subtitle_sensevoice_retained, fallbackCount))
+        }
+        ranges.mapIndexed { index, segment ->
+            WhisperRecognizer.SubtitleSegment(
+                startTime = segment.startTime,
+                endTime = segment.endTime,
+                text = texts[index].ifBlank { segment.text },
+            ).also(::logRecognizedSegment)
+        }
+    }
+
     private fun generateSubtitle(segments: List<WhisperRecognizer.SubtitleSegment>): String {
         val entries = segments.mapIndexed { index, segment ->
             SubtitleEntry(
@@ -213,16 +293,14 @@ internal class SpeechToSubtitleRunner(
         }
     }
 
-    private fun logSenseVoiceLanguage() {
+    private fun logSenseVoiceLanguage(
+        modelType: String = this.modelType,
+        language: String = request.language,
+    ) {
         if (modelType != SettingsManager.ASR_MODEL_SENSEVOICE) return
-        val code = when (request.language) {
-            "中文" -> "zh"
-            "英语" -> "en"
-            "日语" -> "ja"
-            "韩语" -> "ko"
-            else -> "auto"
-        }
-        onLog(string(R.string.speech_to_subtitle_log_sensevoice_language, request.language, code))
+        val effectiveLanguage = AsrLanguageCatalog.senseVoiceLabel(language)
+        val code = AsrLanguageCatalog.senseVoiceCode(effectiveLanguage)
+        onLog(string(R.string.speech_to_subtitle_log_sensevoice_language, effectiveLanguage, code))
     }
 
     private fun logRecognizedSegment(segment: WhisperRecognizer.SubtitleSegment) {
@@ -282,6 +360,18 @@ internal class SpeechToSubtitleRunner(
         )
         if (modelType != SettingsManager.ASR_MODEL_SENSEVOICE) {
             appendConfigLog(string(R.string.speech_to_subtitle_config_threads, settings.getSpeechWhisperThreads()))
+        }
+        val senseVoiceTimeline = request.senseVoiceTimeline
+        if (modelType == SettingsManager.ASR_MODEL_QWEN3_ASR && senseVoiceTimeline != null) {
+            appendConfigLog(
+                string(
+                    R.string.speech_to_subtitle_config_timeline_model,
+                    string(R.string.speech_to_subtitle_timeline_sensevoice),
+                    "SenseVoice",
+                    displayModelPath(senseVoiceTimeline.modelPath),
+                )
+            )
+            return
         }
         if (request.useTokenTimeline) {
             val qwenForcedAlignment = modelType == SettingsManager.ASR_MODEL_QWEN3_ASR

@@ -45,14 +45,22 @@ class SpeechToSubtitleTaskStoreTest {
             addToAutoTranslate = true,
             disableVadForTxt = false,
             qwen3AsrPrompt = "术语：Qwen3-ASR\n保留英文专有名词",
+            senseVoiceTimeline = SenseVoiceTimelineConfig(
+                modelPath = "/models/sensevoice/model.bin",
+                tokensPath = "/models/sensevoice/tokens.txt",
+                useVad = false,
+                useTokenTimeline = true,
+                provider = SettingsManager.SENSEVOICE_PROVIDER_NPU,
+                npuDurationSeconds = 10,
+            ),
         )
         try {
             store.writeRequest(request)
             val reopened = SpeechToSubtitleTaskStore(context, id)
             assertEquals(request, reopened.readRequest())
-            val requestWithoutPrompt = request.copy(qwen3AsrPrompt = "")
-            store.writeRequest(requestWithoutPrompt)
-            assertEquals(requestWithoutPrompt, reopened.readRequest())
+            val requestWithoutOptionalFields = request.copy(qwen3AsrPrompt = "", senseVoiceTimeline = null)
+            store.writeRequest(requestWithoutOptionalFields)
+            assertEquals(requestWithoutOptionalFields, reopened.readRequest())
 
             val source = request.files.first()
             val baseName = source.fileName.substringBeforeLast('.')

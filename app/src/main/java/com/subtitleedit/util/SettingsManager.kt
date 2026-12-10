@@ -114,6 +114,7 @@ class SettingsManager private constructor(context: Context) {
         private const val KEY_QWEN3_ASR_MODEL_VARIANT = "qwen3_asr_model_variant"
         private const val KEY_QWEN3_ASR_PROMPT_ENABLED = "qwen3_asr_prompt_enabled"
         private const val KEY_QWEN3_ASR_PROMPT_TEXT = "qwen3_asr_prompt_text"
+        private const val KEY_QWEN3_ASR_SENSEVOICE_TIMELINE_ENABLED = "qwen3_asr_sensevoice_timeline_enabled"
         private const val KEY_QWEN3_FORCED_ALIGNER_PATH = "qwen3_forced_aligner_path"
         private const val KEY_VAD_MODEL_PATH = "vad_model_path"
         private const val KEY_VAD_USE_BUILT_IN_MODEL = "vad_use_built_in_model"
@@ -224,35 +225,9 @@ class SettingsManager private constructor(context: Context) {
             ASR_MODEL_QWEN3_ASR
         )
 
-        val TRANSCRIPTION_LANGUAGE_OPTIONS = listOf(
-            "自动检测",
-            "中文",
-            "英语",
-            "日语",
-            "韩语",
-            "法语",
-            "德语",
-            "西班牙语",
-            "俄语",
-            "葡萄牙语",
-            "意大利语",
-            "土耳其语"
-        )
+        val TRANSCRIPTION_LANGUAGE_OPTIONS = AsrLanguageCatalog.allOptions.map(AsrLanguageOption::label)
 
-        val TRANSCRIPTION_LANGUAGE_IDS = listOf(
-            "auto",
-            "zh",
-            "en",
-            "ja",
-            "ko",
-            "fr",
-            "de",
-            "es",
-            "ru",
-            "pt",
-            "it",
-            "tr"
-        )
+        val TRANSCRIPTION_LANGUAGE_IDS = AsrLanguageCatalog.allOptions.map(AsrLanguageOption::id)
 
         const val DEMIX_MODEL_GENERAL = "general"
         const val DEMIX_MODEL_FT = "ft"
@@ -1538,6 +1513,7 @@ class SettingsManager private constructor(context: Context) {
 
     fun isSpeechTokenTimestampEnabled(type: String = getAsrModelType()): Boolean {
         if (isAsrVadTimestampEnabled(type)) return false
+        if (type == ASR_MODEL_QWEN3_ASR && isQwen3AsrSenseVoiceTimelineEnabled()) return false
         val key = timelineKey("token_enabled", type) ?: return false
         val fallback = when (type) {
             ASR_MODEL_SENSEVOICE -> prefs.getBoolean(KEY_STT_TOKEN_TIMESTAMP_ENABLED, true)
@@ -1548,7 +1524,24 @@ class SettingsManager private constructor(context: Context) {
     }
 
     fun setSpeechTokenTimestampEnabled(enabled: Boolean, type: String = getAsrModelType()) {
-        timelineKey("token_enabled", type)?.let { prefs.edit().putBoolean(it, enabled).apply() }
+        val key = timelineKey("token_enabled", type) ?: return
+        val editor = prefs.edit().putBoolean(key, enabled)
+        if (type == ASR_MODEL_QWEN3_ASR && enabled) {
+            editor.putBoolean(KEY_QWEN3_ASR_SENSEVOICE_TIMELINE_ENABLED, false)
+        }
+        editor.apply()
+    }
+
+    fun isQwen3AsrSenseVoiceTimelineEnabled(): Boolean =
+        !isAsrVadTimestampEnabled(ASR_MODEL_QWEN3_ASR) &&
+            prefs.getBoolean(KEY_QWEN3_ASR_SENSEVOICE_TIMELINE_ENABLED, false)
+
+    fun setQwen3AsrSenseVoiceTimelineEnabled(enabled: Boolean) {
+        val editor = prefs.edit().putBoolean(KEY_QWEN3_ASR_SENSEVOICE_TIMELINE_ENABLED, enabled)
+        if (enabled) {
+            timelineKey("token_enabled", ASR_MODEL_QWEN3_ASR)?.let { editor.putBoolean(it, false) }
+        }
+        editor.apply()
     }
 
     fun isSpeechTokenTimestampMergeEnabled(type: String = getAsrModelType()): Boolean {
@@ -1647,31 +1640,26 @@ class SettingsManager private constructor(context: Context) {
         transcriptionLanguageLabel(getQuickTranscribeSourceLanguageId())
 
     fun setQuickTranscribeSourceLanguage(language: String) {
-        require(language in TRANSCRIPTION_LANGUAGE_OPTIONS)
-        setQuickTranscribeSourceLanguageId(
-            TRANSCRIPTION_LANGUAGE_IDS[TRANSCRIPTION_LANGUAGE_OPTIONS.indexOf(language)]
-        )
+        require(AsrLanguageCatalog.isKnownLabel(language))
+        setQuickTranscribeSourceLanguageId(AsrLanguageCatalog.idForLabel(language))
     }
 
     fun getQuickTranscribeSourceLanguageId(): String {
         val stored = prefs.getString(KEY_QUICK_TRANSCRIBE_SOURCE_LANGUAGE, null)
         return when {
-            stored in TRANSCRIPTION_LANGUAGE_IDS -> stored!!
-            stored in TRANSCRIPTION_LANGUAGE_OPTIONS ->
-                TRANSCRIPTION_LANGUAGE_IDS[TRANSCRIPTION_LANGUAGE_OPTIONS.indexOf(stored)]
-            else -> TRANSCRIPTION_LANGUAGE_IDS.first()
+            stored != null && AsrLanguageCatalog.isKnownId(stored) -> stored
+            stored != null && AsrLanguageCatalog.isKnownLabel(stored) ->
+                AsrLanguageCatalog.idForLabel(stored)
+            else -> AsrLanguageCatalog.automatic.id
         }
     }
 
     fun setQuickTranscribeSourceLanguageId(languageId: String) {
-        require(languageId in TRANSCRIPTION_LANGUAGE_IDS)
+        require(AsrLanguageCatalog.isKnownId(languageId))
         prefs.edit().putString(KEY_QUICK_TRANSCRIBE_SOURCE_LANGUAGE, languageId).apply()
     }
 
-    fun transcriptionLanguageLabel(languageId: String): String {
-        val index = TRANSCRIPTION_LANGUAGE_IDS.indexOf(languageId).coerceAtLeast(0)
-        return TRANSCRIPTION_LANGUAGE_OPTIONS[index]
-    }
+    fun transcriptionLanguageLabel(languageId: String): String = AsrLanguageCatalog.labelForId(languageId)
 
     fun getThemeMode(): String {
         return prefs.getString(KEY_THEME_MODE, THEME_SYSTEM) ?: THEME_SYSTEM

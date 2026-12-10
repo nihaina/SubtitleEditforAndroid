@@ -32,6 +32,8 @@ class WhisperRecognizer(
     private val modelType: String = SettingsManager.ASR_MODEL_WHISPER,
     private val tokenTimestampExperiment: Boolean = false,
     private val qwen3AsrPrompt: String = "",
+    private val senseVoiceProvider: String? = null,
+    private val senseVoiceNpuDurationSeconds: Int? = null,
 ) {
 
     companion object {
@@ -412,7 +414,7 @@ class WhisperRecognizer(
         if (!runtimeDir.exists() && !runtimeDir.mkdirs()) {
             throw IllegalStateException("无法创建 SenseVoice NPU 运行时目录")
         }
-        val durationSeconds = settingsManager().getSenseVoiceNpuDurationSeconds()
+        val durationSeconds = selectedSenseVoiceNpuDurationSeconds()
         val modelKey = Integer.toHexString(modelIdentity.hashCode())
         val contextBinary = if (modelPath.startsWith("/proc/self/fd/")) {
             File(runtimeDir, "model-${durationSeconds}s-$modelKey.bin")
@@ -1336,7 +1338,8 @@ class WhisperRecognizer(
         ranges: List<LongRange>,
         rangeContexts: List<RangeContext>? = null,
         progressCallback: (current: Int, total: Int) -> Unit,
-        isCancelled: () -> Boolean = { false }
+        isCancelled: () -> Boolean = { false },
+        useDynamicPadding: Boolean? = null,
     ): Result<List<String>> {
         return try {
             val initResult = initRecognizer()
@@ -1345,7 +1348,7 @@ class WhisperRecognizer(
             val texts = mutableListOf<String>()
             Pcm16WavReader(audioFile).use { reader ->
                 if (isQwen3Asr()) require(reader.sampleRate == SAMPLE_RATE) { "Qwen 音频必须是 16kHz" }
-                val dynamicPaddingEnabled = shouldUseDynamicPadding()
+                val dynamicPaddingEnabled = useDynamicPadding ?: shouldUseDynamicPadding()
                 val sampleRanges = ranges.map { range ->
                     val startMs = range.first.coerceAtLeast(0L)
                     val endMs = range.last.coerceAtLeast(startMs)
@@ -1475,20 +1478,7 @@ class WhisperRecognizer(
      * 映射语言代码
      */
     private fun mapLanguage(language: String): String {
-        return when (language) {
-            "中文" -> "zh"
-            "英语" -> "en"
-            "日语" -> "ja"
-            "韩语" -> "ko"
-            "法语" -> "fr"
-            "德语" -> "de"
-            "西班牙语" -> "es"
-            "俄语" -> "ru"
-            "葡萄牙语" -> "pt"
-            "意大利语" -> "it"
-            "土耳其语" -> "tr"
-            else -> ""
-        }
+        return AsrLanguageCatalog.whisperCodeForLabel(language)
     }
 
     /**
@@ -1520,32 +1510,30 @@ class WhisperRecognizer(
         }
     }
 
-    private fun mapSenseVoiceLanguage(language: String): String = when (language) {
-        "中文" -> "zh"
-        "英语" -> "en"
-        "日语" -> "ja"
-        "韩语" -> "ko"
-        else -> "auto"
-    }
+    private fun mapSenseVoiceLanguage(language: String): String =
+        AsrLanguageCatalog.senseVoiceCode(language)
 
     private fun isSenseVoice(): Boolean = modelType == SettingsManager.ASR_MODEL_SENSEVOICE
 
     private fun isSenseVoiceNpu(): Boolean =
         isSenseVoice() &&
-            settingsManager().getSenseVoiceProvider() == SettingsManager.SENSEVOICE_PROVIDER_NPU
+            (senseVoiceProvider ?: settingsManager().getSenseVoiceProvider()) == SettingsManager.SENSEVOICE_PROVIDER_NPU
+
+    private fun selectedSenseVoiceNpuDurationSeconds(): Int =
+        senseVoiceNpuDurationSeconds ?: settingsManager().getSenseVoiceNpuDurationSeconds()
 
     private fun isSenseVoiceNpuContextBinary(path: String): Boolean {
         return SenseVoiceNpuModelPathPolicy.isContextBinarySelection(path)
     }
 
     private fun fixedSegmentDurationSeconds(): Int = if (isSenseVoiceNpu()) {
-        settingsManager().getSenseVoiceNpuDurationSeconds()
+        selectedSenseVoiceNpuDurationSeconds()
     } else {
         settingsManager().getSpeechFixedSegmentSeconds(modelType)
     }
 
     private fun maxRecognitionSamples(): Int? = when {
-        isSenseVoiceNpu() -> settingsManager().getSenseVoiceNpuDurationSeconds() * SAMPLE_RATE
+        isSenseVoiceNpu() -> selectedSenseVoiceNpuDurationSeconds() * SAMPLE_RATE
         isHaas() -> SettingsManager.HAAS_MAX_SEGMENT_SECONDS * SAMPLE_RATE
         else -> null
     }
