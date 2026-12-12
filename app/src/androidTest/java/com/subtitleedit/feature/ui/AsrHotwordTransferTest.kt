@@ -15,7 +15,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.subtitleedit.R
 import com.subtitleedit.filepicker.AppFilePickerContracts
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
-import com.subtitleedit.util.FunAsrNanoHotwordFile
+import com.subtitleedit.util.AsrHotwordFile
 import com.subtitleedit.util.SettingsManager
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -24,11 +24,14 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class FunAsrHotwordTransferTest {
+class AsrHotwordTransferTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     @get:Rule val folder = TemporaryFolder()
 
-    @Test fun buttonsMergeAndExportTheDraftWithoutEnablingIt() {
+    @Test fun funAsrImportsAndExports() = verifyTransfer(true)
+    @Test fun qwenImportsAndExports() = verifyTransfer(false)
+
+    private fun verifyTransfer(funAsr: Boolean) {
         val input = folder.newFile("import.json").apply { writeText("""{"hotwords":["采样率","USB DAC","采样率"]}""") }
         val output = folder.newFile("export.json")
         val owner = object : ActivityResultRegistryOwner {
@@ -39,7 +42,7 @@ class FunAsrHotwordTransferTest {
                     val target = when (contract) {
                         is AppFilePickerContracts.OpenDocument -> input
                         is AppFilePickerContracts.CreateDocument -> {
-                            assertEquals("funasr-hotwords.json", inputValue)
+                            assertEquals(if (funAsr) "funasr-hotwords.json" else "qwen3-asr-hotwords.json", inputValue)
                             output
                         }
                         else -> error("Unexpected document picker")
@@ -49,26 +52,29 @@ class FunAsrHotwordTransferTest {
             }
         }
         val settings = SettingsManager.getInstance(compose.activity)
-        val original = settings.getFunAsrNanoHotwordsText()
-        val enabled = settings.isFunAsrNanoHotwordsEnabled()
+        val read = if (funAsr) settings::getFunAsrNanoHotwordsText else settings::getQwen3AsrHotwordsText
+        val write = if (funAsr) settings::setFunAsrNanoHotwordsText else settings::setQwen3AsrHotwordsText
+        val toggle = if (funAsr) settings::setFunAsrNanoHotwordsEnabled else settings::setQwen3AsrHotwordsEnabled
+        val original = read()
+        val enabled = if (funAsr) settings.isFunAsrNanoHotwordsEnabled() else settings.isQwen3AsrHotwordsEnabled()
         try {
-            settings.setFunAsrNanoHotwordsText("USB DAC")
-            settings.setFunAsrNanoHotwordsEnabled(false)
+            write("USB DAC")
+            toggle(false)
             compose.setContent {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
-                    SubtitleEditComposeTheme { FunAsrNanoHotwordsSettings(settings, 0, true) }
+                    SubtitleEditComposeTheme { AsrHotwordsSettings(settings, 0, true, funAsr) }
                 }
             }
-            compose.onNodeWithText(compose.activity.getString(R.string.funasr_hotwords_import)).performClick()
-            compose.waitUntil(15_000) { settings.getFunAsrNanoHotwordsText() == "USB DAC\n采样率" }
+            compose.onNodeWithText(compose.activity.getString(R.string.asr_hotwords_import)).performClick()
+            compose.waitUntil(15_000) { read() == "USB DAC\n采样率" }
             compose.onNodeWithText("采样率").assertExists()
             compose.onNodeWithText(compose.activity.getString(R.string.export)).performClick()
             compose.waitUntil(5_000) { output.length() > 0 }
-            assertEquals(listOf("USB DAC", "采样率"), FunAsrNanoHotwordFile.read(output))
-            assertEquals("", settings.getFunAsrNanoHotwords())
+            assertEquals(listOf("USB DAC", "采样率"), AsrHotwordFile.read(output))
+            assertEquals("", if (funAsr) settings.getFunAsrNanoHotwords() else settings.getQwen3AsrHotwords())
         } finally {
-            settings.setFunAsrNanoHotwordsText(original)
-            settings.setFunAsrNanoHotwordsEnabled(enabled)
+            write(original)
+            toggle(enabled)
         }
     }
 }

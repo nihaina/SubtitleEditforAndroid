@@ -109,6 +109,7 @@ val recognizer = OfflineRecognizer(config)
 - 源码提交：`38016c6e0622e90bf417c35e8b47e0eb805af417`
 - CTC 补丁：`app/libs/sherpa-onnx-v2.0.3-sensevoice-ctc-durations.patch`
 - Qwen3 语言补丁：`app/libs/sherpa-onnx-v2.0.3-qwen3-asr-detected-language.patch`
+- Qwen3 热词计数和缓存补丁：`app/libs/sherpa-onnx-v2.0.3-qwen3-asr-hotword-cache.patch`
 - Haas TDT 兼容补丁：`app/libs/sherpa-onnx-v2.0.3-haas-tdt.patch`（上游 #4310）
 
 在 sherpa-onnx v2.0.3 源码根目录应用补丁：
@@ -116,6 +117,7 @@ val recognizer = OfflineRecognizer(config)
 ```bash
 git apply /path/to/SubtitleEditforAndroid/app/libs/sherpa-onnx-v2.0.3-sensevoice-ctc-durations.patch
 git apply /path/to/SubtitleEditforAndroid/app/libs/sherpa-onnx-v2.0.3-qwen3-asr-detected-language.patch
+git apply /path/to/SubtitleEditforAndroid/app/libs/sherpa-onnx-v2.0.3-qwen3-asr-hotword-cache.patch
 git apply /path/to/SubtitleEditforAndroid/app/libs/sherpa-onnx-v2.0.3-haas-tdt.patch
 ```
 
@@ -125,8 +127,15 @@ git apply /path/to/SubtitleEditforAndroid/app/libs/sherpa-onnx-v2.0.3-haas-tdt.p
 
 ### Qwen3-ASR 热词
 
-Qwen3-ASR 使用 sherpa-onnx v2.0.3 自带的 `hotwords` 流选项，词条按逗号分隔后放入 Qwen system 消息。
-应用设置按每行一个词条录入，再转换为原生接口需要的逗号分隔文本。识别分块预算会为热词预留 KV 空间。
+Qwen3-ASR 和 Fun-ASR-Nano 共用词表界面和 JSON 格式 `{"hotwords":["USB DAC","采样率"]}`，开关与词表分别保存。
+Qwen3-ASR 使用 sherpa-onnx 的 `hotwords` 流选项。原生层将英文逗号分隔的词条用空格连接，放入 system 消息。
+`Qwen3HotwordTokenizer.measureNative` 使用同一分词器计算相对空提示的增量，返回可用的连续完整词条数和实际 Token 数。
+识别时按解码器 KV 长度保留音频和文本生成空间，热词最多占用 128 Token。超长旧词表只取能放下的前缀，保留原设置。
+每个识别器缓存空提示和最近一次非空热词的提示头。各段仍独立处理语言、音频和 KV 状态。
+
+热词补丁只需重建四个 ABI 的 `libsherpa-onnx-jni.so`，无需替换独立的 C 和 C++ API 库。
+使用 Android API 26、NDK r28c、静态 libc++、共享 ONNX Runtime，启用 JNI、TTS 和说话人分离。
+arm64-v8a 启用 QNN，使用 QAIRT 2.40.0.251030 的头文件。其余 ABI 关闭 QNN。
 
 ### Qwen3-ForcedAligner 实验接口
 

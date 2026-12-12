@@ -8,6 +8,17 @@ internal class Qwen3AsrBudget private constructor(
     val outputTokens: Int,
     val hotwordTokens: Int,
 ) {
+    val hotwordLimit: Int get() {
+        val available = totalTokens - outputTokens - PROMPT_TOKENS - SAFETY_TOKENS
+        val minimumAudio = min(available / 2, audioTokensForFrames(5 * SAMPLE_RATE / FRAME_SHIFT))
+        return min(MAX_HOTWORD_TOKENS, available - minimumAudio)
+    }
+
+    fun withHotwords(tokens: Int): Qwen3AsrBudget {
+        require(tokens in 0..hotwordLimit) { "Qwen 热词超出模型上下文预算" }
+        return Qwen3AsrBudget(totalTokens, outputTokens, tokens)
+    }
+
     val promptTokens: Int get() = PROMPT_TOKENS + hotwordTokens
     val audioTokens: Int get() = totalTokens - outputTokens - promptTokens - SAFETY_TOKENS
 
@@ -32,22 +43,16 @@ internal class Qwen3AsrBudget private constructor(
         // sherpa's empty-system scaffold is 15 tokens; supported forced-language names
         // add a few tokens. Reserve 32 conservatively, plus room for Qwen hotwords.
         const val PROMPT_TOKENS = 32
-        private const val MAX_HOTWORD_TOKENS = 128
+        const val MAX_HOTWORD_TOKENS = 128
 
-        fun fromCacheLength(cacheLength: Int?, hasHotwords: Boolean = false): Qwen3AsrBudget {
+        fun fromCacheLength(cacheLength: Int?): Qwen3AsrBudget {
             require(cacheLength == null || cacheLength > 0) { "Qwen KV cache 长度必须大于 0" }
             // A symbolic cache dimension is valid for sherpa's decoder; use its runtime
             // default rather than failing before recognition starts.
             val total = cacheLength ?: Qwen3AsrModelBudget.DEFAULT_DYNAMIC_CACHE_LENGTH
             require(total >= 128) { "Qwen decoder 上下文过小，无法预留音频及文本生成空间" }
             val output = min(256, maxOf(64, total / 2))
-            val hotwords = if (hasHotwords) {
-                val available = total - output - PROMPT_TOKENS - SAFETY_TOKENS
-                // Preserve up to five seconds of audio without consuming more than half the room.
-                val minimumAudio = min(available / 2, audioTokensForFrames(5 * SAMPLE_RATE / FRAME_SHIFT))
-                min(MAX_HOTWORD_TOKENS, available - minimumAudio)
-            } else 0
-            return Qwen3AsrBudget(total, output, hotwords)
+            return Qwen3AsrBudget(total, output, 0)
         }
 
         // Official processor / sherpa FeatToAudioTokensLen, with centered 10 ms STFT frames.

@@ -7,7 +7,7 @@ import java.io.InputStreamReader
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal object FunAsrNanoHotwordFile {
+internal object AsrHotwordFile {
     private const val MAX_BYTES = 256 * 1024
 
     fun write(file: File, words: List<String>) {
@@ -30,7 +30,7 @@ internal object FunAsrNanoHotwordFile {
             while (reader.hasNext()) {
                 require(reader.peek() == JsonToken.STRING)
                 val word = reader.nextString()
-                require(FunAsrNanoHotwords.validWord(word.trim(' ')))
+                require(AsrHotwords.validWord(word.trim(' ')))
                 words.add(word.trim())
             }
             reader.endArray()

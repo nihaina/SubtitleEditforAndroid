@@ -1,8 +1,7 @@
 package com.subtitleedit.util
 
-internal object FunAsrNanoHotwords {
-    // Budget for the comma-separated list, excluding the fixed instruction and audio.
-    const val MAX_TOKENS = 256
+internal object AsrHotwords {
+    const val FUN_ASR_MAX_TOKENS = 256
     const val MAX_WORD_LENGTH = 128
     private val separators = charArrayOf('\n', '\r', ',', '，', '、', ';', '；', '\u2028', '\u2029')
 
@@ -18,17 +17,17 @@ internal object FunAsrNanoHotwords {
     }
 
     /** Bound the work even for old or restored lists. Never cut through a word or reorder the list. */
-    fun measure(words: List<String>, encode: (String) -> LongArray): Usage {
-        var count = words.take(MAX_TOKENS).takeWhile(::validWord).size
+    fun measure(words: List<String>, limit: Int, countTokens: (List<String>) -> Int): Usage {
+        var count = words.take(limit).takeWhile(::validWord).size
         if (count == 0) return Usage(words.size, 0, 0)
-        fun size(n: Int) = encode(words.take(n).joinToString(", ")).size
+        fun size(n: Int) = countTokens(words.take(n))
         var tokens = size(count)
-        if (tokens > MAX_TOKENS) {
+        if (tokens > limit) {
             var low = 0
             var high = count
             while (low + 1 < high) {
                 val mid = (low + high) / 2
-                if (size(mid) <= MAX_TOKENS) low = mid else high = mid
+                if (size(mid) <= limit) low = mid else high = mid
             }
             count = low
             tokens = if (count == 0) 0 else size(count)
@@ -44,14 +43,14 @@ internal class FunAsrNanoPrompt(language: String?, hotwords: String, encode: (St
         const val IM_END = 151645L
     }
 
-    val usage: FunAsrNanoHotwords.Usage
+    val usage: AsrHotwords.Usage
     private val prefix: LongArray
     private val suffix: LongArray
     val audioOffset get() = prefix.size
 
     init {
-        val words = FunAsrNanoHotwords.parse(hotwords)
-        usage = FunAsrNanoHotwords.measure(words, encode)
+        val words = AsrHotwords.parse(hotwords)
+        usage = AsrHotwords.measure(words, AsrHotwords.FUN_ASR_MAX_TOKENS) { encode(it.joinToString(", ")).size }
         val prompt = buildString {
             if (usage.used > 0) {
                 append("请结合上下文信息，更加准确地完成语音转写任务。如果没有相关信息，我们会留空。\n\n\n**上下文信息：**\n\n\n")

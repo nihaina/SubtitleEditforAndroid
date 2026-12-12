@@ -8,6 +8,7 @@ import com.subtitleedit.repository.SpeechRecognitionService
 import java.io.File
 
 class TokenTimestampGenerator(context: Context) {
+    internal var onHotwordsPrepared: ((AsrHotwords.Usage, Qwen3AsrBudget?) -> Unit)? = null
 
     data class Segment(
         val startTime: Long,
@@ -158,6 +159,7 @@ class TokenTimestampGenerator(context: Context) {
                     modelType = SettingsManager.ASR_MODEL_QWEN3_ASR,
                     qwen3AsrHotwords = modelConfig.qwen3AsrHotwords,
                 )
+                recognizer.onHotwordsPrepared = onHotwordsPrepared
                 val recognized = recognizer.recognizeQwenChunks(
                     audioFile = pcmFile,
                     progressCallback = { progress, status -> progressCallback(5 + progress / 3, status) },

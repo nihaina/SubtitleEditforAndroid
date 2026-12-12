@@ -9,23 +9,23 @@ import org.junit.Test
 class FunAsrNanoHotwordsTest {
     @Test fun oldPreferencesAndQueuedJobsPreserveOrderAndPhrases() {
         val expected = listOf("USB DAC", "采样率", "C++")
-        assertEquals(expected, FunAsrNanoHotwords.parse(" USB DAC\r\n\n采样率\nC++\rUSB DAC "))
-        assertEquals(expected, FunAsrNanoHotwords.parse("USB DAC,采样率,C++"))
-        assertEquals(expected, FunAsrNanoHotwords.parse("USB DAC， 采样率、C++；"))
+        assertEquals(expected, AsrHotwords.parse(" USB DAC\r\n\n采样率\nC++\rUSB DAC "))
+        assertEquals(expected, AsrHotwords.parse("USB DAC,采样率,C++"))
+        assertEquals(expected, AsrHotwords.parse("USB DAC， 采样率、C++；"))
     }
 
     @Test fun singleWordMayContainSpacesButNotListDelimiters() {
-        assertTrue(FunAsrNanoHotwords.validWord("USB DAC"))
-        assertTrue(FunAsrNanoHotwords.validWord("A".repeat(128)))
+        assertTrue(AsrHotwords.validWord("USB DAC"))
+        assertTrue(AsrHotwords.validWord("A".repeat(128)))
         for (bad in listOf("", " ", "a,b", "a，b", "a\nb", "a；b", "a、b", "a\tb", "A".repeat(129))) {
-            assertFalse(bad, FunAsrNanoHotwords.validWord(bad))
+            assertFalse(bad, AsrHotwords.validWord(bad))
         }
     }
 
     @Test fun exactBudgetIncludesSeparatorsAndStopsBeforeNextWholeWord() {
         val words = listOf("x".repeat(128), "y".repeat(126), "z")
-        val usage = FunAsrNanoHotwords.measure(words) { LongArray(it.length) }
-        assertEquals(FunAsrNanoHotwords.Usage(3, 2, 256), usage)
+        val usage = AsrHotwords.measure(words, 256) { it.joinToString(", ").length }
+        assertEquals(AsrHotwords.Usage(3, 2, 256), usage)
         val calls = mutableListOf<String>()
         val prompt = FunAsrNanoPrompt("中文", words.joinToString("\n")) {
             calls.add(it)
@@ -41,7 +41,7 @@ class FunAsrNanoHotwordsTest {
             calls.add(it)
             LongArray(if (it.startsWith("大词")) 257 else it.length)
         }
-        assertEquals(FunAsrNanoHotwords.Usage(2, 0, 0), prompt.usage)
+        assertEquals(AsrHotwords.Usage(2, 0, 0), prompt.usage)
         assertEquals("user\n语音转写：", calls.single { it.startsWith("user\n") })
     }
 

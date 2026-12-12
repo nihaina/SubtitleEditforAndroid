@@ -45,10 +45,11 @@ class WhisperRecognizer(
 
     private var recognizer: OfflineRecognizer? = null
     private var funAsrNanoRecognizer: FunAsrNanoRecognizer? = null
-    internal var onFunAsrHotwordsPrepared: ((FunAsrNanoHotwords.Usage) -> Unit)? = null
+    internal var onHotwordsPrepared: ((AsrHotwords.Usage, Qwen3AsrBudget?) -> Unit)? = null
     private var vad: Vad? = null
     private var secondaryVad: Vad? = null
-    private var qwenBudget: Qwen3AsrBudget? = null
+    private var qwenPrompt: Qwen3AsrHotwords? = null
+    private val qwenBudget get() = qwenPrompt?.budget
     private var qnnExecutableModelCopy: File? = null
     // 原生识别器只接受文件路径。对 SAF URI 保持描述符存活，避免复制大型模型文件。
     private val modelFileDescriptors = mutableListOf<ParcelFileDescriptor>()
@@ -193,7 +194,7 @@ class WhisperRecognizer(
                     directory, settingsManager().getSpeechWhisperThreads(), language, qwen3AsrHotwords
                 )
                 funAsrNanoRecognizer = local
-                onFunAsrHotwordsPrepared?.invoke(local.hotwordUsage)
+                onHotwordsPrepared?.invoke(local.hotwordUsage, null)
                 Log.i(TAG, "Fun-ASR-Nano 热词 ${local.hotwordUsage}")
                 if (useVad) initializeVadInstances()
                 return Result.success(Unit)
@@ -263,13 +264,17 @@ class WhisperRecognizer(
             if (isQwen3Asr() && tokenizerDirectory == null) {
                 return Result.failure(Exception("无法读取 Qwen3-ASR tokenizer 文件夹"))
             }
-            qwenBudget = if (isQwen3Asr()) {
+            qwenPrompt = if (isQwen3Asr()) {
                 val cacheLength = Qwen3AsrModelBudget.readCacheLength(File(requireNotNull(decoderFile)))
-                Qwen3AsrBudget.fromCacheLength(cacheLength, hasHotwords = qwen3AsrHotwords.isNotBlank()).also {
-                    require(it.maxSamples >= Qwen3AsrBudget.MIN_SAMPLES) { "Qwen 模型音频输入上限过小" }
-                    Log.i(TAG, "Qwen 上下文预算：总量=${it.totalTokens}, 热词预留=${it.hotwordTokens}, " +
-                        "生成预留=${it.outputTokens}, 音频=${it.audioTokens}, " +
-                        "单段上限=${it.maxSamples * 1000L / SAMPLE_RATE}ms")
+                Qwen3AsrHotwords.prepare(
+                    qwen3AsrHotwords, Qwen3AsrBudget.fromCacheLength(cacheLength), File(requireNotNull(tokenizerDirectory))
+                ).also { prompt ->
+                    val budget = prompt.budget
+                    require(budget.maxSamples >= Qwen3AsrBudget.MIN_SAMPLES) { "Qwen 模型音频输入上限过小" }
+                    onHotwordsPrepared?.invoke(prompt.usage, budget)
+                    Log.i(TAG, "Qwen 上下文预算：总量=${budget.totalTokens}, 热词=${prompt.usage}, " +
+                        "生成预留=${budget.outputTokens}, 音频=${budget.audioTokens}, " +
+                        "单段上限=${budget.maxSamples * 1000L / SAMPLE_RATE}ms")
                 }
             } else null
 
@@ -1296,7 +1301,8 @@ class WhisperRecognizer(
 
     private fun configureQwenStream(stream: OfflineStream) {
         Qwen3AsrLanguageMapper.toModelLanguage(language)?.let { stream.setOption("language", it) }
-        if (qwen3AsrHotwords.isNotBlank()) stream.setOption("hotwords", qwen3AsrHotwords)
+        val csv = checkNotNull(qwenPrompt).csv
+        if (csv.isNotEmpty()) stream.setOption("hotwords", csv)
     }
 
     /**
@@ -1472,7 +1478,7 @@ class WhisperRecognizer(
             recognizer?.release()
             recognizer = null
             releaseFunAsrNano()
-            qwenBudget = null
+            qwenPrompt = null
             vad?.release()
             vad = null
             secondaryVad?.release()

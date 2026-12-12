@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -23,7 +24,6 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
@@ -31,9 +31,6 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.subtitleedit.Qwen3AsrSettingsActivity
 import com.subtitleedit.R
@@ -48,7 +45,6 @@ import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 import com.subtitleedit.util.SettingsManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -167,9 +163,10 @@ class AsrSettingsPresentationTest {
         val originalHotwords = settings.getQwen3AsrHotwordsText()
         val originalEnabled = settings.isQwen3AsrHotwordsEnabled()
         val draft = "USB DAC\n采样率"
+        val funAsrDraft = settings.getFunAsrNanoHotwordsText()
         try {
             settings.setQwen3AsrHotwordsEnabled(false)
-            settings.setQwen3AsrHotwordsText("")
+            settings.setQwen3AsrHotwordsText("USB DAC")
             compose.setContent {
                 SubtitleEditComposeTheme {
                     Qwen3AsrSettingsScreen(
@@ -186,9 +183,16 @@ class AsrSettingsPresentationTest {
             val toggle = compose.onNodeWithText(label(R.string.qwen3_asr_use_hotwords))
             toggle.assertIsDisplayed().assertIsOff()
             compose.onNodeWithText(label(R.string.qwen3_asr_hotwords_help)).performScrollTo().performClick()
-            compose.onNodeWithText(label(R.string.qwen3_asr_hotwords_help_message)).assertIsDisplayed()
+            compose.onNodeWithText(compose.activity.getString(R.string.qwen3_asr_hotwords_help_message, 128)).assertIsDisplayed()
             compose.onNodeWithText(label(R.string.confirm)).performClick()
-            compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement(draft)
+            compose.onNodeWithText("USB DAC").assertIsDisplayed()
+            compose.onNodeWithContentDescription(label(R.string.asr_hotwords_add)).performClick()
+            val field = compose.onNodeWithTag("asr-hotword-input")
+            field.performTextReplacement("采样率,USB DAC")
+            compose.onNodeWithText(label(R.string.asr_hotwords_add_action)).assertIsNotEnabled()
+            field.performTextReplacement("采样率")
+            compose.onNodeWithText(label(R.string.asr_hotwords_add_action)).performClick()
+            compose.waitUntil(15_000) { settings.getQwen3AsrHotwordsText() == draft }
             compose.runOnIdle {
                 assertEquals(draft, settings.getQwen3AsrHotwordsText())
                 assertEquals("", settings.getQwen3AsrHotwords())
@@ -199,6 +203,12 @@ class AsrSettingsPresentationTest {
             compose.runOnIdle {
                 assertEquals(draft, settings.getQwen3AsrHotwordsText())
                 assertEquals("", settings.getQwen3AsrHotwords())
+            }
+            compose.onNodeWithContentDescription(compose.activity.getString(R.string.asr_hotwords_remove, "USB DAC"))
+                .performScrollTo().performClick()
+            compose.runOnIdle {
+                assertEquals("采样率", settings.getQwen3AsrHotwordsText())
+                assertEquals(funAsrDraft, settings.getFunAsrNanoHotwordsText())
             }
         } finally {
             settings.setQwen3AsrHotwordsText(originalHotwords)
@@ -260,11 +270,11 @@ class AsrSettingsPresentationTest {
             compose.runOnIdle { assertEquals(false, settings.isSpeechTokenTimestampEnabled(model)) }
             compose.onNodeWithTag("qwen3-asr-settings-pager").performTouchInput { swipeLeft() }
             compose.onNodeWithTag("qwen3-asr-hotwords-input").assertDoesNotExist()
-            compose.onNodeWithText(label(R.string.funasr_hotwords_import)).assertIsDisplayed()
+            compose.onNodeWithText(label(R.string.asr_hotwords_import)).assertIsDisplayed()
             compose.onNodeWithText(label(R.string.export)).assertIsNotEnabled()
-            val plus = compose.onNodeWithContentDescription(label(R.string.funasr_hotwords_add))
-            val field = compose.onNodeWithTag("funasr-hotword-input")
-            val add = compose.onNodeWithText(label(R.string.funasr_hotwords_add_action))
+            val plus = compose.onNodeWithContentDescription(label(R.string.asr_hotwords_add))
+            val field = compose.onNodeWithTag("asr-hotword-input")
+            val add = compose.onNodeWithText(label(R.string.asr_hotwords_add_action))
             plus.performClick()
             field.performTextReplacement("USB DAC,采样率")
             add.assertIsNotEnabled()
@@ -283,7 +293,7 @@ class AsrSettingsPresentationTest {
                 assertEquals("USB DAC, 采样率", settings.getFunAsrNanoHotwords())
                 assertEquals(qwenHotwords, settings.getQwen3AsrHotwordsText())
             }
-            compose.onNodeWithContentDescription(compose.activity.getString(R.string.funasr_hotwords_remove, "USB DAC"))
+            compose.onNodeWithContentDescription(compose.activity.getString(R.string.asr_hotwords_remove, "USB DAC"))
                 .performScrollTo().performClick()
             compose.runOnIdle { assertEquals("采样率", settings.getFunAsrNanoHotwords()) }
         } finally {
@@ -444,46 +454,16 @@ class AsrSettingsPresentationTest {
 class QwenHotwordsKeyboardTest {
     @get:Rule val compose = createAndroidComposeRule<Qwen3AsrSettingsActivity>()
 
-    @Test fun keyboardResizesTheHotwordsPageOnce() {
-        val pager = compose.onNodeWithTag("qwen3-asr-settings-pager")
-        pager.performTouchInput { swipeLeft() }
-        val field = compose.onNodeWithTag("qwen3-asr-hotwords-input")
-        val closedBounds = pager.fetchSemanticsNode().boundsInWindow
-        val initialBottomInset = compose.runOnIdle {
-            ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
-                ?.getInsets(WindowInsetsCompat.Type.systemBars())?.bottom ?: 0
-        }
-        field.assertIsDisplayed().performTouchInput { click() }
-        var imeInset = 0
-        try {
-            compose.waitUntil(timeoutMillis = 5_000) {
-                imeInset = compose.runOnIdle {
-                    ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
-                        ?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
-                }
-                imeInset > 0
-            }
-        } catch (_: androidx.compose.ui.test.ComposeTimeoutException) {
-            assumeTrue("This test requires a visible soft keyboard", imeInset > 0)
-        }
-        compose.waitUntil(timeoutMillis = 5_000) {
-            pager.fetchSemanticsNode().boundsInWindow.bottom < closedBounds.bottom
-        }
-        val openBounds = pager.fetchSemanticsNode().boundsInWindow
-        val expectedBottom = closedBounds.bottom - (imeInset - initialBottomInset).coerceAtLeast(0)
-        val tolerance = compose.runOnIdle { 12f * compose.activity.resources.displayMetrics.density }
-        assertEquals("Pager bottom should follow the top of the keyboard", expectedBottom, openBounds.bottom, tolerance)
-        assertEquals(closedBounds.top, openBounds.top, tolerance)
-        field.assertIsDisplayed()
-        compose.onNodeWithText(compose.activity.getString(R.string.qwen3_asr_hotwords_help))
-            .performScrollTo().assertIsDisplayed()
-        compose.runOnIdle {
-            val window = compose.activity.window
-            WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.ime())
-        }
-        compose.waitUntil(timeoutMillis = 5_000) {
-            pager.fetchSemanticsNode().boundsInWindow.bottom >= closedBounds.bottom - tolerance
-        }
-        assertTrue(field.fetchSemanticsNode().boundsInWindow.height > 0f)
+    @Test fun addingOpensOneFocusedFieldAndCancelLeavesTheListUntouched() {
+        val settings = SettingsManager.getInstance(compose.activity)
+        val before = settings.getQwen3AsrHotwordsText()
+        compose.onNodeWithTag("qwen3-asr-settings-pager").performTouchInput { swipeLeft() }
+        val field = compose.onNodeWithTag("asr-hotword-input")
+        field.assertDoesNotExist()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.asr_hotwords_add)).performClick()
+        field.assertIsDisplayed().assertIsFocused().performTextReplacement("测试词")
+        compose.onNodeWithText(compose.activity.getString(R.string.cancel)).performClick()
+        field.assertDoesNotExist()
+        assertEquals(before, settings.getQwen3AsrHotwordsText())
     }
 }

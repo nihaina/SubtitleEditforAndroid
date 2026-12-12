@@ -27,7 +27,8 @@ class Qwen3AsrBudgetTest {
     fun hotwordsReservePromptTokensWithoutReducingOutputOrMinimumAudio() {
         for ((cache, hotwordTokens) in mapOf(128 to 12, 256 to 44, 512 to 128, 4096 to 128)) {
             val baseline = Qwen3AsrBudget.fromCacheLength(cache)
-            val budget = Qwen3AsrBudget.fromCacheLength(cache, hasHotwords = true)
+            assertEquals(hotwordTokens, baseline.hotwordLimit)
+            val budget = baseline.withHotwords(hotwordTokens)
 
             assertEquals(0, baseline.hotwordTokens)
             assertEquals(hotwordTokens, budget.hotwordTokens)
@@ -36,6 +37,16 @@ class Qwen3AsrBudgetTest {
             assertTrue(budget.accepts(Qwen3AsrBudget.MIN_SAMPLES))
             assertTrue(budget.maxSamples < baseline.maxSamples)
         }
+    }
+
+    @Test
+    fun budgetsChargeOnlyTheTokensActuallyUsed() {
+        val base = Qwen3AsrBudget.fromCacheLength(512)
+        assertEquals(1664 * 160, base.maxSamples)
+        assertEquals(1616 * 160, base.withHotwords(6).maxSamples)
+        assertEquals(680 * 160, base.withHotwords(128).maxSamples)
+        assertThrows(IllegalArgumentException::class.java) { base.withHotwords(129) }
+        assertThrows(IllegalArgumentException::class.java) { base.withHotwords(-1) }
     }
 
     @Test
@@ -61,7 +72,8 @@ class Qwen3AsrBudgetTest {
         val rate = Qwen3AsrBudget.SAMPLE_RATE.toLong()
         for (cache in listOf(128, 256, 512, 1024, 4096)) {
             for (withHotwords in listOf(false, true)) {
-                val budget = Qwen3AsrBudget.fromCacheLength(cache, withHotwords)
+                val base = Qwen3AsrBudget.fromCacheLength(cache)
+                val budget = if (withHotwords) base.withHotwords(base.hotwordLimit) else base
                 val total = 61 * rate + 7
                 val ranges = FixedVadSegmenter.plan(total, 7 * rate, budget.maxSamples, null, 512)
                 assertEquals(0L, ranges.first().startSample)

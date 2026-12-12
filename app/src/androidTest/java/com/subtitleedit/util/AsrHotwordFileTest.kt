@@ -9,16 +9,16 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class FunAsrNanoHotwordFileTest {
+class AsrHotwordFileTest {
     @get:Rule val folder = TemporaryFolder()
 
     @Test fun roundTripAndImportKeepPhrasesAndIgnoreDuplicates() {
         val file = folder.newFile("词表.json")
         val words = listOf("USB DAC", "C++", "采样率", "a\"b\\c")
-        FunAsrNanoHotwordFile.write(file, words)
-        assertEquals(words, FunAsrNanoHotwordFile.read(file))
+        AsrHotwordFile.write(file, words)
+        assertEquals(words, AsrHotwordFile.read(file))
         file.writeText("""[" USB DAC ", "采样率", "USB DAC"]""")
-        assertEquals(words.take(1) + "采样率", FunAsrNanoHotwordFile.read(file))
+        assertEquals(words.take(1) + "采样率", AsrHotwordFile.read(file))
     }
 
     @Test fun invalidFilesCannotPartiallyImport() {
@@ -29,7 +29,7 @@ class FunAsrNanoHotwordFileTest {
             """["abc"""", "[]", " ".repeat(256 * 1024 + 1),
         )) {
             file.writeText(json)
-            assertTrue(runCatching { FunAsrNanoHotwordFile.read(file) }.isFailure)
+            assertTrue(runCatching { AsrHotwordFile.read(file) }.isFailure)
         }
     }
 }

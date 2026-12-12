@@ -1161,10 +1161,7 @@ class SettingsManager private constructor(context: Context) {
     }
 
     fun getQwen3AsrHotwords(): String = if (isQwen3AsrHotwordsEnabled()) {
-        getQwen3AsrHotwordsText().lineSequence()
-            .map { it.trim() }
-            .filter(String::isNotEmpty)
-            .joinToString(",")
+        AsrHotwords.parse(getQwen3AsrHotwordsText()).joinToString(",")
     } else ""
 
     fun isFunAsrNanoHotwordsEnabled(): Boolean = prefs.getBoolean(KEY_FUNASR_NANO_HOTWORDS_ENABLED, false)
@@ -1180,7 +1177,7 @@ class SettingsManager private constructor(context: Context) {
     }
 
     fun getFunAsrNanoHotwords(): String = if (isFunAsrNanoHotwordsEnabled()) {
-        FunAsrNanoHotwords.parse(getFunAsrNanoHotwordsText()).joinToString(", ")
+        AsrHotwords.parse(getFunAsrNanoHotwordsText()).joinToString(", ")
     } else ""
 
     fun getQwen3AsrModelVariant(): String =

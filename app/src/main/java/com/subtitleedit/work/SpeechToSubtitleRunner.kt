@@ -9,6 +9,8 @@ import com.subtitleedit.nativebridge.PcmFormat
 import com.subtitleedit.util.ByteSizeFormat
 import com.subtitleedit.util.DirectoryDisplayPath
 import com.subtitleedit.util.AsrLanguageCatalog
+import com.subtitleedit.util.AsrHotwords
+import com.subtitleedit.util.Qwen3AsrBudget
 import com.subtitleedit.util.PickedUriAccess
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.SubtitleParser
@@ -167,18 +169,20 @@ internal class SpeechToSubtitleRunner(
             tokenTimestampExperiment = modelType == SettingsManager.ASR_MODEL_FUNASR_NANO &&
                 senseVoiceTimeline == null && request.useTokenTimeline,
             qwen3AsrHotwords = request.qwen3AsrHotwords,
-        ).also { recognizer ->
-            if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
-                recognizer.onFunAsrHotwordsPrepared = { usage ->
-                    val detail = when {
-                        usage.total == 0 -> string(R.string.speech_to_subtitle_not_enabled)
-                        usage.limited -> string(R.string.funasr_hotwords_limited, usage.used, usage.total, usage.tokens)
-                        else -> string(R.string.funasr_hotwords_active, usage.used, usage.tokens)
-                    }
-                    appendConfigLog(string(R.string.speech_to_subtitle_config_hotwords, detail))
-                }
-            }
+        ).also { it.onHotwordsPrepared = ::logHotwords }
+
+    private fun logHotwords(usage: AsrHotwords.Usage, budget: Qwen3AsrBudget?) {
+        val detail = when {
+            usage.limited -> string(R.string.asr_hotwords_limited, usage.used, usage.total, usage.tokens)
+            usage.used > 0 -> string(R.string.asr_hotwords_active, usage.used, usage.tokens)
+            budget != null -> string(R.string.qwen3_asr_hotwords_inactive)
+            else -> string(R.string.speech_to_subtitle_not_enabled)
         }
+        appendConfigLog(string(R.string.speech_to_subtitle_config_hotwords, detail))
+        if (budget != null) {
+            appendConfigLog(string(R.string.qwen3_asr_audio_limit, budget.maxSamples.toDouble() / Qwen3AsrBudget.SAMPLE_RATE))
+        }
+    }
 
     private fun recognizeWithTokenTimeline(
         pcmFile: File,
@@ -191,7 +195,8 @@ internal class SpeechToSubtitleRunner(
         )
         onLog(string(R.string.speech_to_subtitle_log_timeline_init, timelineName, currentAsrModelDisplayName()))
         logSenseVoiceLanguage()
-        val result = TokenTimestampGenerator(app).generateSegments(
+        val generator = TokenTimestampGenerator(app).also { it.onHotwordsPrepared = ::logHotwords }
+        val result = generator.generateSegments(
             pcmFile = pcmFile,
             language = request.language,
             progressCallback = { progress, status ->

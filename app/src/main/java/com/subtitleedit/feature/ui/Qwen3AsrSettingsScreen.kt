@@ -12,11 +12,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -31,7 +29,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.subtitleedit.R
-import com.subtitleedit.ui.components.AppAlertDialog
 import com.subtitleedit.ui.components.AppToolScaffold
 import com.subtitleedit.ui.settings.AsrFixedSegmentationSettings
 import com.subtitleedit.ui.settings.AsrMergeGapTile
@@ -39,10 +36,8 @@ import com.subtitleedit.ui.settings.AsrMergeMaxCharactersTile
 import com.subtitleedit.ui.settings.AsrPunctuationSplitSettings
 import com.subtitleedit.ui.settings.ModelSettingsGroup
 import com.subtitleedit.ui.settings.SettingsTileCard
-import com.subtitleedit.ui.settings.SettingsTileGroup
 import com.subtitleedit.ui.settings.SettingsTileRow
 import com.subtitleedit.ui.settings.SettingsTileSwitchRow
-import com.subtitleedit.ui.settings.settingsOutlinedTextFieldColors
 import com.subtitleedit.ui.settings.settingsPageBackground
 import com.subtitleedit.ui.theme.AppSpacing
 import com.subtitleedit.util.SettingsManager
@@ -90,8 +85,8 @@ fun Qwen3AsrSettingsScreen(
             verticalAlignment = Alignment.Top,
             modifier = Modifier.fillMaxWidth().weight(1f).testTag("qwen3-asr-settings-pager"),
         ) { page ->
-            if (page == 1 && isFunAsrNano) {
-                FunAsrNanoHotwordsSettings(settingsManager, refreshKey, pager.currentPage == 1)
+            if (page == 1) {
+                AsrHotwordsSettings(settingsManager, refreshKey, pager.currentPage == 1, isFunAsrNano)
                 return@HorizontalPager
             }
             Column(
@@ -100,71 +95,16 @@ fun Qwen3AsrSettingsScreen(
                     .padding(AppSpacing.Page),
                 verticalArrangement = Arrangement.spacedBy(AppSpacing.CardGap),
             ) {
-                if (page == 0) {
-                    Qwen3AsrTimelineSettings(
-                        settingsManager = settingsManager,
-                        forcedAlignmentAvailable = forcedAlignmentAvailable,
-                        senseVoiceAvailable = senseVoiceAvailable,
-                        modelType = modelType,
-                        refreshKey = refreshKey,
-                        onOpenVadSettings = onOpenVadSettings,
-                    )
-                } else {
-                    Qwen3AsrHotwordsSettings(settingsManager, refreshKey)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Qwen3AsrHotwordsSettings(settingsManager: SettingsManager, refreshKey: Int) {
-    var enabled by remember(settingsManager, refreshKey) {
-        mutableStateOf(settingsManager.isQwen3AsrHotwordsEnabled())
-    }
-    var hotwords by remember(settingsManager, refreshKey) {
-        mutableStateOf(settingsManager.getQwen3AsrHotwordsText())
-    }
-    var showHelp by rememberSaveable { mutableStateOf(false) }
-
-    SettingsTileGroup {
-        SettingsTileSwitchRow(
-            title = stringResource(R.string.qwen3_asr_use_hotwords),
-            checked = enabled,
-            onCheckedChange = {
-                enabled = it
-                settingsManager.setQwen3AsrHotwordsEnabled(it)
-            },
-        )
-        SettingsTileCard(grouped = true) {
-            OutlinedTextField(
-                value = hotwords,
-                onValueChange = {
-                    hotwords = it
-                    settingsManager.setQwen3AsrHotwordsText(it)
-                },
-                label = { Text(stringResource(R.string.qwen3_asr_hotwords)) },
-                minLines = 4,
-                maxLines = 8,
-                colors = settingsOutlinedTextFieldColors(),
-                modifier = Modifier.fillMaxWidth().testTag("qwen3-asr-hotwords-input"),
-            )
-            TextButton(onClick = { showHelp = true }, modifier = Modifier.align(Alignment.End)) {
-                Text(
-                    text = stringResource(R.string.qwen3_asr_hotwords_help),
-                    color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.labelSmall,
+                Qwen3AsrTimelineSettings(
+                    settingsManager = settingsManager,
+                    forcedAlignmentAvailable = forcedAlignmentAvailable,
+                    senseVoiceAvailable = senseVoiceAvailable,
+                    modelType = modelType,
+                    refreshKey = refreshKey,
+                    onOpenVadSettings = onOpenVadSettings,
                 )
             }
         }
-    }
-    if (showHelp) {
-        AppAlertDialog(
-            title = stringResource(R.string.qwen3_asr_hotwords_help_title),
-            message = stringResource(R.string.qwen3_asr_hotwords_help_message),
-            onConfirm = { showHelp = false },
-            onDismiss = { showHelp = false },
-        )
     }
 }
 

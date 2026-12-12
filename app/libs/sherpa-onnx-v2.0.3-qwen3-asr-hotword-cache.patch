@@ -1,0 +1,228 @@
+diff --git a/sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.cc b/sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.cc
+index 85d7af5..801c102 100644
+--- a/sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.cc
++++ b/sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.cc
+@@ -402,6 +402,34 @@ inline void RemoveUtf8ReplacementChars(std::string *s) {
+ 
+ }  // namespace
+ 
++std::pair<int32_t, int32_t> MeasureQwen3Hotwords(
++    const std::string &directory, const std::string &csv, int32_t limit) {
++  bool ok = false;
++  QwenAsrTokenizer tokenizer(directory, &ok);
++  if (!ok || tokenizer.GetTokenId("<|im_start|>") < 0 ||
++      tokenizer.GetTokenId("<|im_end|>") < 0 ||
++      tokenizer.GetTokenId("<|audio_start|>") < 0) {
++    return {-1, -1};
++  }
++  const std::string prefix = kQwen3SystemPromptPrefix;
++  const int32_t base = tokenizer.Encode(prefix + kQwen3SystemPromptSuffix).size();
++  const auto words = SplitStringAndTrim(csv, ',');
++  std::string text;
++  int32_t used = 0;
++  int32_t tokens = 0;
++  for (const auto &word : words) {
++    if (used) text += ' ';
++    text += word;
++    const int32_t size =
++        tokenizer.Encode(prefix + text + kQwen3SystemPromptSuffix).size();
++    const int32_t extra = std::max(0, size - base);
++    if (extra > limit) break;
++    tokens = extra;
++    ++used;
++  }
++  return {used, tokens};
++}
++
+ OfflineRecognizerQwen3ASRImpl::OfflineRecognizerQwen3ASRImpl(
+     const OfflineRecognizerConfig &config)
+     : OfflineRecognizerImpl(config),
+@@ -443,6 +471,8 @@ void OfflineRecognizerQwen3ASRImpl::InitPromptTemplateIds() {
+ 
+   audio_pad_ids_ = tokenizer_->Encode(audio_pad);
+   prompt_ids_after_ = tokenizer_->Encode(user_suffix + assistant_text);
++  empty_prompt_head_ = tokenizer_->Encode(std::string(kQwen3SystemPromptPrefix) +
++                                          kQwen3SystemPromptSuffix);
+ 
+   if (audio_pad_ids_.empty()) {
+     SHERPA_ONNX_LOGE("Failed to tokenize <|audio_pad|> for qwen3-asr prompt");
+@@ -460,9 +490,19 @@ std::vector<int64_t> OfflineRecognizerQwen3ASRImpl::BuildSourceIds(
+     const std::string &hotwords, const std::string &language,
+     int32_t audio_token_len, int32_t *before_len,
+     int32_t *fake_audio_token_len) const {
+-  const std::string before_utf8 = std::string(kQwen3SystemPromptPrefix) +
+-                                  hotwords + kQwen3SystemPromptSuffix;
+-  std::vector<int64_t> prompt_ids_before = tokenizer_->Encode(before_utf8);
++  std::vector<int64_t> prompt_ids_before;
++  if (hotwords.empty()) {
++    prompt_ids_before = empty_prompt_head_;
++  } else {
++    std::lock_guard<std::mutex> lock(prompt_mutex_);
++    if (hotwords != cached_hotwords_) {
++      cached_prompt_head_ = tokenizer_->Encode(
++          std::string(kQwen3SystemPromptPrefix) + hotwords +
++          kQwen3SystemPromptSuffix);
++      cached_hotwords_ = hotwords;
++    }
++    prompt_ids_before = cached_prompt_head_;
++  }
+ 
+   if (before_len) {
+     *before_len = static_cast<int32_t>(prompt_ids_before.size());
+@@ -847,10 +887,7 @@ OfflineRecognitionResult OfflineRecognizerQwen3ASRImpl::GenerateText(
+   }
+ 
+   if (!hotwords.empty()) {
+-    const std::string scaffold_no_hw =
+-        std::string(kQwen3SystemPromptPrefix) + kQwen3SystemPromptSuffix;
+-    const std::vector<int64_t> base_ids = tokenizer_->Encode(scaffold_no_hw);
+-    const int32_t base_before = static_cast<int32_t>(base_ids.size());
++    const int32_t base_before = static_cast<int32_t>(empty_prompt_head_.size());
+     const int32_t hotword_tokens = std::max(0, before_len - base_before);
+ 
+     const int32_t tail_len = static_cast<int32_t>(prompt_ids_after_.size());
+diff --git a/sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.h b/sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.h
+index 92f96e3..c9b6983 100644
+--- a/sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.h
++++ b/sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.h
+@@ -21,6 +21,10 @@
+ 
+ namespace sherpa_onnx {
+ 
++// Return {complete word count, extra prompt tokens}, or {-1, -1} on error.
++std::pair<int32_t, int32_t> MeasureQwen3Hotwords(
++    const std::string &directory, const std::string &csv, int32_t limit);
++
+ // Trims trailing near-silent frames from audio_features (shape [1, A, H]).
+ // If every frame's energy stays below the silence threshold, the tensor is
+ // returned unmodified and, when |all_silent| is not null, |*all_silent| is
+@@ -72,6 +76,12 @@ class OfflineRecognizerQwen3ASRImpl : public OfflineRecognizerImpl {
+   std::unique_ptr<QwenAsrTokenizer> tokenizer_;
+   std::vector<int64_t> audio_pad_ids_;
+   std::vector<int64_t> prompt_ids_after_;
++  std::vector<int64_t> empty_prompt_head_;
++  // Multiple streams can share one recognizer. Cache only the last nonempty
++  // system message, never audio positions, language tokens or KV state.
++  mutable std::mutex prompt_mutex_;
++  mutable std::string cached_hotwords_;
++  mutable std::vector<int64_t> cached_prompt_head_;
+   int64_t asr_text_token_id_ = -1;
+   mutable std::mt19937 rng_;
+   // Protects rng_, which is shared and drawn from by
+diff --git a/sherpa-onnx/csrc/qwen-asr-tokenizer.cc b/sherpa-onnx/csrc/qwen-asr-tokenizer.cc
+index 8b1f6a8..2b83861 100644
+--- a/sherpa-onnx/csrc/qwen-asr-tokenizer.cc
++++ b/sherpa-onnx/csrc/qwen-asr-tokenizer.cc
+@@ -1099,6 +1099,14 @@ QwenAsrTokenizer::QwenAsrTokenizer(const std::string &tokenizer_dir) {
+   Init(tokenizer_dir);
+ }
+ 
++QwenAsrTokenizer::QwenAsrTokenizer(const std::string &dir, bool *ok) {
++  *ok = false;
++  const auto merges = ReadTextFile(dir + "/merges.txt");
++  const auto config = ReadTextFile(dir + "/tokenizer_config.json");
++  if (merges.empty() || config.empty()) return;
++  InitFromContents(ReadTextFile(dir + "/vocab.json"), merges, config, dir, ok);
++}
++
+ template <typename Manager>
+ QwenAsrTokenizer::QwenAsrTokenizer(Manager *mgr,
+                                    const std::string &tokenizer_dir) {
+@@ -1108,8 +1116,10 @@ QwenAsrTokenizer::QwenAsrTokenizer(Manager *mgr,
+ void QwenAsrTokenizer::InitFromContents(const std::string &vocab_content,
+                                         const std::string &merges_content,
+                                         const std::string &config_content,
+-                                        const std::string &tokenizer_dir) {
++                                        const std::string &tokenizer_dir,
++                                        bool *ok) {
+   if (vocab_content.empty()) {
++    if (ok) return;
+     SHERPA_ONNX_LOGE("Failed to read vocab.json from: %s",
+                      tokenizer_dir.c_str());
+     SHERPA_ONNX_EXIT(-1);
+@@ -1122,12 +1132,14 @@ void QwenAsrTokenizer::InitFromContents(const std::string &vocab_content,
+   byte_to_unicode_ = ByteToUnicode();
+ 
+   if (!ParseVocab(vocab_content, &token2id_, &id2token_)) {
++    if (ok) return;
+     SHERPA_ONNX_LOGE("Failed to parse vocab.json from: %s",
+                      tokenizer_dir.c_str());
+     SHERPA_ONNX_EXIT(-1);
+   }
+ 
+   if (!merges_content.empty() && !ParseMerges(merges_content, &merges_rank_)) {
++    if (ok) return;
+     SHERPA_ONNX_LOGE("Failed to parse merges.txt from: %s",
+                      tokenizer_dir.c_str());
+     SHERPA_ONNX_EXIT(-1);
+@@ -1135,6 +1147,7 @@ void QwenAsrTokenizer::InitFromContents(const std::string &vocab_content,
+ 
+   ParseAddedTokens(config_content, &token2id_, &id2token_);
+   BuildSpecialTokens(token2id_, &special_tokens_);
++  if (ok) *ok = true;
+ 
+   {
+     std::scoped_lock lock(bpe_cache_mutex_);
+diff --git a/sherpa-onnx/csrc/qwen-asr-tokenizer.h b/sherpa-onnx/csrc/qwen-asr-tokenizer.h
+index eae42c5..2191138 100644
+--- a/sherpa-onnx/csrc/qwen-asr-tokenizer.h
++++ b/sherpa-onnx/csrc/qwen-asr-tokenizer.h
+@@ -17,6 +17,8 @@ namespace sherpa_onnx {
+ class QwenAsrTokenizer {
+  public:
+   explicit QwenAsrTokenizer(const std::string &tokenizer_dir);
++  // A settings preview must not terminate the app if a model is incomplete.
++  QwenAsrTokenizer(const std::string &tokenizer_dir, bool *ok);
+ 
+   template <typename Manager>
+   QwenAsrTokenizer(Manager *mgr, const std::string &tokenizer_dir);
+@@ -36,7 +38,7 @@ class QwenAsrTokenizer {
+   void InitFromContents(const std::string &vocab_content,
+                         const std::string &merges_content,
+                         const std::string &config_content,
+-                        const std::string &tokenizer_dir);
++                        const std::string &tokenizer_dir, bool *ok = nullptr);
+ 
+   template <typename Manager>
+   void Init(Manager *mgr, const std::string &tokenizer_dir);
+diff --git a/sherpa-onnx/jni/offline-stream.cc b/sherpa-onnx/jni/offline-stream.cc
+index 8167a8b..10cef4d 100644
+--- a/sherpa-onnx/jni/offline-stream.cc
++++ b/sherpa-onnx/jni/offline-stream.cc
+@@ -3,9 +3,36 @@
+ // Copyright (c)  2024  Xiaomi Corporation
+ 
+ #include "sherpa-onnx/csrc/offline-stream.h"
++#include "sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.h"
+ 
+ #include "sherpa-onnx/jni/common.h"
+ 
++SHERPA_ONNX_EXTERN_C
++JNIEXPORT jintArray JNICALL
++Java_com_k2fsa_sherpa_onnx_Qwen3HotwordTokenizer_measureNative(
++    JNIEnv *env, jobject, jstring dir, jstring csv, jint limit) {
++  const char *path = env->GetStringUTFChars(dir, nullptr);
++  if (!path) return nullptr;
++  const char *words = env->GetStringUTFChars(csv, nullptr);
++  if (!words) {
++    env->ReleaseStringUTFChars(dir, path);
++    return nullptr;
++  }
++  std::pair<int32_t, int32_t> usage{-1, -1};
++  try {
++    usage = sherpa_onnx::MeasureQwen3Hotwords(path, words, limit);
++  } catch (const std::exception &) {
++    // Report an invalid or unreadable tokenizer to Kotlin.
++  }
++  env->ReleaseStringUTFChars(csv, words);
++  env->ReleaseStringUTFChars(dir, path);
++  if (usage.first < 0) return nullptr;
++  jint data[] = {usage.first, usage.second};
++  auto result = env->NewIntArray(2);
++  if (result) env->SetIntArrayRegion(result, 0, 2, data);
++  return result;
++}
++
+ SHERPA_ONNX_EXTERN_C
+ JNIEXPORT void JNICALL Java_com_k2fsa_sherpa_onnx_OfflineStream_delete(
+     JNIEnv * /*env*/, jobject /*obj*/, jlong ptr) {
