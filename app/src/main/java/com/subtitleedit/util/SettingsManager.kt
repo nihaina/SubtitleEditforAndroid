@@ -107,6 +107,7 @@ class SettingsManager private constructor(context: Context) {
         private const val KEY_PARAKEET_TDT_TOKENS_PATH = "parakeet_tdt_tokens_path"
         private const val KEY_PARAKEET_CTC_MODEL_PATH = "parakeet_ctc_model_path"
         private const val KEY_PARAKEET_CTC_TOKENS_PATH = "parakeet_ctc_tokens_path"
+        private const val KEY_FUNASR_NANO_MODEL_PATH = "funasr_nano_model_path"
         private const val KEY_QWEN3_ASR_ENCODER_PATH = "qwen3_asr_encoder_path"
         private const val KEY_QWEN3_ASR_DECODER_PATH = "qwen3_asr_decoder_path"
         private const val KEY_QWEN3_ASR_CONV_FRONTEND_PATH = "qwen3_asr_conv_frontend_path"
@@ -114,6 +115,8 @@ class SettingsManager private constructor(context: Context) {
         private const val KEY_QWEN3_ASR_MODEL_VARIANT = "qwen3_asr_model_variant"
         private const val KEY_QWEN3_ASR_HOTWORDS_ENABLED = "qwen3_asr_hotwords_enabled"
         private const val KEY_QWEN3_ASR_HOTWORDS_TEXT = "qwen3_asr_hotwords_text"
+        private const val KEY_FUNASR_NANO_HOTWORDS_ENABLED = "funasr_nano_hotwords_enabled"
+        private const val KEY_FUNASR_NANO_HOTWORDS_TEXT = "funasr_nano_hotwords_text"
         private const val KEY_QWEN3_ASR_SENSEVOICE_TIMELINE_ENABLED = "qwen3_asr_sensevoice_timeline_enabled"
         private const val KEY_QWEN3_FORCED_ALIGNER_PATH = "qwen3_forced_aligner_path"
         private const val KEY_VAD_MODEL_PATH = "vad_model_path"
@@ -196,6 +199,7 @@ class SettingsManager private constructor(context: Context) {
         const val ASR_MODEL_PARAKEET_TDT = "parakeet_tdt"
         const val ASR_MODEL_PARAKEET_CTC_JA = "parakeet_ctc_ja"
         const val ASR_MODEL_QWEN3_ASR = "qwen3_asr"
+        const val ASR_MODEL_FUNASR_NANO = "funasr_nano"
         internal val FIXED_SEGMENT_SECONDS_RANGE = 1..30
 
         /** Local LLM model families available from the model manager. */
@@ -222,7 +226,8 @@ class SettingsManager private constructor(context: Context) {
             ASR_MODEL_HAAS,
             ASR_MODEL_PARAKEET_TDT,
             ASR_MODEL_PARAKEET_CTC_JA,
-            ASR_MODEL_QWEN3_ASR
+            ASR_MODEL_QWEN3_ASR,
+            ASR_MODEL_FUNASR_NANO
         )
 
         val TRANSCRIPTION_LANGUAGE_OPTIONS = AsrLanguageCatalog.allOptions.map(AsrLanguageOption::label)
@@ -322,7 +327,8 @@ class SettingsManager private constructor(context: Context) {
             ASR_MODEL_HAAS,
             ASR_MODEL_PARAKEET_TDT,
             ASR_MODEL_PARAKEET_CTC_JA,
-            ASR_MODEL_QWEN3_ASR
+            ASR_MODEL_QWEN3_ASR,
+            ASR_MODEL_FUNASR_NANO
         ).forEach { type ->
             speechVadDynamicPaddingKey(type)?.let { key ->
                 snapshot[key] = isSpeechVadDynamicPaddingEnabled(type)
@@ -337,7 +343,8 @@ class SettingsManager private constructor(context: Context) {
             ASR_MODEL_HAAS,
             ASR_MODEL_PARAKEET_TDT,
             ASR_MODEL_PARAKEET_CTC_JA,
-            ASR_MODEL_QWEN3_ASR
+            ASR_MODEL_QWEN3_ASR,
+            ASR_MODEL_FUNASR_NANO
         ).forEach { type ->
             timelineKey("token_merge_punctuation_split_enabled", type)?.let { key ->
                 snapshot[key] = isSpeechTokenTimestampPunctuationSplitEnabled(type)
@@ -970,6 +977,14 @@ class SettingsManager private constructor(context: Context) {
             .apply()
     }
 
+    fun getFunAsrNanoModelPath(): String = prefs.getString(KEY_FUNASR_NANO_MODEL_PATH, "").orEmpty()
+
+    fun setFunAsrNanoModelPath(path: String) {
+        prefs.edit().putString(KEY_FUNASR_NANO_MODEL_PATH, path).apply()
+    }
+
+    fun clearFunAsrNanoModelPath() = setFunAsrNanoModelPath("")
+
     fun isQwen3AsrHotwordsEnabled(): Boolean = prefs.getBoolean(KEY_QWEN3_ASR_HOTWORDS_ENABLED, false)
 
     fun setQwen3AsrHotwordsEnabled(enabled: Boolean) {
@@ -984,6 +999,25 @@ class SettingsManager private constructor(context: Context) {
 
     fun getQwen3AsrHotwords(): String = if (isQwen3AsrHotwordsEnabled()) {
         getQwen3AsrHotwordsText().lineSequence()
+            .map { it.trim() }
+            .filter(String::isNotEmpty)
+            .joinToString(",")
+    } else ""
+
+    fun isFunAsrNanoHotwordsEnabled(): Boolean = prefs.getBoolean(KEY_FUNASR_NANO_HOTWORDS_ENABLED, false)
+
+    fun setFunAsrNanoHotwordsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_FUNASR_NANO_HOTWORDS_ENABLED, enabled).apply()
+    }
+
+    fun getFunAsrNanoHotwordsText(): String = prefs.getString(KEY_FUNASR_NANO_HOTWORDS_TEXT, "").orEmpty()
+
+    fun setFunAsrNanoHotwordsText(text: String) {
+        prefs.edit().putString(KEY_FUNASR_NANO_HOTWORDS_TEXT, text).apply()
+    }
+
+    fun getFunAsrNanoHotwords(): String = if (isFunAsrNanoHotwordsEnabled()) {
+        getFunAsrNanoHotwordsText().lineSequence()
             .map { it.trim() }
             .filter(String::isNotEmpty)
             .joinToString(",")
@@ -1304,6 +1338,7 @@ class SettingsManager private constructor(context: Context) {
         ASR_MODEL_HAAS -> ASR_MODEL_HAAS
         ASR_MODEL_PARAKEET_TDT, ASR_MODEL_PARAKEET_CTC_JA -> "parakeet"
         ASR_MODEL_QWEN3_ASR -> ASR_MODEL_QWEN3_ASR
+        ASR_MODEL_FUNASR_NANO -> ASR_MODEL_FUNASR_NANO
         else -> null
     }
 
@@ -1313,7 +1348,7 @@ class SettingsManager private constructor(context: Context) {
     fun isAsrVadTimestampEnabled(type: String = getAsrModelType()): Boolean {
         val key = timelineKey("vad_enabled", type) ?: return true
         val default = when (type) {
-            ASR_MODEL_SENSEVOICE, ASR_MODEL_QWEN3_ASR -> false
+            ASR_MODEL_SENSEVOICE, ASR_MODEL_QWEN3_ASR, ASR_MODEL_FUNASR_NANO -> false
             else -> true
         }
         return prefs.getBoolean(key, default)
@@ -1326,9 +1361,8 @@ class SettingsManager private constructor(context: Context) {
     fun getSpeechFixedSegmentSeconds(type: String = getAsrModelType()): Int {
         val key = timelineKey("fixed_segment_seconds", type)
         val fallback = when {
-            type == ASR_MODEL_QWEN3_ASR -> 30
             type == ASR_MODEL_HAAS || type == ASR_MODEL_PARAKEET_TDT || type == ASR_MODEL_PARAKEET_CTC_JA -> 5
-            type == ASR_MODEL_SENSEVOICE -> 7
+            type == ASR_MODEL_SENSEVOICE || type == ASR_MODEL_QWEN3_ASR || type == ASR_MODEL_FUNASR_NANO -> 7
             type == ASR_MODEL_WHISPER ->
                 prefs.getInt(KEY_STT_FIXED_SEGMENT_SECONDS, 30)
             else -> 30
@@ -1349,17 +1383,11 @@ class SettingsManager private constructor(context: Context) {
     }
 
     fun isSpeechFixedVadSegmentationEnabled(type: String = getAsrModelType()): Boolean {
-        if (type != ASR_MODEL_SENSEVOICE && type != ASR_MODEL_HAAS && type != ASR_MODEL_PARAKEET_TDT &&
-            type != ASR_MODEL_PARAKEET_CTC_JA
-        ) return false
         val key = timelineKey("fixed_vad_segmentation", type) ?: return false
         return prefs.getBoolean(key, true)
     }
 
     fun setSpeechFixedVadSegmentationEnabled(type: String, enabled: Boolean) {
-        if (type != ASR_MODEL_SENSEVOICE && type != ASR_MODEL_HAAS && type != ASR_MODEL_PARAKEET_TDT &&
-            type != ASR_MODEL_PARAKEET_CTC_JA
-        ) return
         timelineKey("fixed_vad_segmentation", type)?.let {
             prefs.edit().putBoolean(it, enabled).apply()
         }
@@ -1521,7 +1549,7 @@ class SettingsManager private constructor(context: Context) {
         val key = timelineKey("token_enabled", type) ?: return false
         val fallback = when (type) {
             ASR_MODEL_SENSEVOICE -> prefs.getBoolean(KEY_STT_TOKEN_TIMESTAMP_ENABLED, true)
-            ASR_MODEL_HAAS, ASR_MODEL_QWEN3_ASR -> true
+            ASR_MODEL_HAAS, ASR_MODEL_QWEN3_ASR, ASR_MODEL_FUNASR_NANO -> true
             else -> false
         }
         return prefs.getBoolean(key, fallback)

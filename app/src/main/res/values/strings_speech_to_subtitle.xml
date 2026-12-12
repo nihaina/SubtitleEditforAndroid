@@ -58,7 +58,6 @@
     <string name="speech_to_subtitle_config_type">类型：%1$s</string>
     <string name="speech_to_subtitle_config_model">模型：%1$s</string>
     <string name="speech_to_subtitle_config_named_path">%1$s：%2$s</string>
-    <string name="speech_to_subtitle_config_qwen_chunking">Qwen 分段：按模型预算限制块长，在上限内优先选择低能量切点</string>
     <string name="speech_to_subtitle_config_threads">识别线程：%1$d</string>
     <string name="speech_to_subtitle_config_vad_disabled_by_timeline">VAD：禁用，由%1$s 划分语音段</string>
     <string name="speech_to_subtitle_config_fixed_vad_cut">固定分段 VAD 相对静音切点：启用（窗口内最低语音概率）</string>
@@ -70,7 +69,6 @@
     <string name="speech_to_subtitle_config_hotwords">热词：%1$s</string>
     <string name="speech_to_subtitle_config_hotwords_enabled">启用，权重 %1$s</string>
     <string name="speech_to_subtitle_config_fixed_segment_npu">NPU 模型固定分段 %1$d 秒</string>
-    <string name="speech_to_subtitle_config_fixed_segment_qwen">按模型 cache 容量限制分段长度，并选择低能量切点</string>
     <string name="speech_to_subtitle_config_fixed_segment">固定分段 %1$d 秒</string>
     <string name="speech_to_subtitle_config_vad">VAD：%1$s</string>
     <string name="speech_to_subtitle_config_vad_disabled_with">禁用，%1$s</string>

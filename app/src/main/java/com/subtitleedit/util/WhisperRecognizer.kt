@@ -44,9 +44,12 @@ class WhisperRecognizer(
     }
 
     private var recognizer: OfflineRecognizer? = null
+    private var funAsrNanoRecognizer: FunAsrNanoRecognizer? = null
+    private var funAsrNanoSherpaCtcAligner: FunAsrNanoSherpaCtcAligner? = null
+    private var funAsrNanoSherpaMaxSeconds: Int? = null
     private var vad: Vad? = null
     private var secondaryVad: Vad? = null
-    private var qwenChunker: Qwen3AsrChunker? = null
+    private var qwenBudget: Qwen3AsrBudget? = null
     private var qnnExecutableModelCopy: File? = null
     // 原生识别器只接受文件路径。对 SAF URI 保持描述符存活，避免复制大型模型文件。
     private val modelFileDescriptors = mutableListOf<ParcelFileDescriptor>()
@@ -61,7 +64,7 @@ class WhisperRecognizer(
         val parts: List<TimedTextPart> = emptyList(),
     )
 
-    /** Official-style Qwen chunk result: one complete ASR text per audio chunk. */
+    /** Keep the original audio and absolute range for forced alignment. */
     data class QwenChunkResult(
         val startTimeMs: Long,
         val endTimeMs: Long,
@@ -81,15 +84,14 @@ class WhisperRecognizer(
         Pcm16WavReader(audioFile).use { reader ->
             require(reader.sampleRate == SAMPLE_RATE) { "Qwen 音频必须是 16kHz" }
             val total = reader.totalSamples
-            progressCallback(0, "正在计算 Qwen 分段数...")
-            val ranges = planQwenChunks(reader, isCancelled)
+            val ranges = planFixedSegments(reader, isCancelled) { progressCallback(0, it) }
             ranges.forEachIndexed { index, range ->
                 if (isCancelled()) throw CancellationException("用户取消")
                 val audio = reader.readRange(range.startSample, (range.endSample - range.startSample).toInt())
                 val start = range.startSample * 1000L / SAMPLE_RATE
                 val end = range.endSample * 1000L / SAMPLE_RATE
                 progressCallback((range.startSample * 100L / total).toInt(),
-                    "Qwen 官方流程识别第 ${index + 1}/${ranges.size} 段")
+                    "正在识别第 ${index + 1}/${ranges.size} 段")
                 val chunk = decodeQwenChunk(audio, start, end)
                 if (chunk.text.isNotEmpty()) chunks += chunk
             }
@@ -97,24 +99,27 @@ class WhisperRecognizer(
         chunks
     }
 
-    /** Scan bounded WAV windows once so progress can show the exact low-energy chunk count. */
-    private fun planQwenChunks(
+    private fun planFixedSegments(
         reader: Pcm16WavReader,
         isCancelled: () -> Boolean,
-    ): List<SampleRange> {
-        val chunker = requireNotNull(qwenChunker) { "Qwen 分块预算未初始化" }
-        val ranges = mutableListOf<SampleRange>()
-        var cursor = 0L
-        while (cursor < reader.totalSamples) {
-            if (isCancelled()) throw CancellationException("用户取消")
-            val count = minOf(chunker.maxSamples.toLong(), reader.totalSamples - cursor).toInt()
-            val window = reader.readRange(cursor, count)
-            check(window.isNotEmpty()) { "Qwen 无法读取音频分块" }
-            val cut = chunker.nextEnd(window, hasMoreAudio = cursor + window.size < reader.totalSamples)
-            ranges += SampleRange(cursor, cursor + cut)
-            cursor += cut
-        }
-        return ranges
+        onStatus: (String) -> Unit,
+    ): List<FixedVadSegmenter.Range> {
+        val seconds = fixedSegmentDurationSeconds()
+        val limit = maxRecognitionSamples()
+        val useVadCuts = !useVad && settingsManager().isSpeechFixedVadSegmentationEnabled(modelType)
+        val probabilities = if (useVadCuts) {
+            onStatus("正在用 VAD 查找相对静音切点...")
+            detectFixedSegmentationVadProbabilities(reader, isCancelled)
+        } else null
+        Log.d(TAG, "固定分段：基准=${seconds}s，VAD 相对静音切点=$useVadCuts，单段上限采样点=$limit")
+        return FixedVadSegmenter.plan(
+            totalSamples = reader.totalSamples,
+            requestedSamples = seconds.toLong() * SAMPLE_RATE,
+            maxSamples = limit,
+            probabilities = probabilities,
+            frameSamples = FIXED_CUT_VAD_FRAME_SAMPLES,
+            checkCancelled = { if (isCancelled()) throw CancellationException("用户取消") },
+        )
     }
 
     /**
@@ -179,6 +184,50 @@ class WhisperRecognizer(
      */
     private fun initRecognizer(): Result<Unit> {
         return try {
+            if (isFunAsrNano()) {
+                val directory = PickedUriAccess.file(Uri.parse(encoderPath))
+                    ?: throw IllegalArgumentException("无法读取 Fun-ASR-Nano 模型目录")
+                val threads = settingsManager().getSpeechWhisperThreads()
+                when {
+                    FunAsrNanoModel.isComplete(directory) -> {
+                        funAsrNanoRecognizer = FunAsrNanoRecognizer(directory, threads)
+                    }
+                    FunAsrNanoSherpaModel.isComplete(directory) -> {
+                        val tokenizerDirectory = File(directory, "Qwen3-0.6B")
+                        funAsrNanoSherpaMaxSeconds = FunAsrNanoSherpaModel.maxSegmentSeconds(qwen3AsrHotwords) {
+                            FunAsrNanoQwenTokenizer(tokenizerDirectory).encode(it).size
+                        }
+                        Log.i(TAG, "Sherpa Fun-ASR-Nano 单次识别上限：$funAsrNanoSherpaMaxSeconds 秒")
+                        val sherpaModel = OfflineFunAsrNanoModelConfig(
+                            encoderAdaptor = File(directory, "encoder_adaptor.int8.onnx").absolutePath,
+                            llm = File(directory, "llm.int8.onnx").absolutePath,
+                            embedding = File(directory, "embedding.int8.onnx").absolutePath,
+                            tokenizer = tokenizerDirectory.absolutePath,
+                            language = language.takeUnless { it == "自动检测" || it == "auto" }.orEmpty(),
+                            hotwords = qwen3AsrHotwords,
+                        )
+                        recognizer = OfflineRecognizer(
+                            assetManager = null,
+                            config = OfflineRecognizerConfig(
+                                featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
+                                modelConfig = OfflineModelConfig(
+                                    funasrNano = sherpaModel,
+                                    tokens = "",
+                                    numThreads = threads,
+                                    debug = true,
+                                    provider = "cpu",
+                                ),
+                            ),
+                        )
+                        if (shouldUseTokenTimestampExperiment()) {
+                            funAsrNanoSherpaCtcAligner = FunAsrNanoSherpaCtcAligner(directory, threads)
+                        }
+                    }
+                    else -> throw IllegalArgumentException("Fun-ASR-Nano 模型目录不完整或格式不受支持")
+                }
+                if (useVad) initializeVadInstances()
+                return Result.success(Unit)
+            }
             if (isSenseVoiceNpu() && "arm64-v8a" !in Build.SUPPORTED_ABIS) {
                 return Result.failure(Exception("SenseVoice NPU 仅支持 arm64-v8a 骁龙设备"))
             }
@@ -244,16 +293,16 @@ class WhisperRecognizer(
             if (isQwen3Asr() && tokenizerDirectory == null) {
                 return Result.failure(Exception("无法读取 Qwen3-ASR tokenizer 文件夹"))
             }
-            qwenChunker = if (isQwen3Asr()) {
+            qwenBudget = if (isQwen3Asr()) {
                 val cacheLength = Qwen3AsrModelBudget.readCacheLength(File(requireNotNull(decoderFile)))
-                val budget = Qwen3AsrBudget.fromCacheLength(cacheLength, hasHotwords = qwen3AsrHotwords.isNotBlank())
-                Qwen3AsrChunker(budget).also {
-                    Log.i(TAG, "Qwen 分块预算：KV=${cacheLength ?: "dynamic"}, " +
-                        "总量=${it.budget.totalTokens}, 热词预留=${it.budget.hotwordTokens}, " +
-                        "生成预留=${it.budget.outputTokens}, 音频=${it.budget.audioTokens}, " +
-                        "块长上限=${it.maxSamples * 1000L / SAMPLE_RATE}ms")
+                Qwen3AsrBudget.fromCacheLength(cacheLength, hasHotwords = qwen3AsrHotwords.isNotBlank()).also {
+                    require(it.maxSamples >= Qwen3AsrBudget.MIN_SAMPLES) { "Qwen 模型音频输入上限过小" }
+                    Log.i(TAG, "Qwen 上下文预算：总量=${it.totalTokens}, 热词预留=${it.hotwordTokens}, " +
+                        "生成预留=${it.outputTokens}, 音频=${it.audioTokens}, " +
+                        "单段上限=${it.maxSamples * 1000L / SAMPLE_RATE}ms")
                 }
             } else null
+
             Log.d(TAG, "模型文件准备完成:")
             if (useNpuContextBinary) {
                 Log.d(TAG, "  QNN context binary: ${npuRuntimeFiles?.contextBinaryPath}")
@@ -338,8 +387,8 @@ class WhisperRecognizer(
                         encoder = encoderFile,
                         decoder = decoderFile!!,
                         tokenizer = tokenizerDirectory!!,
-                        maxTotalLen = requireNotNull(qwenChunker).budget.totalTokens,
-                        maxNewTokens = requireNotNull(qwenChunker).budget.outputTokens,
+                        maxTotalLen = requireNotNull(qwenBudget).totalTokens,
+                        maxNewTokens = requireNotNull(qwenBudget).outputTokens,
                     ),
                     tokens = "",
                     numThreads = settingsManager().getSpeechWhisperThreads(),
@@ -390,7 +439,12 @@ class WhisperRecognizer(
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "初始化识别器失败", e)
+            recognizer?.release()
             recognizer = null
+            funAsrNanoRecognizer?.close()
+            funAsrNanoRecognizer = null
+            funAsrNanoSherpaCtcAligner?.close()
+            funAsrNanoSherpaCtcAligner = null
             deleteQnnExecutableModelCopy()
             QnnRuntimeAvailability.deletePreparedAdspLibraryDir(context)
             Result.failure(e)
@@ -693,7 +747,7 @@ class WhisperRecognizer(
             val allSegments = mutableListOf<SubtitleSegment>()
 
             Pcm16WavReader(audioFile).use { reader ->
-                if (isQwen3Asr()) require(reader.sampleRate == SAMPLE_RATE) { "Qwen 音频必须是 16kHz" }
+                if (isQwen3Asr() || isFunAsrNano()) require(reader.sampleRate == SAMPLE_RATE) { "音频必须是 16kHz" }
                 val totalSamples = reader.totalSamples
                 val totalDurationMs = (totalSamples * 1000L) / SAMPLE_RATE
 
@@ -777,73 +831,9 @@ class WhisperRecognizer(
                             allSegments.addAll(segments)
                             segments.forEach { report(index, it) }
                         },
-                        qwenProgress = { index, current, count ->
-                            progressCallback(
-                                5 + index * 95 / vadSegments.size,
-                                "正在识别第 ${index + 1}/${vadSegments.size} 个语音段（Qwen 子段 $current/$count）",
-                                null,
-                            )
-                        },
                     )
-                } else if (isQwen3Asr()) {
-                    progressCallback(0, "正在计算 Qwen 分段数...", null)
-                    val ranges = planQwenChunks(reader, isCancelled)
-                    ranges.forEachIndexed { index, range ->
-                        if (isCancelled()) throw CancellationException("用户取消")
-                        val progress = (range.startSample * 100L / totalSamples).toInt()
-                        val status = "正在识别 Qwen 第 ${index + 1}/${ranges.size} 段（${range.startSample * 1000L / SAMPLE_RATE}–${range.endSample * 1000L / SAMPLE_RATE}ms）"
-                        progressCallback(progress, status, null)
-                        val segments = recognizeSegment(
-                            reader.readRange(range.startSample, (range.endSample - range.startSample).toInt()),
-                            range.startSample * 1000L / SAMPLE_RATE,
-                            SegmentTimeRange(range.startSample * 1000L / SAMPLE_RATE,
-                                range.endSample * 1000L / SAMPLE_RATE),
-                            isCancelled = isCancelled,
-                        )
-                        allSegments.addAll(segments)
-                        segments.forEach { progressCallback(progress, status, it) }
-                    }
                 } else {
-                    // 没有 VAD 时逐段读取，SenseVoice NPU 使用模型自身的固定输入时长。
-                    val segmentDurationSeconds = fixedSegmentDurationSeconds()
-                    val segmentDurationSamples = segmentDurationSeconds.toLong() * SAMPLE_RATE
-                    val useFixedVadSegmentation = !useVad &&
-                        (isSenseVoice() || isParakeet() || isHaas()) &&
-                        settingsManager().isSpeechFixedVadSegmentationEnabled(modelType)
-                    val segmentRanges = if (useFixedVadSegmentation) {
-                        progressCallback(0, "正在用 VAD 查找相对静音切点...", null)
-                        val probabilities = detectFixedSegmentationVadProbabilities(reader, isCancelled)
-                        FixedVadSegmenter.splitByLowestVadProbability(
-                            totalSamples = totalSamples,
-                            periodSamples = segmentDurationSamples,
-                            probabilities = probabilities,
-                            frameSamples = FIXED_CUT_VAD_FRAME_SAMPLES,
-                            maxSegmentSamples = when {
-                                isSenseVoiceNpu() -> segmentDurationSamples
-                                isHaas() -> minOf(
-                                    segmentDurationSamples + segmentDurationSamples / 2L,
-                                    SettingsManager.HAAS_MAX_SEGMENT_SECONDS.toLong() * SAMPLE_RATE,
-                                )
-                                else -> segmentDurationSamples + segmentDurationSamples / 2L
-                            },
-                            checkCancelled = {
-                                if (isCancelled()) throw CancellationException("用户取消")
-                            },
-                        )
-                    } else {
-                        FixedVadSegmenter.split(totalSamples, segmentDurationSamples, emptyList())
-                    }
-                    Log.d(
-                        TAG,
-                        if (useFixedVadSegmentation) {
-                            "按 ${segmentDurationSeconds}s 基准和 VAD 相对静音切点分段"
-                        } else if (isSenseVoiceNpu()) {
-                            "未使用 VAD，按 SenseVoice NPU 模型固定时长 ${segmentDurationSeconds}s 分段"
-                        } else {
-                            "未使用 VAD，按设置的固定时长 ${segmentDurationSeconds}s 分段"
-                        }
-                    )
-
+                    val segmentRanges = planFixedSegments(reader, isCancelled) { progressCallback(0, it, null) }
                     val segmentCount = segmentRanges.size
 
                     Log.d(TAG, "将分为 $segmentCount 段处理")
@@ -938,48 +928,11 @@ class WhisperRecognizer(
         }
     }
 
-    /**
-     * 识别单个音频段
-     */
-    private fun recognizeSegment(
-        audioData: FloatArray,
-        startTimeMs: Long,
-        segmentResultTimeRange: SegmentTimeRange? = null,
-        isCancelled: () -> Boolean = { false },
-        qwenProgress: (Int, Int) -> Unit = { _, _ -> },
-    ): List<SubtitleSegment> {
-        if (isCancelled()) throw CancellationException("用户取消")
-        if (!isQwen3Asr()) return decodeSegment(audioData, startTimeMs, segmentResultTimeRange, isCancelled)
-        val chunker = checkNotNull(qwenChunker) { "Qwen 分块预算未初始化" }
-        val chunks = chunker.split(audioData)
-        val segments = mutableListOf<SubtitleSegment>()
-        chunks.forEachIndexed { index, chunk ->
-            if (isCancelled()) throw CancellationException("用户取消")
-            val times = chunk.timeRangeMs(
-                startTimeMs,
-                segmentResultTimeRange?.endTimeMs ?: (startTimeMs + audioData.size * 1000L / SAMPLE_RATE),
-                audioData.size,
-            )
-            val chunkStart = times.first
-            val chunkEnd = times.last
-            val range = SegmentTimeRange(
-                maxOf(chunkStart, segmentResultTimeRange?.startTimeMs ?: chunkStart),
-                minOf(chunkEnd, segmentResultTimeRange?.endTimeMs ?: chunkEnd),
-            )
-            if (range.endTimeMs <= range.startTimeMs) return@forEachIndexed
-            var samples = if (chunks.size == 1) audioData else
-                audioData.copyOfRange(chunk.startSample, chunk.endSample)
-            // As in the official processor, pad a very short final chunk for inference only;
-            // the returned range still ends at the original audio sample.
-            if (samples.size < Qwen3AsrBudget.MIN_SAMPLES) samples = samples.copyOf(Qwen3AsrBudget.MIN_SAMPLES)
-            check(chunker.budget.accepts(samples.size)) { "Qwen 音频分块超出 token 预算" }
-            qwenProgress(index + 1, chunks.size)
-            Log.d(TAG, "Qwen 子段 ${index + 1}/${chunks.size}: ${chunkStart}..${chunkEnd}ms, " +
-                "audioTokens=${Qwen3AsrBudget.audioTokensForFrames(samples.size / Qwen3AsrBudget.FRAME_SHIFT)}, " +
-                "outputReserve=${chunker.budget.outputTokens}")
-            segments += decodeSegment(samples, chunkStart, range, isCancelled)
-        }
-        return segments
+    // Pad short tails only for inference, keeping the original audio and subtitle bounds.
+    private fun qwenInput(audio: FloatArray): FloatArray {
+        val input = if (audio.size < Qwen3AsrBudget.MIN_SAMPLES) audio.copyOf(Qwen3AsrBudget.MIN_SAMPLES) else audio
+        check(checkNotNull(qwenBudget).accepts(input.size)) { "Qwen 音频分段超出 token 预算" }
+        return input
     }
 
     private fun decodeSegment(
@@ -996,6 +949,30 @@ class WhisperRecognizer(
             return splitFixedLengthInput(input, maxSamples).flatMap { chunk ->
                 decodeSegment(chunk.audioData, chunk.startTimeMs, chunk.resultRange, isCancelled, rec)
             }.toList()
+        }
+        if (isFunAsrNano() && funAsrNanoRecognizer != null) {
+            val result = checkNotNull(funAsrNanoRecognizer) { "Fun-ASR-Nano 识别器未初始化" }
+                .recognize(
+                    audio = audioData,
+                    language = language.takeUnless { it == "自动检测" || it == "auto" },
+                    hotwords = qwen3AsrHotwords,
+                    alignTokens = shouldUseTokenTimestampExperiment(),
+                    isCancelled = isCancelled,
+                )
+            if (result.text.isBlank()) return emptyList()
+            if (shouldUseTokenTimestampExperiment()) {
+                val tokenSegments = funAsrNanoTokenSegments(result.tokens, startTimeMs, audioData.size)
+                return tokenSegments.ifEmpty {
+                    val range = segmentResultTimeRange ?: SegmentTimeRange(
+                        startTimeMs, startTimeMs + audioData.size.toLong() * 1000L / SAMPLE_RATE
+                    )
+                    listOf(SubtitleSegment(range.startTimeMs, range.endTimeMs, result.text))
+                }
+            }
+            val range = segmentResultTimeRange ?: SegmentTimeRange(
+                startTimeMs, startTimeMs + audioData.size.toLong() * 1000L / SAMPLE_RATE
+            )
+            return listOf(SubtitleSegment(range.startTimeMs, range.endTimeMs, result.text))
         }
         val segments = mutableListOf<SubtitleSegment>()
         var openedStream: OfflineStream? = null
@@ -1029,7 +1006,7 @@ class WhisperRecognizer(
 
             Log.d(TAG, "输入音频数据: ${audioData.size} 个采样点")
             // 输入音频数据
-            stream.acceptWaveform(audioData, SAMPLE_RATE)
+            stream.acceptWaveform(if (isQwen3Asr()) qwenInput(audioData) else audioData, SAMPLE_RATE)
 
             Log.d(TAG, "执行识别...")
             // 执行识别
@@ -1052,17 +1029,19 @@ class WhisperRecognizer(
 
             if (text.isNotEmpty()) {
                 if (shouldUseTokenTimestampExperiment()) {
-                    val tokenSegments = TokenTimestampSegmenter.fromTokens(
-                        tokens = result.tokens,
-                        timestamps = result.timestamps,
-                        durations = result.durations,
-                        audioStartTimeMs = startTimeMs,
-                        audioEndTimeMs = startTimeMs + audioData.size.toLong() * 1000L / SAMPLE_RATE
-                    )
-                    if (tokenSegments.isEmpty()) {
-                        Log.w(TAG, "${modelDisplayName()} 未返回有效 token 时间戳，跳过当前输入窗口")
+                    val tokenSegments = if (isFunAsrNano()) {
+                        val aligner = checkNotNull(funAsrNanoSherpaCtcAligner) {
+                            "Fun-ASR-Nano Sherpa CTC 对齐器未初始化"
+                        }
+                        funAsrNanoTokenSegments(aligner.align(audioData, text, isCancelled), startTimeMs, audioData.size)
                     } else {
-                        segments += tokenSegments.map {
+                        TokenTimestampSegmenter.fromTokens(
+                            tokens = result.tokens,
+                            timestamps = result.timestamps,
+                            durations = result.durations,
+                            audioStartTimeMs = startTimeMs,
+                            audioEndTimeMs = startTimeMs + audioData.size.toLong() * 1000L / SAMPLE_RATE
+                        ).map {
                             SubtitleSegment(
                                 startTime = it.startTimeMs,
                                 endTime = it.endTimeMs,
@@ -1070,6 +1049,20 @@ class WhisperRecognizer(
                                 parts = it.parts,
                             )
                         }
+                    }
+                    if (tokenSegments.isEmpty()) {
+                        if (isFunAsrNano()) {
+                            val range = segmentResultTimeRange ?: SegmentTimeRange(
+                                startTimeMs,
+                                startTimeMs + audioData.size.toLong() * 1000L / SAMPLE_RATE,
+                            )
+                            segments += SubtitleSegment(range.startTimeMs, range.endTimeMs, text)
+                            Log.w(TAG, "${modelDisplayName()} 没有可对齐的 CTC token，保留整段识别文本")
+                        } else {
+                            Log.w(TAG, "${modelDisplayName()} 未返回有效 token 时间戳，跳过当前输入窗口")
+                        }
+                    } else {
+                        segments += tokenSegments
                         Log.d(
                             TAG,
                             "${modelDisplayName()} token 时间戳生成 ${tokenSegments.size} 个逐 token 时间段"
@@ -1179,7 +1172,9 @@ class WhisperRecognizer(
         for (offset in input.audioData.indices step maxSamples) {
             val size = minOf(maxSamples, input.audioData.size - offset)
             val start = input.startTimeMs + offset.toLong() * 1000L / SAMPLE_RATE
-            val end = start + size.toLong() * 1000L / SAMPLE_RATE
+            val end = if (offset + size == input.audioData.size && input.resultRange != null) {
+                input.resultRange.endTimeMs
+            } else input.startTimeMs + (offset + size).toLong() * 1000L / SAMPLE_RATE
             val range = input.resultRange?.let {
                 SegmentTimeRange(maxOf(it.startTimeMs, start), minOf(it.endTimeMs, end))
             }
@@ -1195,7 +1190,6 @@ class WhisperRecognizer(
         onStart: (Int) -> Unit,
         readInput: (Int) -> RecognitionInput?,
         onResult: (Int, List<SubtitleSegment>) -> Unit,
-        qwenProgress: (Int, Int, Int) -> Unit = { _, _, _ -> },
     ) {
         if (!isSenseVoice() || !settingsManager().isSenseVoiceParallelRecognitionEnabled()) {
             repeat(count) { index ->
@@ -1203,9 +1197,7 @@ class WhisperRecognizer(
                 onStart(index)
                 val input = readInput(index)
                 val result = input?.let {
-                    recognizeSegment(it.audioData, it.startTimeMs, it.resultRange, isCancelled) { current, total ->
-                        qwenProgress(index, current, total)
-                    }
+                    decodeSegment(it.audioData, it.startTimeMs, it.resultRange, isCancelled)
                 }.orEmpty()
                 onResult(index, result)
             }
@@ -1306,7 +1298,7 @@ class WhisperRecognizer(
         val stream = rec.createStream()
         try {
             configureQwenStream(stream)
-            stream.acceptWaveform(audioData, SAMPLE_RATE)
+            stream.acceptWaveform(qwenInput(audioData), SAMPLE_RATE)
             rec.decode(stream)
             val result = rec.getResult(stream)
             return QwenChunkResult(
@@ -1343,7 +1335,7 @@ class WhisperRecognizer(
 
             val texts = mutableListOf<String>()
             Pcm16WavReader(audioFile).use { reader ->
-                if (isQwen3Asr()) require(reader.sampleRate == SAMPLE_RATE) { "Qwen 音频必须是 16kHz" }
+                if (isQwen3Asr() || isFunAsrNano()) require(reader.sampleRate == SAMPLE_RATE) { "音频必须是 16kHz" }
                 val dynamicPaddingEnabled = useDynamicPadding ?: shouldUseDynamicPadding()
                 val sampleRanges = ranges.map { range ->
                     val startMs = range.first.coerceAtLeast(0L)
@@ -1426,7 +1418,6 @@ class WhisperRecognizer(
                             .joinToString(separator = "") { it.text }
                             .trim()
                     },
-                    qwenProgress = { index, _, _ -> progressCallback(index + 1, ranges.size) },
                 )
             }
             Result.success(texts)
@@ -1484,7 +1475,11 @@ class WhisperRecognizer(
         try {
             recognizer?.release()
             recognizer = null
-            qwenChunker = null
+            funAsrNanoRecognizer?.close()
+            funAsrNanoRecognizer = null
+            funAsrNanoSherpaCtcAligner?.close()
+            funAsrNanoSherpaCtcAligner = null
+            qwenBudget = null
             vad?.release()
             vad = null
             secondaryVad?.release()
@@ -1505,6 +1500,18 @@ class WhisperRecognizer(
             QnnRuntimeAvailability.deletePreparedAdspLibraryDir(context)
         }
     }
+
+    private fun funAsrNanoTokenSegments(
+        tokens: List<FunAsrNanoRecognizer.TokenSpan>,
+        audioStartTimeMs: Long,
+        audioSampleCount: Int,
+    ): List<SubtitleSegment> = TokenTimestampSegmenter.fromTokens(
+        tokens = tokens.map { it.text }.toTypedArray(),
+        timestamps = tokens.map { it.startTimeMs / 1000f }.toFloatArray(),
+        durations = tokens.map { (it.endTimeMs - it.startTimeMs) / 1000f }.toFloatArray(),
+        audioStartTimeMs = audioStartTimeMs,
+        audioEndTimeMs = audioStartTimeMs + audioSampleCount.toLong() * 1000L / SAMPLE_RATE,
+    ).map { SubtitleSegment(it.startTimeMs, it.endTimeMs, it.text, it.parts) }
 
     private fun mapSenseVoiceLanguage(language: String): String =
         AsrLanguageCatalog.senseVoiceCode(language)
@@ -1531,6 +1538,8 @@ class WhisperRecognizer(
     private fun maxRecognitionSamples(): Int? = when {
         isSenseVoiceNpu() -> selectedSenseVoiceNpuDurationSeconds() * SAMPLE_RATE
         isHaas() -> SettingsManager.HAAS_MAX_SEGMENT_SECONDS * SAMPLE_RATE
+        isQwen3Asr() -> checkNotNull(qwenBudget).maxSamples
+        isFunAsrNano() -> (funAsrNanoSherpaMaxSeconds ?: 30) * SAMPLE_RATE
         else -> null
     }
 
@@ -1544,10 +1553,13 @@ class WhisperRecognizer(
 
     private fun isQwen3Asr(): Boolean = modelType == SettingsManager.ASR_MODEL_QWEN3_ASR
 
+    private fun isFunAsrNano(): Boolean = modelType == SettingsManager.ASR_MODEL_FUNASR_NANO
+
     private fun isParakeet(): Boolean = isParakeetTdt() || isParakeetCtc()
 
     private fun usesSegmentLevelResult(): Boolean =
-        (isSenseVoice() && !shouldUseTokenTimestampExperiment()) || isHaas() || isParakeet() || isQwen3Asr()
+        (isSenseVoice() && !shouldUseTokenTimestampExperiment()) || isHaas() || isParakeet() || isQwen3Asr() ||
+            (isFunAsrNano() && !shouldUseTokenTimestampExperiment())
 
     private fun shouldUseTokenTimestampExperiment(): Boolean =
         tokenTimestampExperiment &&
@@ -1570,6 +1582,7 @@ class WhisperRecognizer(
         SettingsManager.ASR_MODEL_HAAS -> "Haas-ja-v1.0"
         SettingsManager.ASR_MODEL_PARAKEET_TDT -> "Parakeet TDT"
         SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> "Parakeet CTC 日语"
+        SettingsManager.ASR_MODEL_FUNASR_NANO -> "Fun-ASR-Nano"
         SettingsManager.ASR_MODEL_QWEN3_ASR -> "Qwen3-ASR"
         else -> "Whisper"
     }

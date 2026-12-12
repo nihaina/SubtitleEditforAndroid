@@ -30,7 +30,7 @@ class Qwen3AsrBudgetNativeTest {
                 Qwen3AsrModelBudget.readCacheLength(File("/proc/self/fd/${it.fd}"))
             }
         } else Qwen3AsrModelBudget.readCacheLength(File(requireNotNull(decoder.path)))
-        val chunker = Qwen3AsrChunker(Qwen3AsrBudget.fromCacheLength(cacheLength))
+        val budget = Qwen3AsrBudget.fromCacheLength(cacheLength)
         val durationMs = Pcm16WavReader(audio).use { it.totalSamples * 1000L / it.sampleRate }
         assertTrue("Use speech longer than the legacy context limit", durationMs > 40_000)
         val recognizer = WhisperRecognizer(
@@ -53,11 +53,11 @@ class Qwen3AsrBudgetNativeTest {
             assertTrue(it.text.isNotBlank())
             assertEquals("No empty speech chunk should disappear", end, it.startTime)
             assertTrue(it.endTime > it.startTime)
-            assertTrue(it.endTime - it.startTime <= chunker.maxSamples * 1000L / 16_000 + 1)
+            assertTrue(it.endTime - it.startTime <= budget.maxSamples * 1000L / 16_000 + 1)
             end = it.endTime
         }
         assertEquals(durationMs, end)
         Log.i("QwenBudgetTest", "PASS: KV=$cacheLength, durationMs=$durationMs, " +
-            "chunks=${segments.size}, maxChunkMs=${chunker.maxSamples * 1000L / 16_000}")
+            "chunks=${segments.size}, maxChunkMs=${budget.maxSamples * 1000L / 16_000}")
     }
 }

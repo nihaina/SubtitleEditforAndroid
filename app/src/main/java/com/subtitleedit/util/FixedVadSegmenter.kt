@@ -6,6 +6,25 @@ import kotlin.math.abs
 internal object FixedVadSegmenter {
     data class Range(val startSample: Long, val endSample: Long)
 
+    /** Keep both the target and the VAD search window within the model's input limit. */
+    fun plan(
+        totalSamples: Long,
+        requestedSamples: Long,
+        maxSamples: Int?,
+        probabilities: FloatArray?,
+        frameSamples: Int,
+        checkCancelled: () -> Unit = {},
+    ): List<Range> {
+        val limit = maxSamples?.toLong() ?: Long.MAX_VALUE
+        val period = minOf(requestedSamples, limit)
+        if (probabilities == null) return split(totalSamples, period, emptyList())
+        return splitByLowestVadProbability(
+            totalSamples, period, probabilities, frameSamples,
+            maxSegmentSamples = minOf(limit, period + period / 2),
+            checkCancelled = checkCancelled,
+        )
+    }
+
     /**
      * Use the VAD model's relative speech probability in each permitted cut range.
      * A short moving average avoids choosing one anomalous low-probability frame.

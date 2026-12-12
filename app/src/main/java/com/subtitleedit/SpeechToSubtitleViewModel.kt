@@ -184,6 +184,12 @@ internal class SpeechToSubtitleViewModel(
                 joinerPath = ""
                 tokensPath = settingsManager.getParakeetCtcTokensPath()
             }
+            SettingsManager.ASR_MODEL_FUNASR_NANO -> {
+                encoderPath = settingsManager.getFunAsrNanoModelPath()
+                decoderPath = ""
+                joinerPath = ""
+                tokensPath = ""
+            }
             SettingsManager.ASR_MODEL_QWEN3_ASR -> {
                 val variant = settingsManager.getQwen3AsrModelVariant()
                 encoderPath = settingsManager.getQwen3AsrEncoderPath(variant)
@@ -404,9 +410,11 @@ internal class SpeechToSubtitleViewModel(
             overwriteOutput = overwriteOutput,
             addToAutoTranslate = currentState.addToAutoTranslate,
             disableVadForTxt = currentState.disableVadForTxt,
-            qwen3AsrHotwords = if (modelType == SettingsManager.ASR_MODEL_QWEN3_ASR) {
-                settingsManager.getQwen3AsrHotwords()
-            } else "",
+            qwen3AsrHotwords = when (modelType) {
+                SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.getQwen3AsrHotwords()
+                SettingsManager.ASR_MODEL_FUNASR_NANO -> settingsManager.getFunAsrNanoHotwords()
+                else -> ""
+            },
             senseVoiceTimeline = if (shouldUseQwenSenseVoiceTimeline()) {
                 val provider = settingsManager.getSenseVoiceProvider()
                 SenseVoiceTimelineConfig(
@@ -637,6 +645,9 @@ internal class SpeechToSubtitleViewModel(
     }
 
     private fun isCurrentAsrModelComplete(): Boolean {
+        if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
+            return encoderPath.isNotBlank()
+        }
         if (encoderPath.isBlank() || tokensPath.isBlank()) return false
         return when (modelType) {
             SettingsManager.ASR_MODEL_SENSEVOICE,
@@ -650,6 +661,7 @@ internal class SpeechToSubtitleViewModel(
     }
 
     private fun isTokenTimestampExperimentConfigured(): Boolean {
+        if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) return isCurrentAsrModelComplete()
         return shouldUseTokenTimestampExperiment() &&
             TokenTimestampGenerator.isConfigured(app)
     }

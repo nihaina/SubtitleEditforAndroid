@@ -179,3 +179,4 @@ replay_pid*
 **/src/androidTest/
 !app/src/androidTest/
 !app/src/androidTest/**
+models/

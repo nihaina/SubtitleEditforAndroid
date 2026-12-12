@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -204,6 +205,74 @@ class AsrSettingsPresentationTest {
         }
     }
 
+    @Test fun funAsrNanoUsesItsOwnCtcAndHotwordSettings() {
+        val settings = SettingsManager.getInstance(compose.activity)
+        val model = SettingsManager.ASR_MODEL_FUNASR_NANO
+        val originalVad = settings.isAsrVadTimestampEnabled(model)
+        settings.setAsrVadTimestampEnabled(model, false)
+        val originalCtc = settings.isSpeechTokenTimestampEnabled(model)
+        val originalHotwords = settings.getFunAsrNanoHotwordsText()
+        val originalEnabled = settings.isFunAsrNanoHotwordsEnabled()
+        val qwenHotwords = settings.getQwen3AsrHotwordsText()
+        val qwen = SettingsManager.ASR_MODEL_QWEN3_ASR
+        val qwenSeconds = settings.getSpeechFixedSegmentSeconds(qwen)
+        val qwenVadCuts = settings.isSpeechFixedVadSegmentationEnabled(qwen)
+        val originalSeconds = settings.getSpeechFixedSegmentSeconds(model)
+        val originalVadCuts = settings.isSpeechFixedVadSegmentationEnabled(model)
+        try {
+            settings.setSpeechFixedSegmentSeconds(8, model)
+            settings.setSpeechFixedVadSegmentationEnabled(model, true)
+            settings.setSpeechTokenTimestampEnabled(true, model)
+            settings.setFunAsrNanoHotwordsEnabled(false)
+            settings.setFunAsrNanoHotwordsText("")
+            compose.setContent {
+                SubtitleEditComposeTheme {
+                    Qwen3AsrSettingsScreen(
+                        settingsManager = settings,
+                        forcedAlignmentAvailable = true,
+                        refreshKey = 0,
+                        onNavigateBack = {},
+                        onOpenVadSettings = {},
+                        modelType = model,
+                    )
+                }
+            }
+            val cuts = compose.onNodeWithText(label(R.string.asr_timeline_fixed_vad_title))
+            cuts.performScrollTo().assertIsOn().performClick().assertIsOff()
+            compose.onNode(hasSetTextAction() and hasText("8")).performScrollTo().performTextReplacement("12")
+            compose.runOnIdle {
+                assertEquals(12, settings.getSpeechFixedSegmentSeconds(model))
+                assertEquals(false, settings.isSpeechFixedVadSegmentationEnabled(model))
+                assertEquals(qwenSeconds, settings.getSpeechFixedSegmentSeconds(qwen))
+                assertEquals(qwenVadCuts, settings.isSpeechFixedVadSegmentationEnabled(qwen))
+            }
+            val vad = compose.onNodeWithText(label(R.string.qwen3_asr_vad_switch))
+            vad.performScrollTo().performClick()
+            cuts.assertDoesNotExist()
+            vad.performScrollTo().performClick()
+            cuts.performScrollTo().assertIsOff()
+            compose.onNodeWithText(label(R.string.funasr_nano_ctc_alignment_switch))
+                .performScrollTo().assertIsOn().performClick().assertIsOff()
+            compose.onNodeWithText(label(R.string.qwen3_asr_sensevoice_timeline_switch)).assertDoesNotExist()
+            compose.runOnIdle { assertEquals(false, settings.isSpeechTokenTimestampEnabled(model)) }
+            compose.onNodeWithTag("qwen3-asr-settings-pager").performTouchInput { swipeLeft() }
+            compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("USB DAC\n采样率")
+            compose.onNodeWithText(label(R.string.qwen3_asr_use_hotwords)).performScrollTo().performClick()
+            compose.runOnIdle {
+                assertEquals("USB DAC,采样率", settings.getFunAsrNanoHotwords())
+                assertEquals(qwenHotwords, settings.getQwen3AsrHotwordsText())
+            }
+        } finally {
+            settings.setSpeechFixedSegmentSeconds(originalSeconds, model)
+            settings.setSpeechFixedVadSegmentationEnabled(model, originalVadCuts)
+            settings.setAsrVadTimestampEnabled(model, false)
+            settings.setSpeechTokenTimestampEnabled(originalCtc, model)
+            settings.setAsrVadTimestampEnabled(model, originalVad)
+            settings.setFunAsrNanoHotwordsText(originalHotwords)
+            settings.setFunAsrNanoHotwordsEnabled(originalEnabled)
+        }
+    }
+
     @Test fun qwenSenseVoiceTimelineAndForcedAlignmentAreMutuallyExclusive() {
         val settings = SettingsManager.getInstance(compose.activity)
         val model = SettingsManager.ASR_MODEL_QWEN3_ASR
@@ -228,10 +297,13 @@ class AsrSettingsPresentationTest {
             val forcedAlignment = compose.onNodeWithText(label(R.string.qwen3_asr_forced_alignment_switch))
             val senseVoice = compose.onNodeWithText(label(R.string.qwen3_asr_sensevoice_timeline_switch))
             val merge = compose.onNodeWithText(label(R.string.activity_speech_to_subtitle_settings_text_50))
+            val fixed = compose.onNodeWithText(label(R.string.activity_speech_to_subtitle_settings_text_02))
+            fixed.performScrollTo().assertIsDisplayed()
             forcedAlignment.performScrollTo().assertIsOn()
             senseVoice.performScrollTo().assertIsOff().performClick().assertIsOn()
             forcedAlignment.assertIsOff()
             merge.assertDoesNotExist()
+            fixed.assertDoesNotExist()
             compose.runOnIdle {
                 assertTrue(settings.isQwen3AsrSenseVoiceTimelineEnabled())
                 assertEquals(false, settings.isSpeechTokenTimestampEnabled(model))
@@ -239,6 +311,7 @@ class AsrSettingsPresentationTest {
             forcedAlignment.performScrollTo().performClick().assertIsOn()
             senseVoice.assertIsOff()
             merge.performScrollTo().assertIsDisplayed()
+            fixed.performScrollTo().assertIsDisplayed()
             compose.runOnIdle {
                 assertEquals(false, settings.isQwen3AsrSenseVoiceTimelineEnabled())
                 assertTrue(settings.isSpeechTokenTimestampEnabled(model))

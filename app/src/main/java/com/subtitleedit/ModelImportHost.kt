@@ -59,6 +59,7 @@ private val DEMUCS_MODEL_MIME_TYPES get() = arrayOf("application/octet-stream", 
 internal sealed interface ModelManagementEvent {
     data class PickDocument(val target: ModelPickTarget) : ModelManagementEvent
     data object PickQwen3Tokenizer : ModelManagementEvent
+    data object PickFunAsrNanoDirectory : ModelManagementEvent
     data object PickForcedAligner : ModelManagementEvent
     data object RequestStorageAccess : ModelManagementEvent
     data object RequestNotificationPermission : ModelManagementEvent

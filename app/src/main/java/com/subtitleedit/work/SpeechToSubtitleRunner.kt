@@ -92,7 +92,7 @@ internal class SpeechToSubtitleRunner(
             val recognition = when {
                 modelType == SettingsManager.ASR_MODEL_QWEN3_ASR && senseVoiceTimeline != null ->
                     recognizeWithSenseVoiceTimeline(pcmFile, progressPrefix, senseVoiceTimeline) { !taskContext.isActive }
-                request.useTokenTimeline ->
+                request.useTokenTimeline && modelType != SettingsManager.ASR_MODEL_FUNASR_NANO ->
                     recognizeWithTokenTimeline(pcmFile, progressPrefix) { !taskContext.isActive }
                 else -> recognize(pcmFile, progressPrefix) { !taskContext.isActive }
             }
@@ -162,6 +162,7 @@ internal class SpeechToSubtitleRunner(
             contentResolver = app.contentResolver,
             context = app,
             modelType = modelType,
+            tokenTimestampExperiment = modelType == SettingsManager.ASR_MODEL_FUNASR_NANO && request.useTokenTimeline,
             qwen3AsrHotwords = request.qwen3AsrHotwords,
         )
 
@@ -339,7 +340,8 @@ internal class SpeechToSubtitleRunner(
     private fun logModelConfiguration() {
         onLog(string(R.string.speech_to_subtitle_config_header))
         appendConfigLog(string(R.string.speech_to_subtitle_config_type, currentAsrModelDisplayName()))
-        val singleFileModel = modelType == SettingsManager.ASR_MODEL_SENSEVOICE ||
+        val singleFileModel = modelType == SettingsManager.ASR_MODEL_FUNASR_NANO ||
+            modelType == SettingsManager.ASR_MODEL_SENSEVOICE ||
             modelType == SettingsManager.ASR_MODEL_PARAKEET_CTC_JA
         if (singleFileModel) {
             appendConfigLog(string(R.string.speech_to_subtitle_config_model, displayModelPath(request.encoderPath)))
@@ -352,12 +354,13 @@ internal class SpeechToSubtitleRunner(
         }
         if (modelType == SettingsManager.ASR_MODEL_QWEN3_ASR) {
             appendConfigLog("Conv Frontend", displayModelPath(request.joinerPath))
-            appendConfigLog(string(R.string.speech_to_subtitle_config_qwen_chunking))
         }
-        appendConfigLog(
-            if (modelType == SettingsManager.ASR_MODEL_QWEN3_ASR) "Tokenizer" else "Tokens",
-            displayModelPath(request.tokensPath)
-        )
+        if (modelType != SettingsManager.ASR_MODEL_FUNASR_NANO) {
+            appendConfigLog(
+                if (modelType == SettingsManager.ASR_MODEL_QWEN3_ASR) "Tokenizer" else "Tokens",
+                displayModelPath(request.tokensPath)
+            )
+        }
         if (modelType != SettingsManager.ASR_MODEL_SENSEVOICE) {
             appendConfigLog(string(R.string.speech_to_subtitle_config_threads, settings.getSpeechWhisperThreads()))
         }
@@ -374,6 +377,24 @@ internal class SpeechToSubtitleRunner(
             return
         }
         if (request.useTokenTimeline) {
+            if (modelType == SettingsManager.ASR_MODEL_QWEN3_ASR || modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
+                appendConfigLog(string(R.string.speech_to_subtitle_config_fixed_segment, settings.getSpeechFixedSegmentSeconds(modelType)))
+            }
+            if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
+                if (settings.isSpeechFixedVadSegmentationEnabled(modelType)) {
+                    appendConfigLog(string(R.string.speech_to_subtitle_config_fixed_vad_cut))
+                }
+                appendConfigLog("CTC", string(R.string.speech_to_subtitle_enabled))
+                appendConfigLog(
+                    string(
+                        R.string.speech_to_subtitle_config_merge_segments,
+                        enabledText(settings.isSpeechTokenTimestampMergeEnabled(modelType)) {
+                            string(R.string.speech_to_subtitle_enabled_with, settings.speechTokenTimestampMergeSummary(modelType))
+                        }
+                    )
+                )
+                return
+            }
             val qwenForcedAlignment = modelType == SettingsManager.ASR_MODEL_QWEN3_ASR
             val timelineName = string(
                 if (qwenForcedAlignment) R.string.speech_to_subtitle_forced_alignment
@@ -419,8 +440,6 @@ internal class SpeechToSubtitleRunner(
             settings.getSenseVoiceProvider() == SettingsManager.SENSEVOICE_PROVIDER_NPU
         ) {
             string(R.string.speech_to_subtitle_config_fixed_segment_npu, settings.getSenseVoiceNpuDurationSeconds())
-        } else if (modelType == SettingsManager.ASR_MODEL_QWEN3_ASR) {
-            string(R.string.speech_to_subtitle_config_fixed_segment_qwen)
         } else {
             string(R.string.speech_to_subtitle_config_fixed_segment, settings.getSpeechFixedSegmentSeconds(modelType))
         }
@@ -497,6 +516,7 @@ internal class SpeechToSubtitleRunner(
         SettingsManager.ASR_MODEL_HAAS -> "Haas-ja-v1.0"
         SettingsManager.ASR_MODEL_PARAKEET_TDT -> "Parakeet TDT 0.6B v3"
         SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> string(R.string.speech_to_subtitle_model_parakeet_ctc_ja)
+        SettingsManager.ASR_MODEL_FUNASR_NANO -> "Fun-ASR-Nano"
         SettingsManager.ASR_MODEL_QWEN3_ASR -> "Qwen3-ASR"
         else -> "Whisper"
     }

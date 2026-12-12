@@ -1,0 +1,37 @@
+package com.subtitleedit
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import com.subtitleedit.feature.ui.Qwen3AsrSettingsScreen
+import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
+import com.subtitleedit.util.SettingsManager
+
+class FunAsrNanoSettingsActivity : AppComposeActivity() {
+    private var refreshKey by mutableIntStateOf(0)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val settings = SettingsManager.getInstance(this)
+        setContent {
+            SubtitleEditComposeTheme {
+                Qwen3AsrSettingsScreen(
+                    settingsManager = settings,
+                    forcedAlignmentAvailable = true,
+                    refreshKey = refreshKey,
+                    onNavigateBack = { onBackPressedDispatcher.onBackPressed() },
+                    onOpenVadSettings = { startActivity(Intent(this, VadModelSettingsActivity::class.java)) },
+                    modelType = SettingsManager.ASR_MODEL_FUNASR_NANO,
+                )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshKey++
+    }
+}

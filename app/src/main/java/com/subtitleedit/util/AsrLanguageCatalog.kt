@@ -184,7 +184,8 @@ internal object AsrLanguageCatalog {
         SettingsManager.ASR_MODEL_HAAS,
         SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> japaneseOptions
         SettingsManager.ASR_MODEL_PARAKEET_TDT -> parakeetTdtOptions
-        SettingsManager.ASR_MODEL_QWEN3_ASR -> qwenOptions
+        SettingsManager.ASR_MODEL_QWEN3_ASR,
+        SettingsManager.ASR_MODEL_FUNASR_NANO -> qwenOptions
         else -> whisperOptions
     }
 

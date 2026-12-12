@@ -101,7 +101,8 @@ class TokenTimestampGenerator(context: Context) {
             contentResolver = appContext.contentResolver,
             context = appContext,
             modelType = modelConfig.modelType,
-            tokenTimestampExperiment = true
+            tokenTimestampExperiment = true,
+            qwen3AsrHotwords = modelConfig.qwen3AsrHotwords,
         )
         return recognizer.recognize(
             audioFile = pcmFile,
@@ -361,6 +362,7 @@ class TokenTimestampGenerator(context: Context) {
             SettingsManager.ASR_MODEL_HAAS -> "Haas-ja-v1.0"
             SettingsManager.ASR_MODEL_PARAKEET_TDT -> "Parakeet TDT"
             SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> "Parakeet CTC 日语"
+            SettingsManager.ASR_MODEL_FUNASR_NANO -> "Fun-ASR-Nano"
             SettingsManager.ASR_MODEL_QWEN3_ASR -> "Qwen3-ForcedAligner"
             else -> "Whisper"
         }
@@ -436,6 +438,11 @@ class TokenTimestampGenerator(context: Context) {
                     encoderPath = settings.getParakeetCtcModelPath(),
                     tokensPath = settings.getParakeetCtcTokensPath()
                 )
+                SettingsManager.ASR_MODEL_FUNASR_NANO -> ModelConfig(
+                    modelType = modelType,
+                    encoderPath = settings.getFunAsrNanoModelPath(),
+                    qwen3AsrHotwords = settings.getFunAsrNanoHotwords(),
+                )
                 SettingsManager.ASR_MODEL_QWEN3_ASR -> {
                     val variant = settings.getQwen3AsrModelVariant()
                     ModelConfig(
@@ -452,6 +459,10 @@ class TokenTimestampGenerator(context: Context) {
             }
 
         private fun isConfigured(context: Context, config: ModelConfig): Boolean {
+            if (config.modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
+                val directory = PickedUriAccess.file(Uri.parse(config.encoderPath))
+                return directory?.isDirectory == true
+            }
             if (config.modelType == SettingsManager.ASR_MODEL_WHISPER ||
                 config.modelType == SettingsManager.ASR_MODEL_QWEN3_ASR
             ) return false

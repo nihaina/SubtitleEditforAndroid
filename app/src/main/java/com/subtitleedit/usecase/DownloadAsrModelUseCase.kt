@@ -2,6 +2,8 @@ package com.subtitleedit.usecase
 
 import com.subtitleedit.repository.ModelRepository
 import com.subtitleedit.util.ModelDownloader
+import com.subtitleedit.util.FunAsrNanoModel
+import com.subtitleedit.util.FunAsrNanoSherpaModel
 import java.io.File
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -58,6 +60,11 @@ internal sealed class DownloadedAsrModel {
             File(files.tokenizer, "preprocessor_config.json")
         )
     }
+
+    data class FunAsrNano(val directory: File) : DownloadedAsrModel() {
+        override val modelFile get() = File(directory, "encoder_adaptor.int8.onnx")
+        override val requiredFiles get() = listOf(modelFile)
+    }
 }
 
 internal class DownloadAsrModelUseCase(
@@ -99,6 +106,12 @@ internal class DownloadAsrModelUseCase(
                 requireNotNull(option) { "不支持的 Qwen3-ASR 模型：$optionId" }
                 DownloadedAsrModel.Qwen3Asr(option, repository.downloadQwen3Asr(option, onProgress))
             }
+            KIND_FUNASR_NANO -> {
+                require(optionId == FunAsrNanoModel.OPTION_ID) { "不支持的 Fun-ASR-Nano 模型：$optionId" }
+                val directory = repository.downloadFunAsrNano(onProgress)
+                check(FunAsrNanoSherpaModel.isComplete(directory)) { "Fun-ASR-Nano Sherpa+CTC 模型文件不完整" }
+                DownloadedAsrModel.FunAsrNano(directory)
+            }
             else -> throw IllegalArgumentException("不支持的模型任务：$kind")
         }
         currentCoroutineContext().ensureActive()
@@ -115,6 +128,7 @@ internal class DownloadAsrModelUseCase(
         const val KIND_HAAS = "haas"
         const val KIND_PARAKEET = "parakeet"
         const val KIND_QWEN3_ASR = "qwen3_asr"
-        val KINDS = setOf(KIND_SENSEVOICE, KIND_WHISPER, KIND_HAAS, KIND_PARAKEET, KIND_QWEN3_ASR)
+        const val KIND_FUNASR_NANO = "funasr_nano"
+        val KINDS = setOf(KIND_SENSEVOICE, KIND_WHISPER, KIND_HAAS, KIND_PARAKEET, KIND_QWEN3_ASR, KIND_FUNASR_NANO)
     }
 }

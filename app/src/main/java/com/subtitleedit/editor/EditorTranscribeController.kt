@@ -92,6 +92,12 @@ internal class EditorTranscribeController(
                 joinerPath = ""
                 tokensPath = settings.getParakeetCtcTokensPath()
             }
+            SettingsManager.ASR_MODEL_FUNASR_NANO -> {
+                encoderPath = settings.getFunAsrNanoModelPath()
+                decoderPath = ""
+                joinerPath = ""
+                tokensPath = ""
+            }
             SettingsManager.ASR_MODEL_QWEN3_ASR -> {
                 val variant = settings.getQwen3AsrModelVariant()
                 encoderPath = settings.getQwen3AsrEncoderPath(variant)
@@ -106,7 +112,8 @@ internal class EditorTranscribeController(
                 tokensPath = settings.getWhisperTokensPath()
             }
         }
-        if (encoderPath.isBlank() || tokensPath.isBlank() ||
+        if (encoderPath.isBlank() ||
+            (modelType != SettingsManager.ASR_MODEL_FUNASR_NANO && tokensPath.isBlank()) ||
             (modelType == SettingsManager.ASR_MODEL_WHISPER && decoderPath.isBlank()) ||
             ((modelType == SettingsManager.ASR_MODEL_HAAS || modelType == SettingsManager.ASR_MODEL_PARAKEET_TDT) &&
                 (decoderPath.isBlank() || joinerPath.isBlank())) ||
@@ -148,9 +155,11 @@ internal class EditorTranscribeController(
                     selectedLanguage.label,
                     audioCacheKey,
                     audioStreamIndex,
-                    qwen3AsrHotwords = if (modelType == SettingsManager.ASR_MODEL_QWEN3_ASR) {
-                        settings.getQwen3AsrHotwords()
-                    } else "",
+                    qwen3AsrHotwords = when (modelType) {
+                        SettingsManager.ASR_MODEL_QWEN3_ASR -> settings.getQwen3AsrHotwords()
+                        SettingsManager.ASR_MODEL_FUNASR_NANO -> settings.getFunAsrNanoHotwords()
+                        else -> ""
+                    },
                 )
             }
             .setNeutralButton("模型管理") { _, _ ->

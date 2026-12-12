@@ -65,6 +65,7 @@ data class AsrModelImportUiState(
     val tokensIsDirectory: Boolean = false,
     val tokensValue: String = "",
     val showDecoder: Boolean = true,
+    val showTokens: Boolean = true,
     val showJoiner: Boolean = false,
     val showForcedAligner: Boolean = false,
     val forcedAlignerComplete: Boolean = false,
@@ -310,7 +311,7 @@ private fun AsrModelImportCard(
                     modifier = Modifier.padding(top = 12.dp)
                 )
             }
-            ModelFileControl(
+            if (state.showTokens) ModelFileControl(
                     label = stringResource(state.tokensLabelRes),
                     value = state.tokensValue,
                     selectLabel = stringResource(

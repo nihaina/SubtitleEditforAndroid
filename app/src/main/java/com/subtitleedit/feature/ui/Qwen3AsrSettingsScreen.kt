@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import com.subtitleedit.R
 import com.subtitleedit.ui.components.AppAlertDialog
 import com.subtitleedit.ui.components.AppToolScaffold
+import com.subtitleedit.ui.settings.AsrFixedSegmentationSettings
 import com.subtitleedit.ui.settings.AsrMergeGapTile
 import com.subtitleedit.ui.settings.AsrMergeMaxCharactersTile
 import com.subtitleedit.ui.settings.AsrPunctuationSplitSettings
@@ -57,12 +58,14 @@ fun Qwen3AsrSettingsScreen(
     onNavigateBack: () -> Unit,
     onOpenVadSettings: () -> Unit,
     senseVoiceAvailable: Boolean = false,
+    modelType: String = SettingsManager.ASR_MODEL_QWEN3_ASR,
 ) {
+    val isFunAsrNano = modelType == SettingsManager.ASR_MODEL_FUNASR_NANO
     val pager = rememberPagerState { 2 }
     val scope = rememberCoroutineScope()
     val background = settingsPageBackground()
     AppToolScaffold(
-        title = stringResource(R.string.qwen3_asr_settings_title),
+        title = stringResource(if (isFunAsrNano) R.string.funasr_nano_settings_title else R.string.qwen3_asr_settings_title),
         onBack = onNavigateBack,
         scrollable = false,
         imePadding = true,
@@ -98,11 +101,12 @@ fun Qwen3AsrSettingsScreen(
                         settingsManager = settingsManager,
                         forcedAlignmentAvailable = forcedAlignmentAvailable,
                         senseVoiceAvailable = senseVoiceAvailable,
+                        modelType = modelType,
                         refreshKey = refreshKey,
                         onOpenVadSettings = onOpenVadSettings,
                     )
                 } else {
-                    Qwen3AsrHotwordsSettings(settingsManager, refreshKey)
+                    Qwen3AsrHotwordsSettings(settingsManager, refreshKey, isFunAsrNano)
                 }
             }
         }
@@ -110,9 +114,13 @@ fun Qwen3AsrSettingsScreen(
 }
 
 @Composable
-private fun Qwen3AsrHotwordsSettings(settingsManager: SettingsManager, refreshKey: Int) {
-    var enabled by remember(settingsManager, refreshKey) { mutableStateOf(settingsManager.isQwen3AsrHotwordsEnabled()) }
-    var hotwords by remember(settingsManager, refreshKey) { mutableStateOf(settingsManager.getQwen3AsrHotwordsText()) }
+private fun Qwen3AsrHotwordsSettings(settingsManager: SettingsManager, refreshKey: Int, isFunAsrNano: Boolean) {
+    var enabled by remember(settingsManager, refreshKey, isFunAsrNano) {
+        mutableStateOf(if (isFunAsrNano) settingsManager.isFunAsrNanoHotwordsEnabled() else settingsManager.isQwen3AsrHotwordsEnabled())
+    }
+    var hotwords by remember(settingsManager, refreshKey, isFunAsrNano) {
+        mutableStateOf(if (isFunAsrNano) settingsManager.getFunAsrNanoHotwordsText() else settingsManager.getQwen3AsrHotwordsText())
+    }
     var showHelp by rememberSaveable { mutableStateOf(false) }
 
     SettingsTileGroup {
@@ -121,7 +129,8 @@ private fun Qwen3AsrHotwordsSettings(settingsManager: SettingsManager, refreshKe
             checked = enabled,
             onCheckedChange = {
                 enabled = it
-                settingsManager.setQwen3AsrHotwordsEnabled(it)
+                if (isFunAsrNano) settingsManager.setFunAsrNanoHotwordsEnabled(it)
+                else settingsManager.setQwen3AsrHotwordsEnabled(it)
             },
         )
         SettingsTileCard(grouped = true) {
@@ -129,7 +138,8 @@ private fun Qwen3AsrHotwordsSettings(settingsManager: SettingsManager, refreshKe
                 value = hotwords,
                 onValueChange = {
                     hotwords = it
-                    settingsManager.setQwen3AsrHotwordsText(it)
+                    if (isFunAsrNano) settingsManager.setFunAsrNanoHotwordsText(it)
+                    else settingsManager.setQwen3AsrHotwordsText(it)
                 },
                 label = { Text(stringResource(R.string.qwen3_asr_hotwords)) },
                 minLines = 4,
@@ -149,7 +159,7 @@ private fun Qwen3AsrHotwordsSettings(settingsManager: SettingsManager, refreshKe
     if (showHelp) {
         AppAlertDialog(
             title = stringResource(R.string.qwen3_asr_hotwords_help_title),
-            message = stringResource(R.string.qwen3_asr_hotwords_help_message),
+            message = stringResource(if (isFunAsrNano) R.string.funasr_nano_hotwords_help_message else R.string.qwen3_asr_hotwords_help_message),
             onConfirm = { showHelp = false },
             onDismiss = { showHelp = false },
         )
@@ -161,54 +171,70 @@ private fun Qwen3AsrTimelineSettings(
     settingsManager: SettingsManager,
     forcedAlignmentAvailable: Boolean,
     senseVoiceAvailable: Boolean,
+    modelType: String,
     refreshKey: Int,
     onOpenVadSettings: () -> Unit,
 ) {
-    val initial = remember(refreshKey) {
-        val gap = ((settingsManager.getSpeechTokenTimestampMergeGapMs(SettingsManager.ASR_MODEL_QWEN3_ASR) + 25) / 50) * 50
+    val isFunAsrNano = modelType == SettingsManager.ASR_MODEL_FUNASR_NANO
+    val initial = remember(refreshKey, modelType) {
+        val gap = ((settingsManager.getSpeechTokenTimestampMergeGapMs(modelType) + 25) / 50) * 50
         Qwen3AsrSettingsValues(
-            useVadTimestamp = settingsManager.isAsrVadTimestampEnabled(SettingsManager.ASR_MODEL_QWEN3_ASR),
+            useVadTimestamp = settingsManager.isAsrVadTimestampEnabled(modelType),
             dynamicPaddingEnabled = settingsManager.isSpeechVadDynamicPaddingEnabled(
-                SettingsManager.ASR_MODEL_QWEN3_ASR
+                modelType
             ),
             forcedAlignment = forcedAlignmentAvailable && settingsManager.isSpeechTokenTimestampEnabled(
-                SettingsManager.ASR_MODEL_QWEN3_ASR
+                modelType
             ),
-            senseVoiceTimeline = settingsManager.isQwen3AsrSenseVoiceTimelineEnabled(),
+            senseVoiceTimeline = !isFunAsrNano && settingsManager.isQwen3AsrSenseVoiceTimelineEnabled(),
             mergeSegments = settingsManager.isSpeechTokenTimestampMergeEnabled(
-                SettingsManager.ASR_MODEL_QWEN3_ASR
+                modelType
             ),
             smartMerge = settingsManager.isSpeechTokenTimestampSmartMergeEnabled(
-                SettingsManager.ASR_MODEL_QWEN3_ASR
+                modelType
             ),
             filterLongMerge = settingsManager.isSpeechTokenTimestampLongSegmentFilterEnabled(
-                SettingsManager.ASR_MODEL_QWEN3_ASR
+                modelType
             ),
             punctuationSplit = settingsManager.isSpeechTokenTimestampPunctuationSplitEnabled(
-                SettingsManager.ASR_MODEL_QWEN3_ASR
+                modelType
             ),
             splitPunctuation = settingsManager.getSpeechTokenTimestampSplitPunctuation(
-                SettingsManager.ASR_MODEL_QWEN3_ASR
+                modelType
             ),
             maxCharacters = settingsManager.getSpeechTokenTimestampMergeMaxCharacters(
-                SettingsManager.ASR_MODEL_QWEN3_ASR
+                modelType
             ),
             mergeGapMs = gap
         )
     }
 
-    var useVadTimestamp by rememberSaveable(refreshKey) { mutableStateOf(initial.useVadTimestamp) }
-    var dynamicPaddingEnabled by rememberSaveable(refreshKey) { mutableStateOf(initial.dynamicPaddingEnabled) }
-    var forcedAlignment by rememberSaveable(refreshKey) { mutableStateOf(initial.forcedAlignment) }
-    var senseVoiceTimeline by rememberSaveable(refreshKey) { mutableStateOf(initial.senseVoiceTimeline) }
-    var mergeSegments by rememberSaveable(refreshKey) { mutableStateOf(initial.mergeSegments) }
-    var smartMerge by rememberSaveable(refreshKey) { mutableStateOf(initial.smartMerge) }
-    var filterLongMerge by rememberSaveable(refreshKey) { mutableStateOf(initial.filterLongMerge) }
-    var punctuationSplit by rememberSaveable(refreshKey) { mutableStateOf(initial.punctuationSplit) }
-    var splitPunctuation by rememberSaveable(refreshKey) { mutableStateOf(initial.splitPunctuation) }
-    var maxCharacters by rememberSaveable(refreshKey) { mutableIntStateOf(initial.maxCharacters) }
-    var mergeGapMs by rememberSaveable(refreshKey) { mutableIntStateOf(initial.mergeGapMs) }
-    var mergeGapText by rememberSaveable(refreshKey) { mutableStateOf(initial.mergeGapMs.toString()) }
+    var useVadTimestamp by rememberSaveable(refreshKey, modelType) { mutableStateOf(initial.useVadTimestamp) }
+    var dynamicPaddingEnabled by rememberSaveable(refreshKey, modelType) { mutableStateOf(initial.dynamicPaddingEnabled) }
+    var forcedAlignment by rememberSaveable(refreshKey, modelType) { mutableStateOf(initial.forcedAlignment) }
+    var senseVoiceTimeline by rememberSaveable(refreshKey, modelType) { mutableStateOf(initial.senseVoiceTimeline) }
+    var mergeSegments by rememberSaveable(refreshKey, modelType) { mutableStateOf(initial.mergeSegments) }
+    var smartMerge by rememberSaveable(refreshKey, modelType) { mutableStateOf(initial.smartMerge) }
+    var filterLongMerge by rememberSaveable(refreshKey, modelType) { mutableStateOf(initial.filterLongMerge) }
+    var punctuationSplit by rememberSaveable(refreshKey, modelType) { mutableStateOf(initial.punctuationSplit) }
+    var splitPunctuation by rememberSaveable(refreshKey, modelType) { mutableStateOf(initial.splitPunctuation) }
+    var maxCharacters by rememberSaveable(refreshKey, modelType) { mutableIntStateOf(initial.maxCharacters) }
+    var mergeGapMs by rememberSaveable(refreshKey, modelType) { mutableIntStateOf(initial.mergeGapMs) }
+    var mergeGapText by rememberSaveable(refreshKey, modelType) { mutableStateOf(initial.mergeGapMs.toString()) }
+
+    var fixedVad by rememberSaveable(refreshKey, modelType) {
+        mutableStateOf(settingsManager.isSpeechFixedVadSegmentationEnabled(modelType))
+    }
+    var fixedSeconds by rememberSaveable(refreshKey, modelType) {
+        mutableIntStateOf(settingsManager.getSpeechFixedSegmentSeconds(modelType))
+    }
+    var fixedSecondsText by rememberSaveable(refreshKey, modelType) { mutableStateOf(fixedSeconds.toString()) }
+
+    fun saveSeconds(value: Int) {
+        fixedSeconds = value.coerceIn(SettingsManager.FIXED_SEGMENT_SECONDS_RANGE)
+        fixedSecondsText = fixedSeconds.toString()
+        settingsManager.setSpeechFixedSegmentSeconds(fixedSeconds, modelType)
+    }
 
     val alignerEnabled = forcedAlignmentAvailable && forcedAlignment
     val mergeEnabled = alignerEnabled && mergeSegments
@@ -217,18 +243,18 @@ private fun Qwen3AsrTimelineSettings(
 
     ModelSettingsGroup(
         title = stringResource(R.string.qwen3_asr_vad_title),
-        description = stringResource(R.string.qwen3_asr_vad_hint),
+        description = stringResource(if (isFunAsrNano) R.string.funasr_nano_vad_hint else R.string.qwen3_asr_vad_hint),
     ) {
         SettingsTileSwitchRow(
             title = stringResource(R.string.qwen3_asr_vad_switch),
             checked = useVadTimestamp,
             onCheckedChange = { enabled ->
                 useVadTimestamp = enabled
-                settingsManager.setAsrVadTimestampEnabled(SettingsManager.ASR_MODEL_QWEN3_ASR, enabled)
+                settingsManager.setAsrVadTimestampEnabled(modelType, enabled)
                 if (!enabled) {
                     forcedAlignment = forcedAlignmentAvailable &&
-                        settingsManager.isSpeechTokenTimestampEnabled(SettingsManager.ASR_MODEL_QWEN3_ASR)
-                    senseVoiceTimeline = settingsManager.isQwen3AsrSenseVoiceTimelineEnabled()
+                        settingsManager.isSpeechTokenTimestampEnabled(modelType)
+                    senseVoiceTimeline = !isFunAsrNano && settingsManager.isQwen3AsrSenseVoiceTimelineEnabled()
                 }
             },
         )
@@ -238,7 +264,7 @@ private fun Qwen3AsrTimelineSettings(
             checked = dynamicPaddingEnabled,
             onCheckedChange = { enabled ->
                 dynamicPaddingEnabled = enabled
-                settingsManager.setSpeechVadDynamicPaddingEnabled(enabled, SettingsManager.ASR_MODEL_QWEN3_ASR)
+                settingsManager.setSpeechVadDynamicPaddingEnabled(enabled, modelType)
             },
         )
         if (useVadTimestamp) {
@@ -249,28 +275,30 @@ private fun Qwen3AsrTimelineSettings(
     if (!useVadTimestamp) {
         ModelSettingsGroup(title = stringResource(R.string.activity_speech_to_subtitle_settings_text_55)) {
             SettingsTileSwitchRow(
-                title = stringResource(R.string.qwen3_asr_forced_alignment_switch),
-                description = stringResource(R.string.qwen3_asr_forced_alignment_hint),
+                title = stringResource(if (isFunAsrNano) R.string.funasr_nano_ctc_alignment_switch else R.string.qwen3_asr_forced_alignment_switch),
+                description = stringResource(if (isFunAsrNano) R.string.funasr_nano_ctc_alignment_hint else R.string.qwen3_asr_forced_alignment_hint),
                 checked = forcedAlignment,
                 enabled = forcedAlignmentAvailable,
                 onCheckedChange = { enabled ->
                     forcedAlignment = enabled
                     if (enabled) senseVoiceTimeline = false
-                    settingsManager.setSpeechTokenTimestampEnabled(enabled, SettingsManager.ASR_MODEL_QWEN3_ASR)
+                    settingsManager.setSpeechTokenTimestampEnabled(enabled, modelType)
                 },
             )
-            SettingsTileSwitchRow(
-                title = stringResource(R.string.qwen3_asr_sensevoice_timeline_switch),
-                description = stringResource(R.string.qwen3_asr_sensevoice_timeline_hint),
-                checked = senseVoiceTimeline,
-                enabled = senseVoiceAvailable || senseVoiceTimeline,
-                onCheckedChange = { enabled ->
-                    senseVoiceTimeline = enabled
-                    if (enabled) forcedAlignment = false
-                    settingsManager.setQwen3AsrSenseVoiceTimelineEnabled(enabled)
-                },
-            )
-            if (!senseVoiceAvailable) {
+            if (!isFunAsrNano) {
+                SettingsTileSwitchRow(
+                    title = stringResource(R.string.qwen3_asr_sensevoice_timeline_switch),
+                    description = stringResource(R.string.qwen3_asr_sensevoice_timeline_hint),
+                    checked = senseVoiceTimeline,
+                    enabled = senseVoiceAvailable || senseVoiceTimeline,
+                    onCheckedChange = { enabled ->
+                        senseVoiceTimeline = enabled
+                        if (enabled) forcedAlignment = false
+                        settingsManager.setQwen3AsrSenseVoiceTimelineEnabled(enabled)
+                    },
+                )
+            }
+            if (!isFunAsrNano && !senseVoiceAvailable) {
                 SettingsTileCard(grouped = true) {
                     Text(
                         text = stringResource(R.string.qwen3_asr_sensevoice_timeline_missing),
@@ -282,7 +310,7 @@ private fun Qwen3AsrTimelineSettings(
             if (!senseVoiceTimeline && !forcedAlignmentAvailable) {
                 SettingsTileCard(grouped = true) {
                     Text(
-                        text = stringResource(R.string.qwen3_asr_forced_alignment_missing),
+                        text = stringResource(if (isFunAsrNano) R.string.funasr_nano_ctc_alignment_missing else R.string.qwen3_asr_forced_alignment_missing),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -296,7 +324,7 @@ private fun Qwen3AsrTimelineSettings(
                     enabled = alignerEnabled,
                     onCheckedChange = { enabled ->
                         mergeSegments = enabled
-                        settingsManager.setSpeechTokenTimestampMergeEnabled(enabled, SettingsManager.ASR_MODEL_QWEN3_ASR)
+                        settingsManager.setSpeechTokenTimestampMergeEnabled(enabled, modelType)
                     },
                 )
                 AsrMergeGapTile(
@@ -307,7 +335,7 @@ private fun Qwen3AsrTimelineSettings(
                         val gap = ((value.roundToInt().coerceIn(0, 5000) + 25) / 50) * 50
                         mergeGapMs = gap
                         mergeGapText = gap.toString()
-                        settingsManager.setSpeechTokenTimestampMergeGapMs(gap, SettingsManager.ASR_MODEL_QWEN3_ASR)
+                        settingsManager.setSpeechTokenTimestampMergeGapMs(gap, modelType)
                     },
                     onTextChange = { input ->
                         mergeGapText = input
@@ -317,7 +345,7 @@ private fun Qwen3AsrTimelineSettings(
                             if (input != snapped.toString()) {
                                 mergeGapText = snapped.toString()
                             }
-                            settingsManager.setSpeechTokenTimestampMergeGapMs(snapped, SettingsManager.ASR_MODEL_QWEN3_ASR)
+                            settingsManager.setSpeechTokenTimestampMergeGapMs(snapped, modelType)
                         }
                     },
                 )
@@ -328,7 +356,7 @@ private fun Qwen3AsrTimelineSettings(
                     enabled = mergeEnabled,
                     onCheckedChange = { enabled ->
                         smartMerge = enabled
-                        settingsManager.setSpeechTokenTimestampSmartMergeEnabled(enabled, SettingsManager.ASR_MODEL_QWEN3_ASR)
+                        settingsManager.setSpeechTokenTimestampSmartMergeEnabled(enabled, modelType)
                     },
                 )
                 SettingsTileSwitchRow(
@@ -337,7 +365,7 @@ private fun Qwen3AsrTimelineSettings(
                     enabled = smartOptionsEnabled,
                     onCheckedChange = { enabled ->
                         filterLongMerge = enabled
-                        settingsManager.setSpeechTokenTimestampLongSegmentFilterEnabled(enabled, SettingsManager.ASR_MODEL_QWEN3_ASR)
+                        settingsManager.setSpeechTokenTimestampLongSegmentFilterEnabled(enabled, modelType)
                     },
                 )
                 AsrMergeMaxCharactersTile(
@@ -346,7 +374,7 @@ private fun Qwen3AsrTimelineSettings(
                     onValueChange = { value ->
                         val count = value.roundToInt().coerceIn(15, 50)
                         maxCharacters = count
-                        settingsManager.setSpeechTokenTimestampMergeMaxCharacters(count, SettingsManager.ASR_MODEL_QWEN3_ASR)
+                        settingsManager.setSpeechTokenTimestampMergeMaxCharacters(count, modelType)
                     },
                 )
                 AsrPunctuationSplitSettings(
@@ -355,11 +383,25 @@ private fun Qwen3AsrTimelineSettings(
                     enabled = smartOptionsEnabled,
                     onCheckedChange = { enabled ->
                         punctuationSplit = enabled
-                        settingsManager.setSpeechTokenTimestampPunctuationSplitEnabled(enabled, SettingsManager.ASR_MODEL_QWEN3_ASR)
+                        settingsManager.setSpeechTokenTimestampPunctuationSplitEnabled(enabled, modelType)
                     },
                     onPunctuationChange = { punctuation ->
                         splitPunctuation = punctuation
-                        settingsManager.setSpeechTokenTimestampSplitPunctuation(punctuation, SettingsManager.ASR_MODEL_QWEN3_ASR)
+                        settingsManager.setSpeechTokenTimestampSplitPunctuation(punctuation, modelType)
+                    },
+                )
+                AsrFixedSegmentationSettings(
+                    fixedVadSegmentation = fixedVad,
+                    fixedSegmentSeconds = fixedSeconds,
+                    fixedSegmentSecondsText = fixedSecondsText,
+                    onFixedVadSegmentationChanged = { enabled ->
+                        fixedVad = enabled
+                        settingsManager.setSpeechFixedVadSegmentationEnabled(modelType, enabled)
+                    },
+                    onFixedSegmentSecondsChanged = { saveSeconds(it.roundToInt()) },
+                    onFixedSegmentSecondsTextChanged = { input ->
+                        if (input.isEmpty()) fixedSecondsText = ""
+                        else input.toIntOrNull()?.let(::saveSeconds)
                     },
                 )
             }

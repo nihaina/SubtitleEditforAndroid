@@ -565,6 +565,12 @@
     <string name="sensevoice_parallel_recognition_hint">同时识别两个音频段，适用于 SenseVoice CPU 和 NPU 模型。NPU 并行会增加内存占用。</string>
     <string name="activity_speech_to_subtitle_settings_text_55">ASR转录</string>
     <string name="qwen3_asr_settings_title">Qwen3-ASR 配置</string>
+    <string name="funasr_nano_settings_title">Fun-ASR-Nano 配置</string>
+    <string name="funasr_nano_hotwords_help_message">每行填写一个容易识别错的人名、地名、产品名或专业词汇。Fun-ASR-Nano 会把这些词作为识别提示，但不保证每个词都能正确识别。\n\n例如：\nUSB DAC\n采样率\n音量回读</string>
+    <string name="funasr_nano_vad_hint">开启后使用 VAD 打轴。关闭后可使用模型内置 CTC 对齐生成时间轴。</string>
+    <string name="funasr_nano_ctc_alignment_switch">使用 CTC 强制对齐划分语音段</string>
+    <string name="funasr_nano_ctc_alignment_hint">先转录音频，再使用模型内置的 CTC 分支对齐文本并生成时间轴。</string>
+    <string name="funasr_nano_ctc_alignment_missing">Fun-ASR-Nano 模型文件不完整，请先在模型导入中完成配置。</string>
     <string name="qwen3_asr_transcription_tab">转录配置</string>
     <string name="qwen3_asr_hotwords">热词</string>
     <string name="qwen3_asr_use_hotwords">启用热词</string>

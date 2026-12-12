@@ -30,6 +30,10 @@ class ModelManagementActivity : AppComposeActivity() {
         AppFilePickerContracts.OpenDocumentTree()
     ) { uri -> uri?.let(viewModel::onTokenizerFolderPicked) }
 
+    private val funAsrNanoFolderPicker = registerForActivityResult(
+        AppFilePickerContracts.OpenDocumentTree()
+    ) { uri -> uri?.let(viewModel::onFunAsrNanoFolderPicked) }
+
     private val forcedAlignerPicker = registerForActivityResult(
         AppFilePickerContracts.OpenMultipleDocuments()
     ) { uris -> if (uris.isNotEmpty()) viewModel.onForcedAlignerPicked(uris) }
@@ -104,6 +108,7 @@ class ModelManagementActivity : AppComposeActivity() {
             is ModelManagementEvent.PickDocument ->
                 documentPickers.getValue(event.target).launch(event.target.mimeTypes)
             ModelManagementEvent.PickQwen3Tokenizer -> tokenizerFolderPicker.launch(null)
+            ModelManagementEvent.PickFunAsrNanoDirectory -> funAsrNanoFolderPicker.launch(null)
             ModelManagementEvent.PickForcedAligner -> forcedAlignerPicker.launch(arrayOf("*/*"))
             ModelManagementEvent.RequestStorageAccess -> requestStorageAccess()
             ModelManagementEvent.RequestNotificationPermission ->

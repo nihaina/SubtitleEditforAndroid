@@ -90,6 +90,10 @@ internal class AsrModelDownloadInstaller(
                 settings.setQwen3AsrTokenizerPath(Uri.fromFile(downloaded.files.tokenizer).toString(), variant)
                 settings.setAsrModelType(SettingsManager.ASR_MODEL_QWEN3_ASR)
             }
+            is DownloadedAsrModel.FunAsrNano -> {
+                settings.setFunAsrNanoModelPath(Uri.fromFile(downloaded.directory).toString())
+                settings.setAsrModelType(SettingsManager.ASR_MODEL_FUNASR_NANO)
+            }
         }
     }
 

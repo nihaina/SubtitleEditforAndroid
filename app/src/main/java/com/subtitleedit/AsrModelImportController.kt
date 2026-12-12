@@ -18,6 +18,8 @@ import com.subtitleedit.repository.ModelRepository
 import com.subtitleedit.task.TaskStatus
 import com.subtitleedit.usecase.DownloadAsrModelUseCase
 import com.subtitleedit.util.InternalModelExport
+import com.subtitleedit.util.FunAsrNanoModel
+import com.subtitleedit.util.FunAsrNanoSherpaModel
 import com.subtitleedit.util.ModelDownloader
 import com.subtitleedit.util.ModelDirectoryManager
 import com.subtitleedit.util.QnnRuntimeAvailability
@@ -112,6 +114,59 @@ internal class AsrModelImportController(
 
     fun onTokenizerFolderPicked(uri: Uri) = handleSelectedQwen3Tokenizer(uri)
 
+    fun onFunAsrNanoFolderPicked(uri: Uri) {
+        if (modelDownloadJob?.isActive == true) return
+        val progressToken = showProgressDialog(host.text(R.string.model_mgmt_funasr_import_title)) {
+            modelDownloadJob?.cancel(CancellationException("用户取消 Fun-ASR-Nano 模型导入"))
+        }
+        setAsrModelActionsEnabled(false)
+        modelDownloadJob = host.scope.launch {
+            try {
+                val selected = PickedUriAccess.file(uri)
+                if (selected != null) {
+                    check(FunAsrNanoModel.validateSupportedBundle(selected)) { "模型目录不完整或校验失败" }
+                    currentCoroutineContext().ensureActive()
+                    withContext(NonCancellable) {
+                        settingsManager.setFunAsrNanoModelPath(Uri.fromFile(selected).toString())
+                    }
+                } else if (isSherpaFunAsrNanoDocumentTree(uri)) {
+                    FunAsrNanoSherpaModel.importDocumentTree(
+                        context = context,
+                        uri = uri,
+                        root = modelRepository.modelsDirectory(),
+                        publish = { settingsManager.setFunAsrNanoModelPath(Uri.fromFile(it).toString()) },
+                        onProgress = { updateProgressDialog(progressToken, it) },
+                    )
+                } else {
+                    FunAsrNanoModel.importDocumentTree(
+                        context = context,
+                        uri = uri,
+                        root = modelRepository.modelsDirectory(),
+                        publish = { settingsManager.setFunAsrNanoModelPath(Uri.fromFile(it).toString()) },
+                        onProgress = { updateProgressDialog(progressToken, it) },
+                    )
+                }
+                loadModelPaths()
+                updateAsrModelUi()
+                onModelsChanged()
+                host.showToast(R.string.model_mgmt_asr_model_downloaded, duration = Toast.LENGTH_LONG)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                host.showToast(R.string.model_mgmt_funasr_import_failed, error.message.toString(), duration = Toast.LENGTH_LONG)
+            } finally {
+                dismissProgressDialog(progressToken)
+                modelDownloadJob = null
+                setAsrModelActionsEnabled(true)
+            }
+        }
+    }
+
+    private fun isSherpaFunAsrNanoDocumentTree(uri: Uri): Boolean =
+        DocumentFile.fromTreeUri(context, uri)
+            ?.findFile("encoder_adaptor.int8.onnx")
+            ?.isFile == true
+
     fun onForcedAlignerPicked(uris: List<Uri>) = importQwen3ForcedAligner(uris)
 
     /** Result of the storage permission flow requested by this controller. */
@@ -136,6 +191,10 @@ internal class AsrModelImportController(
         when (action) {
             AsrModelImportAction.SelectModelType -> showAsrModelPicker()
             AsrModelImportAction.SelectEncoder -> {
+                if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
+                    runWithModelStorageAccess { host.sendEvent(ModelManagementEvent.PickFunAsrNanoDirectory) }
+                    return
+                }
                 if (isSenseVoiceNpu() && !ensureQnnRuntimeAvailable()) return
                 if (isSenseVoiceNpu() && restoreAvailableModelPathsIfMissing(includeQwen = false)) {
                     loadModelPaths()
@@ -212,6 +271,7 @@ internal class AsrModelImportController(
                 confirmAsrArchiveDownload(modelRepository.parakeetCtcJaModel, DownloadAsrModelUseCase.KIND_PARAKEET)
             SettingsManager.ASR_MODEL_QWEN3_ASR ->
                 showQwen3AsrDownloadModelPicker()
+            SettingsManager.ASR_MODEL_FUNASR_NANO -> confirmFunAsrNanoDownload()
             else -> showWhisperDownloadModelPicker()
         }
     }
@@ -227,6 +287,20 @@ internal class AsrModelImportController(
         } else {
             confirmSenseVoiceDownload(modelRepository.senseVoiceCpuModel)
         }
+    }
+
+    private fun confirmFunAsrNanoDownload() {
+        showMessageDialog(
+            title = host.text(R.string.model_mgmt_funasr_download_title),
+            message = host.text(R.string.model_mgmt_funasr_download_message, downloadLocation(FunAsrNanoSherpaModel.DIRECTORY_NAME)),
+            confirmLabel = host.text(R.string.model_mgmt_download_and_import),
+            dismissLabel = host.text(R.string.cancel),
+            onConfirm = {
+                runWithModelStorageAccess {
+                    startAsrModelDownload(DownloadAsrModelUseCase.KIND_FUNASR_NANO, FunAsrNanoModel.OPTION_ID)
+                }
+            }
+        )
     }
 
     private fun confirmSenseVoiceDownload(option: ModelDownloader.SenseVoiceModelOption) {
@@ -517,6 +591,7 @@ internal class AsrModelImportController(
             SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.clearParakeetTdtModelPaths()
             SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> settingsManager.clearParakeetCtcModelPaths()
             SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.clearQwen3AsrModelPaths()
+            SettingsManager.ASR_MODEL_FUNASR_NANO -> settingsManager.clearFunAsrNanoModelPath()
             else -> settingsManager.clearWhisperModelPaths()
         }
         loadModelPaths()
@@ -1016,6 +1091,7 @@ internal class AsrModelImportController(
             SettingsManager.ASR_MODEL_PARAKEET_TDT -> host.text(R.string.model_mgmt_asr_guide_parakeet_tdt)
             SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> host.text(R.string.model_mgmt_asr_guide_parakeet_ctc)
             SettingsManager.ASR_MODEL_QWEN3_ASR -> host.text(R.string.model_mgmt_asr_guide_qwen3)
+            SettingsManager.ASR_MODEL_FUNASR_NANO -> host.text(R.string.model_mgmt_funasr_guide)
             else -> host.text(R.string.model_mgmt_asr_guide_whisper)
         }
 
@@ -1041,6 +1117,8 @@ internal class AsrModelImportController(
                     ModelDownloader.QWEN3_ASR_MODELSCOPE_URL
                 } else if (isHaasGuide) {
                     "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-haas-ja-v1.0-int8"
+                } else if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
+                    "https://github.com/nihaina/funasr-nano-with-ctc/releases/tag/v1.2.0"
                 } else if (
                     modelType == SettingsManager.ASR_MODEL_SENSEVOICE &&
                     settingsManager.getSenseVoiceProvider() == SettingsManager.SENSEVOICE_PROVIDER_NPU
@@ -1057,6 +1135,7 @@ internal class AsrModelImportController(
     private fun showAsrModelPicker() {
         val options = listOf(
             SettingsManager.ASR_MODEL_SENSEVOICE to host.text(R.string.model_mgmt_asr_type_sensevoice_recommended),
+            SettingsManager.ASR_MODEL_FUNASR_NANO to "Fun-ASR-Nano",
             SettingsManager.ASR_MODEL_QWEN3_ASR to "Qwen3-ASR",
             SettingsManager.ASR_MODEL_HAAS to host.text(R.string.model_mgmt_asr_haas),
             SettingsManager.ASR_MODEL_PARAKEET_TDT to "Parakeet",
@@ -1136,6 +1215,12 @@ internal class AsrModelImportController(
                 joinerPath = settingsManager.getQwen3AsrConvFrontendPath(variant)
                 tokensPath = settingsManager.getQwen3AsrTokenizerPath(variant)
             }
+            SettingsManager.ASR_MODEL_FUNASR_NANO -> {
+                encoderPath = settingsManager.getFunAsrNanoModelPath()
+                decoderPath = ""
+                joinerPath = ""
+                tokensPath = ""
+            }
             else -> {
                 encoderPath = settingsManager.getWhisperEncoderPath()
                 decoderPath = settingsManager.getWhisperDecoderPath()
@@ -1156,6 +1241,7 @@ internal class AsrModelImportController(
                 SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.setParakeetTdtEncoderPath("")
                 SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> settingsManager.setParakeetCtcModelPath("")
                 SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrEncoderPath("")
+                SettingsManager.ASR_MODEL_FUNASR_NANO -> settingsManager.clearFunAsrNanoModelPath()
                 else -> settingsManager.setWhisperEncoderPath("")
             }
             discarded = true
@@ -1207,11 +1293,13 @@ internal class AsrModelImportController(
         when (uri.scheme?.lowercase(Locale.ROOT)) {
             null, "" -> {
                 val file = File(uriString)
-                file.isFile || (isQwen3Asr() && uriString == tokensPath && file.isDirectory)
+                file.isFile || (isQwen3Asr() && uriString == tokensPath && file.isDirectory) ||
+                    (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO && uriString == encoderPath && FunAsrNanoModel.isSupportedBundle(file))
             }
             "file" -> {
                 val file = uri.path?.let(::File) ?: return false
-                file.isFile || (isQwen3Asr() && uriString == tokensPath && file.isDirectory)
+                file.isFile || (isQwen3Asr() && uriString == tokensPath && file.isDirectory) ||
+                    (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO && uriString == encoderPath && FunAsrNanoModel.isSupportedBundle(file))
             }
             "content" -> {
                 val isQwenTokenizer = isQwen3Asr() && uriString == tokensPath
@@ -1263,6 +1351,7 @@ internal class AsrModelImportController(
         val parakeetCtc = modelType == SettingsManager.ASR_MODEL_PARAKEET_CTC_JA
         val parakeet = parakeetTdt || parakeetCtc
         val qwen3Asr = isQwen3Asr()
+        val funAsrNano = modelType == SettingsManager.ASR_MODEL_FUNASR_NANO
         val hasSelectedTokenizer = tokensPath.isNotBlank() &&
             (!qwen3Asr || tokensPath == settingsManager.getSelectedQwen3AsrTokenizerPath())
         val hasSelectedModel = encoderPath.isNotBlank() || decoderPath.isNotBlank() ||
@@ -1306,6 +1395,7 @@ internal class AsrModelImportController(
             haas -> R.string.model_import_haas_model
             parakeet -> R.string.model_import_parakeet_model
             qwen3Asr -> R.string.model_import_qwen3_model
+            funAsrNano -> R.string.model_import_funasr_model
             senseVoice -> R.string.model_import_sensevoice_model
             else -> R.string.model_import_whisper_model
         }
@@ -1313,12 +1403,13 @@ internal class AsrModelImportController(
             senseVoiceNpu -> R.string.model_import_sensevoice_npu_model
             senseVoice -> R.string.model_import_sensevoice_cpu_model
             parakeetCtc -> R.string.model_import_ctc_model
+            funAsrNano -> R.string.model_import_funasr_directory
             else -> R.string.model_import_encoder_model
         }
-        val encoderButtonLabelRes = if (senseVoice || parakeetCtc) {
-            R.string.model_import_select_model
-        } else {
-            R.string.activity_model_settings_text_06
+        val encoderButtonLabelRes = when {
+            funAsrNano -> R.string.model_import_funasr_select_directory
+            senseVoice || parakeetCtc -> R.string.model_import_select_model
+            else -> R.string.activity_model_settings_text_06
         }
         val joinerLabelRes = if (qwen3Asr) {
             R.string.model_import_conv_frontend_model
@@ -1361,7 +1452,8 @@ internal class AsrModelImportController(
                 qwen3Asr -> "tokenizer/"
                 else -> getFileNameFromUri(Uri.parse(tokensPath))
             },
-            showDecoder = !senseVoice && !parakeetCtc,
+            showDecoder = !senseVoice && !parakeetCtc && !funAsrNano,
+            showTokens = !funAsrNano,
             showJoiner = haas || parakeetTdt || qwen3Asr,
             showForcedAligner = qwen3Asr,
             forcedAlignerComplete = alignerUi.complete,
@@ -1395,6 +1487,17 @@ internal class AsrModelImportController(
     ): Boolean {
         val modelsRoot = modelRepository.modelsDirectory()
         var restored = false
+        if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
+            val selected = localFile(settingsManager.getFunAsrNanoModelPath())
+            val managed = listOf(
+                File(modelsRoot, FunAsrNanoModel.DIRECTORY_NAME),
+                File(modelsRoot, FunAsrNanoSherpaModel.DIRECTORY_NAME),
+            ).firstOrNull(FunAsrNanoModel::isSupportedBundle)
+            if (selected != null && !FunAsrNanoModel.isSupportedBundle(selected) && managed != null) {
+                settingsManager.setFunAsrNanoModelPath(Uri.fromFile(managed).toString())
+                restored = true
+            }
+        }
         if (includeQwen) {
             refreshForcedAlignerStatus()
         }
@@ -1500,6 +1603,7 @@ internal class AsrModelImportController(
         SettingsManager.ASR_MODEL_PARAKEET_TDT -> "Parakeet TDT 0.6B v3"
         SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> host.text(R.string.model_mgmt_asr_name_parakeet_ctc_ja)
         SettingsManager.ASR_MODEL_QWEN3_ASR -> "Qwen3-ASR"
+        SettingsManager.ASR_MODEL_FUNASR_NANO -> "Fun-ASR-Nano"
         else -> "Whisper"
     }
 

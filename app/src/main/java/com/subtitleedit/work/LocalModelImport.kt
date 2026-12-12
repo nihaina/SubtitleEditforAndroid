@@ -2,6 +2,8 @@ package com.subtitleedit.work
 
 import com.subtitleedit.usecase.DownloadAsrModelUseCase
 import com.subtitleedit.util.ModelDownloader
+import com.subtitleedit.util.FunAsrNanoModel
+import com.subtitleedit.util.FunAsrNanoSherpaModel
 import com.subtitleedit.util.Qwen3ForcedAlignerModelFiles
 import java.io.File
 
@@ -29,6 +31,8 @@ internal fun canImportModelLocally(
     DownloadAsrModelUseCase.KIND_QWEN3_ASR ->
         ModelDownloader.QWEN3_ASR_MODELS.firstOrNull { it.id == optionId }
             ?.let { ModelDownloader.canImportQwen3AsrLocally(root, it) } ?: false
+    DownloadAsrModelUseCase.KIND_FUNASR_NANO ->
+        optionId == FunAsrNanoModel.OPTION_ID && FunAsrNanoSherpaModel.canImportLocally(root)
     ModelDownloadWorker.KIND_LLM -> optionId != null && ModelDownloader.canImportLlmLocally(root, optionId)
     ModelDownloadWorker.KIND_DEMIX_GENERAL -> ModelDownloader.canImportDemixLocally(root)
     ModelDownloadWorker.KIND_QWEN3_FORCED_ALIGNER ->

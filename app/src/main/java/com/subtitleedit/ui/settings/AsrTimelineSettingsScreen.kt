@@ -133,27 +133,9 @@ fun AsrTimelineSettingsScreen(
                         onCheckedChange = onPunctuationSplitChanged,
                         onPunctuationChange = onSplitPunctuationChanged,
                     )
-                    SettingsTileSwitchRow(
-                        title = stringResource(R.string.asr_timeline_fixed_vad_title),
-                        description = stringResource(R.string.asr_timeline_fixed_vad_hint),
-                        checked = state.fixedVadSegmentation,
-                        onCheckedChange = onFixedVadSegmentationChanged,
-                    )
-                    val fixedSegmentRange = SettingsManager.FIXED_SEGMENT_SECONDS_RANGE
-                    ModelSettingsSliderTile(
-                        title = stringResource(R.string.activity_speech_to_subtitle_settings_text_02),
-                        description = stringResource(R.string.activity_speech_to_subtitle_settings_text_03),
-                        value = state.fixedSegmentSeconds.toFloat(),
-                        onValueChange = onFixedSegmentSecondsChanged,
-                        valueRange = fixedSegmentRange.first.toFloat()..fixedSegmentRange.last.toFloat(),
-                        steps = fixedSegmentRange.last - fixedSegmentRange.first - 1,
-                        input = {
-                            AsrNumberInput(
-                                value = state.fixedSegmentSecondsText,
-                                onValueChange = onFixedSegmentSecondsTextChanged,
-                                unit = stringResource(R.string.unit_seconds),
-                            )
-                        },
+                    AsrFixedSegmentationSettings(
+                        state.fixedVadSegmentation, state.fixedSegmentSeconds, state.fixedSegmentSecondsText,
+                        onFixedVadSegmentationChanged, onFixedSegmentSecondsChanged, onFixedSegmentSecondsTextChanged,
                     )
                 }
                 if (onParallelRecognitionEnabledChanged != null) {
@@ -167,4 +149,37 @@ fun AsrTimelineSettingsScreen(
             }
         }
     }
+}
+
+@Composable
+internal fun AsrFixedSegmentationSettings(
+    fixedVadSegmentation: Boolean,
+    fixedSegmentSeconds: Int,
+    fixedSegmentSecondsText: String,
+    onFixedVadSegmentationChanged: (Boolean) -> Unit,
+    onFixedSegmentSecondsChanged: (Float) -> Unit,
+    onFixedSegmentSecondsTextChanged: (String) -> Unit,
+) {
+    SettingsTileSwitchRow(
+        title = stringResource(R.string.asr_timeline_fixed_vad_title),
+        description = stringResource(R.string.asr_timeline_fixed_vad_hint),
+        checked = fixedVadSegmentation,
+        onCheckedChange = onFixedVadSegmentationChanged,
+    )
+    val fixedSegmentRange = SettingsManager.FIXED_SEGMENT_SECONDS_RANGE
+    ModelSettingsSliderTile(
+        title = stringResource(R.string.activity_speech_to_subtitle_settings_text_02),
+        description = stringResource(R.string.activity_speech_to_subtitle_settings_text_03),
+        value = fixedSegmentSeconds.toFloat(),
+        onValueChange = onFixedSegmentSecondsChanged,
+        valueRange = fixedSegmentRange.first.toFloat()..fixedSegmentRange.last.toFloat(),
+        steps = fixedSegmentRange.last - fixedSegmentRange.first - 1,
+        input = {
+            AsrNumberInput(
+                value = fixedSegmentSecondsText,
+                onValueChange = onFixedSegmentSecondsTextChanged,
+                unit = stringResource(R.string.unit_seconds),
+            )
+        },
+    )
 }

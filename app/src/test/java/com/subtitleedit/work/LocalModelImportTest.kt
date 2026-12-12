@@ -2,6 +2,7 @@ package com.subtitleedit.work
 
 import com.subtitleedit.usecase.DownloadAsrModelUseCase
 import com.subtitleedit.util.ModelDownloader
+import com.subtitleedit.util.FunAsrNanoModel
 import com.subtitleedit.util.Qwen3ForcedAlignerModelFiles
 import com.subtitleedit.util.Qwen3ForcedAlignerReleaseDownloader
 import java.io.File
@@ -73,6 +74,17 @@ class LocalModelImportTest {
             .forEach { File(tokenizer, it).writeText("tokenizer data") }
         assertTrue(canImportModelLocally(root, kind, option.id))
         assertFalse(canImportModelLocally(root, kind, ModelDownloader.QWEN3_ASR_MODELS.last().id))
+    }
+
+    @Test fun funAsrNanoRejectsIncompleteBundlesAndUnknownVariants() = runBlocking {
+        val kind = DownloadAsrModelUseCase.KIND_FUNASR_NANO
+        val directory = File(root, FunAsrNanoModel.DIRECTORY_NAME)
+        File(directory, "models").mkdirs()
+        File(directory, "models/audio_encoder.int8.onnx").writeText("incomplete")
+        assertFalse(FunAsrNanoModel.isComplete(directory))
+        assertFalse(FunAsrNanoModel.validateDirectory(directory))
+        assertFalse(canImportModelLocally(root, kind, FunAsrNanoModel.OPTION_ID))
+        assertFalse(canImportModelLocally(root, kind, "unknown"))
     }
 
     @Test fun legacyDemixModelIsReusedButLlmPartialFilesAreNot() {

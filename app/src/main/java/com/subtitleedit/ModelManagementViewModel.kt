@@ -171,6 +171,8 @@ internal class ModelManagementViewModel(
 
     fun onTokenizerFolderPicked(uri: Uri) = asrImport.onTokenizerFolderPicked(uri)
 
+    fun onFunAsrNanoFolderPicked(uri: Uri) = asrImport.onFunAsrNanoFolderPicked(uri)
+
     fun onForcedAlignerPicked(uris: List<Uri>) = asrImport.onForcedAlignerPicked(uris)
 
     // endregion
@@ -255,6 +257,7 @@ internal class ModelManagementViewModel(
         val haas = string(R.string.model_mgmt_category_haas)
         val parakeet = string(R.string.model_mgmt_category_parakeet)
         val qwen3Asr = string(R.string.model_mgmt_category_qwen3_asr)
+        val funAsrNano = string(R.string.model_mgmt_category_funasr_nano)
         val qwen3Aligner = string(R.string.model_mgmt_category_qwen3_aligner)
         val llm = string(R.string.model_mgmt_category_llm)
         val separation = string(R.string.model_mgmt_category_separation)
@@ -322,6 +325,12 @@ internal class ModelManagementViewModel(
                                 file,
                                 calculateSize(file)
                             )
+                        }
+                        file.isDirectory && file.name == com.subtitleedit.util.FunAsrNanoModel.DIRECTORY_NAME -> {
+                            items += ModelItem(funAsrNano, "Fun-ASR-Nano INT8", file, calculateSize(file))
+                        }
+                        file.isDirectory && file.name == com.subtitleedit.util.FunAsrNanoSherpaModel.DIRECTORY_NAME -> {
+                            items += ModelItem(funAsrNano, "Fun-ASR-Nano Sherpa + CTC INT8", file, calculateSize(file))
                         }
                         file.isDirectory && file.name == Qwen3ForcedAlignerModelFiles.DIRECTORY_NAME -> {
                             val complete = Qwen3ForcedAlignerModelFiles.findCompleteGraph(file) != null
@@ -394,11 +403,12 @@ internal class ModelManagementViewModel(
             whisper to 1,
             haas to 2,
             parakeet to 3,
-            qwen3Asr to 4,
-            qwen3Aligner to 5,
-            llm to 6,
-            separation to 7,
-            other to 8
+            funAsrNano to 4,
+            qwen3Asr to 5,
+            qwen3Aligner to 6,
+            llm to 7,
+            separation to 8,
+            other to 9
         )
         return items.sortedWith(
             compareBy<ModelItem> { categoryOrder[it.category] ?: Int.MAX_VALUE }
@@ -536,6 +546,9 @@ internal class ModelManagementViewModel(
             if (qwen3Paths.any { pointsInsideTarget(it, target) }) {
                 settingsManager.clearQwen3AsrModelPaths(option.id)
             }
+        }
+        if (pointsInsideTarget(settingsManager.getFunAsrNanoModelPath(), target)) {
+            settingsManager.clearFunAsrNanoModelPath()
         }
         if (pointsInsideTarget(settingsManager.getQwen3ForcedAlignerPath(), target)) {
             settingsManager.clearQwen3ForcedAlignerPath()

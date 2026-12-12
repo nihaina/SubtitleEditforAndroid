@@ -298,6 +298,11 @@
              android:theme="@style/Theme.SubtitleEditforAndroid.Compose"
              android:windowSoftInputMode="adjustResize" />
           <activity
+             android:name=".FunAsrNanoSettingsActivity"
+             android:exported="false"
+             android:theme="@style/Theme.SubtitleEditforAndroid.Compose"
+             android:windowSoftInputMode="adjustResize" />
+          <activity
              android:name=".LlmSettingsActivity"
              android:exported="false"
              android:theme="@style/Theme.SubtitleEditforAndroid.Compose" />
