@@ -1121,7 +1121,7 @@ internal class AsrModelImportController(
     private fun showAsrModelPicker() {
         val options = listOf(
             SettingsManager.ASR_MODEL_SENSEVOICE to host.text(R.string.model_mgmt_asr_type_sensevoice_recommended),
-            SettingsManager.ASR_MODEL_FUNASR_NANO to "Fun-ASR-Nano",
+            SettingsManager.ASR_MODEL_FUNASR_NANO to host.text(R.string.model_mgmt_asr_type_funasr_nano_recommended),
             SettingsManager.ASR_MODEL_QWEN3_ASR to "Qwen3-ASR",
             SettingsManager.ASR_MODEL_HAAS to host.text(R.string.model_mgmt_asr_haas),
             SettingsManager.ASR_MODEL_PARAKEET_TDT to "Parakeet",

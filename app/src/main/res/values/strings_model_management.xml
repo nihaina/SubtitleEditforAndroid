@@ -133,6 +133,7 @@
     <string name="model_mgmt_asr_guide_qwen3">Qwen3-ASR 模型说明：\n\n点击 ASR 模型旁的蓝色下载按钮，可从魔塔一键获取 conv_frontend、encoder、decoder 和 tokenizer 文件。\n\nASR 模型手动导入需要选择 conv_frontend.onnx、encoder.int8.onnx、decoder.int8.onnx 和包含六个 tokenizer 配置文件的文件夹。\n\nForcedAligner 一键导入会下载模型和共享 tokenizer。已有完整模型时可只补充 tokenizer，文稿对齐即可独立使用。0.6B 和 1.7B ASR 共用对齐模型。重置仅清除选择，不删除模型文件。\n\n手动导入强制对齐模型时，请同时选择 forced_aligner.onnx 与 forced_aligner.onnx.data 两个文件并保留原名。</string>
     <string name="model_mgmt_asr_guide_whisper">Whisper 模型下载指引：\n\nWhisper 是通用多语言语音识别模型，可在源语言中选择指定语言或使用自动检测。\n\n1. 推荐点击蓝色下载按钮选择 Tiny、Small、Large v3 或 Turbo，应用会自动下载、解压并选择模型。\n\n2. 模型越大通常识别效果越好，但需要更多存储、内存和处理时间。\n\n3. 手动导入需要选择 encoder.onnx、decoder.onnx 和 tokens.txt。</string>
     <string name="model_mgmt_asr_type_sensevoice_recommended">SenseVoice（推荐）</string>
+    <string name="model_mgmt_asr_type_funasr_nano_recommended">Fun-ASR-Nano（推荐）</string>
     <string name="model_mgmt_asr_select_type_title">选择识别模型</string>
     <string name="model_mgmt_asr_qnn_required_title">需要安装 QNN 版</string>
     <string name="model_mgmt_asr_qnn_required_message">当前安装包不包含 Qualcomm QNN 运行库，无法使用 SenseVoice NPU 模型。\n\n请前往项目发布页下载相同版本或更新版本的 arm64 QNN 安装包，并直接覆盖安装。已有模型和软件数据不会被清除。</string>
