@@ -89,7 +89,6 @@ object ModelDirectoryMigration {
         if (ModelDownloader.QWEN3_ASR_MODELS.any { it.directoryName == entry.name &&
                 ModelDownloader.hasQwen3AsrModel(entry) }) return true
         if (entry.name == FunAsrNanoModel.DIRECTORY_NAME && FunAsrNanoModel.isComplete(entry)) return true
-        if (entry.name == FunAsrNanoSherpaModel.DIRECTORY_NAME && FunAsrNanoSherpaModel.isComplete(entry)) return true
         if (entry.name == Qwen3ForcedAlignerModelFiles.DIRECTORY_NAME &&
             Qwen3ForcedAlignerModelFiles.findCompleteGraph(entry) != null) return true
         if (InternalModelExport.Kind.entries.any { it.directoryName == entry.name &&

@@ -45,8 +45,6 @@ class WhisperRecognizer(
 
     private var recognizer: OfflineRecognizer? = null
     private var funAsrNanoRecognizer: FunAsrNanoRecognizer? = null
-    private var funAsrNanoSherpaCtcAligner: FunAsrNanoSherpaCtcAligner? = null
-    private var funAsrNanoSherpaMaxSeconds: Int? = null
     private var vad: Vad? = null
     private var secondaryVad: Vad? = null
     private var qwenBudget: Qwen3AsrBudget? = null
@@ -187,46 +185,10 @@ class WhisperRecognizer(
             if (isFunAsrNano()) {
                 val directory = PickedUriAccess.file(Uri.parse(encoderPath))
                     ?: throw IllegalArgumentException("无法读取 Fun-ASR-Nano 模型目录")
-                val threads = settingsManager().getSpeechWhisperThreads()
-                when {
-                    FunAsrNanoModel.isComplete(directory) -> {
-                        funAsrNanoRecognizer = FunAsrNanoRecognizer(directory, threads)
-                    }
-                    FunAsrNanoSherpaModel.isComplete(directory) -> {
-                        val tokenizerDirectory = File(directory, "Qwen3-0.6B")
-                        funAsrNanoSherpaMaxSeconds = FunAsrNanoSherpaModel.maxSegmentSeconds(qwen3AsrHotwords) {
-                            FunAsrNanoQwenTokenizer(tokenizerDirectory).encode(it).size
-                        }
-                        Log.i(TAG, "Sherpa Fun-ASR-Nano 单次识别上限：$funAsrNanoSherpaMaxSeconds 秒")
-                        val sherpaModel = OfflineFunAsrNanoModelConfig(
-                            encoderAdaptor = File(directory, "encoder_adaptor.int8.onnx").absolutePath,
-                            llm = File(directory, "llm.int8.onnx").absolutePath,
-                            embedding = File(directory, "embedding.int8.onnx").absolutePath,
-                            tokenizer = tokenizerDirectory.absolutePath,
-                            language = language.takeUnless { it == "自动检测" || it == "auto" }.orEmpty(),
-                            hotwords = qwen3AsrHotwords,
-                        )
-                        recognizer = OfflineRecognizer(
-                            assetManager = null,
-                            config = OfflineRecognizerConfig(
-                                featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
-                                modelConfig = OfflineModelConfig(
-                                    funasrNano = sherpaModel,
-                                    tokens = "",
-                                    numThreads = threads,
-                                    debug = true,
-                                    provider = "cpu",
-                                ),
-                            ),
-                        )
-                        if (shouldUseTokenTimestampExperiment()) {
-                            funAsrNanoSherpaCtcAligner = FunAsrNanoRecovery.attempt(
-                                onFailure = { Log.w(TAG, "Fun-ASR-Nano CTC 初始化失败，改用整段时间", it) },
-                            ) { FunAsrNanoSherpaCtcAligner(directory, threads) }
-                        }
-                    }
-                    else -> throw IllegalArgumentException("Fun-ASR-Nano 模型目录不完整或格式不受支持")
+                require(FunAsrNanoModel.isComplete(directory)) {
+                    "请重新导入 Fun-ASR-Nano 完整 INT8 组件包"
                 }
+                funAsrNanoRecognizer = FunAsrNanoRecognizer(directory, settingsManager().getSpeechWhisperThreads())
                 if (useVad) initializeVadInstances()
                 return Result.success(Unit)
             }
@@ -443,10 +405,7 @@ class WhisperRecognizer(
             Log.e(TAG, "初始化识别器失败", e)
             recognizer?.release()
             recognizer = null
-            funAsrNanoRecognizer?.close()
-            funAsrNanoRecognizer = null
-            funAsrNanoSherpaCtcAligner?.close()
-            funAsrNanoSherpaCtcAligner = null
+            releaseFunAsrNano()
             deleteQnnExecutableModelCopy()
             QnnRuntimeAvailability.deletePreparedAdspLibraryDir(context)
             Result.failure(e)
@@ -969,44 +928,19 @@ class WhisperRecognizer(
             }, onFailure = { Log.w(TAG, "快速转录重试失败，保留首轮有效文本", it) })
         }
 
-        val local = funAsrNanoRecognizer
-        val result = if (local != null) {
-            local.recognize(
-                audio = audio,
-                language = language.takeUnless { it == "自动检测" || it == "auto" },
-                hotwords = qwen3AsrHotwords,
-                alignTokens = align,
-                recoverText = ::recover,
-                onAlignmentFailure = ::alignmentFailed,
-                isCancelled = isCancelled,
-            )
-        } else {
-            val raw = FunAsrNanoRecovery.attempt(
-                onFailure = { Log.e(TAG, "Fun-ASR-Nano ${start}..${end}ms 识别段失败", it) },
-            ) {
-                val rec = checkNotNull(recognizer) { "Fun-ASR-Nano 识别器未初始化" }
-                val stream = rec.createStream()
-                try {
-                    stream.acceptWaveform(audio, SAMPLE_RATE)
-                    rec.decode(stream)
-                    if (isCancelled()) throw CancellationException("用户取消")
-                    rec.getResult(stream).text.trim()
-                } finally {
-                    stream.release()
-                }
-            } ?: return emptyList()
-            val text = recover(raw)
-            Log.d(TAG, "识别结果: $text")
-            FunAsrNanoRecognizer.Result(text, emptyList())
-        }
+        val local = checkNotNull(funAsrNanoRecognizer) { "Fun-ASR-Nano 识别器未初始化" }
+        val result = local.recognize(
+            audio = audio,
+            language = language.takeUnless { it == "自动检测" || it == "auto" },
+            hotwords = qwen3AsrHotwords,
+            alignTokens = align,
+            recoverText = ::recover,
+            onAlignmentFailure = ::alignmentFailed,
+            isCancelled = isCancelled,
+        )
         if (isCancelled()) throw CancellationException("用户取消")
         return FunAsrNanoRecovery.alignOrKeepText(result.text, start, end, ::alignmentFailed) {
-            if (!align) return@alignOrKeepText emptyList()
-            val tokens = if (local != null) result.tokens else {
-                funAsrNanoSherpaCtcAligner?.align(audio, result.text, isCancelled).orEmpty()
-            }
-            if (isCancelled()) throw CancellationException("用户取消")
-            if (tokens.isEmpty()) emptyList() else funAsrNanoTokenSegments(tokens, start, audio.size)
+            if (result.tokens.isEmpty()) emptyList() else funAsrNanoTokenSegments(result.tokens, start, audio.size)
         }
     }
 
@@ -1533,10 +1467,7 @@ class WhisperRecognizer(
         try {
             recognizer?.release()
             recognizer = null
-            funAsrNanoRecognizer?.close()
-            funAsrNanoRecognizer = null
-            funAsrNanoSherpaCtcAligner?.close()
-            funAsrNanoSherpaCtcAligner = null
+            releaseFunAsrNano()
             qwenBudget = null
             vad?.release()
             vad = null
@@ -1556,6 +1487,16 @@ class WhisperRecognizer(
         } finally {
             deleteQnnExecutableModelCopy()
             QnnRuntimeAvailability.deletePreparedAdspLibraryDir(context)
+        }
+    }
+
+    private fun releaseFunAsrNano() {
+        val local = funAsrNanoRecognizer ?: return
+        funAsrNanoRecognizer = null
+        try {
+            local.close()
+        } catch (error: Exception) {
+            Log.w(TAG, "释放 Fun-ASR-Nano 会话失败", error)
         }
     }
 
@@ -1597,7 +1538,7 @@ class WhisperRecognizer(
         isSenseVoiceNpu() -> selectedSenseVoiceNpuDurationSeconds() * SAMPLE_RATE
         isHaas() -> SettingsManager.HAAS_MAX_SEGMENT_SECONDS * SAMPLE_RATE
         isQwen3Asr() -> checkNotNull(qwenBudget).maxSamples
-        isFunAsrNano() -> (funAsrNanoSherpaMaxSeconds ?: 30) * SAMPLE_RATE
+        isFunAsrNano() -> 30 * SAMPLE_RATE
         else -> null
     }
 

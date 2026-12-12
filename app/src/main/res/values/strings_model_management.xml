@@ -38,9 +38,9 @@
     <string name="model_mgmt_category_parakeet">Parakeet 模型</string>
     <string name="model_mgmt_category_qwen3_asr">Qwen3-ASR 模型</string>
     <string name="model_mgmt_category_funasr_nano">Fun-ASR-Nano 模型</string>
-    <string name="model_mgmt_funasr_download_title">一键下载导入 Fun-ASR-Nano INT8</string>
-    <string name="model_mgmt_funasr_download_message">下载 Sherpa Fun-ASR-Nano INT8 模型，包含语音识别和 CTC 对齐组件。\n\n文件存放至：\n%1$s\n\n下载约 817 MiB，解压后约 1 GB。</string>
-    <string name="model_mgmt_funasr_guide">一键下载会获取 Sherpa Fun-ASR-Nano + CTC INT8 包。也可选择目录导入 Sherpa 包或官方完整 INT8 组件包，并按包内 SHA256SUMS.txt 校验文件。</string>
+    <string name="model_mgmt_funasr_download_title">一键下载导入 Fun-ASR-Nano 完整 INT8 包</string>
+    <string name="model_mgmt_funasr_download_message">下载 Fun-ASR-Nano 完整 INT8 组件包，包含语音识别和内置 CTC 对齐组件。\n\n文件存放至：\n%1$s\n\n下载约 802 MiB，解压后约 1.06 GB。</string>
+    <string name="model_mgmt_funasr_guide">一键下载导入 Fun-ASR-Nano 完整 INT8 组件包。手动导入时，请选择包含 assets、models 和 SHA256SUMS.txt 的解压目录。</string>
     <string name="model_import_funasr_model">Fun-ASR-Nano 模型</string>
     <string name="model_import_funasr_directory">模型目录</string>
     <string name="model_import_funasr_select_directory">选择目录</string>

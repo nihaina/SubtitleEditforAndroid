@@ -21,7 +21,10 @@ internal object FunAsrNanoModel {
     const val DIRECTORY_NAME = "funasr-nano-full-onnx-int8-v1.1.0"
     const val OPTION_ID = "int8"
     private const val ARCHIVE = "funasr-nano-full-onnx-int8.7z"
-    private const val URL = "https://github.com/nihaina/funasr-nano-with-ctc/releases/download/v1.1.0/$ARCHIVE.001"
+    private const val RELEASES = "https://github.com/nihaina/funasr-nano-with-ctc/releases"
+    private const val VERSION = "v1.1.0"
+    const val RELEASE_URL = "$RELEASES/tag/$VERSION"
+    private const val URL = "$RELEASES/download/$VERSION/$ARCHIVE.001"
     private const val ARCHIVE_SIZE = 840_913_273L
     private const val ARCHIVE_HASH = "39ff883b08cb194b03b418c27c941e2315e4bfe3fc9de321bf02f6f540416a91"
     private const val MANIFEST_HASH = "bda5a4d695e429ecbdbd5d87ea002592a77819db183304f6f3f38a1ab011b070"
@@ -54,23 +57,12 @@ internal object FunAsrNanoModel {
                 File(directory, name).let { it.isFile && it.canRead() && it.length() == size }
             }
 
-    fun isSupportedBundle(directory: File): Boolean =
-        isComplete(directory) || FunAsrNanoSherpaModel.isComplete(directory)
-
     fun canImportLocally(root: File): Boolean =
         isComplete(File(root, DIRECTORY_NAME)) || isComplete(File(root, ".$DIRECTORY_NAME-backup")) ||
-            FunAsrNanoSherpaModel.isComplete(File(root, FunAsrNanoSherpaModel.DIRECTORY_NAME)) ||
-            FunAsrNanoSherpaModel.isComplete(File(root, ".${FunAsrNanoSherpaModel.DIRECTORY_NAME}-backup")) ||
             File(root, ".$DIRECTORY_NAME-download/$ARCHIVE").let { it.isFile && it.length() == ARCHIVE_SIZE }
 
     suspend fun validateDirectory(directory: File): Boolean = withContext(Dispatchers.IO) {
         isComplete(directory) && verifyContents(directory)
-    }
-
-    suspend fun validateSupportedBundle(directory: File): Boolean = when {
-        isComplete(directory) -> validateDirectory(directory)
-        FunAsrNanoSherpaModel.isComplete(directory) -> FunAsrNanoSherpaModel.validateDirectory(directory)
-        else -> false
     }
 
     suspend fun importDocumentTree(

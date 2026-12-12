@@ -1,7 +1,7 @@
 package com.subtitleedit.repository
 
 import com.subtitleedit.util.ModelDownloader
-import com.subtitleedit.util.FunAsrNanoSherpaModel
+import com.subtitleedit.util.FunAsrNanoModel
 import java.io.File
 
 internal interface ModelRepository {
@@ -38,7 +38,7 @@ internal interface ModelRepository {
     ): ModelDownloader.Qwen3AsrFiles
 
     suspend fun downloadFunAsrNano(onProgress: (ModelDownloader.Progress) -> Unit): File =
-        FunAsrNanoSherpaModel.downloadAndInstall(modelsDirectory(), onProgress)
+        FunAsrNanoModel.downloadAndInstall(modelsDirectory(), onProgress)
 
     suspend fun downloadDemixGeneralModel(
         onProgress: (ModelDownloader.Progress) -> Unit

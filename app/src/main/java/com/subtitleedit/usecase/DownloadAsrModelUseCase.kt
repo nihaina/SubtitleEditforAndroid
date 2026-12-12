@@ -3,7 +3,6 @@ package com.subtitleedit.usecase
 import com.subtitleedit.repository.ModelRepository
 import com.subtitleedit.util.ModelDownloader
 import com.subtitleedit.util.FunAsrNanoModel
-import com.subtitleedit.util.FunAsrNanoSherpaModel
 import java.io.File
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -62,7 +61,7 @@ internal sealed class DownloadedAsrModel {
     }
 
     data class FunAsrNano(val directory: File) : DownloadedAsrModel() {
-        override val modelFile get() = File(directory, "encoder_adaptor.int8.onnx")
+        override val modelFile get() = File(directory, "models/audio_encoder.int8.onnx")
         override val requiredFiles get() = listOf(modelFile)
     }
 }
@@ -109,7 +108,7 @@ internal class DownloadAsrModelUseCase(
             KIND_FUNASR_NANO -> {
                 require(optionId == FunAsrNanoModel.OPTION_ID) { "不支持的 Fun-ASR-Nano 模型：$optionId" }
                 val directory = repository.downloadFunAsrNano(onProgress)
-                check(FunAsrNanoSherpaModel.isComplete(directory)) { "Fun-ASR-Nano Sherpa+CTC 模型文件不完整" }
+                check(FunAsrNanoModel.isComplete(directory)) { "Fun-ASR-Nano 完整 INT8 模型文件不完整" }
                 DownloadedAsrModel.FunAsrNano(directory)
             }
             else -> throw IllegalArgumentException("不支持的模型任务：$kind")

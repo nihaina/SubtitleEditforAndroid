@@ -19,6 +19,7 @@ internal class FunAsrNanoRecognizer(
 
     private val environment = OrtEnvironment.getEnvironment()
     private val models = File(modelDirectory, "models")
+    private val sessions = FunAsrNanoSessions(::openSession)
     private val assets = File(modelDirectory, "assets")
     private val tokenizer = FunAsrNanoQwenTokenizer(File(assets, "qwen3-tokenizer"))
     private val ctcTokenizer by lazy { FunAsrNanoCtcTokenizer(File(assets, "multilingual.tiktoken")) }
@@ -49,7 +50,7 @@ internal class FunAsrNanoRecognizer(
         val features = FunAsrNanoFeatures.extract(modelAudio, isCancelled)
         val featureData = FloatArray(features.size * 560)
         features.forEachIndexed { index, row -> row.copyInto(featureData, index * 560) }
-        val encoderResult = session("audio_encoder.int8.onnx").use { encoder ->
+        val encoderResult = sessions["audio_encoder.int8.onnx"].let { encoder ->
             floatTensor(featureData, 1, features.size.toLong(), 560).use { input ->
                 encoder.run(mapOf("fbank" to input))
             }
@@ -57,7 +58,7 @@ internal class FunAsrNanoRecognizer(
         encoderResult.use { encoded ->
             checkCancelled(isCancelled)
             val encoderTensor = encoded[0] as OnnxTensor
-            val embeddings = session("audio_adaptor.int8.onnx").use { adaptor ->
+            val embeddings = sessions["audio_adaptor.int8.onnx"].let { adaptor ->
                 adaptor.run(mapOf("encoder_out" to encoderTensor)).use { output ->
                     (output[0] as OnnxTensor).floatBuffer.toArray()
                 }
@@ -70,7 +71,7 @@ internal class FunAsrNanoRecognizer(
                 val targets = ctcTokenizer.encode(text)
                 if (targets.isEmpty()) return@attempt emptyList()
                 checkCancelled(isCancelled)
-                session("ctc_decoder.int8.onnx").use { ctc ->
+                sessions["ctc_decoder.int8.onnx"].let { ctc ->
                     ctc.run(mapOf("encoder_out" to encoderTensor)).use { output ->
                         val tensor = output[0] as OnnxTensor
                         val shape = tensor.info.shape
@@ -113,7 +114,7 @@ internal class FunAsrNanoRecognizer(
         val suffix = longArrayOf(IM_END) + tokenizer.encode("\n") + longArrayOf(IM_START) + tokenizer.encode("assistant\n")
         val ids = prefix + LongArray(audioTokenCount) + suffix
         val generated = mutableListOf<Int>()
-        session("qwen3_embed_tokens.int8.onnx").use { embedding ->
+        sessions["qwen3_embed_tokens.int8.onnx"].let { embedding ->
             val promptEmbedding = embedding.runIds(ids).also {
                 audioEmbeddings.copyInto(it, prefix.size * HIDDEN_SIZE, 0, audioTokenCount * HIDDEN_SIZE)
             }
@@ -121,7 +122,7 @@ internal class FunAsrNanoRecognizer(
             val mask = FloatArray(size * size) { index ->
                 if (index % size > index / size) -Float.MAX_VALUE else 0f
             }
-            val prefillResult = session("qwen3_prefill.int8.onnx").use { prefill ->
+            val prefillResult = sessions["qwen3_prefill.int8.onnx"].let { prefill ->
                 floatTensor(promptEmbedding, 1, size.toLong(), HIDDEN_SIZE.toLong()).use { input ->
                     floatTensor(mask, 1, 1, size.toLong(), size.toLong()).use { attention ->
                         longTensor(LongArray(size) { it.toLong() }, 1, size.toLong()).use { positions ->
@@ -132,7 +133,7 @@ internal class FunAsrNanoRecognizer(
             }
             var past = prefillResult
             try {
-                session("qwen3_decode.int8.onnx").use { decode ->
+                sessions["qwen3_decode.int8.onnx"].let { decode ->
                     var token = argmax((past[0] as OnnxTensor).floatBuffer)
                     for (step in 0 until 512) {
                         checkCancelled(isCancelled)
@@ -167,7 +168,7 @@ internal class FunAsrNanoRecognizer(
         return tokenizer.decode(generated).replace("/sil", " ").trim()
     }
 
-    private fun session(name: String): OrtSession = OrtSession.SessionOptions().use { options ->
+    private fun openSession(name: String): OrtSession = OrtSession.SessionOptions().use { options ->
         options.setIntraOpNumThreads(threads)
         options.setInterOpNumThreads(1)
         environment.createSession(File(models, name).absolutePath, options)
@@ -196,7 +197,7 @@ internal class FunAsrNanoRecognizer(
         return result
     }
 
-    override fun close() = Unit
+    override fun close() = sessions.close()
 
     companion object {
         private const val HIDDEN_SIZE = 1024

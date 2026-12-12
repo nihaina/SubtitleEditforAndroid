@@ -461,7 +461,7 @@ class TokenTimestampGenerator(context: Context) {
         private fun isConfigured(context: Context, config: ModelConfig): Boolean {
             if (config.modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
                 val directory = PickedUriAccess.file(Uri.parse(config.encoderPath))
-                return directory?.isDirectory == true
+                return directory != null && FunAsrNanoModel.isComplete(directory)
             }
             if (config.modelType == SettingsManager.ASR_MODEL_WHISPER ||
                 config.modelType == SettingsManager.ASR_MODEL_QWEN3_ASR

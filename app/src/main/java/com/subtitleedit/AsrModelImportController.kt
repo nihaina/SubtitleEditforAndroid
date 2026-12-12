@@ -19,7 +19,6 @@ import com.subtitleedit.task.TaskStatus
 import com.subtitleedit.usecase.DownloadAsrModelUseCase
 import com.subtitleedit.util.InternalModelExport
 import com.subtitleedit.util.FunAsrNanoModel
-import com.subtitleedit.util.FunAsrNanoSherpaModel
 import com.subtitleedit.util.ModelDownloader
 import com.subtitleedit.util.ModelDirectoryManager
 import com.subtitleedit.util.QnnRuntimeAvailability
@@ -124,19 +123,11 @@ internal class AsrModelImportController(
             try {
                 val selected = PickedUriAccess.file(uri)
                 if (selected != null) {
-                    check(FunAsrNanoModel.validateSupportedBundle(selected)) { "模型目录不完整或校验失败" }
+                    check(FunAsrNanoModel.validateDirectory(selected)) { "模型目录不完整或校验失败" }
                     currentCoroutineContext().ensureActive()
                     withContext(NonCancellable) {
                         settingsManager.setFunAsrNanoModelPath(Uri.fromFile(selected).toString())
                     }
-                } else if (isSherpaFunAsrNanoDocumentTree(uri)) {
-                    FunAsrNanoSherpaModel.importDocumentTree(
-                        context = context,
-                        uri = uri,
-                        root = modelRepository.modelsDirectory(),
-                        publish = { settingsManager.setFunAsrNanoModelPath(Uri.fromFile(it).toString()) },
-                        onProgress = { updateProgressDialog(progressToken, it) },
-                    )
                 } else {
                     FunAsrNanoModel.importDocumentTree(
                         context = context,
@@ -161,11 +152,6 @@ internal class AsrModelImportController(
             }
         }
     }
-
-    private fun isSherpaFunAsrNanoDocumentTree(uri: Uri): Boolean =
-        DocumentFile.fromTreeUri(context, uri)
-            ?.findFile("encoder_adaptor.int8.onnx")
-            ?.isFile == true
 
     fun onForcedAlignerPicked(uris: List<Uri>) = importQwen3ForcedAligner(uris)
 
@@ -292,7 +278,7 @@ internal class AsrModelImportController(
     private fun confirmFunAsrNanoDownload() {
         showMessageDialog(
             title = host.text(R.string.model_mgmt_funasr_download_title),
-            message = host.text(R.string.model_mgmt_funasr_download_message, downloadLocation(FunAsrNanoSherpaModel.DIRECTORY_NAME)),
+            message = host.text(R.string.model_mgmt_funasr_download_message, downloadLocation(FunAsrNanoModel.DIRECTORY_NAME)),
             confirmLabel = host.text(R.string.model_mgmt_download_and_import),
             dismissLabel = host.text(R.string.cancel),
             onConfirm = {
@@ -1118,7 +1104,7 @@ internal class AsrModelImportController(
                 } else if (isHaasGuide) {
                     "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-haas-ja-v1.0-int8"
                 } else if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
-                    "https://github.com/nihaina/funasr-nano-with-ctc/releases/tag/v1.2.0"
+                    FunAsrNanoModel.RELEASE_URL
                 } else if (
                     modelType == SettingsManager.ASR_MODEL_SENSEVOICE &&
                     settingsManager.getSenseVoiceProvider() == SettingsManager.SENSEVOICE_PROVIDER_NPU
@@ -1294,12 +1280,12 @@ internal class AsrModelImportController(
             null, "" -> {
                 val file = File(uriString)
                 file.isFile || (isQwen3Asr() && uriString == tokensPath && file.isDirectory) ||
-                    (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO && uriString == encoderPath && FunAsrNanoModel.isSupportedBundle(file))
+                    (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO && uriString == encoderPath && FunAsrNanoModel.isComplete(file))
             }
             "file" -> {
                 val file = uri.path?.let(::File) ?: return false
                 file.isFile || (isQwen3Asr() && uriString == tokensPath && file.isDirectory) ||
-                    (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO && uriString == encoderPath && FunAsrNanoModel.isSupportedBundle(file))
+                    (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO && uriString == encoderPath && FunAsrNanoModel.isComplete(file))
             }
             "content" -> {
                 val isQwenTokenizer = isQwen3Asr() && uriString == tokensPath
@@ -1489,11 +1475,8 @@ internal class AsrModelImportController(
         var restored = false
         if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
             val selected = localFile(settingsManager.getFunAsrNanoModelPath())
-            val managed = listOf(
-                File(modelsRoot, FunAsrNanoModel.DIRECTORY_NAME),
-                File(modelsRoot, FunAsrNanoSherpaModel.DIRECTORY_NAME),
-            ).firstOrNull(FunAsrNanoModel::isSupportedBundle)
-            if (selected != null && !FunAsrNanoModel.isSupportedBundle(selected) && managed != null) {
+            val managed = File(modelsRoot, FunAsrNanoModel.DIRECTORY_NAME)
+            if (selected != null && !FunAsrNanoModel.isComplete(selected) && FunAsrNanoModel.isComplete(managed)) {
                 settingsManager.setFunAsrNanoModelPath(Uri.fromFile(managed).toString())
                 restored = true
             }

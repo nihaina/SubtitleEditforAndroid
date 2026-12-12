@@ -1,6 +1,7 @@
 package com.subtitleedit.work
 
 import com.subtitleedit.usecase.DownloadAsrModelUseCase
+import com.subtitleedit.usecase.DownloadedAsrModel
 import com.subtitleedit.util.ModelDownloader
 import com.subtitleedit.util.FunAsrNanoModel
 import com.subtitleedit.util.Qwen3ForcedAlignerModelFiles
@@ -74,6 +75,22 @@ class LocalModelImportTest {
             .forEach { File(tokenizer, it).writeText("tokenizer data") }
         assertTrue(canImportModelLocally(root, kind, option.id))
         assertFalse(canImportModelLocally(root, kind, ModelDownloader.QWEN3_ASR_MODELS.last().id))
+    }
+
+    @Test fun funAsrNanoUsesFullInt8ArchiveAndEncoder() {
+        val kind = DownloadAsrModelUseCase.KIND_FUNASR_NANO
+        val id = FunAsrNanoModel.OPTION_ID
+        val name = FunAsrNanoModel.DIRECTORY_NAME
+        val archive = ".$name-download/funasr-nano-full-onnx-int8.7z"
+        sizedFile(archive, 840_913_272L)
+        assertFalse(canImportModelLocally(root, kind, id))
+        sizedFile(archive, 840_913_273L)
+        assertTrue(canImportModelLocally(root, kind, id))
+        assertFalse(canImportModelLocally(root, kind, "unknown"))
+
+        val model = DownloadedAsrModel.FunAsrNano(File(root, name))
+        assertEquals(File(root, "$name/models/audio_encoder.int8.onnx"), model.modelFile)
+        assertEquals("https://github.com/nihaina/funasr-nano-with-ctc/releases/tag/v1.1.0", FunAsrNanoModel.RELEASE_URL)
     }
 
     @Test fun funAsrNanoRejectsIncompleteBundlesAndUnknownVariants() = runBlocking {

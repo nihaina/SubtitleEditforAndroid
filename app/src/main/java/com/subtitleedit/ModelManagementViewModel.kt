@@ -327,10 +327,7 @@ internal class ModelManagementViewModel(
                             )
                         }
                         file.isDirectory && file.name == com.subtitleedit.util.FunAsrNanoModel.DIRECTORY_NAME -> {
-                            items += ModelItem(funAsrNano, "Fun-ASR-Nano INT8", file, calculateSize(file))
-                        }
-                        file.isDirectory && file.name == com.subtitleedit.util.FunAsrNanoSherpaModel.DIRECTORY_NAME -> {
-                            items += ModelItem(funAsrNano, "Fun-ASR-Nano Sherpa + CTC INT8", file, calculateSize(file))
+                            items += ModelItem(funAsrNano, "Fun-ASR-Nano 完整 INT8", file, calculateSize(file))
                         }
                         file.isDirectory && file.name == Qwen3ForcedAlignerModelFiles.DIRECTORY_NAME -> {
                             val complete = Qwen3ForcedAlignerModelFiles.findCompleteGraph(file) != null
