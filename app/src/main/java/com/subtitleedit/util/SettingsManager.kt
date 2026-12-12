@@ -118,6 +118,7 @@ class SettingsManager private constructor(context: Context) {
         private const val KEY_FUNASR_NANO_HOTWORDS_ENABLED = "funasr_nano_hotwords_enabled"
         private const val KEY_FUNASR_NANO_HOTWORDS_TEXT = "funasr_nano_hotwords_text"
         private const val KEY_QWEN3_ASR_SENSEVOICE_TIMELINE_ENABLED = "qwen3_asr_sensevoice_timeline_enabled"
+        private const val KEY_FUNASR_NANO_SENSEVOICE_TIMELINE_ENABLED = "funasr_nano_sensevoice_timeline_enabled"
         private const val KEY_QWEN3_FORCED_ALIGNER_PATH = "qwen3_forced_aligner_path"
         private const val KEY_VAD_MODEL_PATH = "vad_model_path"
         private const val KEY_VAD_USE_BUILT_IN_MODEL = "vad_use_built_in_model"
@@ -1545,7 +1546,7 @@ class SettingsManager private constructor(context: Context) {
 
     fun isSpeechTokenTimestampEnabled(type: String = getAsrModelType()): Boolean {
         if (isAsrVadTimestampEnabled(type)) return false
-        if (type == ASR_MODEL_QWEN3_ASR && isQwen3AsrSenseVoiceTimelineEnabled()) return false
+        if (isSenseVoiceTimelineEnabled(type)) return false
         val key = timelineKey("token_enabled", type) ?: return false
         val fallback = when (type) {
             ASR_MODEL_SENSEVOICE -> prefs.getBoolean(KEY_STT_TOKEN_TIMESTAMP_ENABLED, true)
@@ -1558,23 +1559,36 @@ class SettingsManager private constructor(context: Context) {
     fun setSpeechTokenTimestampEnabled(enabled: Boolean, type: String = getAsrModelType()) {
         val key = timelineKey("token_enabled", type) ?: return
         val editor = prefs.edit().putBoolean(key, enabled)
-        if (type == ASR_MODEL_QWEN3_ASR && enabled) {
-            editor.putBoolean(KEY_QWEN3_ASR_SENSEVOICE_TIMELINE_ENABLED, false)
-        }
-        editor.apply()
-    }
-
-    fun isQwen3AsrSenseVoiceTimelineEnabled(): Boolean =
-        !isAsrVadTimestampEnabled(ASR_MODEL_QWEN3_ASR) &&
-            prefs.getBoolean(KEY_QWEN3_ASR_SENSEVOICE_TIMELINE_ENABLED, true)
-
-    fun setQwen3AsrSenseVoiceTimelineEnabled(enabled: Boolean) {
-        val editor = prefs.edit().putBoolean(KEY_QWEN3_ASR_SENSEVOICE_TIMELINE_ENABLED, enabled)
         if (enabled) {
-            timelineKey("token_enabled", ASR_MODEL_QWEN3_ASR)?.let { editor.putBoolean(it, false) }
+            senseVoiceTimelineKey(type)?.let { editor.putBoolean(it, false) }
         }
         editor.apply()
     }
+
+    private fun senseVoiceTimelineKey(type: String): String? = when (type) {
+        ASR_MODEL_QWEN3_ASR -> KEY_QWEN3_ASR_SENSEVOICE_TIMELINE_ENABLED
+        ASR_MODEL_FUNASR_NANO -> KEY_FUNASR_NANO_SENSEVOICE_TIMELINE_ENABLED
+        else -> null
+    }
+
+    fun isSenseVoiceTimelineEnabled(type: String): Boolean {
+        val key = senseVoiceTimelineKey(type) ?: return false
+        return !isAsrVadTimestampEnabled(type) && prefs.getBoolean(key, type == ASR_MODEL_QWEN3_ASR)
+    }
+
+    fun setSenseVoiceTimelineEnabled(type: String, enabled: Boolean) {
+        val key = senseVoiceTimelineKey(type) ?: return
+        val editor = prefs.edit().putBoolean(key, enabled)
+        if (enabled) {
+            timelineKey("token_enabled", type)?.let { editor.putBoolean(it, false) }
+        }
+        editor.apply()
+    }
+
+    fun isQwen3AsrSenseVoiceTimelineEnabled(): Boolean = isSenseVoiceTimelineEnabled(ASR_MODEL_QWEN3_ASR)
+
+    fun setQwen3AsrSenseVoiceTimelineEnabled(enabled: Boolean) =
+        setSenseVoiceTimelineEnabled(ASR_MODEL_QWEN3_ASR, enabled)
 
     fun isSpeechTokenTimestampMergeEnabled(type: String = getAsrModelType()): Boolean {
         val key = timelineKey("token_merge_enabled", type) ?: return false

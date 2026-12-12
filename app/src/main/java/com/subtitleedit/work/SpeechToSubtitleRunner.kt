@@ -34,6 +34,9 @@ internal class SpeechToSubtitleRunner(
 ) {
     private val settings = SettingsManager.getInstance(app)
     private val modelType = request.modelType
+    private val senseVoiceTimeline = request.senseVoiceTimeline?.takeIf {
+        modelType == SettingsManager.ASR_MODEL_QWEN3_ASR || modelType == SettingsManager.ASR_MODEL_FUNASR_NANO
+    }
     private val speechRecognitionService = app.dependencies.speechRecognitionService
 
     fun logConfiguration() {
@@ -88,9 +91,8 @@ internal class SpeechToSubtitleRunner(
             )
 
             onProgress(string(R.string.speech_to_subtitle_progress_recognize, progressPrefix), 10)
-            val senseVoiceTimeline = request.senseVoiceTimeline
             val recognition = when {
-                modelType == SettingsManager.ASR_MODEL_QWEN3_ASR && senseVoiceTimeline != null ->
+                senseVoiceTimeline != null ->
                     recognizeWithSenseVoiceTimeline(pcmFile, progressPrefix, senseVoiceTimeline) { !taskContext.isActive }
                 request.useTokenTimeline && modelType != SettingsManager.ASR_MODEL_FUNASR_NANO ->
                     recognizeWithTokenTimeline(pcmFile, progressPrefix) { !taskContext.isActive }
@@ -162,7 +164,8 @@ internal class SpeechToSubtitleRunner(
             contentResolver = app.contentResolver,
             context = app,
             modelType = modelType,
-            tokenTimestampExperiment = modelType == SettingsManager.ASR_MODEL_FUNASR_NANO && request.useTokenTimeline,
+            tokenTimestampExperiment = modelType == SettingsManager.ASR_MODEL_FUNASR_NANO &&
+                senseVoiceTimeline == null && request.useTokenTimeline,
             qwen3AsrHotwords = request.qwen3AsrHotwords,
         )
 
@@ -247,16 +250,17 @@ internal class SpeechToSubtitleRunner(
             segment.copy(text = cleaned).takeIf { cleaned.isNotBlank() }
         }
         if (ranges.isEmpty()) return@runCatching emptyList()
-        val reRecognize = string(R.string.speech_to_subtitle_sensevoice_retranscribe)
+        val modelName = currentAsrModelDisplayName()
+        val reRecognize = string(R.string.speech_to_subtitle_sensevoice_retranscribe, modelName)
         onLog(string(R.string.speech_to_subtitle_log_sensevoice_ranges_ready, ranges.size))
         onProgress(string(R.string.speech_to_subtitle_progress_status, progressPrefix, reRecognize), 50)
-        val qwen = createMainRecognizer(useVad = false)
-        val texts = qwen.recognizeRanges(
+        val recognizer = createMainRecognizer(useVad = false)
+        val texts = recognizer.recognizeRanges(
             audioFile = pcmFile,
             ranges = ranges.map { it.startTime..it.endTime },
             progressCallback = { current, total ->
                 onProgress(
-                    string(R.string.speech_to_subtitle_sensevoice_retranscribe_progress, progressPrefix, current, total),
+                    string(R.string.speech_to_subtitle_sensevoice_retranscribe_progress, progressPrefix, modelName, current, total),
                     50 + 40 * current / total,
                 )
             },
@@ -264,10 +268,10 @@ internal class SpeechToSubtitleRunner(
             useDynamicPadding = false,
         ).getOrThrow()
         if (isCancelled()) throw CancellationException()
-        check(texts.size == ranges.size) { string(R.string.speech_to_subtitle_sensevoice_range_mismatch) }
+        check(texts.size == ranges.size) { string(R.string.speech_to_subtitle_sensevoice_range_mismatch, modelName) }
         val fallbackCount = texts.count(String::isBlank)
         if (fallbackCount > 0) {
-            onLog(string(R.string.speech_to_subtitle_sensevoice_retained, fallbackCount))
+            onLog(string(R.string.speech_to_subtitle_sensevoice_retained, modelName, fallbackCount))
         }
         ranges.mapIndexed { index, segment ->
             WhisperRecognizer.SubtitleSegment(
@@ -364,8 +368,7 @@ internal class SpeechToSubtitleRunner(
         if (modelType != SettingsManager.ASR_MODEL_SENSEVOICE) {
             appendConfigLog(string(R.string.speech_to_subtitle_config_threads, settings.getSpeechWhisperThreads()))
         }
-        val senseVoiceTimeline = request.senseVoiceTimeline
-        if (modelType == SettingsManager.ASR_MODEL_QWEN3_ASR && senseVoiceTimeline != null) {
+        if (senseVoiceTimeline != null) {
             appendConfigLog(
                 string(
                     R.string.speech_to_subtitle_config_timeline_model,

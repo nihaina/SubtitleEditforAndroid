@@ -41,10 +41,10 @@
     <string name="speech_to_subtitle_timeline_forced_alignment">强制对齐打轴</string>
     <string name="speech_to_subtitle_timeline_sensevoice">SenseVoice 打轴</string>
     <string name="speech_to_subtitle_log_sensevoice_ranges_ready">SenseVoice 字幕已清理标点，共 %1$d 段</string>
-    <string name="speech_to_subtitle_sensevoice_retranscribe">正在用 Qwen3-ASR 逐段重新识别</string>
-    <string name="speech_to_subtitle_sensevoice_retranscribe_progress">%1$s Qwen3-ASR 重新识别第 %2$d/%3$d 段</string>
-    <string name="speech_to_subtitle_sensevoice_range_mismatch">Qwen3-ASR 识别结果数量与 SenseVoice 字幕段不一致</string>
-    <string name="speech_to_subtitle_sensevoice_retained">Qwen3-ASR 有 %1$d 段未识别出文本，已保留对应的 SenseVoice 文本</string>
+    <string name="speech_to_subtitle_sensevoice_retranscribe">正在用 %1$s 逐段重新识别</string>
+    <string name="speech_to_subtitle_sensevoice_retranscribe_progress">%1$s %2$s 重新识别第 %3$d/%4$d 段</string>
+    <string name="speech_to_subtitle_sensevoice_range_mismatch">%1$s 识别结果数量与 SenseVoice 字幕段不一致</string>
+    <string name="speech_to_subtitle_sensevoice_retained">%1$s 有 %2$d 段未识别出文本，已保留对应的 SenseVoice 文本</string>
     <string name="speech_to_subtitle_timeline_experiment">实验打轴</string>
     <string name="speech_to_subtitle_forced_alignment">强制对齐</string>
     <string name="speech_to_subtitle_model_parakeet_ctc_ja">Parakeet CTC 0.6B 日语</string>

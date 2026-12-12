@@ -323,7 +323,7 @@ internal class SpeechToSubtitleViewModel(
      */
     fun start() {
         if (restoringWork || isConverting) return
-        if (shouldUseQwenSenseVoiceTimeline() && !TokenTimestampGenerator.isSenseVoiceConfigured(app)) {
+        if (shouldUseSenseVoiceTimeline() && !TokenTimestampGenerator.isSenseVoiceConfigured(app)) {
             toast(R.string.qwen3_asr_sensevoice_timeline_missing, duration = Toast.LENGTH_LONG)
             return
         }
@@ -345,7 +345,7 @@ internal class SpeechToSubtitleViewModel(
             toast(R.string.speech_to_subtitle_missing_inputs)
             return
         }
-        val useSenseVoiceVad = shouldUseQwenSenseVoiceTimeline() &&
+        val useSenseVoiceVad = shouldUseSenseVoiceTimeline() &&
             settingsManager.isAsrVadTimestampEnabled(SettingsManager.ASR_MODEL_SENSEVOICE)
         if ((shouldUseVad() || useSenseVoiceVad) &&
             !settingsManager.isVadUseBuiltInModel() && vadModelPath.isBlank()
@@ -415,7 +415,7 @@ internal class SpeechToSubtitleViewModel(
                 SettingsManager.ASR_MODEL_FUNASR_NANO -> settingsManager.getFunAsrNanoHotwords()
                 else -> ""
             },
-            senseVoiceTimeline = if (shouldUseQwenSenseVoiceTimeline()) {
+            senseVoiceTimeline = if (shouldUseSenseVoiceTimeline()) {
                 val provider = settingsManager.getSenseVoiceProvider()
                 SenseVoiceTimelineConfig(
                     modelPath = settingsManager.getSenseVoiceModelPath(provider),
@@ -628,10 +628,8 @@ internal class SpeechToSubtitleViewModel(
 
     private fun shouldPrepareTimeline(): Boolean = selectedFormat != "TXT" || !currentState.disableVadForTxt
 
-    private fun shouldUseQwenSenseVoiceTimeline(): Boolean =
-        modelType == SettingsManager.ASR_MODEL_QWEN3_ASR &&
-            settingsManager.isQwen3AsrSenseVoiceTimelineEnabled() &&
-            shouldPrepareTimeline()
+    private fun shouldUseSenseVoiceTimeline(): Boolean =
+        settingsManager.isSenseVoiceTimelineEnabled(modelType) && shouldPrepareTimeline()
 
     private fun outputDirectoryFor(sourceUri: Uri, fallback: Uri): Uri =
         if (currentState.saveToSourceDirectory) SourceOutputDirectory.resolve(app, sourceUri) else fallback
@@ -667,7 +665,7 @@ internal class SpeechToSubtitleViewModel(
     }
 
     private fun shouldUseTokenTimestampExperiment(): Boolean =
-        settingsManager.isSpeechTokenTimestampEnabled() &&
+        settingsManager.isSpeechTokenTimestampEnabled(modelType) &&
             modelType != SettingsManager.ASR_MODEL_WHISPER &&
             (modelType != SettingsManager.ASR_MODEL_QWEN3_ASR ||
                 TokenTimestampGenerator.isQwen3ForcedAlignerConfigured(app, settingsManager)) &&

@@ -5,10 +5,12 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.subtitleedit.feature.ui.Qwen3AsrSettingsScreen
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.TokenTimestampGenerator
 
 class FunAsrNanoSettingsActivity : AppComposeActivity() {
     private var refreshKey by mutableIntStateOf(0)
@@ -21,6 +23,9 @@ class FunAsrNanoSettingsActivity : AppComposeActivity() {
                 Qwen3AsrSettingsScreen(
                     settingsManager = settings,
                     forcedAlignmentAvailable = true,
+                    senseVoiceAvailable = remember(refreshKey) {
+                        TokenTimestampGenerator.isSenseVoiceConfigured(this@FunAsrNanoSettingsActivity)
+                    },
                     refreshKey = refreshKey,
                     onNavigateBack = { onBackPressedDispatcher.onBackPressed() },
                     onOpenVadSettings = { startActivity(Intent(this, VadModelSettingsActivity::class.java)) },

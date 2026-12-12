@@ -58,6 +58,18 @@ class SpeechToSubtitleTaskStoreTest {
             store.writeRequest(request)
             val reopened = SpeechToSubtitleTaskStore(context, id)
             assertEquals(request, reopened.readRequest())
+            val funAsrRequest = request.copy(
+                modelType = SettingsManager.ASR_MODEL_FUNASR_NANO,
+                encoderPath = "/models/funasr-nano",
+                decoderPath = "",
+                joinerPath = "",
+                tokensPath = "",
+                forcedAlignerPath = "",
+                useTokenTimeline = false,
+                qwen3AsrHotwords = "Fun-ASR-Nano,字幕",
+            )
+            store.writeRequest(funAsrRequest)
+            assertEquals(funAsrRequest, reopened.readRequest())
             val requestWithoutOptionalFields = request.copy(qwen3AsrHotwords = "", senseVoiceTimeline = null)
             store.writeRequest(requestWithoutOptionalFields)
             assertEquals(requestWithoutOptionalFields, reopened.readRequest())

@@ -186,7 +186,7 @@ private fun Qwen3AsrTimelineSettings(
             forcedAlignment = forcedAlignmentAvailable && settingsManager.isSpeechTokenTimestampEnabled(
                 modelType
             ),
-            senseVoiceTimeline = !isFunAsrNano && settingsManager.isQwen3AsrSenseVoiceTimelineEnabled(),
+            senseVoiceTimeline = settingsManager.isSenseVoiceTimelineEnabled(modelType),
             mergeSegments = settingsManager.isSpeechTokenTimestampMergeEnabled(
                 modelType
             ),
@@ -254,7 +254,7 @@ private fun Qwen3AsrTimelineSettings(
                 if (!enabled) {
                     forcedAlignment = forcedAlignmentAvailable &&
                         settingsManager.isSpeechTokenTimestampEnabled(modelType)
-                    senseVoiceTimeline = !isFunAsrNano && settingsManager.isQwen3AsrSenseVoiceTimelineEnabled()
+                    senseVoiceTimeline = settingsManager.isSenseVoiceTimelineEnabled(modelType)
                 }
             },
         )
@@ -285,20 +285,21 @@ private fun Qwen3AsrTimelineSettings(
                     settingsManager.setSpeechTokenTimestampEnabled(enabled, modelType)
                 },
             )
-            if (!isFunAsrNano) {
-                SettingsTileSwitchRow(
-                    title = stringResource(R.string.qwen3_asr_sensevoice_timeline_switch),
-                    description = stringResource(R.string.qwen3_asr_sensevoice_timeline_hint),
-                    checked = senseVoiceTimeline,
-                    enabled = senseVoiceAvailable || senseVoiceTimeline,
-                    onCheckedChange = { enabled ->
-                        senseVoiceTimeline = enabled
-                        if (enabled) forcedAlignment = false
-                        settingsManager.setQwen3AsrSenseVoiceTimelineEnabled(enabled)
-                    },
-                )
-            }
-            if (!isFunAsrNano && !senseVoiceAvailable) {
+            SettingsTileSwitchRow(
+                title = stringResource(R.string.qwen3_asr_sensevoice_timeline_switch),
+                description = stringResource(
+                    if (isFunAsrNano) R.string.funasr_nano_sensevoice_timeline_hint
+                    else R.string.qwen3_asr_sensevoice_timeline_hint
+                ),
+                checked = senseVoiceTimeline,
+                enabled = senseVoiceAvailable || senseVoiceTimeline,
+                onCheckedChange = { enabled ->
+                    senseVoiceTimeline = enabled
+                    if (enabled) forcedAlignment = false
+                    settingsManager.setSenseVoiceTimelineEnabled(modelType, enabled)
+                },
+            )
+            if (!senseVoiceAvailable) {
                 SettingsTileCard(grouped = true) {
                     Text(
                         text = stringResource(R.string.qwen3_asr_sensevoice_timeline_missing),
