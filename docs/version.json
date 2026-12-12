@@ -1,7 +1,7 @@
 {
-  "versionCode": 18,
-  "versionName": "1.2.8",
+  "versionCode": 19,
+  "versionName": "1.2.9",
   "downloadUrl": "https://github.com/nihaina/SubtitleEditforAndroid/releases/latest",
-  "releaseNotes": "1. 支持USB独占\n2. 适配流体云\n3. Sensevoice新增双路并行，开启后提速30%左右，默认关闭\n4. AI字幕处理可以同时处理多个任务\n5. 字幕格式转换新增高级选项\n6. 音视频文件显示音质标识",
+  "releaseNotes": "新版调整了部分默认参数。如果之前改过 ASR 配置，建议升级后先在「设置」里选择「恢复默认」再使用。\n\n1. 新增 Fun-ASR-Nano 模型（推荐），支持热词。速度比 SenseVoice 略慢，准确率大幅提升。\n2. 适配 Haas-ja 模型（日语专用）。速度快，识别率尚可，但时间戳不准，整体无明显优势。\n3. 播放视频时，可以自定义屏幕不同区域的滑动手势功能。\n4. 导入 Qwen3 强制对齐模型时，会一并导入 tokenizer 文件。\n5. 固定分段时长现在可以更精细地调整。\n6. Qwen3-ASR 新增使用 SenseVoice 打轴的选项，并支持热词。\n7. 修复备份和恢复时遗漏部分配置的问题。",
   "forceUpdate": false
 }

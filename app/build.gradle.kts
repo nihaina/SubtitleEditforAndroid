@@ -106,8 +106,8 @@ android {
         applicationId = "com.subtitleedit"
         minSdk = 26
         targetSdk = 34
-        versionCode = 18
-        versionName = "1.2.8"
+        versionCode = 19
+        versionName = "1.2.9"
 
         ndk {
             // The local llama.cpp runtime is built for 64-bit ARM and x86.
