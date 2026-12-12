@@ -21,7 +21,7 @@ internal class FunAsrNanoRecognizer(
     private val models = File(modelDirectory, "models")
     private val assets = File(modelDirectory, "assets")
     private val tokenizer = FunAsrNanoQwenTokenizer(File(assets, "qwen3-tokenizer"))
-    private val ctcTokenizer = FunAsrNanoCtcTokenizer(File(assets, "multilingual.tiktoken"))
+    private val ctcTokenizer by lazy { FunAsrNanoCtcTokenizer(File(assets, "multilingual.tiktoken")) }
 
     init {
         require(threads > 0) { "线程数必须大于零" }
@@ -39,6 +39,8 @@ internal class FunAsrNanoRecognizer(
         language: String? = null,
         hotwords: String = "",
         alignTokens: Boolean = true,
+        recoverText: (String) -> String = { it },
+        onAlignmentFailure: (Exception) -> Unit = { throw it },
         isCancelled: () -> Boolean = { false },
     ): Result {
         checkCancelled(isCancelled)
@@ -62,28 +64,30 @@ internal class FunAsrNanoRecognizer(
             }
             val audioTokenCount = (features.size + 7) / 8
             require(embeddings.size >= audioTokenCount * HIDDEN_SIZE) { "Fun-ASR-Nano 音频向量长度无效" }
-            val text = generate(embeddings, audioTokenCount, language, hotwords, isCancelled)
+            val text = recoverText(generate(embeddings, audioTokenCount, language, hotwords, isCancelled))
             if (text.isEmpty() || !alignTokens) return Result(text, emptyList())
-            val targets = ctcTokenizer.encode(text)
-            if (targets.isEmpty()) return Result(text, emptyList())
-            checkCancelled(isCancelled)
-            val spans = session("ctc_decoder.int8.onnx").use { ctc ->
-                ctc.run(mapOf("encoder_out" to encoderTensor)).use { output ->
-                    val tensor = output[0] as OnnxTensor
-                    val shape = tensor.info.shape
-                    require(shape.size == 3 && shape[0] == 1L && shape[2] == CTC_CLASSES.toLong()) {
-                        "Fun-ASR-Nano CTC 输出维度无效"
+            val spans = FunAsrNanoRecovery.attempt(onAlignmentFailure) {
+                val targets = ctcTokenizer.encode(text)
+                if (targets.isEmpty()) return@attempt emptyList()
+                checkCancelled(isCancelled)
+                session("ctc_decoder.int8.onnx").use { ctc ->
+                    ctc.run(mapOf("encoder_out" to encoderTensor)).use { output ->
+                        val tensor = output[0] as OnnxTensor
+                        val shape = tensor.info.shape
+                        require(shape.size == 3 && shape[0] == 1L && shape[2] == CTC_CLASSES.toLong()) {
+                            "Fun-ASR-Nano CTC 输出维度无效"
+                        }
+                        FunAsrNanoCtcAlignment.align(
+                            text = text,
+                            targets = targets,
+                            logits = tensor.floatBuffer,
+                            frameCount = shape[1].toInt(),
+                            sampleCount = audio.size,
+                            isCancelled = isCancelled,
+                        )
                     }
-                    FunAsrNanoCtcAlignment.align(
-                        text = text,
-                        targets = targets,
-                        logits = tensor.floatBuffer,
-                        frameCount = shape[1].toInt(),
-                        sampleCount = audio.size,
-                        isCancelled = isCancelled,
-                    )
                 }
-            }
+            }.orEmpty()
             return Result(text, spans)
         }
     }

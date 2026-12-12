@@ -220,7 +220,9 @@ class WhisperRecognizer(
                             ),
                         )
                         if (shouldUseTokenTimestampExperiment()) {
-                            funAsrNanoSherpaCtcAligner = FunAsrNanoSherpaCtcAligner(directory, threads)
+                            funAsrNanoSherpaCtcAligner = FunAsrNanoRecovery.attempt(
+                                onFailure = { Log.w(TAG, "Fun-ASR-Nano CTC 初始化失败，改用整段时间", it) },
+                            ) { FunAsrNanoSherpaCtcAligner(directory, threads) }
                         }
                     }
                     else -> throw IllegalArgumentException("Fun-ASR-Nano 模型目录不完整或格式不受支持")
@@ -800,6 +802,7 @@ class WhisperRecognizer(
                         )
                     }
                     processRecognitionInputs(
+                        retryReader = reader,
                         count = vadSegments.size,
                         isCancelled = isCancelled,
                         onStart = { report(it, null) },
@@ -846,6 +849,7 @@ class WhisperRecognizer(
                         )
                     }
                     processRecognitionInputs(
+                        retryReader = reader,
                         count = segmentCount,
                         isCancelled = isCancelled,
                         onStart = { report(it, null) },
@@ -935,44 +939,98 @@ class WhisperRecognizer(
         return input
     }
 
+    private fun decodeFunAsrNano(
+        audio: FloatArray,
+        range: SegmentTimeRange,
+        retryReader: Pcm16WavReader?,
+        isCancelled: () -> Boolean,
+    ): List<SubtitleSegment> {
+        val start = range.startTimeMs
+        val end = range.endTimeMs
+        // Only the nested quick pass has no retry reader. The caller aligns its text once.
+        val align = shouldUseTokenTimestampExperiment() && retryReader != null
+        fun alignmentFailed(error: Exception) {
+            Log.w(TAG, "Fun-ASR-Nano ${start}..${end}ms CTC 对齐失败，保留整段文本", error)
+        }
+        fun recover(raw: String): String {
+            if (retryReader == null) return raw
+            return FunAsrNanoRecovery.recoverText(raw, retry = {
+                if (isCancelled()) throw CancellationException("用户取消")
+                Log.w(TAG, "Fun-ASR-Nano ${start}..${end}ms 检测到异常重复，扩展选区快速转录")
+                recognizeRanges(
+                    reader = retryReader,
+                    ranges = listOf(start..end),
+                    rangeContexts = null,
+                    progressCallback = { _, _ -> },
+                    isCancelled = isCancelled,
+                    useDynamicPadding = true,
+                    isRetry = true,
+                ).single()
+            }, onFailure = { Log.w(TAG, "快速转录重试失败，保留首轮有效文本", it) })
+        }
+
+        val local = funAsrNanoRecognizer
+        val result = if (local != null) {
+            local.recognize(
+                audio = audio,
+                language = language.takeUnless { it == "自动检测" || it == "auto" },
+                hotwords = qwen3AsrHotwords,
+                alignTokens = align,
+                recoverText = ::recover,
+                onAlignmentFailure = ::alignmentFailed,
+                isCancelled = isCancelled,
+            )
+        } else {
+            val raw = FunAsrNanoRecovery.attempt(
+                onFailure = { Log.e(TAG, "Fun-ASR-Nano ${start}..${end}ms 识别段失败", it) },
+            ) {
+                val rec = checkNotNull(recognizer) { "Fun-ASR-Nano 识别器未初始化" }
+                val stream = rec.createStream()
+                try {
+                    stream.acceptWaveform(audio, SAMPLE_RATE)
+                    rec.decode(stream)
+                    if (isCancelled()) throw CancellationException("用户取消")
+                    rec.getResult(stream).text.trim()
+                } finally {
+                    stream.release()
+                }
+            } ?: return emptyList()
+            val text = recover(raw)
+            Log.d(TAG, "识别结果: $text")
+            FunAsrNanoRecognizer.Result(text, emptyList())
+        }
+        if (isCancelled()) throw CancellationException("用户取消")
+        return FunAsrNanoRecovery.alignOrKeepText(result.text, start, end, ::alignmentFailed) {
+            if (!align) return@alignOrKeepText emptyList()
+            val tokens = if (local != null) result.tokens else {
+                funAsrNanoSherpaCtcAligner?.align(audio, result.text, isCancelled).orEmpty()
+            }
+            if (isCancelled()) throw CancellationException("用户取消")
+            if (tokens.isEmpty()) emptyList() else funAsrNanoTokenSegments(tokens, start, audio.size)
+        }
+    }
+
     private fun decodeSegment(
         audioData: FloatArray,
         startTimeMs: Long,
         segmentResultTimeRange: SegmentTimeRange? = null,
         isCancelled: () -> Boolean = { false },
         rec: OfflineRecognizer? = recognizer,
+        retryReader: Pcm16WavReader? = null,
     ): List<SubtitleSegment> {
         if (isCancelled()) throw CancellationException("用户取消")
         val maxSamples = maxRecognitionSamples()
         if (maxSamples != null && audioData.size > maxSamples) {
             val input = RecognitionInput(audioData, startTimeMs, segmentResultTimeRange)
             return splitFixedLengthInput(input, maxSamples).flatMap { chunk ->
-                decodeSegment(chunk.audioData, chunk.startTimeMs, chunk.resultRange, isCancelled, rec)
+                decodeSegment(chunk.audioData, chunk.startTimeMs, chunk.resultRange, isCancelled, rec, retryReader)
             }.toList()
         }
-        if (isFunAsrNano() && funAsrNanoRecognizer != null) {
-            val result = checkNotNull(funAsrNanoRecognizer) { "Fun-ASR-Nano 识别器未初始化" }
-                .recognize(
-                    audio = audioData,
-                    language = language.takeUnless { it == "自动检测" || it == "auto" },
-                    hotwords = qwen3AsrHotwords,
-                    alignTokens = shouldUseTokenTimestampExperiment(),
-                    isCancelled = isCancelled,
-                )
-            if (result.text.isBlank()) return emptyList()
-            if (shouldUseTokenTimestampExperiment()) {
-                val tokenSegments = funAsrNanoTokenSegments(result.tokens, startTimeMs, audioData.size)
-                return tokenSegments.ifEmpty {
-                    val range = segmentResultTimeRange ?: SegmentTimeRange(
-                        startTimeMs, startTimeMs + audioData.size.toLong() * 1000L / SAMPLE_RATE
-                    )
-                    listOf(SubtitleSegment(range.startTimeMs, range.endTimeMs, result.text))
-                }
-            }
+        if (isFunAsrNano()) {
             val range = segmentResultTimeRange ?: SegmentTimeRange(
                 startTimeMs, startTimeMs + audioData.size.toLong() * 1000L / SAMPLE_RATE
             )
-            return listOf(SubtitleSegment(range.startTimeMs, range.endTimeMs, result.text))
+            return decodeFunAsrNano(audioData, range, retryReader, isCancelled)
         }
         val segments = mutableListOf<SubtitleSegment>()
         var openedStream: OfflineStream? = null
@@ -1029,38 +1087,22 @@ class WhisperRecognizer(
 
             if (text.isNotEmpty()) {
                 if (shouldUseTokenTimestampExperiment()) {
-                    val tokenSegments = if (isFunAsrNano()) {
-                        val aligner = checkNotNull(funAsrNanoSherpaCtcAligner) {
-                            "Fun-ASR-Nano Sherpa CTC 对齐器未初始化"
-                        }
-                        funAsrNanoTokenSegments(aligner.align(audioData, text, isCancelled), startTimeMs, audioData.size)
-                    } else {
-                        TokenTimestampSegmenter.fromTokens(
-                            tokens = result.tokens,
-                            timestamps = result.timestamps,
-                            durations = result.durations,
-                            audioStartTimeMs = startTimeMs,
-                            audioEndTimeMs = startTimeMs + audioData.size.toLong() * 1000L / SAMPLE_RATE
-                        ).map {
-                            SubtitleSegment(
-                                startTime = it.startTimeMs,
-                                endTime = it.endTimeMs,
-                                text = it.text,
-                                parts = it.parts,
-                            )
-                        }
+                    val tokenSegments = TokenTimestampSegmenter.fromTokens(
+                        tokens = result.tokens,
+                        timestamps = result.timestamps,
+                        durations = result.durations,
+                        audioStartTimeMs = startTimeMs,
+                        audioEndTimeMs = startTimeMs + audioData.size.toLong() * 1000L / SAMPLE_RATE
+                    ).map {
+                        SubtitleSegment(
+                            startTime = it.startTimeMs,
+                            endTime = it.endTimeMs,
+                            text = it.text,
+                            parts = it.parts,
+                        )
                     }
                     if (tokenSegments.isEmpty()) {
-                        if (isFunAsrNano()) {
-                            val range = segmentResultTimeRange ?: SegmentTimeRange(
-                                startTimeMs,
-                                startTimeMs + audioData.size.toLong() * 1000L / SAMPLE_RATE,
-                            )
-                            segments += SubtitleSegment(range.startTimeMs, range.endTimeMs, text)
-                            Log.w(TAG, "${modelDisplayName()} 没有可对齐的 CTC token，保留整段识别文本")
-                        } else {
-                            Log.w(TAG, "${modelDisplayName()} 未返回有效 token 时间戳，跳过当前输入窗口")
-                        }
+                        Log.w(TAG, "${modelDisplayName()} 未返回有效 token 时间戳，跳过当前输入窗口")
                     } else {
                         segments += tokenSegments
                         Log.d(
@@ -1190,6 +1232,7 @@ class WhisperRecognizer(
         onStart: (Int) -> Unit,
         readInput: (Int) -> RecognitionInput?,
         onResult: (Int, List<SubtitleSegment>) -> Unit,
+        retryReader: Pcm16WavReader?,
     ) {
         if (!isSenseVoice() || !settingsManager().isSenseVoiceParallelRecognitionEnabled()) {
             repeat(count) { index ->
@@ -1197,7 +1240,7 @@ class WhisperRecognizer(
                 onStart(index)
                 val input = readInput(index)
                 val result = input?.let {
-                    decodeSegment(it.audioData, it.startTimeMs, it.resultRange, isCancelled)
+                    decodeSegment(it.audioData, it.startTimeMs, it.resultRange, isCancelled, retryReader = retryReader)
                 }.orEmpty()
                 onResult(index, result)
             }
@@ -1333,92 +1376,8 @@ class WhisperRecognizer(
             val initResult = initRecognizer()
             if (initResult.isFailure) return Result.failure(initResult.exceptionOrNull()!!)
 
-            val texts = mutableListOf<String>()
-            Pcm16WavReader(audioFile).use { reader ->
-                if (isQwen3Asr() || isFunAsrNano()) require(reader.sampleRate == SAMPLE_RATE) { "音频必须是 16kHz" }
-                val dynamicPaddingEnabled = useDynamicPadding ?: shouldUseDynamicPadding()
-                val sampleRanges = ranges.map { range ->
-                    val startMs = range.first.coerceAtLeast(0L)
-                    val endMs = range.last.coerceAtLeast(startMs)
-                    val startSample = (startMs * SAMPLE_RATE / 1000L)
-                        .coerceAtMost(reader.totalSamples)
-                    val endSample = (endMs * SAMPLE_RATE / 1000L)
-                        .coerceIn(startSample, reader.totalSamples)
-                    startSample to endSample
-                }
-
-                processRecognitionInputs(
-                    count = ranges.size,
-                    isCancelled = isCancelled,
-                    onStart = { index -> progressCallback(index + 1, ranges.size) },
-                    readInput = { index ->
-                        val range = ranges[index]
-                        val startMs = range.first.coerceAtLeast(0L)
-                        val endMs = range.last.coerceAtLeast(startMs)
-                        val (startSample, endSample) = sampleRanges[index]
-                        val rangeContext = rangeContexts?.getOrNull(index)
-                        val previousEnd = if (rangeContexts != null) {
-                            rangeContext?.previousEndTimeMs
-                                ?.let { timeMsToSample(it, reader.totalSamples) }
-                                ?.coerceIn(0L, startSample)
-                                ?: 0L
-                        } else if (index > 0) {
-                            sampleRanges[index - 1].second.coerceIn(0L, startSample)
-                        } else {
-                            0L
-                        }
-                        val nextStart = if (rangeContexts != null) {
-                            rangeContext?.nextStartTimeMs
-                                ?.let { timeMsToSample(it, reader.totalSamples) }
-                                ?.coerceIn(endSample, reader.totalSamples)
-                                ?: reader.totalSamples
-                        } else if (index < sampleRanges.lastIndex) {
-                            sampleRanges[index + 1].first.coerceIn(endSample, reader.totalSamples)
-                        } else {
-                            reader.totalSamples
-                        }
-                        val recognitionWindow = createRecognitionWindow(
-                            currentStart = startSample,
-                            currentEnd = endSample,
-                            previousEnd = previousEnd,
-                            nextStart = nextStart,
-                            dynamicPaddingEnabled = dynamicPaddingEnabled
-                        )
-                        Log.d(
-                            TAG,
-                            "范围识别 ${index + 1}/${ranges.size}: " +
-                                "目标=${startMs}..${endMs}ms, " +
-                                "窗口=${recognitionWindow.startSample * 1000L / SAMPLE_RATE}.." +
-                                "${(recognitionWindow.startSample + recognitionWindow.sampleCount) * 1000L / SAMPLE_RATE}ms"
-                        )
-                        val recognitionStartMs = recognitionWindow.startSample * 1000L / SAMPLE_RATE
-                        val recognitionEndMs =
-                            (recognitionWindow.startSample + recognitionWindow.sampleCount) *
-                                1000L / SAMPLE_RATE
-                        if (recognitionWindow.sampleCount > 0) {
-                            RecognitionInput(
-                                // 快速转录也直接识别 padding 后的连续时间范围。
-                                audioData = reader.readRange(
-                                    recognitionWindow.startSample,
-                                    recognitionWindow.sampleCount,
-                                ),
-                                startTimeMs = recognitionStartMs,
-                                resultRange = SegmentTimeRange(recognitionStartMs, recognitionEndMs)
-                                    .takeIf { usesSegmentLevelResult() },
-                            )
-                        } else {
-                            null
-                        }
-                    },
-                    onResult = { index, segments ->
-                        val range = ranges[index]
-                        val startMs = range.first.coerceAtLeast(0L)
-                        val endMs = range.last.coerceAtLeast(startMs)
-                        texts += constrainToTimeRange(segments, startMs, endMs)
-                            .joinToString(separator = "") { it.text }
-                            .trim()
-                    },
-                )
+            val texts = Pcm16WavReader(audioFile).use { reader ->
+                recognizeRanges(reader, ranges, rangeContexts, progressCallback, isCancelled, useDynamicPadding)
             }
             Result.success(texts)
         } catch (e: Exception) {
@@ -1427,6 +1386,105 @@ class WhisperRecognizer(
         } finally {
             release()
         }
+    }
+
+    // Both the editor and a local retry use the current recognizer and the same PCM range path.
+    private fun recognizeRanges(
+        reader: Pcm16WavReader,
+        ranges: List<LongRange>,
+        rangeContexts: List<RangeContext>?,
+        progressCallback: (Int, Int) -> Unit,
+        isCancelled: () -> Boolean,
+        useDynamicPadding: Boolean?,
+        isRetry: Boolean = false,
+    ): List<String> {
+        val texts = mutableListOf<String>()
+        if (isQwen3Asr() || isFunAsrNano()) require(reader.sampleRate == SAMPLE_RATE) { "音频必须是 16kHz" }
+        val dynamicPaddingEnabled = useDynamicPadding ?: shouldUseDynamicPadding()
+        val sampleRanges = ranges.map { range ->
+            val startMs = range.first.coerceAtLeast(0L)
+            val endMs = range.last.coerceAtLeast(startMs)
+            val startSample = (startMs * SAMPLE_RATE / 1000L)
+                .coerceAtMost(reader.totalSamples)
+            val endSample = (endMs * SAMPLE_RATE / 1000L)
+                .coerceIn(startSample, reader.totalSamples)
+            startSample to endSample
+        }
+
+        processRecognitionInputs(
+            retryReader = if (isRetry) null else reader,
+            count = ranges.size,
+            isCancelled = isCancelled,
+            onStart = { index -> progressCallback(index + 1, ranges.size) },
+            readInput = { index ->
+                val range = ranges[index]
+                val startMs = range.first.coerceAtLeast(0L)
+                val endMs = range.last.coerceAtLeast(startMs)
+                val (startSample, endSample) = sampleRanges[index]
+                val rangeContext = rangeContexts?.getOrNull(index)
+                val previousEnd = if (rangeContexts != null) {
+                    rangeContext?.previousEndTimeMs
+                        ?.let { timeMsToSample(it, reader.totalSamples) }
+                        ?.coerceIn(0L, startSample)
+                        ?: 0L
+                } else if (index > 0) {
+                    sampleRanges[index - 1].second.coerceIn(0L, startSample)
+                } else {
+                    0L
+                }
+                val nextStart = if (rangeContexts != null) {
+                    rangeContext?.nextStartTimeMs
+                        ?.let { timeMsToSample(it, reader.totalSamples) }
+                        ?.coerceIn(endSample, reader.totalSamples)
+                        ?: reader.totalSamples
+                } else if (index < sampleRanges.lastIndex) {
+                    sampleRanges[index + 1].first.coerceIn(endSample, reader.totalSamples)
+                } else {
+                    reader.totalSamples
+                }
+                val recognitionWindow = createRecognitionWindow(
+                    currentStart = startSample,
+                    currentEnd = endSample,
+                    previousEnd = previousEnd,
+                    nextStart = nextStart,
+                    dynamicPaddingEnabled = dynamicPaddingEnabled
+                )
+                Log.d(
+                    TAG,
+                    "范围识别 ${index + 1}/${ranges.size}: " +
+                        "目标=${startMs}..${endMs}ms, " +
+                        "窗口=${recognitionWindow.startSample * 1000L / SAMPLE_RATE}.." +
+                        "${(recognitionWindow.startSample + recognitionWindow.sampleCount) * 1000L / SAMPLE_RATE}ms"
+                )
+                val recognitionStartMs = recognitionWindow.startSample * 1000L / SAMPLE_RATE
+                val recognitionEndMs =
+                    (recognitionWindow.startSample + recognitionWindow.sampleCount) *
+                        1000L / SAMPLE_RATE
+                if (recognitionWindow.sampleCount > 0) {
+                    RecognitionInput(
+                        // 快速转录也直接识别 padding 后的连续时间范围。
+                        audioData = reader.readRange(
+                            recognitionWindow.startSample,
+                            recognitionWindow.sampleCount,
+                        ),
+                        startTimeMs = recognitionStartMs,
+                        resultRange = SegmentTimeRange(recognitionStartMs, recognitionEndMs)
+                            .takeIf { usesSegmentLevelResult() },
+                    )
+                } else {
+                    null
+                }
+            },
+            onResult = { index, segments ->
+                val range = ranges[index]
+                val startMs = range.first.coerceAtLeast(0L)
+                val endMs = range.last.coerceAtLeast(startMs)
+                texts += constrainToTimeRange(segments, startMs, endMs)
+                    .joinToString(separator = "") { it.text }
+                    .trim()
+            },
+        )
+        return texts
     }
 
     private fun buildSpeechHotwords(): String {
