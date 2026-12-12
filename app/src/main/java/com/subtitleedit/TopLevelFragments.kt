@@ -55,7 +55,6 @@ import com.subtitleedit.util.SubtitleFontManager
 import com.subtitleedit.util.SettingsCacheSizes
 import com.subtitleedit.util.readSettingsCacheSizes
 import java.io.File
-import java.nio.charset.StandardCharsets
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -217,32 +216,39 @@ internal fun MainTopLevelPages(
         if (playerModeEnabled && isActive) MediaLibraryFileObserver.syncRoots(context, mediaLibraryDirectories)
     }
 
+    fun refreshAfterSettingsChange() {
+        refreshSettingsPage()
+        state.settingsCacheRefreshVersion++
+        loadFavoriteDirectories()
+        AppThemeMode.apply(context, settings.getThemeMode())
+    }
+
+    fun resetToDefaults() {
+        settingsScope.launch {
+            runCatching { withContext(Dispatchers.IO) { SettingsBackupManager.resetToDefaults(context) } }
+                .onSuccess {
+                    refreshAfterSettingsChange()
+                    showTopLevelToast(context, context.getString(R.string.settings_reset_success))
+                }
+                .onFailure { showTopLevelToast(context, context.getString(R.string.settings_reset_failed)) }
+        }
+    }
+
     val backupExporter = rememberLauncherForActivityResult(
         AppFilePickerContracts.CreateDocument("application/json")
     ) { uri ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { output ->
-                    output.write(SettingsBackupManager.export(context).toByteArray(StandardCharsets.UTF_8))
-                } ?: error("无法打开备份文件")
-            }.onSuccess { showTopLevelToast(context, context.getString(R.string.settings_backup_saved)) }
+        if (uri != null) settingsScope.launch {
+            runCatching { SettingsBackupManager.exportTo(context, uri) }
+                .onSuccess { showTopLevelToast(context, context.getString(R.string.settings_backup_saved)) }
                 .onFailure { showTopLevelToast(context, "配置备份失败：${it.message ?: "未知错误"}") }
         }
     }
     val backupImporter = rememberLauncherForActivityResult(
         AppFilePickerContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) {
-            runCatching {
-                val json = context.contentResolver.openInputStream(uri)?.use { input ->
-                    input.readBytes().toString(StandardCharsets.UTF_8)
-                } ?: error("无法读取备份文件")
-                SettingsBackupManager.restore(context, json)
-            }.onSuccess { result ->
-                refreshSettingsPage()
-                state.settingsCacheRefreshVersion++
-                loadFavoriteDirectories()
-                AppThemeMode.apply(context, settings.getThemeMode())
+        if (uri != null) settingsScope.launch {
+            runCatching { SettingsBackupManager.restoreFrom(context, uri) }.onSuccess { result ->
+                refreshAfterSettingsChange()
                 showTopLevelToast(
                     context,
                     if (result.skippedCount > 0) {
@@ -549,6 +555,7 @@ internal fun MainTopLevelPages(
             onEmptyCacheClear = ::clearCache,
             onBackup = { backupExporter.launch(context.getString(R.string.app_name) + ".json") },
             onRestore = { backupImporter.launch(arrayOf("application/json", "text/plain", "*/*")) },
+            onResetDefaults = ::resetToDefaults,
             onOpenPlayerSubtitleSettings = if (playerModeEnabled) {
                 { context.openActivity(PlayerSubtitleSettingsActivity::class.java) }
             } else null

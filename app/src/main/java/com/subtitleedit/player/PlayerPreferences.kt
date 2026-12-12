@@ -152,7 +152,9 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
                 volumeBoostEnabled = prefs.getBoolean(KEY_VIDEO_SWIPE_VOLUME_BOOST, volumeBoostEnabled),
             ).normalized()
         }
-        set(value) = prefs.restoreSettingsSnapshot(value.normalized().toSnapshot(), DEFAULT_VIDEO_SWIPE_SNAPSHOT)
+        set(value) {
+            prefs.restoreSettingsSnapshot(value.normalized().toSnapshot(), DEFAULT_VIDEO_SWIPE_SNAPSHOT)
+        }
 
     val videoSwipeSettingsChanges: Flow<PlayerVideoSwipeSettings> = observe(DEFAULT_VIDEO_SWIPE_SNAPSHOT.keys) {
         videoSwipeSettings
@@ -273,7 +275,7 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
 
     val floatingSubtitleLockedChanges: Flow<Boolean> = observe(setOf(KEY_FLOATING_SUB_LOCKED)) { floatingSubtitleLocked }
 
-    // Placement belongs to this display and is kept outside settings backups.
+    // Only the relative vertical offset is portable across displays.
     var floatingSubtitlePosition: PlayerFloatingSubtitlePosition?
         get() {
             val y = prefs.getFloat(KEY_FLOATING_SUB_POSITION_Y, Float.NaN)
@@ -413,6 +415,9 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
         val statusLyrics = statusBarLyrics
         return linkedMapOf(
             KEY_PLAYER_MODE to playerModeEnabled,
+            KEY_HIDE_BACKGROUND_PLAYBACK_GUIDE to hideBackgroundPlaybackGuide,
+            KEY_VIDEO_SWIPE_BRIGHTNESS to (videoSwipeBrightness ?: UNSET_FLOAT),
+            KEY_FLOATING_SUB_POSITION_Y to (floatingSubtitlePosition?.y ?: UNSET_FLOAT),
             KEY_MODE to defaultPlayMode.name,
             "end_behavior_enabled" to behavior.enabled,
             "track_end_action" to behavior.trackAction.name,
@@ -457,15 +462,54 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
         ) + videoSwipeSettings.toSnapshot()
     }
 
-    override fun restoreSettingsSnapshot(values: Map<String, Any>) {
-        val legacyMargin = legacyLeftMargin(values[KEY_FLOATING_SUB_ALIGNMENT] as? String)
-        val normalized = if (values[KEY_FLOATING_SUB_LEFT_MARGIN] !is Int && legacyMargin != null) {
-            values + (KEY_FLOATING_SUB_LEFT_MARGIN to legacyMargin)
-        } else values
-        prefs.restoreSettingsSnapshot(normalized, exportSettingsSnapshot())
+    override fun restoreSettingsSnapshot(values: Map<String, Any>): Int {
+        val normalized = values.toMutableMap()
+        val legacyMargin = legacyLeftMargin(normalized.remove(KEY_FLOATING_SUB_ALIGNMENT) as? String)
+        if (values[KEY_FLOATING_SUB_LEFT_MARGIN] !is Int && legacyMargin != null) {
+            normalized[KEY_FLOATING_SUB_LEFT_MARGIN] = legacyMargin
+        }
+        val remove = mutableSetOf<String>()
+        var skipped = 0
+        for (key in listOf(KEY_VIDEO_SWIPE_BRIGHTNESS, KEY_FLOATING_SUB_POSITION_Y)) {
+            val value = values[key] as? Float ?: continue
+            val valid = if (key == KEY_VIDEO_SWIPE_BRIGHTNESS) {
+                value == -1f || value in 0.01f..1f
+            } else value in 0f..1f
+            if (!valid) {
+                normalized.remove(key)
+                if (value == UNSET_FLOAT) remove += key else {
+                    skipped++
+                    continue
+                }
+            }
+            if (key == KEY_FLOATING_SUB_POSITION_Y) remove += KEY_FLOATING_SUB_POSITION_X
+        }
+        return skipped + prefs.restoreSettingsSnapshot(normalized, exportSettingsSnapshot(), remove) { key, value ->
+            when (key) {
+                KEY_MODE -> PlayerPlayMode.entries.any { it.name == value }
+                "track_end_action" -> PlayerTrackEndAction.entries.any { it.name == value }
+                "queue_end_action" -> PlayerQueueEndAction.entries.any { it.name == value }
+                KEY_USB_VOLUME_MODE -> PlayerUsbVolumeMode.entries.any { it.name == value }
+                KEY_USB_SAMPLE_RATE -> PlayerUsbSampleRate.entries.any { it.hz == value }
+                KEY_USB_BIT_DEPTH -> PlayerUsbBitDepth.entries.any { it.name == value }
+                KEY_AUDIO_SUB_ALIGNMENT -> PlayerSubtitleAlignment.entries.any { it.name == value }
+                KEY_FLOATING_SUB_WEIGHT, KEY_STATUS_LYRICS_WEIGHT -> PlayerFloatingSubtitleWeight.entries.any { it.name == value }
+                KEY_VIDEO_SWIPE_LEFT_ACTION, KEY_VIDEO_SWIPE_RIGHT_ACTION, KEY_VIDEO_SWIPE_TOP_ACTION ->
+                    PlayerSwipeAction.entries.any { it.name == value }
+                else -> true
+            }
+        }
+    }
+
+    override fun resetToDefaults() {
+        val editor = prefs.edit()
+        exportSettingsSnapshot().keys.forEach(editor::remove)
+        editor.remove(KEY_FLOATING_SUB_ALIGNMENT).remove(KEY_FLOATING_SUB_POSITION_X).apply()
     }
 
     companion object {
+        // -1 is a valid brightness. Use a distinct finite value for an explicitly unset preference.
+        private const val UNSET_FLOAT = -2f
         const val DEFAULT_SUBTITLE_FONT_SIZE = 20
         const val MIN_SUBTITLE_FONT_SIZE = 10
         const val MAX_SUBTITLE_FONT_SIZE = 60

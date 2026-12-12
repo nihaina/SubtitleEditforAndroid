@@ -18,7 +18,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 /** Keeps settings state across Activity configuration changes. */
@@ -106,25 +105,17 @@ internal class SettingsViewModel(
     }
 
     fun exportBackup(uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                app.contentResolver.openOutputStream(uri)?.use { output ->
-                    output.write(SettingsBackupManager.export(app).toByteArray(StandardCharsets.UTF_8))
-                } ?: error("无法打开备份文件")
-            }.onSuccess { toast(R.string.settings_backup_saved) }
+        viewModelScope.launch {
+            runCatching { SettingsBackupManager.exportTo(app, uri) }
+                .onSuccess { toast(R.string.settings_backup_saved) }
                 .onFailure { toast("配置备份失败：${it.message ?: "未知错误"}") }
         }
     }
 
     fun restoreBackup(uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                val json = app.contentResolver.openInputStream(uri)?.use { input ->
-                    input.readBytes().toString(StandardCharsets.UTF_8)
-                } ?: error("无法读取备份文件")
-                SettingsBackupManager.restore(app, json)
-            }.onSuccess { result ->
-                refresh()
+        viewModelScope.launch {
+            runCatching { SettingsBackupManager.restoreFrom(app, uri) }.onSuccess { result ->
+                refreshAfterSettingsChange()
                 if (result.skippedCount > 0) {
                     toast(R.string.settings_restore_success_skipped, result.skippedCount)
                 } else {
@@ -132,6 +123,22 @@ internal class SettingsViewModel(
                 }
             }.onFailure { toast(R.string.settings_backup_invalid) }
         }
+    }
+
+    fun resetToDefaults() {
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { SettingsBackupManager.resetToDefaults(app) } }
+                .onSuccess {
+                    refreshAfterSettingsChange()
+                    toast(R.string.settings_reset_success)
+                }
+                .onFailure { toast(R.string.settings_reset_failed) }
+        }
+    }
+
+    private suspend fun refreshAfterSettingsChange() {
+        withContext(Dispatchers.IO) { refresh() }
+        AppThemeMode.apply(app, settingsManager.getThemeMode())
     }
 
     /** Receives a selected software root and opens the migration confirmation. */

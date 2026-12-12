@@ -6,8 +6,10 @@ import com.subtitleedit.library.MediaFolderOrder
 import com.subtitleedit.model.FileSortDirection
 import com.subtitleedit.model.FileSortField
 import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.SettingsSnapshotStore
+import com.subtitleedit.util.restoreSettingsSnapshot
 
-internal class MediaFolderPreferences(context: Context) {
+internal class MediaFolderPreferences(context: Context) : SettingsSnapshotStore {
     private val preferences = context.applicationContext.getSharedPreferences("media_folder_view", Context.MODE_PRIVATE)
     private val settings = SettingsManager.getInstance(context)
 
@@ -34,6 +36,32 @@ internal class MediaFolderPreferences(context: Context) {
         putString("field", order.field.name)
         putString("direction", order.direction.name)
     }
+
+    override fun exportSettingsSnapshot(): Map<String, Any> {
+        val options = loadViewOptions()
+        val order = loadOrder()
+        return linkedMapOf(
+            "view_mode" to options.viewMode.name,
+            "grid_size" to options.gridSize.name,
+            "show_more_info" to options.showMoreInfo,
+            "quick_search" to options.quickSearch,
+            "field" to order.field.name,
+            "direction" to order.direction.name
+        )
+    }
+
+    override fun restoreSettingsSnapshot(values: Map<String, Any>): Int =
+        preferences.restoreSettingsSnapshot(values, exportSettingsSnapshot()) { key, value ->
+            when (key) {
+                "view_mode" -> AlbumViewMode.entries.any { it.name == value }
+                "grid_size" -> AlbumGridSize.entries.any { it.name == value }
+                "field" -> FileSortField.entries.any { it.name == value }
+                "direction" -> FileSortDirection.entries.any { it.name == value }
+                else -> true
+            }
+        }
+
+    override fun resetToDefaults() = preferences.edit().clear().apply()
 
     private inline fun <reified Value : Enum<Value>> enumPreference(key: String, fallback: Value): Value =
         preferences.getString(key, null)?.let { stored -> enumValues<Value>().firstOrNull { it.name == stored } } ?: fallback

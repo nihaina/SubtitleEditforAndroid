@@ -28,6 +28,12 @@ internal object CustomAiProviders {
         }
     }.toString()
 
+    /** A partially decoded list must never remove existing providers and their keys. */
+    fun decodeBackup(json: String): List<AiProviderConfig.Provider>? {
+        val array = runCatching { JSONArray(json) }.getOrNull() ?: return null
+        return decode(json).takeIf { it.size == array.length() }
+    }
+
     fun decode(json: String): List<AiProviderConfig.Provider> {
         val array = runCatching { JSONArray(json) }.getOrNull() ?: return emptyList()
         val ids = AiProviderConfig.providers.mapTo(mutableSetOf()) { it.id }
@@ -35,10 +41,10 @@ internal object CustomAiProviders {
         return buildList {
             for (index in 0 until array.length()) {
                 val entry = array.optJSONObject(index) ?: continue
-                val id = entry.optString("id")
-                val name = entry.optString("name").trim()
+                val id = entry.opt("id") as? String ?: continue
+                val name = (entry.opt("name") as? String)?.trim() ?: continue
                 val template = AiProviderConfig.providers.firstOrNull {
-                    it.id == entry.optString("template")
+                    it.id == entry.opt("template")
                 } ?: continue
                 if (!id.matches(userIdPattern) || name.isBlank() ||
                     id in ids || name.lowercase() in names

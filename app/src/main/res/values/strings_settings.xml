@@ -25,9 +25,15 @@
     <string name="asr_settings_no_configuration_page">当前模型没有配置页</string>
     <string name="settings_backup">备份配置</string>
     <string name="settings_restore">还原配置</string>
+    <string name="settings_reset_defaults">恢复默认</string>
+    <string name="settings_reset_title">恢复默认设置？</string>
+    <string name="settings_reset_message">将重置软件、编辑器、转录、AI、播放器和媒体库偏好，包括自定义提示词和热词。\n\n保留 API Key、自定义平台及接口地址、软件目录、模型文件及路径、常用目录、草稿和历史记录。建议先备份当前配置。</string>
+    <string name="settings_reset_confirm">确认恢复</string>
+    <string name="settings_reset_success">已恢复默认设置</string>
+    <string name="settings_reset_failed">恢复默认设置失败</string>
     <string name="settings_backup_saved">配置备份已保存</string>
     <string name="settings_restore_success">配置已还原</string>
-    <string name="settings_restore_success_skipped">配置已还原，已跳过 %1$d 项无效路径</string>
+    <string name="settings_restore_success_skipped">配置已还原，已跳过 %1$d 项无效或不支持的配置及路径</string>
     <string name="settings_backup_invalid">备份文件无效或版本不受支持</string>
     <string name="settings_backup_warning_title">备份配置</string>
     <string name="settings_backup_warning_message">备份文件包含所有设置、AI 配置（包括 API Key）、模型和软件目录路径、常用目录及输出目录。API Key 将以明文写入 JSON，请妥善保管。是否继续备份？</string>

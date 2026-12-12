@@ -16,6 +16,9 @@ import com.subtitleedit.library.AlbumSortField
 import com.subtitleedit.library.AlbumTrackSortField
 import com.subtitleedit.library.AlbumTrackSortOptions
 import com.subtitleedit.library.MediaCreditRole
+import com.subtitleedit.library.MediaFolderOrder
+import com.subtitleedit.model.FileSortField
+import com.subtitleedit.model.FileSortDirection
 import com.subtitleedit.library.SingerSortField
 import com.subtitleedit.player.PlayerEndBehavior
 import com.subtitleedit.player.PlayerActivity
@@ -37,6 +40,8 @@ import com.subtitleedit.ui.AlbumGridSize
 import com.subtitleedit.ui.AlbumViewMode
 import com.subtitleedit.ui.MediaAlbumPreferences
 import com.subtitleedit.ui.MediaAlbumViewOptions
+import com.subtitleedit.ui.MediaCollectionViewOptions
+import com.subtitleedit.ui.MediaFolderPreferences
 import com.subtitleedit.ui.MediaSingerPreferences
 import com.subtitleedit.ui.MediaSingerViewOptions
 import com.subtitleedit.ui.SingerMoreInfo
@@ -56,7 +61,7 @@ class AudioModeSettingsBackupTest {
     private val app: Application get() = ApplicationProvider.getApplicationContext()
     private val player get() = PlayerPreferences.getInstance(app)
     private val albums get() = MediaAlbumPreferences(app)
-    private val preferenceNames = listOf("player_settings", "media_album_view", "media_singer_view",
+    private val preferenceNames = listOf("player_settings", "media_folder_view", "media_album_view", "media_singer_view",
         "media_artist_view", "media_composer_view", "media_genre_view")
     private lateinit var original: Map<String, Map<String, *>>
 
@@ -82,7 +87,7 @@ class AudioModeSettingsBackupTest {
         }
     }
 
-    @Test fun allSixGroupsRoundTripWithIndependentCategorySettings() {
+    @Test fun allGroupsRoundTripWithIndependentCategorySettings() {
         setCustomPlayerSettings()
         val albumOptions = MediaAlbumViewOptions(
             viewMode = AlbumViewMode.LIST_NO_ART, gridSize = AlbumGridSize.SMALL,
@@ -91,6 +96,11 @@ class AudioModeSettingsBackupTest {
             trackSort = AlbumTrackSortOptions(AlbumTrackSortField.DURATION, false)
         )
         albums.save(albumOptions)
+        val folders = MediaFolderPreferences(app)
+        val folderOptions = MediaCollectionViewOptions(AlbumViewMode.GRID, AlbumGridSize.LARGE, false, false)
+        val folderOrder = MediaFolderOrder(FileSortField.DATE, FileSortDirection.DESCENDING)
+        folders.saveViewOptions(folderOptions)
+        folders.saveOrder(folderOrder)
         val categories = MediaCreditRole.entries.mapIndexed { index, role ->
             role to MediaSingerViewOptions(
                 moreInfo = SingerMoreInfo.entries[index + 1], groupTracks = index % 2 == 0,
@@ -103,13 +113,13 @@ class AudioModeSettingsBackupTest {
         categories.forEach { (role, options) -> MediaSingerPreferences(app, role).save(options) }
         player.saveLastPosition("/not-backed-up.wav", 12_345L)
         player.floatingSubtitlePosition = PlayerFloatingSubtitlePosition(0.9f)
+        player.videoSwipeBrightness = 0.47f
+        player.hideBackgroundPlaybackGuide = true
 
         val backup = exportAudioSettings()
-        assertEquals(setOf("player", "albums", "singers", "artists", "composers", "genres"), backup.keySet())
-        assertEquals(42, backup.getJSONObject("player").length())
-        listOf("albums", "singers", "artists", "composers", "genres").forEach {
-            assertEquals(9, backup.getJSONObject(it).length())
-        }
+        assertEquals(setOf("player", "folders", "albums", "singers", "artists", "composers", "genres"), backup.keySet())
+        assertEquals(player.exportSettingsSnapshot().keys, backup.getJSONObject("player").keySet())
+        assertEquals(folders.exportSettingsSnapshot().keys, backup.getJSONObject("folders").keySet())
         assertEquals("float", backup.getJSONObject("player").getJSONObject("default_speed").getString("type"))
         assertEquals("boolean", backup.getJSONObject("player").getJSONObject("allow_concurrent_playback").getString("type"))
         assertEquals(true, backup.value("player", "allow_concurrent_playback"))
@@ -118,11 +128,10 @@ class AudioModeSettingsBackupTest {
         assertEquals(96_000, backup.value("player", "usb_sample_rate"))
         assertEquals(18, backup.value("player", "audio_subtitle_paragraph_spacing"))
         assertFalse(backup.toString().contains("last_position_"))
-        assertFalse(backup.toString().contains("floating_subtitle_position_"))
+        assertFalse(backup.toString().contains("floating_subtitle_position_x"))
         preferenceNames.forEach { assertTrue(prefs(it).edit().clear().commit()) }
         player.saveLastPosition("/not-backed-up.wav", 98_765L)
-        val destinationPosition = PlayerFloatingSubtitlePosition(0.25f)
-        player.floatingSubtitlePosition = destinationPosition
+        player.floatingSubtitlePosition = PlayerFloatingSubtitlePosition(0.25f)
 
         restoreAudioSettings(backup)
 
@@ -130,7 +139,11 @@ class AudioModeSettingsBackupTest {
         assertEquals(albumOptions, albums.load())
         categories.forEach { (role, options) -> assertEquals(role.name, options, MediaSingerPreferences(app, role).load()) }
         assertEquals(98_765L, player.lastPosition("/not-backed-up.wav"))
-        assertEquals(destinationPosition, PlayerPreferences(prefs("player_settings")).floatingSubtitlePosition)
+        assertEquals(PlayerFloatingSubtitlePosition(0.9f), player.floatingSubtitlePosition)
+        assertEquals(0.47f, player.videoSwipeBrightness)
+        assertTrue(player.hideBackgroundPlaybackGuide)
+        assertEquals(folderOptions, folders.loadViewOptions())
+        assertEquals(folderOrder, folders.loadOrder())
     }
 
     @Test fun untouchedDefaultsAreExportedAndReplaceDifferentDestinationValues() {
@@ -170,7 +183,13 @@ class AudioModeSettingsBackupTest {
         albums.save(MediaAlbumViewOptions(viewMode = AlbumViewMode.LIST_ART, groupTracks = false))
         MediaCreditRole.entries.forEach { MediaSingerPreferences(app, it).save(MediaSingerViewOptions(quickSearch = false)) }
 
+        player.floatingSubtitlePosition = PlayerFloatingSubtitlePosition(0.2f)
+        player.videoSwipeBrightness = -1f
+        player.hideBackgroundPlaybackGuide = true
         restoreAudioSettings(defaults)
+        assertNull(player.videoSwipeBrightness)
+        assertNull(player.floatingSubtitlePosition)
+        assertFalse(player.hideBackgroundPlaybackGuide)
 
         assertFalse(player.playerModeEnabled)
         assertFalse(player.allowConcurrentPlayback)
@@ -191,6 +210,39 @@ class AudioModeSettingsBackupTest {
         assertFalse(player.notificationsShowLyrics)
         assertEquals(MediaAlbumViewOptions(), albums.load())
         MediaCreditRole.entries.forEach { assertEquals(MediaSingerViewOptions(), MediaSingerPreferences(app, it).load()) }
+    }
+
+    @Test fun resetRestoresPreferencesAndPreservesResourcesAndPlaybackHistory() {
+        val settings = SettingsManager.getInstance(app)
+        val main = prefs("subtitle_edit_settings")
+        original = original + ("subtitle_edit_settings" to main.all.toMap())
+        val softwareRoot = settings.getSoftwareDirectoryPath()
+        val previousRevision = SettingsBackupManager.audioModeSettingsRevision.value
+        settings.setThemeMode(SettingsManager.THEME_DARK)
+        settings.setSpeechWhisperThreads(8)
+        settings.setFunAsrNanoModelPath("/keep/funasr")
+        settings.setVadModelPath("/keep/vad.onnx")
+        settings.setVadUseBuiltInModel(false)
+        settings.setAiBaseUrl(AiProviderConfig.CUSTOM, "https://example.invalid")
+        setCustomPlayerSettings()
+        player.saveLastPosition("/kept.wav", 1234L)
+        player.videoSwipeBrightness = -1f
+        prefs("media_folder_view").edit().putBoolean("quick_search", false).apply()
+
+        SettingsBackupManager.resetToDefaults(app)
+
+        assertEquals(SettingsManager.THEME_SYSTEM, settings.getThemeMode())
+        assertEquals(4, settings.getSpeechWhisperThreads())
+        assertTrue(settings.isVadUseBuiltInModel())
+        assertEquals("/keep/vad.onnx", settings.getVadModelPath())
+        assertEquals("/keep/funasr", settings.getFunAsrNanoModelPath())
+        assertEquals(softwareRoot, settings.getSoftwareDirectoryPath())
+        assertEquals("https://example.invalid", settings.getAiBaseUrl(AiProviderConfig.CUSTOM))
+        assertEquals(1f, player.defaultSpeed, 0f)
+        assertNull(player.videoSwipeBrightness)
+        assertEquals(1234L, player.lastPosition("/kept.wav"))
+        assertTrue(MediaFolderPreferences(app).loadViewOptions().quickSearch)
+        assertTrue(SettingsBackupManager.audioModeSettingsRevision.value > previousRevision)
     }
 
     @Test fun legacyBackupDoesNotOverwriteAnyAudioSettings() {
@@ -218,6 +270,27 @@ class AudioModeSettingsBackupTest {
             .put("floating_subtitle_alignment", typed("string", "RIGHT"))))
         assertEquals(100, player.floatingSubtitleStyle.leftMarginPercent)
         assertEquals(PlayerFloatingSubtitlePosition(.3f), player.floatingSubtitlePosition)
+    }
+
+    @Test fun invalidFolderAndPlayerChoicesLeaveCurrentValuesUntouched() {
+        val folders = MediaFolderPreferences(app)
+        val order = MediaFolderOrder(FileSortField.SIZE, FileSortDirection.DESCENDING)
+        folders.saveOrder(order)
+        player.videoSwipeBrightness = -1f
+        player.usbSampleRate = PlayerUsbSampleRate.HZ_96000
+        val result = restoreAudioSettings(JSONObject()
+            .put("folders", JSONObject()
+                .put("field", typed("string", "unknown"))
+                .put("direction", typed("string", "invalid"))
+                .put("quick_search", typed("boolean", false)))
+            .put("player", JSONObject()
+                .put("video_swipe_brightness", typed("float", 3.2))
+                .put("usb_sample_rate", typed("int", 1))))
+        assertEquals(4, result.skippedSettings)
+        assertEquals(order, folders.loadOrder())
+        assertFalse(folders.loadViewOptions().quickSearch)
+        assertEquals(-1f, player.videoSwipeBrightness)
+        assertEquals(PlayerUsbSampleRate.HZ_96000, player.usbSampleRate)
     }
 
     @Test fun partialBackupMergesOnlyKnownCorrectlyTypedKeysInTheirOwnGroup() {

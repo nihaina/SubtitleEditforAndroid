@@ -72,9 +72,18 @@ internal class MediaAlbumPreferences(context: Context) : SettingsSnapshotStore {
         )
     }
 
-    override fun restoreSettingsSnapshot(values: Map<String, Any>) {
-        preferences.restoreSettingsSnapshot(values, exportSettingsSnapshot())
-    }
+    override fun restoreSettingsSnapshot(values: Map<String, Any>): Int =
+        preferences.restoreSettingsSnapshot(values, exportSettingsSnapshot()) { key, value ->
+            when (key) {
+                "view_mode" -> AlbumViewMode.entries.any { it.name == value }
+                "grid_size" -> AlbumGridSize.entries.any { it.name == value }
+                "sort_field" -> AlbumSortField.entries.any { it.name == value }
+                "track_sort_field" -> AlbumTrackSortField.entries.any { it.name == value }
+                else -> true
+            }
+        }
+
+    override fun resetToDefaults() = preferences.edit().clear().apply()
 
     private inline fun <reified T : Enum<T>> enumPreference(key: String, fallback: T): T =
         preferences.getString(key, null)?.let { stored ->

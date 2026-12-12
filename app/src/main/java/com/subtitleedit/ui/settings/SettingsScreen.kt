@@ -5,10 +5,13 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.lerp
@@ -17,7 +20,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.background
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -38,7 +40,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -134,6 +135,7 @@ fun SettingsScreen(
     onEmptyCacheClear: (SettingsCacheItem) -> Unit,
     onBackup: () -> Unit,
     onRestore: () -> Unit,
+    onResetDefaults: () -> Unit,
     onOpenPlayerSubtitleSettings: (() -> Unit)? = null,
     onAllowConcurrentPlaybackChanged: (Boolean) -> Unit = {},
     onOpenPlayerUsbSettings: () -> Unit = {}
@@ -143,6 +145,7 @@ fun SettingsScreen(
     var showThemeDialog by rememberSaveable { mutableStateOf(false) }
     var showCacheDialog by rememberSaveable { mutableStateOf(false) }
     var showBackupWarning by rememberSaveable { mutableStateOf(false) }
+    var showResetConfirmation by rememberSaveable { mutableStateOf(false) }
     var pendingCacheKey by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun LazyListScope.playbackSettings() {
@@ -321,57 +324,35 @@ fun SettingsScreen(
             }
             playbackSettings()
             item(key = "editor-gap", contentType = "group-gap") {
-                Spacer(Modifier.height(AppSpacing.CardGap * 2 + if (useMaterial3Visuals) 8.dp else 20.dp))
+                Spacer(Modifier.height(16.dp))
             }
             item(key = "backup") {
-                if (useMaterial3Visuals) SettingsBackupActions(
+                SettingsBackupActions(
                     onBackup = { showBackupWarning = true },
-                    onRestore = onRestore
-                ) else Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = { showBackupWarning = true },
-                        modifier = Modifier.weight(1f).height(56.dp),
-                        shape = MaterialTheme.shapes.large,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = MaterialTheme.colorScheme.primary
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp)
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_download),
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.settings_backup))
-                    }
-                    Button(
-                        onClick = onRestore,
-                        modifier = Modifier.weight(1f).height(56.dp),
-                        shape = MaterialTheme.shapes.large,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = MaterialTheme.colorScheme.primary
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp)
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_restore),
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.settings_restore))
-                    }
-                }
+                    onRestore = onRestore,
+                    onResetDefaults = { showResetConfirmation = true }
+                )
             }
         }
+    }
+
+    if (!isPlayerSettings && showResetConfirmation) {
+        AppDialog(
+            onDismissRequest = { showResetConfirmation = false },
+            title = { Text(stringResource(R.string.settings_reset_title)) },
+            text = { Text(stringResource(R.string.settings_reset_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showResetConfirmation = false
+                    onResetDefaults()
+                }) { Text(stringResource(R.string.settings_reset_confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirmation = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
     }
 
     if (!isPlayerSettings && showBackupWarning) {
@@ -647,17 +628,39 @@ private fun SettingsPageSwitchRow(
 }
 
 @Composable
-private fun SettingsBackupActions(onBackup: () -> Unit, onRestore: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Button(onClick = onBackup, modifier = Modifier.weight(1f).height(56.dp), shape = CircleShape) {
-            Icon(painterResource(R.drawable.ic_download), contentDescription = null, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.settings_backup))
-        }
-        FilledTonalButton(onClick = onRestore, modifier = Modifier.weight(1f).height(56.dp), shape = CircleShape) {
-            Icon(painterResource(R.drawable.ic_restore), contentDescription = null, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.settings_restore))
+private fun SettingsBackupActions(
+    onBackup: () -> Unit,
+    onRestore: () -> Unit,
+    onResetDefaults: () -> Unit
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val gap = 2.dp
+        val buttonWidth = (maxWidth - gap * 2) / 3
+        val labelWidth = with(LocalDensity.current) { MaterialTheme.typography.labelLarge.fontSize.toDp() * 4 }
+        val showIcons = buttonWidth >= labelWidth + 38.dp
+        val inner = RoundedCornerShape(8.dp)
+        val outer = CornerSize(50)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+            @Composable
+            fun Action(label: Int, icon: Int, shape: RoundedCornerShape, onClick: () -> Unit) {
+                Button(
+                    onClick = onClick,
+                    modifier = Modifier.weight(1f),
+                    shape = shape,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                ) {
+                    if (showIcons) {
+                        Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(stringResource(label), textAlign = TextAlign.Center)
+                }
+            }
+            Action(R.string.settings_backup, R.drawable.ic_settings_backup,
+                inner.copy(topStart = outer, bottomStart = outer), onBackup)
+            Action(R.string.settings_restore, R.drawable.ic_settings_restore, inner, onRestore)
+            Action(R.string.settings_reset_defaults, R.drawable.ic_player_restore_controls,
+                inner.copy(topEnd = outer, bottomEnd = outer), onResetDefaults)
         }
     }
 }

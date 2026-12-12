@@ -5,6 +5,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -57,6 +58,19 @@ class CustomAiProvidersTest {
         assertEquals(listOf("我的平台", "另一平台"), restored.map { it.displayName })
         assertTrue(restored.last().isLocal)
         assertFalse(AiProviderConfig.getProvider(AiProviderConfig.OPENAI).isUserAdded)
+    }
+
+    @Test
+    fun backupRequiresTheWholeProviderListToBeValidBeforeReplacingExistingProfiles() {
+        val provider = CustomAiProviders.create("自建", AiProviderConfig.CUSTOM)
+        val encoded = CustomAiProviders.encode(listOf(provider))
+        assertEquals(listOf(provider), CustomAiProviders.decodeBackup(encoded))
+        assertEquals(emptyList<AiProviderConfig.Provider>(), CustomAiProviders.decodeBackup("[]"))
+        assertNull(CustomAiProviders.decodeBackup("broken"))
+        assertNull(CustomAiProviders.decodeBackup(JSONArray(encoded).put(JSONObject()).toString()))
+        val wrongName = JSONArray(encoded)
+        wrongName.getJSONObject(0).put("name", 12)
+        assertNull(CustomAiProviders.decodeBackup(wrongName.toString()))
     }
 
     @Test

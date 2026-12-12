@@ -3,6 +3,9 @@ package com.subtitleedit.util
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
+import com.subtitleedit.model.FileBrowserViewMode
+import com.subtitleedit.model.FileSortDirection
+import com.subtitleedit.model.FileSortField
 import com.subtitleedit.translation.PageTranslationLanguage
 import com.subtitleedit.translation.PageTranslationOptions
 import kotlinx.coroutines.channels.awaitClose
@@ -311,90 +314,249 @@ class SettingsManager private constructor(context: Context) {
 
     fun setSoftwareDirectory(path: String) = setModelDirectory(path)
 
-    /** Snapshot all persisted user settings, including dynamically named keys. */
-    fun exportSettingsSnapshot(): Map<String, Any?> {
-        val snapshot = prefs.all.toMutableMap()
-        snapshot[KEY_AI_CUSTOM_PROVIDERS] = CustomAiProviders.encode(getCustomAiProviders())
-        snapshot[KEY_SHOW_FULL_FILE_NAMES] = isShowFullFileNamesEnabled()
-        snapshot[KEY_HARDWARE_DECODING] = isHardwareDecodingEnabled()
-        snapshot[KEY_SENSEVOICE_PARALLEL_RECOGNITION] = isSenseVoiceParallelRecognitionEnabled()
-        snapshot[KEY_AI_SUBTITLE_CONCURRENT_FILES] = getAiSubtitleConcurrentFiles()
-        // Dynamic Padding defaults to enabled and therefore may not have a
-        // persisted key until the user changes it. Export the effective value
-        // for every ASR timeline so the backup is complete even in that case.
-        listOf(
-            ASR_MODEL_WHISPER,
-            ASR_MODEL_SENSEVOICE,
-            ASR_MODEL_HAAS,
-            ASR_MODEL_PARAKEET_TDT,
-            ASR_MODEL_PARAKEET_CTC_JA,
-            ASR_MODEL_QWEN3_ASR,
-            ASR_MODEL_FUNASR_NANO
-        ).forEach { type ->
-            speechVadDynamicPaddingKey(type)?.let { key ->
-                snapshot[key] = isSpeechVadDynamicPaddingEnabled(type)
+    private val outputTools = listOf(
+        "auto_translate", "batch_convert", "media_convert", "media_mux",
+        "speech_to_subtitle", "transcript_match", "vocal_separation"
+    )
+
+    // Keep related model references together when an imported file is missing.
+    internal val modelPathGroups by lazy {
+        buildList {
+            add(listOf(KEY_WHISPER_ENCODER_PATH, KEY_WHISPER_DECODER_PATH, KEY_WHISPER_TOKENS_PATH))
+            add(listOf(KEY_SENSEVOICE_MODEL_PATH, KEY_SENSEVOICE_TOKENS_PATH))
+            add(listOf(KEY_SENSEVOICE_NPU_MODEL_PATH, KEY_SENSEVOICE_NPU_TOKENS_PATH))
+            add(listOf(KEY_HAAS_ENCODER_PATH, KEY_HAAS_DECODER_PATH, KEY_HAAS_JOINER_PATH, KEY_HAAS_TOKENS_PATH))
+            add(listOf(KEY_PARAKEET_TDT_ENCODER_PATH, KEY_PARAKEET_TDT_DECODER_PATH,
+                KEY_PARAKEET_TDT_JOINER_PATH, KEY_PARAKEET_TDT_TOKENS_PATH))
+            add(listOf(KEY_PARAKEET_CTC_MODEL_PATH, KEY_PARAKEET_CTC_TOKENS_PATH))
+            add(listOf(KEY_FUNASR_NANO_MODEL_PATH))
+            ModelDownloader.QWEN3_ASR_MODELS.forEach { model ->
+                add(listOf(KEY_QWEN3_ASR_ENCODER_PATH, KEY_QWEN3_ASR_DECODER_PATH,
+                    KEY_QWEN3_ASR_CONV_FRONTEND_PATH, KEY_QWEN3_ASR_TOKENIZER_PATH)
+                    .map { qwen3AsrPathKey(it, model.id) })
             }
+            add(listOf(KEY_QWEN3_FORCED_ALIGNER_PATH))
+            add(listOf(KEY_VAD_MODEL_PATH))
+            LLM_MODEL_FAMILIES.forEach { add(listOfNotNull(llmModelPathKey(it))) }
+            add(listOf(KEY_DEMIX_GENERAL_MODEL_URI))
+            add(listOf(KEY_DEMIX_VOCALS_MODEL_URI, KEY_DEMIX_DRUMS_MODEL_URI,
+                KEY_DEMIX_BASS_MODEL_URI, KEY_DEMIX_OTHER_MODEL_URI))
         }
-        // Punctuation splitting is a timeline setting. Export its effective
-        // values for every model that owns a timeline key so a backup also
-        // carries the defaults when the user has not opened that settings
-        // page yet. Parakeet variants intentionally share one key.
-        listOf(
-            ASR_MODEL_SENSEVOICE,
-            ASR_MODEL_HAAS,
-            ASR_MODEL_PARAKEET_TDT,
-            ASR_MODEL_PARAKEET_CTC_JA,
-            ASR_MODEL_QWEN3_ASR,
-            ASR_MODEL_FUNASR_NANO
-        ).forEach { type ->
-            timelineKey("token_merge_punctuation_split_enabled", type)?.let { key ->
-                snapshot[key] = isSpeechTokenTimestampPunctuationSplitEnabled(type)
-            }
-            timelineKey("token_merge_split_punctuation", type)?.let { key ->
-                val selected = JSONArray()
-                getSpeechTokenTimestampSplitPunctuation(type).forEach(selected::put)
-                snapshot[key] = selected.toString()
-            }
-        }
-        // Include effective local LLM values even when the user has never
-        // opened the LLM settings page and the defaults are not persisted yet.
-        snapshot[KEY_LLM_REPACK_ENABLED] = isLlmRepackEnabled()
-        snapshot[KEY_LLM_CONTEXT_SIZE] = getLlmContextSize()
-        snapshot[KEY_LLM_THINKING_BUDGET] = getLlmThinkingBudget()
-        snapshot[KEY_LLM_TEMPERATURE] = getLlmTemperature()
-        snapshot[KEY_LLM_TOP_P] = getLlmTopP()
-        snapshot[KEY_LLM_REPETITION_PENALTY] = getLlmRepetitionPenalty()
-        // Include effective Demucs/ONNX runtime values even when the user has
-        // never opened the vocal separation settings page.
-        snapshot[KEY_DEMIX_ORT_INTRA_OP_THREADS] = getDemixOrtIntraOpThreads()
-        snapshot[KEY_DEMIX_ORT_CHUNK_PARALLEL] = isDemixOrtChunkParallelEnabled()
-        snapshot[KEY_DEMIX_ORT_GRAPH_OPTIMIZATION] = isDemixOrtGraphOptimizationEnabled()
-        snapshot[KEY_DEMIX_ORT_CPU_ARENA] = isDemixOrtCpuArenaEnabled()
-        return snapshot
     }
 
-    /** Restore primitive settings after the caller has filtered path-like values. */
-    fun restoreSettingsSnapshot(values: Map<String, Any?>) {
+    /** Export effective defaults even if the corresponding screen has never been opened. */
+    fun exportSettingsSnapshot(): Map<String, Any> = snapshotFields(getAiProviders()).export()
+
+    private fun snapshotFields(providers: List<AiProviderConfig.Provider>) = SettingsSnapshotFields().apply {
+        field(KEY_DEFAULT_ENCODING, { getDefaultEncodingOrNull()?.name() ?: AUTO_ENCODING }) {
+            it == AUTO_ENCODING || runCatching { Charset.isSupported(it) }.getOrDefault(false)
+        }
+        field(KEY_THEME_MODE, ::getThemeMode) { it in setOf(THEME_LIGHT, THEME_DARK, THEME_SYSTEM) }
+        field(KEY_CHECK_UPDATES_ON_STARTUP, ::shouldCheckUpdatesOnStartup)
+        field(KEY_WAVEFORM_CACHE_LOCATION, ::getWaveformCacheLocation) {
+            it == WAVEFORM_CACHE_APP || it == WAVEFORM_CACHE_SOURCE
+        }
+        field(KEY_LOOP_SELECTED_SUBTITLE, ::isLoopSelectedSubtitleEnabled)
+        field(KEY_SELECT_PLAYING_SUBTITLE, ::isSelectPlayingSubtitleEnabled)
+        field(KEY_HARDWARE_DECODING, ::isHardwareDecodingEnabled)
+        field(KEY_SUBTITLE_COLOR, ::getSubtitleColor)
+        field(KEY_SHOW_ALL_FILE_TYPES, ::isShowAllFileTypesEnabled)
+        field(KEY_SHOW_HIDDEN_FILES, ::isShowHiddenFilesEnabled)
+        field(KEY_SHOW_FULL_FILE_NAMES, ::isShowFullFileNamesEnabled)
+        field(KEY_FILE_SORT_FIELD, { getFileSortField().name }) { name -> FileSortField.entries.any { it.name == name } }
+        field(KEY_FILE_SORT_DIRECTION, { getFileSortDirection().name }) { name ->
+            FileSortDirection.entries.any { it.name == name }
+        }
+        field(KEY_FILE_VIEW_MODE, { getFileViewMode().name }) { name -> FileBrowserViewMode.entries.any { it.name == name } }
+        field(KEY_PRESERVE_OUTPUT_DIRECTORIES, ::isOutputDirectoryPersistenceEnabled)
+        outputTools.forEach { tool ->
+            field(saveToSourceDirectoryKey(tool), { isSaveToSourceDirectoryEnabled(tool) })
+            field(outputDirectoryKey(tool), { prefs.getString(outputDirectoryKey(tool), null) })
+        }
+        // References and history are optional. Do not erase local resources absent on the source.
+        modelPathGroups.flatten().forEach { key -> field(key, { prefs.getString(key, null) }) }
+        field(KEY_RECENT_SUBTITLE_COLORS, { prefs.getString(KEY_RECENT_SUBTITLE_COLORS, null) }) {
+            runCatching { JSONArray(it) }.isSuccess
+        }
+        field(KEY_BATCH_RENAME_HISTORY, { prefs.getString(KEY_BATCH_RENAME_HISTORY, null) }) {
+            runCatching { JSONArray(it) }.isSuccess
+        }
+        field(KEY_TTS_ENGINE, ::getTtsEngine)
+        field(KEY_TTS_LANGUAGE, ::getTtsLanguage) {
+            it in setOf(TTS_LANGUAGE_AUTO, TTS_LANGUAGE_SYSTEM, TTS_LANGUAGE_CHINESE, TTS_LANGUAGE_JAPANESE, TTS_LANGUAGE_ENGLISH)
+        }
+        field(KEY_PAGE_TRANSLATION_SOURCE, { getPageTranslationOptions().source?.tag.orEmpty() }) {
+            it.isEmpty() || PageTranslationLanguage.fromTag(it) != null
+        }
+        field(KEY_PAGE_TRANSLATION_TARGET, { getPageTranslationOptions().target.tag }) {
+            PageTranslationLanguage.fromTag(it) != null
+        }
+        field(KEY_DEMIX_MODEL_TYPE, ::getDemixModelType) { it == DEMIX_MODEL_GENERAL || it == DEMIX_MODEL_FT }
+        field(KEY_DEMIX_ORT_INTRA_OP_THREADS, ::getDemixOrtIntraOpThreads) {
+            it in MIN_DEMIX_ORT_INTRA_OP_THREADS..MAX_DEMIX_ORT_INTRA_OP_THREADS
+        }
+        field(KEY_DEMIX_ORT_CHUNK_PARALLEL, ::isDemixOrtChunkParallelEnabled)
+        field(KEY_DEMIX_ORT_GRAPH_OPTIMIZATION, ::isDemixOrtGraphOptimizationEnabled)
+        field(KEY_DEMIX_ORT_CPU_ARENA, ::isDemixOrtCpuArenaEnabled)
+        aiFields(providers)
+        speechFields()
+    }
+
+    private fun SettingsSnapshotFields.aiFields(providers: List<AiProviderConfig.Provider>) {
+        val knownProvider = { id: String -> providers.any { it.id == id } }
+        field(KEY_AI_CUSTOM_PROVIDERS, { CustomAiProviders.encode(providers) })
+        field(KEY_AI_PROVIDER, ::getAiProvider, knownProvider)
+        field(KEY_AI_TRANSLATION_PROVIDER, ::getAiTranslationProvider, knownProvider)
+        field(KEY_AI_PUNCTUATION_PROVIDER, ::getAiPunctuationProvider, knownProvider)
+        field(KEY_AI_TARGET_LANGUAGE, ::getAiTargetLanguage)
+        field(KEY_AI_CUSTOM_PROMPT, ::getAiCustomPrompt)
+        field(KEY_AI_PUNCTUATION_CUSTOM_PROMPT, ::getAiPunctuationCustomPrompt)
+        field(KEY_AI_SUBTITLE_CONCURRENT_FILES, ::getAiSubtitleConcurrentFiles) { it >= 0 }
+        field(KEY_LLM_MODEL_FAMILY, ::getLlmModelFamily) { it in LLM_MODEL_FAMILIES }
+        field(KEY_LLM_REPACK_ENABLED, ::isLlmRepackEnabled)
+        field(KEY_LLM_CONTEXT_SIZE, ::getLlmContextSize) { it in 1024..32768 }
+        field(KEY_LLM_THINKING_BUDGET, ::getLlmThinkingBudget) { it in 64..32768 }
+        field(KEY_LLM_TEMPERATURE, ::getLlmTemperature) { it in 0f..2f }
+        field(KEY_LLM_TOP_P, ::getLlmTopP) { it in 0f..1f }
+        field(KEY_LLM_REPETITION_PENALTY, ::getLlmRepetitionPenalty) { it in 1f..2f }
+        val knownLevel = { level: String -> AiProviderConfig.ReasoningLevel.entries.any { it.name == level } }
+        providers.forEach { provider ->
+            val id = provider.id
+            fun scoped(key: String) = if (provider.isUserAdded) providerKey(key, id) else key
+            val countKey = if (id == AiProviderConfig.LOCAL) KEY_LLM_SUBTITLES_PER_REQUEST
+                else providerKey(KEY_AI_SUBTITLES_PER_REQUEST, id)
+            field(countKey, { getAiSubtitlesPerRequest(id) }) {
+                it == normalizeAiSubtitlesPerRequest(provider.templateId, it)
+            }
+            if (provider.isLocal) {
+                field(scoped(KEY_AI_LOCAL_TRANSLATION_THINKING), { isAiLocalTranslationThinkingEnabled(id) })
+                field(scoped(KEY_AI_LOCAL_PUNCTUATION_THINKING), { isAiLocalPunctuationThinkingEnabled(id) })
+            } else {
+                if (provider.customEndpoint) field(scoped(KEY_AI_CUSTOM_BASE_URL), { getAiBaseUrl(id) })
+                field(providerKey(KEY_AI_MODEL, id), { getAiModel(id) })
+                field(providerKey(KEY_AI_PUNCTUATION_MODEL, id), { getAiPunctuationModel(id) })
+                field(providerKey(KEY_AI_REASONING_LEVEL, id), { getAiReasoningLevel(id).name }, knownLevel)
+                field(providerKey(KEY_AI_PUNCTUATION_REASONING_LEVEL, id), { getAiPunctuationReasoningLevel(id).name }, knownLevel)
+            }
+        }
+        // Legacy unscoped model selection is still read for SiliconFlow.
+        field(KEY_AI_MODEL, { prefs.getString(KEY_AI_MODEL, null) })
+    }
+
+    private fun SettingsSnapshotFields.speechFields() {
+        field(KEY_ASR_MODEL_TYPE, ::getAsrModelType) { it in ASR_MODEL_TYPES }
+        field(KEY_SENSEVOICE_PROVIDER, ::getSenseVoiceProvider) { it == SENSEVOICE_PROVIDER_CPU || it == SENSEVOICE_PROVIDER_NPU }
+        field(KEY_SENSEVOICE_PARALLEL_RECOGNITION, ::isSenseVoiceParallelRecognitionEnabled)
+        field(KEY_SENSEVOICE_NPU_DURATION_SECONDS, ::getSenseVoiceNpuDurationSeconds) { it == 5 || it == 10 }
+        field(KEY_QWEN3_ASR_MODEL_VARIANT, ::getQwen3AsrModelVariant) { id ->
+            ModelDownloader.QWEN3_ASR_MODELS.any { it.id == id }
+        }
+        field(KEY_QWEN3_ASR_HOTWORDS_ENABLED, ::isQwen3AsrHotwordsEnabled)
+        field(KEY_QWEN3_ASR_HOTWORDS_TEXT, ::getQwen3AsrHotwordsText)
+        field(KEY_FUNASR_NANO_HOTWORDS_ENABLED, ::isFunAsrNanoHotwordsEnabled)
+        field(KEY_FUNASR_NANO_HOTWORDS_TEXT, ::getFunAsrNanoHotwordsText)
+        field(KEY_QUICK_TRANSCRIBE_SOURCE_LANGUAGE, ::getQuickTranscribeSourceLanguageId) {
+            AsrLanguageCatalog.isKnownId(it) || AsrLanguageCatalog.isKnownLabel(it)
+        }
+        field(KEY_STT_WHISPER_THREADS, ::getSpeechWhisperThreads) { it in 1..8 }
+        field(KEY_STT_HOTWORDS_ENABLED, ::isSpeechHotwordsEnabled)
+        field(KEY_STT_HOTWORDS, ::getSpeechHotwords)
+        field(KEY_STT_HOTWORDS_SCORE, ::getSpeechHotwordsScore) { it in 0.5f..5f }
+        field(KEY_VAD_USE_BUILT_IN_MODEL, ::isVadUseBuiltInModel)
+        field(KEY_VAD_THRESHOLD, ::getVadThreshold) { it in 0.01f..0.9f }
+        field(KEY_VAD_MIN_SILENCE_DURATION, ::getVadMinSilenceDuration) { it in 0.01f..2f }
+        field(KEY_VAD_MIN_SPEECH_DURATION, ::getVadMinSpeechDuration) { it in 0.01f..1f }
+        field(KEY_VAD_MAX_SPEECH_DURATION, ::getVadMaxSpeechDuration) { it in 1f..60f }
+        field(KEY_STT_VAD_MERGE_ENABLED, ::isSpeechVadMergeEnabled)
+        field(KEY_STT_VAD_MERGE_GAP_MS, ::getSpeechVadMergeGapMs) { it in 0..5000 }
+        field(KEY_STT_SECONDARY_VAD_MODE, ::getSpeechSecondaryVadMode) {
+            it in setOf(SECONDARY_VAD_MODE_NONE, SECONDARY_VAD_MODE_UNCOVERED, SECONDARY_VAD_MODE_WITHIN_SEGMENTS)
+        }
+        field(KEY_STT_SECONDARY_VAD_THRESHOLD, ::getSpeechSecondaryVadThreshold) { it in 0.01f..0.9f }
+        field(KEY_STT_SECONDARY_VAD_MIN_SILENCE_DURATION, ::getSpeechSecondaryVadMinSilenceDuration) { it in 0.01f..2f }
+        field(KEY_STT_SECONDARY_VAD_MIN_SPEECH_DURATION, ::getSpeechSecondaryVadMinSpeechDuration) { it in 0.01f..1f }
+        field(KEY_STT_SECONDARY_VAD_MAX_SPEECH_DURATION, ::getSpeechSecondaryVadMaxSpeechDuration) { it in 1f..60f }
+        field(KEY_STT_SECONDARY_VAD_MERGE_ENABLED, ::isSpeechSecondaryVadMergeEnabled)
+        field(KEY_STT_SECONDARY_VAD_MERGE_GAP_MS, ::getSpeechSecondaryVadMergeGapMs) { it in 0..5000 }
+        ASR_MODEL_TYPES.distinctBy(::timelineModel).forEach { type ->
+            val fixedKey = timelineKey("fixed_segment_seconds", type) ?: KEY_STT_FIXED_SEGMENT_SECONDS
+            field(fixedKey, { getSpeechFixedSegmentSeconds(type) }) { it in getSpeechFixedSegmentSecondsRange(type) }
+            speechVadDynamicPaddingKey(type)?.let { field(it, { isSpeechVadDynamicPaddingEnabled(type) }) }
+            senseVoiceTimelineKey(type)?.let { field(it, { senseVoiceTimelinePreference(type) }) }
+            val model = timelineModel(type) ?: return@forEach
+            val prefix = "$KEY_ASR_TIMELINE_PREFIX${model}_"
+            field(prefix + "vad_enabled", { isAsrVadTimestampEnabled(type) })
+            field(prefix + "fixed_vad_segmentation", { isSpeechFixedVadSegmentationEnabled(type) })
+            field(prefix + "token_enabled", { tokenTimestampPreference(type) })
+            field(prefix + "token_merge_enabled", { isSpeechTokenTimestampMergeEnabled(type) })
+            field(prefix + "token_merge_gap_ms", { getSpeechTokenTimestampMergeGapMs(type) }) { it in 0..5000 }
+            field(prefix + "token_smart_merge_enabled", { isSpeechTokenTimestampSmartMergeEnabled(type) })
+            field(prefix + "token_merge_length_filter_enabled", { isSpeechTokenTimestampLongSegmentFilterEnabled(type) })
+            field(prefix + "token_merge_max_characters", { getSpeechTokenTimestampMergeMaxCharacters(type) }) { it in 15..50 }
+            field(prefix + "token_merge_punctuation_split_enabled", { isSpeechTokenTimestampPunctuationSplitEnabled(type) })
+            field(prefix + "token_merge_split_punctuation", { JSONArray(getSpeechTokenTimestampSplitPunctuation(type)).toString() }) {
+                runCatching {
+                    val marks = JSONArray(it)
+                    (0 until marks.length()).all { index -> marks.opt(index) in AsrPunctuationOptions.choices }
+                }.getOrDefault(false)
+            }
+        }
+        // Keep older version 1 snapshots that predate per-model timeline keys readable.
+        field(KEY_STT_VAD_DYNAMIC_PADDING_ENABLED, { prefs.getBoolean(KEY_STT_VAD_DYNAMIC_PADDING_ENABLED, true) })
+        field(KEY_STT_TOKEN_TIMESTAMP_ENABLED, { prefs.getBoolean(KEY_STT_TOKEN_TIMESTAMP_ENABLED, true) })
+        field(KEY_STT_TOKEN_TIMESTAMP_MERGE_ENABLED, { prefs.getBoolean(KEY_STT_TOKEN_TIMESTAMP_MERGE_ENABLED, true) })
+        field(KEY_STT_TOKEN_TIMESTAMP_MERGE_GAP_MS, { prefs.getInt(KEY_STT_TOKEN_TIMESTAMP_MERGE_GAP_MS, 500) }) { it in 0..5000 }
+    }
+
+    /** Merge partial backups, rejecting unknown keys and mismatches before changing preferences. */
+    fun restoreSettingsSnapshot(values: Map<String, Any?>): Int {
+        val restoredProviders = (values[KEY_AI_CUSTOM_PROVIDERS] as? String)?.let(CustomAiProviders::decodeBackup)
+        val fields = snapshotFields(AiProviderConfig.providers + (restoredProviders ?: getCustomAiProviders()))
         val editor = prefs.edit()
-        val restoredProviders = (values[KEY_AI_CUSTOM_PROVIDERS] as? String)?.let(CustomAiProviders::decode)
         if (restoredProviders != null) {
             val restoredIds = restoredProviders.map { it.id }.toSet()
             getCustomAiProviders().filter { it.id !in restoredIds }.forEach { provider ->
                 removeAiProviderPreferences(provider.id, editor)
             }
         }
+        var skipped = 0
         values.forEach { (key, value) ->
-            when (value) {
-                null -> editor.remove(key)
-                is String -> editor.putString(key, value)
-                is Boolean -> editor.putBoolean(key, value)
-                is Int -> editor.putInt(key, value)
-                is Long -> editor.putLong(key, value)
-                is Float -> editor.putFloat(key, value)
-                is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+            when {
+                !fields.accepts(key, value) -> skipped++
+                key == KEY_AI_CUSTOM_PROVIDERS -> if (restoredProviders == null) {
+                    skipped++
+                } else {
+                    editor.putString(key, CustomAiProviders.encode(restoredProviders))
+                }
+                value == null || (key == KEY_PAGE_TRANSLATION_SOURCE && value == "") -> editor.remove(key)
+                value is String -> editor.putString(key, value)
+                value is Boolean -> editor.putBoolean(key, value)
+                value is Int && key == KEY_LLM_THINKING_BUDGET -> {
+                    val context = (values[KEY_LLM_CONTEXT_SIZE] as? Int)?.takeIf { it in 1024..32768 }
+                        ?: getLlmContextSize()
+                    editor.putInt(key, value.coerceAtMost(context))
+                }
+                value is Int -> editor.putInt(key, value)
+                value is Float -> editor.putFloat(key, value)
             }
         }
-        restoredProviders?.let { editor.putString(KEY_AI_CUSTOM_PROVIDERS, CustomAiProviders.encode(it)) }
+        editor.apply()
+        return skipped
+    }
+
+    /** Remove preferences, retaining resources, provider identities, endpoints and history. */
+    internal fun resetToDefaults() {
+        val preserved = modelPathGroups.flatten().toSet() + setOf(
+            KEY_AI_CUSTOM_PROVIDERS, KEY_AI_CUSTOM_BASE_URL, KEY_BATCH_RENAME_HISTORY, KEY_RECENT_SUBTITLE_COLORS
+        )
+        val editor = prefs.edit()
+        snapshotFields(getAiProviders()).keys.forEach { key ->
+            if (key !in preserved && !key.startsWith(KEY_OUTPUT_DIRECTORY_PREFIX) &&
+                !key.startsWith("${KEY_AI_CUSTOM_BASE_URL}_")
+            ) editor.remove(key)
+        }
+        // An external model path otherwise implicitly disables the built-in VAD.
+        if (prefs.contains(KEY_VAD_MODEL_PATH)) editor.putBoolean(KEY_VAD_USE_BUILT_IN_MODEL, true)
         editor.apply()
     }
 
@@ -1547,6 +1709,11 @@ class SettingsManager private constructor(context: Context) {
     fun isSpeechTokenTimestampEnabled(type: String = getAsrModelType()): Boolean {
         if (isAsrVadTimestampEnabled(type)) return false
         if (isSenseVoiceTimelineEnabled(type)) return false
+        return tokenTimestampPreference(type)
+    }
+
+    // VAD and SenseVoice temporarily mask the underlying choices. Back up the choices themselves.
+    private fun tokenTimestampPreference(type: String): Boolean {
         val key = timelineKey("token_enabled", type) ?: return false
         val fallback = when (type) {
             ASR_MODEL_SENSEVOICE -> prefs.getBoolean(KEY_STT_TOKEN_TIMESTAMP_ENABLED, true)
@@ -1571,9 +1738,12 @@ class SettingsManager private constructor(context: Context) {
         else -> null
     }
 
-    fun isSenseVoiceTimelineEnabled(type: String): Boolean {
+    fun isSenseVoiceTimelineEnabled(type: String): Boolean =
+        !isAsrVadTimestampEnabled(type) && senseVoiceTimelinePreference(type)
+
+    private fun senseVoiceTimelinePreference(type: String): Boolean {
         val key = senseVoiceTimelineKey(type) ?: return false
-        return !isAsrVadTimestampEnabled(type) && prefs.getBoolean(key, type == ASR_MODEL_QWEN3_ASR)
+        return prefs.getBoolean(key, type == ASR_MODEL_QWEN3_ASR)
     }
 
     fun setSenseVoiceTimelineEnabled(type: String, enabled: Boolean) {

@@ -44,6 +44,7 @@ import com.subtitleedit.model.FileSortField
 import com.subtitleedit.ui.components.AppDialog
 import com.subtitleedit.ui.components.AppLazyListScrollbar
 import com.subtitleedit.util.FileTypePolicy
+import com.subtitleedit.util.SettingsBackupManager
 import com.subtitleedit.util.SharedFileCache
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -62,8 +63,9 @@ internal fun MediaFolderCategoryContent(
 ) {
     val context = LocalContext.current
     val preferences = remember(context) { MediaFolderPreferences(context) }
-    var options by remember(preferences) { mutableStateOf(preferences.loadViewOptions()) }
-    var order by remember(preferences) { mutableStateOf(preferences.loadOrder()) }
+    val settingsRevision by SettingsBackupManager.audioModeSettingsRevision.collectRetainedPageState(isActive)
+    var options by remember(preferences, settingsRevision) { mutableStateOf(preferences.loadViewOptions()) }
+    var order by remember(preferences, settingsRevision) { mutableStateOf(preferences.loadOrder()) }
     var query by rememberSaveable { mutableStateOf("") }
     var folderStack by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }

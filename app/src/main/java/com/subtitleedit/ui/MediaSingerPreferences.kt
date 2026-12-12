@@ -76,9 +76,18 @@ internal class MediaSingerPreferences(context: Context, role: MediaCreditRole = 
         )
     }
 
-    override fun restoreSettingsSnapshot(values: Map<String, Any>) {
-        preferences.restoreSettingsSnapshot(values, exportSettingsSnapshot())
-    }
+    override fun restoreSettingsSnapshot(values: Map<String, Any>): Int =
+        preferences.restoreSettingsSnapshot(values, exportSettingsSnapshot()) { key, value ->
+            when (key) {
+                "more_info" -> SingerMoreInfo.entries.any { it.name == value }
+                "sort_field" -> SingerSortField.entries.any { it.name == value }
+                "album_sort_field" -> AlbumSortField.entries.any { it.name == value }
+                "track_sort_field" -> AlbumTrackSortField.entries.any { it.name == value }
+                else -> true
+            }
+        }
+
+    override fun resetToDefaults() = preferences.edit().clear().apply()
 
     private inline fun <reified T : Enum<T>> enumPreference(key: String, fallback: T): T =
         preferences.getString(key, null)?.let { stored ->

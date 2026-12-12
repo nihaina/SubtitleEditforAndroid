@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
@@ -181,10 +182,24 @@ class SettingsPageLayoutTest {
         restoration.emulateSavedInstanceStateRestore()
         row.assertIsDisplayed()
         assertEquals(before, row.fetchSemanticsNode().boundsInRoot)
+        val reset = compose.onNodeWithText(compose.activity.getString(R.string.settings_reset_defaults))
+        val buttons = listOf(row, compose.onNodeWithText(restore), reset)
+            .map { it.assertIsDisplayed().getUnclippedBoundsInRoot() }
+        buttons.zipWithNext().forEach { (left, right) ->
+            assertEquals(left.top, right.top)
+            assertEquals(left.bottom, right.bottom)
+            assertTrue(right.left - left.right in 1.dp..3.dp)
+            assertEquals((left.right - left.left).value, (right.right - right.left).value, 1f)
+        }
         row.performClick()
         compose.onNodeWithText(compose.activity.getString(R.string.settings_backup_continue)).performClick()
         compose.onNodeWithText(restore).assertIsDisplayed().performClick()
+        reset.assertIsDisplayed().performClick()
+        compose.onNodeWithText(compose.activity.getString(R.string.cancel)).performClick()
         compose.runOnIdle { assertEquals(listOf("translation", "backup", "restore"), actions) }
+        reset.performClick()
+        compose.onNodeWithText(compose.activity.getString(R.string.settings_reset_confirm)).performClick()
+        compose.runOnIdle { assertEquals(listOf("translation", "backup", "restore", "reset"), actions) }
     }
 
     private fun checkHardwareDecodingSwitch() {
@@ -220,6 +235,7 @@ class SettingsPageLayoutTest {
                         onConfirmSoftwareDirectory = {}, onCancelSoftwareDirectory = {},
                         onCacheClear = {}, onEmptyCacheClear = {},
                         onBackup = { actions += "backup" }, onRestore = { actions += "restore" },
+                        onResetDefaults = { actions += "reset" },
                         onOpenPlayerSubtitleSettings = onOpenPlayerSubtitleSettings,
                     )
                 }

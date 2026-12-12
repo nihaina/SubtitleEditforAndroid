@@ -6,12 +6,99 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import java.io.File
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class SettingsBackupManagerTest {
+
+    @Test
+    fun untouchedTimelineAndEditorDefaultsReplaceDifferentPreferences() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = SettingsManager.getInstance(context)
+        val prefs = context.getSharedPreferences("subtitle_edit_settings", Context.MODE_PRIVATE)
+        val keys = listOf(
+            "asr_timeline_haas_vad_enabled", "asr_timeline_haas_token_enabled",
+            "asr_timeline_haas_fixed_segment_seconds", "asr_timeline_funasr_nano_fixed_segment_seconds",
+            "asr_timeline_funasr_nano_token_enabled", "funasr_nano_sensevoice_timeline_enabled",
+            "asr_timeline_qwen3_asr_token_enabled", "qwen3_asr_sensevoice_timeline_enabled",
+            "asr_timeline_funasr_nano_vad_enabled", "asr_timeline_qwen3_asr_vad_enabled",
+            "theme_mode", "stt_whisper_threads", "funasr_nano_hotwords_text", "default_encoding"
+        )
+        val original = keys.associateWith(prefs.all::get)
+        try {
+            prefs.edit().apply { keys.forEach(::remove) }.apply()
+            val defaults = JSONObject(SettingsBackupManager.export(context)).getJSONObject("settings")
+            val partial = JSONObject().apply { keys.forEach { put(it, defaults.getJSONObject(it)) } }
+            settings.setAsrVadTimestampEnabled(SettingsManager.ASR_MODEL_HAAS, false)
+            settings.setSpeechTokenTimestampEnabled(false, SettingsManager.ASR_MODEL_HAAS)
+            settings.setSpeechFixedSegmentSeconds(8, SettingsManager.ASR_MODEL_HAAS)
+            settings.setSenseVoiceTimelineEnabled(SettingsManager.ASR_MODEL_FUNASR_NANO, true)
+            settings.setSpeechFixedSegmentSeconds(9, SettingsManager.ASR_MODEL_FUNASR_NANO)
+            settings.setSpeechTokenTimestampEnabled(true, SettingsManager.ASR_MODEL_QWEN3_ASR)
+            settings.setThemeMode(SettingsManager.THEME_DARK)
+            settings.setSpeechWhisperThreads(7)
+            settings.setFunAsrNanoHotwordsText("test")
+            settings.setDefaultEncoding(Charsets.UTF_8)
+
+            val result = SettingsBackupManager.restore(context, JSONObject()
+                .put("schemaVersion", 1).put("settings", partial).toString())
+
+            assertEquals(0, result.skippedCount)
+            assertTrue(settings.isAsrVadTimestampEnabled(SettingsManager.ASR_MODEL_HAAS))
+            assertEquals(5, settings.getSpeechFixedSegmentSeconds(SettingsManager.ASR_MODEL_HAAS))
+            settings.setAsrVadTimestampEnabled(SettingsManager.ASR_MODEL_HAAS, false)
+            assertTrue(settings.isSpeechTokenTimestampEnabled(SettingsManager.ASR_MODEL_HAAS))
+            assertTrue(settings.isSpeechTokenTimestampEnabled(SettingsManager.ASR_MODEL_FUNASR_NANO))
+            assertEquals(7, settings.getSpeechFixedSegmentSeconds(SettingsManager.ASR_MODEL_FUNASR_NANO))
+            assertTrue(settings.isQwen3AsrSenseVoiceTimelineEnabled())
+            assertEquals(SettingsManager.THEME_SYSTEM, settings.getThemeMode())
+            assertEquals(4, settings.getSpeechWhisperThreads())
+            assertEquals("", settings.getFunAsrNanoHotwordsText())
+            assertTrue(settings.isDefaultEncodingAutomatic())
+        } finally {
+            settings.restoreSettingsSnapshot(original)
+        }
+    }
+
+    @Test
+    fun malformedValuesAndIncompleteModelsLeaveExistingPreferencesIntact() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = SettingsManager.getInstance(context)
+        val prefs = context.getSharedPreferences("subtitle_edit_settings", Context.MODE_PRIVATE)
+        val directory = File.createTempFile("empty-model", ".tmp", context.cacheDir)
+        check(directory.delete() && directory.mkdir())
+        val variant = settings.getQwen3AsrModelVariant()
+        val graph = File(directory, "test.onnx").apply { writeText("test") }
+        fun typed(type: String, value: Any) = JSONObject().put("type", type).put("value", value)
+        val input = JSONObject()
+            .put("hardware_decoding_enabled", typed("string", "false"))
+            .put("show_hidden_files", typed("boolean", "true"))
+            .put("theme_mode", typed("string", "unknown"))
+            .put("llm_temperature", typed("float", "NaN"))
+            .put("stt_whisper_threads", typed("int", 100))
+            .put("funasr_nano_model_path", typed("string", directory.path))
+            .put("qwen3_asr_tokenizer_path.$variant", typed("string", directory.path))
+            .put("qwen3_forced_aligner_path", typed("string", graph.path))
+            .put("haas_encoder_path", typed("string", graph.path))
+            .put("haas_decoder_path", typed("string", File(directory, "missing").path))
+            .put("ai_custom_providers", typed("string", "[{}]"))
+            .put("unknown_key", typed("boolean", true))
+        val before = prefs.all
+        try {
+            val result = SettingsBackupManager.restore(context, JSONObject()
+                .put("schemaVersion", 1).put("settings", input).toString())
+            assertEquals(input.length(), result.skippedCount)
+            assertEquals(before, prefs.all)
+            assertFalse(prefs.contains("unknown_key"))
+        } finally {
+            graph.delete()
+            directory.delete()
+        }
+    }
 
     @Test
     fun hardwareDecodingDefaultsToEnabledAndSurvivesBackupRestore() {
