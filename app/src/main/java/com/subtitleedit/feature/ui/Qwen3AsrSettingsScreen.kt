@@ -90,6 +90,10 @@ fun Qwen3AsrSettingsScreen(
             verticalAlignment = Alignment.Top,
             modifier = Modifier.fillMaxWidth().weight(1f).testTag("qwen3-asr-settings-pager"),
         ) { page ->
+            if (page == 1 && isFunAsrNano) {
+                FunAsrNanoHotwordsSettings(settingsManager, refreshKey, pager.currentPage == 1)
+                return@HorizontalPager
+            }
             Column(
                 modifier = Modifier.fillMaxSize()
                     .verticalScroll(rememberScrollState())
@@ -106,7 +110,7 @@ fun Qwen3AsrSettingsScreen(
                         onOpenVadSettings = onOpenVadSettings,
                     )
                 } else {
-                    Qwen3AsrHotwordsSettings(settingsManager, refreshKey, isFunAsrNano)
+                    Qwen3AsrHotwordsSettings(settingsManager, refreshKey)
                 }
             }
         }
@@ -114,12 +118,12 @@ fun Qwen3AsrSettingsScreen(
 }
 
 @Composable
-private fun Qwen3AsrHotwordsSettings(settingsManager: SettingsManager, refreshKey: Int, isFunAsrNano: Boolean) {
-    var enabled by remember(settingsManager, refreshKey, isFunAsrNano) {
-        mutableStateOf(if (isFunAsrNano) settingsManager.isFunAsrNanoHotwordsEnabled() else settingsManager.isQwen3AsrHotwordsEnabled())
+private fun Qwen3AsrHotwordsSettings(settingsManager: SettingsManager, refreshKey: Int) {
+    var enabled by remember(settingsManager, refreshKey) {
+        mutableStateOf(settingsManager.isQwen3AsrHotwordsEnabled())
     }
-    var hotwords by remember(settingsManager, refreshKey, isFunAsrNano) {
-        mutableStateOf(if (isFunAsrNano) settingsManager.getFunAsrNanoHotwordsText() else settingsManager.getQwen3AsrHotwordsText())
+    var hotwords by remember(settingsManager, refreshKey) {
+        mutableStateOf(settingsManager.getQwen3AsrHotwordsText())
     }
     var showHelp by rememberSaveable { mutableStateOf(false) }
 
@@ -129,8 +133,7 @@ private fun Qwen3AsrHotwordsSettings(settingsManager: SettingsManager, refreshKe
             checked = enabled,
             onCheckedChange = {
                 enabled = it
-                if (isFunAsrNano) settingsManager.setFunAsrNanoHotwordsEnabled(it)
-                else settingsManager.setQwen3AsrHotwordsEnabled(it)
+                settingsManager.setQwen3AsrHotwordsEnabled(it)
             },
         )
         SettingsTileCard(grouped = true) {
@@ -138,8 +141,7 @@ private fun Qwen3AsrHotwordsSettings(settingsManager: SettingsManager, refreshKe
                 value = hotwords,
                 onValueChange = {
                     hotwords = it
-                    if (isFunAsrNano) settingsManager.setFunAsrNanoHotwordsText(it)
-                    else settingsManager.setQwen3AsrHotwordsText(it)
+                    settingsManager.setQwen3AsrHotwordsText(it)
                 },
                 label = { Text(stringResource(R.string.qwen3_asr_hotwords)) },
                 minLines = 4,
@@ -159,7 +161,7 @@ private fun Qwen3AsrHotwordsSettings(settingsManager: SettingsManager, refreshKe
     if (showHelp) {
         AppAlertDialog(
             title = stringResource(R.string.qwen3_asr_hotwords_help_title),
-            message = stringResource(if (isFunAsrNano) R.string.funasr_nano_hotwords_help_message else R.string.qwen3_asr_hotwords_help_message),
+            message = stringResource(R.string.qwen3_asr_hotwords_help_message),
             onConfirm = { showHelp = false },
             onDismiss = { showHelp = false },
         )

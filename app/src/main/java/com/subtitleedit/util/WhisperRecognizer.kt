@@ -45,6 +45,7 @@ class WhisperRecognizer(
 
     private var recognizer: OfflineRecognizer? = null
     private var funAsrNanoRecognizer: FunAsrNanoRecognizer? = null
+    internal var onFunAsrHotwordsPrepared: ((FunAsrNanoHotwords.Usage) -> Unit)? = null
     private var vad: Vad? = null
     private var secondaryVad: Vad? = null
     private var qwenBudget: Qwen3AsrBudget? = null
@@ -188,7 +189,12 @@ class WhisperRecognizer(
                 require(FunAsrNanoModel.isComplete(directory)) {
                     "请重新导入 Fun-ASR-Nano 完整 INT8 组件包"
                 }
-                funAsrNanoRecognizer = FunAsrNanoRecognizer(directory, settingsManager().getSpeechWhisperThreads())
+                val local = FunAsrNanoRecognizer(
+                    directory, settingsManager().getSpeechWhisperThreads(), language, qwen3AsrHotwords
+                )
+                funAsrNanoRecognizer = local
+                onFunAsrHotwordsPrepared?.invoke(local.hotwordUsage)
+                Log.i(TAG, "Fun-ASR-Nano 热词 ${local.hotwordUsage}")
                 if (useVad) initializeVadInstances()
                 return Result.success(Unit)
             }
@@ -931,8 +937,6 @@ class WhisperRecognizer(
         val local = checkNotNull(funAsrNanoRecognizer) { "Fun-ASR-Nano 识别器未初始化" }
         val result = local.recognize(
             audio = audio,
-            language = language.takeUnless { it == "自动检测" || it == "auto" },
-            hotwords = qwen3AsrHotwords,
             alignTokens = align,
             recoverText = ::recover,
             onAlignmentFailure = ::alignmentFailed,

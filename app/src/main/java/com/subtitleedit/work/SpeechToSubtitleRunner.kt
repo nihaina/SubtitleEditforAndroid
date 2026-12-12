@@ -167,7 +167,18 @@ internal class SpeechToSubtitleRunner(
             tokenTimestampExperiment = modelType == SettingsManager.ASR_MODEL_FUNASR_NANO &&
                 senseVoiceTimeline == null && request.useTokenTimeline,
             qwen3AsrHotwords = request.qwen3AsrHotwords,
-        )
+        ).also { recognizer ->
+            if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
+                recognizer.onFunAsrHotwordsPrepared = { usage ->
+                    val detail = when {
+                        usage.total == 0 -> string(R.string.speech_to_subtitle_not_enabled)
+                        usage.limited -> string(R.string.funasr_hotwords_limited, usage.used, usage.total, usage.tokens)
+                        else -> string(R.string.funasr_hotwords_active, usage.used, usage.tokens)
+                    }
+                    appendConfigLog(string(R.string.speech_to_subtitle_config_hotwords, detail))
+                }
+            }
+        }
 
     private fun recognizeWithTokenTimeline(
         pcmFile: File,

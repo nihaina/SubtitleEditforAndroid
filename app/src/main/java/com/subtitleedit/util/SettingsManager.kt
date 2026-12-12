@@ -1180,10 +1180,7 @@ class SettingsManager private constructor(context: Context) {
     }
 
     fun getFunAsrNanoHotwords(): String = if (isFunAsrNanoHotwordsEnabled()) {
-        getFunAsrNanoHotwordsText().lineSequence()
-            .map { it.trim() }
-            .filter(String::isNotEmpty)
-            .joinToString(",")
+        FunAsrNanoHotwords.parse(getFunAsrNanoHotwordsText()).joinToString(", ")
     } else ""
 
     fun getQwen3AsrModelVariant(): String =

@@ -13,6 +13,8 @@ import java.util.concurrent.CancellationException
 internal class FunAsrNanoRecognizer(
     private val modelDirectory: File,
     private val threads: Int,
+    language: String? = null,
+    hotwords: String = "",
 ) : Closeable {
     data class TokenSpan(val text: String, val startTimeMs: Long, val endTimeMs: Long)
     data class Result(val text: String, val tokens: List<TokenSpan>)
@@ -22,6 +24,8 @@ internal class FunAsrNanoRecognizer(
     private val sessions = FunAsrNanoSessions(::openSession)
     private val assets = File(modelDirectory, "assets")
     private val tokenizer = FunAsrNanoQwenTokenizer(File(assets, "qwen3-tokenizer"))
+    private val prompt = FunAsrNanoPrompt(language, hotwords, tokenizer::encode)
+    val hotwordUsage get() = prompt.usage
     private val ctcTokenizer by lazy { FunAsrNanoCtcTokenizer(File(assets, "multilingual.tiktoken")) }
 
     init {
@@ -37,8 +41,6 @@ internal class FunAsrNanoRecognizer(
 
     fun recognize(
         audio: FloatArray,
-        language: String? = null,
-        hotwords: String = "",
         alignTokens: Boolean = true,
         recoverText: (String) -> String = { it },
         onAlignmentFailure: (Exception) -> Unit = { throw it },
@@ -65,7 +67,7 @@ internal class FunAsrNanoRecognizer(
             }
             val audioTokenCount = (features.size + 7) / 8
             require(embeddings.size >= audioTokenCount * HIDDEN_SIZE) { "Fun-ASR-Nano 音频向量长度无效" }
-            val text = recoverText(generate(embeddings, audioTokenCount, language, hotwords, isCancelled))
+            val text = recoverText(generate(embeddings, audioTokenCount, isCancelled))
             if (text.isEmpty() || !alignTokens) return Result(text, emptyList())
             val spans = FunAsrNanoRecovery.attempt(onAlignmentFailure) {
                 val targets = ctcTokenizer.encode(text)
@@ -96,27 +98,13 @@ internal class FunAsrNanoRecognizer(
     private fun generate(
         audioEmbeddings: FloatArray,
         audioTokenCount: Int,
-        language: String?,
-        hotwords: String,
         isCancelled: () -> Boolean,
     ): String {
-        val prompt = buildString {
-            val words = hotwords.lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
-            if (words.isNotEmpty()) {
-                append("请结合上下文信息，更加准确地完成语音转写任务。如果没有相关信息，我们会留空。\n\n\n**上下文信息：**\n\n\n")
-                append("热词列表：[${words.joinToString(", ")}]\n")
-            }
-            append(if (language.isNullOrBlank() || language == "自动检测") "语音转写" else "语音转写成$language")
-            append('：')
-        }
-        val prefix = longArrayOf(IM_START) + tokenizer.encode("system\nYou are a helpful assistant.") +
-            longArrayOf(IM_END) + tokenizer.encode("\n") + longArrayOf(IM_START) + tokenizer.encode("user\n$prompt")
-        val suffix = longArrayOf(IM_END) + tokenizer.encode("\n") + longArrayOf(IM_START) + tokenizer.encode("assistant\n")
-        val ids = prefix + LongArray(audioTokenCount) + suffix
+        val ids = prompt.ids(audioTokenCount)
         val generated = mutableListOf<Int>()
         sessions["qwen3_embed_tokens.int8.onnx"].let { embedding ->
             val promptEmbedding = embedding.runIds(ids).also {
-                audioEmbeddings.copyInto(it, prefix.size * HIDDEN_SIZE, 0, audioTokenCount * HIDDEN_SIZE)
+                audioEmbeddings.copyInto(it, prompt.audioOffset * HIDDEN_SIZE, 0, audioTokenCount * HIDDEN_SIZE)
             }
             val size = ids.size
             val mask = FloatArray(size * size) { index ->
@@ -203,7 +191,6 @@ internal class FunAsrNanoRecognizer(
         private const val HIDDEN_SIZE = 1024
         private const val LAYERS = 28
         internal const val CTC_CLASSES = 60515
-        private const val IM_START = 151644L
         private const val IM_END = 151645L
         private fun checkCancelled(isCancelled: () -> Boolean) {
             if (isCancelled()) throw CancellationException("用户取消")

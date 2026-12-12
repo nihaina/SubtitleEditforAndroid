@@ -21,6 +21,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performClick
@@ -258,12 +259,33 @@ class AsrSettingsPresentationTest {
                 .performScrollTo().assertIsOff().assertIsNotEnabled()
             compose.runOnIdle { assertEquals(false, settings.isSpeechTokenTimestampEnabled(model)) }
             compose.onNodeWithTag("qwen3-asr-settings-pager").performTouchInput { swipeLeft() }
-            compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("USB DAC\n采样率")
+            compose.onNodeWithTag("qwen3-asr-hotwords-input").assertDoesNotExist()
+            compose.onNodeWithText(label(R.string.funasr_hotwords_import)).assertIsDisplayed()
+            compose.onNodeWithText(label(R.string.export)).assertIsNotEnabled()
+            val plus = compose.onNodeWithContentDescription(label(R.string.funasr_hotwords_add))
+            val field = compose.onNodeWithTag("funasr-hotword-input")
+            val add = compose.onNodeWithText(label(R.string.funasr_hotwords_add_action))
+            plus.performClick()
+            field.performTextReplacement("USB DAC,采样率")
+            add.assertIsNotEnabled()
+            field.performTextReplacement(" USB DAC ")
+            add.performClick()
+            compose.waitUntil(15_000) { settings.getFunAsrNanoHotwordsText() == "USB DAC" }
+            plus.performClick()
+            field.performTextReplacement("USB DAC")
+            add.assertIsNotEnabled()
+            field.performTextReplacement("采样率")
+            add.performClick()
+            compose.waitUntil(15_000) { settings.getFunAsrNanoHotwordsText() == "USB DAC\n采样率" }
+            assertEquals("", settings.getFunAsrNanoHotwords())
             compose.onNodeWithText(label(R.string.qwen3_asr_use_hotwords)).performScrollTo().performClick()
             compose.runOnIdle {
-                assertEquals("USB DAC,采样率", settings.getFunAsrNanoHotwords())
+                assertEquals("USB DAC, 采样率", settings.getFunAsrNanoHotwords())
                 assertEquals(qwenHotwords, settings.getQwen3AsrHotwordsText())
             }
+            compose.onNodeWithContentDescription(compose.activity.getString(R.string.funasr_hotwords_remove, "USB DAC"))
+                .performScrollTo().performClick()
+            compose.runOnIdle { assertEquals("采样率", settings.getFunAsrNanoHotwords()) }
         } finally {
             settings.setSpeechFixedSegmentSeconds(originalSeconds, model)
             settings.setSpeechFixedVadSegmentationEnabled(model, originalVadCuts)
