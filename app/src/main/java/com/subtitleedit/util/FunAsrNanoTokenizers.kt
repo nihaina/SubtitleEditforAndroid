@@ -1,10 +1,13 @@
 package com.subtitleedit.util
 
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.FloatBuffer
 import java.nio.charset.StandardCharsets
 import java.text.Normalizer
 import java.util.Base64
+import java.util.concurrent.CancellationException
 
 private const val UNICODE_WHITESPACE = "\\p{Z}\\u0009-\\u000D\\u0085"
 
@@ -71,6 +74,7 @@ internal class FunAsrNanoQwenTokenizer(directory: File) {
 internal class FunAsrNanoCtcTokenizer(file: File) {
     data class Token(val id: Int, val bytes: ByteArray, val start: Int, val end: Int)
     private val ranks = HashMap<String, Int>()
+    private val tokens = arrayOfNulls<String>(FunAsrNanoRecognizer.CTC_CLASSES)
     private val pattern = Regex(
         "'s|'t|'re|'ve|'m|'ll|'d| ?\\p{L}+| ?\\p{N}+| " +
             "[^$UNICODE_WHITESPACE\\p{L}\\p{N}]+|" +
@@ -83,7 +87,10 @@ internal class FunAsrNanoCtcTokenizer(file: File) {
                 val parts = line.split(' ', limit = 2)
                 require(parts.size == 2) { "CTC tokenizer 格式无效" }
                 val bytes = if (parts[0].all { it == '=' }) ByteArray(0) else Base64.getDecoder().decode(parts[0])
-                ranks[bytes.toString(StandardCharsets.ISO_8859_1)] = parts[1].trim().toInt()
+                val token = bytes.toString(StandardCharsets.ISO_8859_1)
+                val id = parts[1].trim().toInt()
+                ranks[token] = id
+                if (id in tokens.indices) tokens[id] = token
             }
         }
     }
@@ -111,6 +118,40 @@ internal class FunAsrNanoCtcTokenizer(file: File) {
             }
         }
         return result
+    }
+
+    fun greedyDecode(
+        logits: FloatBuffer,
+        frameCount: Int,
+        isCancelled: () -> Boolean = { false },
+    ): String {
+        val classes = FunAsrNanoRecognizer.CTC_CLASSES
+        require(frameCount >= 0 && logits.remaining().toLong() >= frameCount.toLong() * classes) {
+            "Fun-ASR-Nano CTC logits 长度无效"
+        }
+        if (isCancelled()) throw CancellationException("用户取消")
+        val bytes = ByteArrayOutputStream()
+        val offset = logits.position()
+        var previous = FunAsrNanoCtcAlignment.CTC_BLANK
+        for (frame in 0 until frameCount) {
+            if (isCancelled()) throw CancellationException("用户取消")
+            val start = offset + frame * classes
+            var bestId = 0
+            var bestScore = logits.get(start)
+            for (id in 1 until classes) {
+                val score = logits.get(start + id)
+                if (score > bestScore) {
+                    bestId = id
+                    bestScore = score
+                }
+            }
+            if (bestId != FunAsrNanoCtcAlignment.CTC_BLANK && bestId != previous) {
+                val token = tokens[bestId] ?: error("CTC tokenizer 缺少 token: $bestId")
+                bytes.write(token.toByteArray(StandardCharsets.ISO_8859_1))
+            }
+            previous = bestId
+        }
+        return bytes.toString(StandardCharsets.UTF_8.name())
     }
 }
 

@@ -5,7 +5,7 @@ import java.util.concurrent.CancellationException
 
 /** CTC Viterbi alignment for the Fun-ASR-Nano transcript. */
 internal object FunAsrNanoCtcAlignment {
-    private const val CTC_BLANK = 60_514
+    internal const val CTC_BLANK = 60_514
     private const val CTC_CLASSES = FunAsrNanoRecognizer.CTC_CLASSES
 
     fun align(

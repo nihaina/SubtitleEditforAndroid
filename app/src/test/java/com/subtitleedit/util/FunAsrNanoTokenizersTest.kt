@@ -3,11 +3,14 @@ package com.subtitleedit.util
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.FloatBuffer
 import java.util.Base64
+import java.util.concurrent.CancellationException
 
 class FunAsrNanoTokenizersTest {
     @get:Rule val temporaryFolder = TemporaryFolder()
@@ -58,6 +61,52 @@ class FunAsrNanoTokenizersTest {
         assertEquals(0L, spans.first().startTimeMs)
         assertEquals(180L, spans.first().endTimeMs)
         assertEquals(text, spans.joinToString("") { it.text })
+    }
+
+    @Test
+    fun ctcGreedyDecodesUtf8BytesAndCollapsesRepeats() {
+        val vocabulary = temporaryFolder.newFile("ctc-greedy.tiktoken")
+        val encoder = Base64.getEncoder()
+        vocabulary.writeText(buildString {
+            for (byte in 0..255) {
+                append(encoder.encodeToString(byteArrayOf(byte.toByte())))
+                append(" $byte\n")
+            }
+            append("${encoder.encodeToString("零".toByteArray())} 300\n")
+        })
+        val tokenizer = FunAsrNanoCtcTokenizer(vocabulary)
+        val frames = intArrayOf(0xe4, 0xe4, 0xb8, 0x89, 300, 300, 60_514, 300)
+        val classes = FunAsrNanoRecognizer.CTC_CLASSES
+        val padding = 3
+        val data = FloatArray(padding + frames.size * classes) { -10f }
+        frames.forEachIndexed { frame, id -> data[padding + frame * classes + id] = 10f }
+        val logits = FloatBuffer.wrap(data).apply { position(padding) }
+
+        assertEquals("三零零", tokenizer.greedyDecode(logits, frames.size))
+        assertEquals(padding, logits.position())
+    }
+
+    @Test
+    fun ctcGreedyValidatesInputAndHonorsCancellation() {
+        val vocabulary = temporaryFolder.newFile("ctc-greedy-invalid.tiktoken")
+        vocabulary.writeText("YQ== 0\n")
+        val tokenizer = FunAsrNanoCtcTokenizer(vocabulary)
+        val classes = FunAsrNanoRecognizer.CTC_CLASSES
+
+        assertThrows(IllegalArgumentException::class.java) {
+            tokenizer.greedyDecode(FloatBuffer.allocate(classes - 1), 1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            tokenizer.greedyDecode(FloatBuffer.allocate(0), -1)
+        }
+        assertThrows(CancellationException::class.java) {
+            tokenizer.greedyDecode(FloatBuffer.allocate(classes), 1) { true }
+        }
+        val missing = FloatBuffer.allocate(classes)
+        missing.put(1, 1f)
+        assertThrows(IllegalStateException::class.java) {
+            tokenizer.greedyDecode(missing, 1)
+        }
     }
 
     private fun byteLevelAlphabet(): CharArray {

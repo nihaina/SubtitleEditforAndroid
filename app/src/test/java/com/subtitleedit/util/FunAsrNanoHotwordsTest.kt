@@ -7,6 +7,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FunAsrNanoHotwordsTest {
+    @Test fun numberRetryKeepsLanguageAndHotwordsAndUsesItsOwnAudioOffset() {
+        val calls = mutableListOf<String>()
+        val encode = { s: String -> calls.add(s); LongArray(s.length) { 7L } }
+        val original = FunAsrNanoPrompt("日语", "字幕,放送", encode = encode)
+        val retry = FunAsrNanoPrompt("日语", "字幕,放送", inverseTextNormalization = false, encode = encode)
+        val messages = calls.filter { it.startsWith("user\n") }
+        assertTrue(messages[0].endsWith("热词列表：[字幕, 放送]\n语音转写成日语："))
+        assertEquals(messages[0].dropLast(1) + "，不进行文本规整：", messages[1])
+        assertEquals(original.usage, retry.usage)
+        assertTrue(retry.audioOffset > original.audioOffset)
+        assertArrayEquals(LongArray(3), retry.ids(3).copyOfRange(retry.audioOffset, retry.audioOffset + 3))
+        FunAsrNanoPrompt("auto", "", inverseTextNormalization = false, encode = encode)
+        assertTrue("user\n语音转写，不进行文本规整：" in calls)
+    }
+
     @Test fun oldPreferencesAndQueuedJobsPreserveOrderAndPhrases() {
         val expected = listOf("USB DAC", "采样率", "C++")
         assertEquals(expected, AsrHotwords.parse(" USB DAC\r\n\n采样率\nC++\rUSB DAC "))

@@ -37,7 +37,12 @@ internal object AsrHotwords {
 }
 
 /** One recognizer has a fixed language and hotword snapshot. Only the audio slots vary by segment. */
-internal class FunAsrNanoPrompt(language: String?, hotwords: String, encode: (String) -> LongArray) {
+internal class FunAsrNanoPrompt(
+    language: String?,
+    hotwords: String,
+    inverseTextNormalization: Boolean = true,
+    encode: (String) -> LongArray,
+) {
     private companion object {
         const val IM_START = 151644L
         const val IM_END = 151645L
@@ -59,6 +64,7 @@ internal class FunAsrNanoPrompt(language: String?, hotwords: String, encode: (St
                 append("]\n")
             }
             append(if (language.isNullOrBlank() || language == "自动检测" || language == "auto") "语音转写" else "语音转写成$language")
+            if (!inverseTextNormalization) append("，不进行文本规整")
             append('：')
         }
         val separator = longArrayOf(IM_END) + encode("\n") + IM_START
