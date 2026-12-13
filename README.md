@@ -129,6 +129,24 @@ cd SubtitleEditforAndroid
 
 构建完成后，导出的 APK 位于 `app/build/outputs/apk/<flavor>/<buildType>/export/` 目录（命名格式如 `TsumugiSub-release-<version>-<abi>[-qnn].apk`）。
 
+### Release 自动签名
+
+普通版和 QNN 版共用用户目录下的 `~/.android/TsumugiSub/signing.properties`。配置后直接运行上面的 Release 构建命令即可自动签名。缺少该文件时，Release 产物保持未签名。Debug 构建不受影响。
+
+正式发布使用独立的 PKCS12 密钥库。将密钥库放在配置文件旁，在 `signing.properties` 中填写以下三项。
+
+```properties
+storeFile=TsumugiSub-release.p12
+keyAlias=tsumugisub
+storePassword=<本机密钥库口令>
+```
+
+`storeFile` 可填写相对于配置文件的路径，也可填写使用正斜杠的绝对路径。使用 PKCS12 密钥库，私钥和密钥库共用口令。配置文件含明文口令，请限制本地访问权限，并将其与私钥一同排除在版本控制之外。
+
+**升级兼容性**：新签名的 APK 无法直接覆盖使用旧调试密钥签名的版本。切换前请先备份应用数据。后续发布请沿用同一把正式密钥，并用 `apksigner verify --print-certs <APK>` 核对证书的 SHA-256 指纹。
+
+仅在需要为旧版用户构建兼容包时，才在保留原调试密钥的发布机上单独使用 `useDebugSigning=true`。此选项优先于上述 PKCS12 配置。
+
 ## 快速使用指南
 
 1. **编辑字幕与波形打轴**：在「目录」页点击字幕或音视频文件进入编辑器。点击条目可修改时间轴与文本；长按条目可唤出更多菜单；勾选多条后点击「对勾选字幕操作」可进行批量处理。打开关联音频后，可在上方波形图拖动字幕边界或长按快速打轴按钮进行打轴，建议随时使用「草稿箱」保存进度。

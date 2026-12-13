@@ -1,19 +1,42 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Room constructs generated implementations (including WorkManager's database) by reflection.
+-keep class * extends androidx.room.RoomDatabase {
+    <init>();
+}
 
-# Keep data classes
--keep class com.subtitleedit.SubtitleEntry { *; }
--keep class com.subtitleedit.util.** { *; }
+# ML Kit discovers these registrars from manifest metadata and instantiates them by name.
+-keep class * implements com.google.firebase.components.ComponentRegistrar {
+    public <init>();
+}
 
-# Keep Kotlin metadata
--keepattributes *Annotation*
--keep class kotlin.Metadata { *; }
+# WorkManager also instantiates the input merger recorded in each WorkSpec.
+-keep class * extends androidx.work.InputMerger {
+    public <init>();
+}
 
-# Keep model classes
--keepclassmembers class * {
-    @com.google.gson.annotations.SerializedName <fields>;
+# Native inference code looks up configuration fields, constructors and result types by name.
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-keep class ai.onnxruntime.** { *; }
+
+# libmpv calls back into static methods on MPVLib.
+-keep class com.subtitleedit.mpv.MPVLib { *; }
+
+# 7-Zip throws this exception directly via JNI ThrowNew.
+-keep class com.subtitleedit.util.ArchivePasswordRequiredException {
+    <init>(java.lang.String);
+}
+
+# TagLib constructs these directly in media_tags_jni.cpp.
+-keep class com.subtitleedit.MediaTagPicture {
+    <init>(byte[], java.lang.String, java.lang.String, java.lang.String);
+}
+
+# local_llama_jni.cpp resolves the callback methods on the implementing classes.
+-keep interface com.subtitleedit.localllm.LocalLlmNative$Callback { *; }
+-keep interface com.subtitleedit.localllm.LocalLlmNative$LoadCallback { *; }
+-keepclassmembers class * implements com.subtitleedit.localllm.LocalLlmNative$Callback {
+    void onDelta(java.lang.String);
+    void onComplete(int, java.lang.String, java.lang.String, int, long);
+}
+-keepclassmembers class * implements com.subtitleedit.localllm.LocalLlmNative$LoadCallback {
+    void onProgress(float);
 }

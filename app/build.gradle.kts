@@ -1,5 +1,6 @@
 import groovy.json.JsonSlurper
 import com.android.build.api.variant.FilterConfiguration
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -97,6 +98,8 @@ val generateArchiveLicenseAssets by tasks.registering(Sync::class) {
     into(archiveLicenseAssetsDir)
 }
 
+val signingPropertiesFile = File(System.getProperty("user.home"), ".android/TsumugiSub/signing.properties")
+
 android {
     namespace = "com.subtitleedit"
     compileSdk = 37
@@ -136,9 +139,33 @@ android {
         }
     }
 
+    val releaseSigning = signingPropertiesFile.takeIf { it.isFile }?.let { configFile ->
+        val properties = Properties().apply {
+            configFile.reader(Charsets.UTF_8).use { load(it) }
+        }
+        // Existing GitHub APKs use the original development machine's debug key.
+        if (properties.getProperty("useDebugSigning").toBoolean()) {
+            return@let signingConfigs.getByName("debug")
+        }
+
+        fun required(name: String): String =
+            properties.getProperty(name)?.takeIf { it.isNotBlank() }
+                ?: throw GradleException("Missing $name in $configFile")
+
+        signingConfigs.create("release") {
+            storeFile = configFile.parentFile.resolve(required("storeFile"))
+            storeType = "PKCS12"
+            storePassword = required("storePassword")
+            keyAlias = required("keyAlias")
+            keyPassword = storePassword
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            signingConfig = releaseSigning
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -178,6 +205,8 @@ android {
             // nativeLibraryDir, avoiding extraction of the complete runtime.
             useLegacyPackaging = false
             keepDebugSymbols += setOf("**/libQnn*.so")
+            // The JNI bridge links directly to ONNX Runtime on every supported ABI.
+            excludes += setOf("**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-cxx-api.so")
             // sherpa-onnx and the standalone demixing runtime both provide ORT/libc++.
             // Keep a single copy in the APK; the demixing code remains isolated at API level.
             pickFirsts += setOf("**/libonnxruntime.so", "**/libc++_shared.so")

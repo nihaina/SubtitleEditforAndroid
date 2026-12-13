@@ -127,6 +127,7 @@ $RECYCLE.BIN/
 # Signing files
 *.jks
 *.keystore
+TsumugiSub-release.cer
 *.p12
 *.pfx
 *.pem
