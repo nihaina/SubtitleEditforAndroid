@@ -48,7 +48,8 @@ private fun ToolsPage(
 ) {
     AppToolScaffold(
         title = stringResource(R.string.menu_main_title_01),
-        onBack = onBack
+        onBack = onBack,
+        scrollable = false
     ) {
         ToolsScreen(onOpen = onOpen, modifier = Modifier.fillMaxSize())
     }
