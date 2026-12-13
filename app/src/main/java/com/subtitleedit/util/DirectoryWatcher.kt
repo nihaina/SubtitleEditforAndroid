@@ -1,10 +1,11 @@
 package com.subtitleedit.util
 
-import android.os.Build
 import android.os.FileObserver
 import android.os.Handler
 import android.os.Looper
+import java.io.Closeable
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /** Watches the displayed directory and its direct child directories, never recursively. */
 class DirectoryWatcher(
@@ -13,9 +14,12 @@ class DirectoryWatcher(
     private val handler: Handler = Handler(Looper.getMainLooper()),
     private val onWatchGap: (String) -> Unit = {}
 ) {
-    private data class Observation(val token: Long, val observer: FileObserver)
+    private data class Observation(
+        val token: Long, val subscription: Closeable, val pendingWrites: MutableSet<String>?
+    )
 
     private var rootObserver: Observation? = null
+    private var replacementObserver: Closeable? = null
     private val childObservers = linkedMapOf<String, Observation>()
     private var observedPath: String? = null
     private var enabled = false
@@ -25,6 +29,7 @@ class DirectoryWatcher(
 
     private val refreshRunnable = Runnable {
         refreshScheduled = false
+        rootObserver?.pendingWrites?.clear()
         accumulator?.drain()?.let(onRefresh)
     }
 
@@ -38,19 +43,19 @@ class DirectoryWatcher(
     fun watch(directory: File, childDirectories: List<File>? = null) {
         if (!enabled) return
         val path = directory.absolutePath
-        if (path != observedPath || rootObserver == null) {
+        if (path != observedPath) {
             stop()
             observedPath = path
             accumulator = DirectoryChangeAccumulator(path)
             rootObserver = observe(directory, path, childPath = null)
         }
-        if (childDirectories == null) return
+        if (childDirectories == null || rootObserver == null) return
 
         val desiredPaths = childDirectories.asSequence()
             .filter { it.parentFile?.absolutePath == path && it.name != ".." }
             .associateBy { it.absolutePath }
         val removedPaths = childObservers.keys.filter { it !in desiredPaths }
-        removedPaths.forEach { childPath -> childObservers.remove(childPath)?.observer?.stopWatching() }
+        removedPaths.forEach { childPath -> childObservers.remove(childPath)?.subscription?.close() }
         desiredPaths.forEach { (childPath, childDirectory) ->
             if (childPath !in childObservers) {
                 childObservers[childPath] = observe(childDirectory, path, childPath)
@@ -65,10 +70,12 @@ class DirectoryWatcher(
         // Clear registrations before stopping them, rejecting already-posted native callbacks.
         val observers = listOfNotNull(rootObserver) + childObservers.values
         rootObserver = null
+        replacementObserver?.close()
+        replacementObserver = null
         childObservers.clear()
         observedPath = null
         accumulator = null
-        observers.forEach { it.observer.stopWatching() }
+        observers.forEach { it.subscription.close() }
         previousPath?.let(onWatchGap)
     }
 
@@ -92,37 +99,56 @@ class DirectoryWatcher(
         }
         if (event and INVALIDATED_WATCH_EVENTS != 0) {
             if (childPath == null) {
-                rootObserver?.observer?.stopWatching()
+                rootObserver?.subscription?.close()
                 rootObserver = null
+                childObservers.values.forEach { it.subscription.close() }
+                childObservers.clear()
                 onWatchGap(directoryPath)
+                awaitReplacement(File(directoryPath))
             } else {
-                childObservers.remove(childPath)?.observer?.stopWatching()
+                childObservers.remove(childPath)?.subscription?.close()
             }
         }
+        scheduleRefresh()
+    }
+
+    private fun scheduleRefresh() {
         if (!refreshScheduled) {
             refreshScheduled = true
             handler.postDelayed(refreshRunnable, refreshDelayMs)
         }
     }
 
-    @Suppress("DEPRECATION")
+    private fun awaitReplacement(directory: File) {
+        val parent = directory.parentFile ?: return
+        val token = ++nextToken
+        fun attachIfPresent() {
+            if (!enabled || token != nextToken || replacementObserver == null || !directory.isDirectory) return
+            rootObserver = observe(directory, directory.absolutePath, childPath = null)
+            replacementObserver?.close()
+            replacementObserver = null
+            accumulator?.add(null, requireFullRefresh = true)
+            scheduleRefresh()
+        }
+        // Watch before checking, so even a replacement during registration is discovered.
+        replacementObserver = DirectoryFileEvents.subscribe(parent) { event, name ->
+            if (name == directory.name && event and (FileObserver.CREATE or FileObserver.MOVED_TO) != 0) {
+                handler.post { attachIfPresent() }
+            }
+        }
+        attachIfPresent()
+    }
+
     private fun observe(directory: File, directoryPath: String, childPath: String?): Observation {
         val token = ++nextToken
-        val receive: (Int, String?) -> Unit = { event, name ->
-            // FileObserver delivers on its own thread. Keep batching and registrations on main.
+        val pendingWrites = if (childPath == null) ConcurrentHashMap.newKeySet<String>() else null
+        val subscription = DirectoryFileEvents.subscribe(directory) { event, name ->
+            if (childPath != null && event and CHILD_MEMBERSHIP_EVENTS == 0 && name != null) return@subscribe
+            // Coalesce continuous writes before they can fill the main thread's queue.
+            if (event and FileObserver.MODIFY != 0 && name != null && pendingWrites?.add(name) != true) return@subscribe
             handler.post { onEvent(directoryPath, childPath, token, event, name) }
         }
-        val observer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            object : FileObserver(directory, OBSERVED_EVENTS) {
-                override fun onEvent(event: Int, path: String?) = receive(event, path)
-            }
-        } else {
-            object : FileObserver(directory.absolutePath, OBSERVED_EVENTS) {
-                override fun onEvent(event: Int, path: String?) = receive(event, path)
-            }
-        }
-        observer.startWatching()
-        return Observation(token, observer)
+        return Observation(token, subscription, pendingWrites)
     }
 
     private companion object {
@@ -134,7 +160,7 @@ class DirectoryWatcher(
         val UNKNOWN_CHANGE_EVENTS = INVALIDATED_WATCH_EVENTS or QUEUE_OVERFLOW
         val CHILD_MEMBERSHIP_EVENTS = FileObserver.CREATE or FileObserver.DELETE or
             FileObserver.MOVED_FROM or FileObserver.MOVED_TO or UNKNOWN_CHANGE_EVENTS
-        val DIRECTORY_CHANGE_EVENTS = CHILD_MEMBERSHIP_EVENTS or FileObserver.CLOSE_WRITE or FileObserver.ATTRIB
-        val OBSERVED_EVENTS = DIRECTORY_CHANGE_EVENTS and (QUEUE_OVERFLOW or WATCH_IGNORED).inv()
+        val DIRECTORY_CHANGE_EVENTS = CHILD_MEMBERSHIP_EVENTS or FileObserver.CLOSE_WRITE or
+            FileObserver.MODIFY or FileObserver.ATTRIB
     }
 }

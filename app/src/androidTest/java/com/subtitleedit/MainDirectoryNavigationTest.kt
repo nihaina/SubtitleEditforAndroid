@@ -1,9 +1,12 @@
 package com.subtitleedit
 
 import android.content.Context
+import android.os.Environment
+import android.os.ParcelFileDescriptor
 import androidx.activity.compose.setContent
 import androidx.compose.material3.Text
 import androidx.compose.runtime.MutableIntState
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -35,6 +38,84 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class MainDirectoryNavigationTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+
+    @Suppress("DEPRECATION")
+    @Test fun downloadsReflectFilesCreatedByAnotherProcess() {
+        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        org.junit.Assume.assumeTrue(downloads.isDirectory && downloads.canWrite())
+        val root = File(downloads, "subtitleedit-watch-${System.nanoTime()}").apply { check(mkdir()) }
+        val file = File(root, "external.srt")
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        lateinit var activity: MainActivity
+        try {
+            scenario.onActivity {
+                activity = it
+                selectPage(it, R.id.nav_directory)
+                assertTrue(load(it, root))
+            }
+            await { onMain { screen(activity).currentDirectory == root && !screen(activity).isDirectoryLoading } }
+            val command = "touch ${file.absolutePath}"
+            ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
+                .bufferedReader().use { assertEquals("", it.readText()) }
+            assertTrue("Shell must create the test file before checking the list", file.isFile)
+            await { onMain { file in screen(activity).files } }
+        } finally {
+            scenario.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun displayedDirectoryFollowsWritesRenamesDeletesAndForegroundGaps() {
+        val root = File(instrumentation.targetContext.cacheDir, "live-browser-${System.nanoTime()}").apply { check(mkdir()) }
+        val child = File(root, "child").apply { check(mkdir()) }
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        lateinit var activity: MainActivity
+        fun waitFor(directory: File, check: (MainActivityScreenState) -> Boolean) = await {
+            onMain {
+                val current = screen(activity)
+                current.currentDirectory == directory && !current.isDirectoryLoading && check(current)
+            }
+        }
+        try {
+            scenario.onActivity {
+                activity = it
+                selectPage(it, R.id.nav_directory)
+                assertTrue(load(it, root))
+            }
+            waitFor(root) { child in it.files }
+            val file = File(root, "live.srt")
+            file.outputStream().use { stream ->
+                stream.write("one".toByteArray())
+                waitFor(root) { file in it.files && it.fileMetadata[file.path]?.size == 3L }
+                stream.write("two".toByteArray())
+                waitFor(root) { it.fileMetadata[file.path]?.size == 6L }
+            }
+            val renamed = File(root, "renamed.srt")
+            check(file.renameTo(renamed))
+            waitFor(root) { renamed in it.files && file !in it.files }
+            val old = onMain { screen(activity).fileMetadata.getValue(renamed.path) }
+            renamed.writeText("new123")
+            check(renamed.setLastModified(old.modifiedTimeMillis))
+            waitFor(root) { it.fileMetadata[renamed.path]?.let { entry -> entry.revision != old.revision } == true }
+            check(renamed.delete())
+            waitFor(root) { renamed !in it.files && renamed.path !in it.fileMetadata }
+            onMain { assertTrue(load(activity, child)) }
+            waitFor(child) { true }
+            file.writeText("outside")
+            val inside = File(child, "inside.srt").apply { writeText("child") }
+            waitFor(child) { inside in it.files && file !in it.files }
+            scenario.moveToState(Lifecycle.State.CREATED)
+            check(inside.delete())
+            val added = File(child, "background.srt").apply { writeText("during pause") }
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            waitFor(child) { added in it.files && inside !in it.files }
+            check(added.delete())
+            waitFor(child) { added !in it.files }
+        } finally {
+            scenario.close()
+            root.deleteRecursively()
+        }
+    }
 
     @Test fun reselectingMediaLibraryPreservesItsToolbarAndCanStillReturnToDirectory() {
         val context = ApplicationProvider.getApplicationContext<Context>()

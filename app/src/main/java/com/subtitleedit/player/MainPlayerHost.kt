@@ -33,21 +33,21 @@ import kotlin.math.roundToInt
 /** The media output is mounted once; only its drawing transform changes when docking. */
 @Composable
 internal fun MainPlayerHost(
-    viewModel: PlayerViewModel,
+    viewModel: PlayerViewModel?,
     onEditTags: () -> Unit,
     onPickSubtitle: () -> Unit,
     onImmersiveChanged: (Boolean, Boolean) -> Unit,
-    enabled: Boolean = true,
     onNavigateToCategory: ((MediaCategoryRevealRequest) -> Unit)? = null,
     onLocate: ((String) -> Unit)? = null,
     content: @Composable (@Composable () -> Unit) -> Unit
 ) {
-    val state by viewModel.state.collectAsState()
-    val expanded by viewModel.expanded.collectAsState()
-    val outputSuspended by viewModel.outputSuspended.collectAsState()
-    val outputGeneration by viewModel.outputGeneration.collectAsState()
-    val inPictureInPicture = rememberPlayerPictureInPicture()
-    val enterPictureInPicture = rememberPlayerPictureInPictureAction(viewModel)
+    // Keep content at one composition location when the user toggles player mode.
+    val state = viewModel?.state?.collectAsState()?.value
+    val expanded = viewModel?.expanded?.collectAsState()?.value == true
+    val outputSuspended = viewModel?.outputSuspended?.collectAsState()?.value == true
+    val outputGeneration = viewModel?.outputGeneration?.collectAsState()?.value
+    val inPictureInPicture = viewModel != null && rememberPlayerPictureInPicture()
+    val enterPictureInPicture = viewModel?.let { rememberPlayerPictureInPictureAction(it) }
     val density = LocalDensity.current
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val animation = remember { Animatable(if (expanded) 1f else 0f) }
@@ -58,9 +58,9 @@ internal fun MainPlayerHost(
     var settleRevision by remember { mutableIntStateOf(0) }
     var miniBounds by remember { mutableStateOf<Rect?>(null) }
     var audioArtworkBounds by remember { mutableStateOf<Rect?>(null) }
-    val hasTrack = enabled && state.currentTrack != null
+    val hasTrack = state?.currentTrack != null
     BackHandler(enabled = !inPictureInPicture && hasTrack && (expanded || dragging || animation.value > 0f)) {
-        viewModel.collapse()
+        viewModel?.collapse()
     }
 
     LaunchedEffect(expanded, dragging, settleRevision) {
@@ -80,7 +80,7 @@ internal fun MainPlayerHost(
     SideEffect { onImmersiveChanged(immersive, hasTrack && (immersive || state.showsVideo && state.playing)) }
     DisposableEffect(Unit) { onDispose { onImmersiveChanged(false, false) } }
 
-    BoxWithConstraints(Modifier.fillMaxSize().then(if (enabled) Modifier.testTag("main-player-host")
+    BoxWithConstraints(Modifier.fillMaxSize().then(if (viewModel != null) Modifier.testTag("main-player-host")
         .semantics { testTagsAsResourceId = true } else Modifier)) {
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
@@ -95,10 +95,10 @@ internal fun MainPlayerHost(
         val travel = (mini?.top ?: heightPx).coerceAtLeast(heightPx * 0.5f)
 
         Box(Modifier.fillMaxSize().pointerInput(hasTrack, widthPx, heightPx, mini, inPictureInPicture) {
-            if (!hasTrack || inPictureInPicture) return@pointerInput
+            if (viewModel == null || !hasTrack || inPictureInPicture) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                val snapshot = currentState
+                val snapshot = currentState ?: return@awaitEachGesture
                 val blocked = snapshot.controlsLocked || snapshot.panel != PlayerPanel.NONE ||
                     snapshot.showTrackInfoDialog || snapshot.showPlaylistPickerDialog || snapshot.showEndBehaviorDialog
                 val startProgress = currentProgress
@@ -151,7 +151,7 @@ internal fun MainPlayerHost(
                     .onGloballyPositioned { miniBounds = it.boundsInRoot() })
             }
             if (inPictureInPicture) Box(Modifier.fillMaxSize().background(Color.Black))
-            if (hasTrack && (mini != null || inPictureInPicture) && widthPx > 0f && heightPx > 0f) {
+            if (viewModel != null && hasTrack && (mini != null || inPictureInPicture) && widthPx > 0f && heightPx > 0f) {
                 val dockBounds = mini ?: fullBounds
                 val sheet = PlayerSheetMotion.mediaBounds(dockBounds, fullBounds, progress)
                 val thumbnail = with(density) {

@@ -149,8 +149,9 @@ class MainActivity : AppComposeActivity() {
     private lateinit var archiveTestRunner: ArchiveTestRunner
     private lateinit var archiveActionDialogController: ArchiveActionDialogController
     private val stateModel: MainViewModel by viewModels()
-    private val playerModel: PlayerViewModel by viewModels()
     private lateinit var playerController: MainPlayerController
+    private val playerModel: PlayerViewModel?
+        get() = if (::playerController.isInitialized) playerController.connectedPlayer else null
     private var playerImmersive = false
     private var playerKeepScreenOn = false
     private var categoryRevealRequest by mutableStateOf<MediaCategoryRevealRequest?>(null)
@@ -199,8 +200,7 @@ class MainActivity : AppComposeActivity() {
     private val directoryWatcher = DirectoryWatcher(
         onRefresh = ::refreshWatchedDirectory,
         onWatchGap = { path ->
-            if (::directorySnapshotLoader.isInitialized &&
-                path !in MediaLibraryFileObserver.observedDirectories.value) directorySnapshotLoader.invalidate(path)
+            if (::directorySnapshotLoader.isInitialized) directorySnapshotLoader.invalidate(path)
         }
     )
     private lateinit var directorySnapshotLoader: DirectorySnapshotLoader
@@ -245,10 +245,8 @@ class MainActivity : AppComposeActivity() {
             volumeControlStream = AudioManager.STREAM_MUSIC
         }
         if (Build.VERSION.SDK_INT >= 28) mainCutoutMode = window.attributes.layoutInDisplayCutoutMode
-        playerController = MainPlayerController(this, playerModel).also {
-            it.restoreState(savedInstanceState)
-            lifecycle.addObserver(it)
-        }
+        playerController = MainPlayerController(this)
+        playerController.restoreState(savedInstanceState)
         openPlayerFromNotification(intent)
         activeInstance = WeakReference(this)
         directorySnapshotLoader = DirectorySnapshotLoader(
@@ -372,37 +370,39 @@ class MainActivity : AppComposeActivity() {
         )
         setContent {
             SubtitleEditComposeTheme {
-                if (playerModel.showBackgroundPlaybackGuide.collectAsState().value && screenState.playerModeEnabled) {
-                    com.subtitleedit.player.PlayerBackgroundPlaybackGuide(playerModel::dismissBackgroundPlaybackGuide)
+                val player = if (screenState.playerModeEnabled) playerModel else null
+                CompositionLocalProvider(
+                    com.subtitleedit.ui.LocalMediaSelection provides if (player != null) stateModel.mediaSelection else null
+                ) {
+                if (player != null) {
+                    if (player.showBackgroundPlaybackGuide.collectAsState().value) {
+                        com.subtitleedit.player.PlayerBackgroundPlaybackGuide(player::dismissBackgroundPlaybackGuide)
+                    }
+                    com.subtitleedit.ui.MediaSelectionActionHost(
+                        controller = stateModel.mediaSelection,
+                        onAddToQueue = { paths -> player.appendQueueTracks(paths.map { path ->
+                            val file = File(path)
+                            PlayerTrack(path, file.name, FileTypePolicy.isVideo(file))
+                        }) },
+                        onRemoveFromQueue = { paths -> player.removeFromCurrentQueue(paths.toSet()) },
+                        onPlayNext = { paths -> player.enqueueNextTracks(paths.map { path ->
+                            val file = File(path)
+                            PlayerTrack(path, file.name, FileTypePolicy.isVideo(file))
+                        }) },
+                        onEditTags = playerController::openTagEditor,
+                        onLocate = ::locateMediaFile,
+                        onDeleteFiles = ::confirmDeleteMediaFiles,
+                        immersive = player.expanded.collectAsState().value,
+                        onNavigateToCategory = ::revealPlayerTrackInCategory
+                    )
                 }
-                CompositionLocalProvider(com.subtitleedit.ui.LocalMediaSelection provides
-                    if (screenState.playerModeEnabled) stateModel.mediaSelection else null) {
-                com.subtitleedit.ui.MediaSelectionActionHost(
-                    controller = stateModel.mediaSelection,
-                    onAddToQueue = { paths -> playerModel.appendQueueTracks(paths.map { path ->
-                        val file = File(path)
-                        PlayerTrack(path, file.name, FileTypePolicy.isVideo(file))
-                    }) },
-                    onRemoveFromQueue = { paths -> playerModel.removeFromCurrentQueue(paths.toSet()) },
-                    onPlayNext = { paths -> playerModel.enqueueNextTracks(paths.map { path ->
-                        val file = File(path)
-                        PlayerTrack(path, file.name, FileTypePolicy.isVideo(file))
-                    }) },
-                    onEditTags = playerController::openTagEditor,
-                    onLocate = ::locateMediaFile,
-                    onDeleteFiles = ::confirmDeleteMediaFiles,
-                    immersive = playerModel.expanded.collectAsState().value,
-                    onNavigateToCategory = ::revealPlayerTrackInCategory
-                )
-                MainPlayerHost(playerModel, playerController::openTagEditor, playerController::openSubtitlePicker,
+                MainPlayerHost(player, playerController::openTagEditor, playerController::openSubtitlePicker,
                     onImmersiveChanged = ::updatePlayerWindow,
                     onNavigateToCategory = ::revealPlayerTrackInCategory,
-                    onLocate = ::locateMediaFile,
-                    enabled = screenState.playerModeEnabled) { miniPlayerSlot ->
+                    onLocate = ::locateMediaFile) { miniPlayerSlot ->
                 CompositionLocalProvider(
-                    LocalPlayerLauncher provides if (screenState.playerModeEnabled) ::openPlayerQueue else null,
-                    com.subtitleedit.player.LocalPlayerQueueModel provides
-                        if (screenState.playerModeEnabled) playerModel else null
+                    LocalPlayerLauncher provides if (player != null) ::openPlayerQueue else null,
+                    com.subtitleedit.player.LocalPlayerQueueModel provides player
                 ) {
                 MainActivityScreen(
                         state = screenState,
@@ -526,6 +526,13 @@ class MainActivity : AppComposeActivity() {
         }
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (directorySnapshot == null && ::directorySnapshotLoader.isInitialized) {
+            stateModel.documentState.currentDirectory?.let(directorySnapshotLoader::deliverIfReady)
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         openPlayerFromNotification(intent)
@@ -538,8 +545,9 @@ class MainActivity : AppComposeActivity() {
     private fun openPlayerFromNotification(intent: Intent?) {
         if (intent?.getBooleanExtra(PlayerMediaNotifications.EXTRA_OPEN_PLAYER, false) != true) return
         intent.removeExtra(PlayerMediaNotifications.EXTRA_OPEN_PLAYER)
-        if (com.subtitleedit.player.PlayerPreferences.getInstance(this).playerModeEnabled &&
-            playerModel.state.value.currentTrack != null) playerModel.expand()
+        if (com.subtitleedit.player.PlayerPreferences.getInstance(this).playerModeEnabled) {
+            playerController.connect().takeIf { it.state.value.currentTrack != null }?.expand()
+        }
     }
 
     private fun setupBackNavigation() {
@@ -562,7 +570,7 @@ class MainActivity : AppComposeActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (playerModel.handleHardwareVolumeKey(event)) return true
+        if (playerModel?.handleHardwareVolumeKey(event) == true) return true
         return super.dispatchKeyEvent(event)
     }
 
@@ -580,7 +588,7 @@ class MainActivity : AppComposeActivity() {
     override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
         val target = intent.component?.className
         val ownsMpv = target == EditorActivity::class.java.name || target == com.subtitleedit.player.PlayerActivity::class.java.name
-        if (ownsMpv) playerModel.suspendOutput()
+        if (ownsMpv) playerModel?.suspendOutput()
         try {
             super.startActivityForResult(intent, requestCode, options)
         } catch (error: RuntimeException) {
@@ -633,7 +641,7 @@ class MainActivity : AppComposeActivity() {
     private fun revealPlayerTrackInCategory(request: MediaCategoryRevealRequest) {
         if (!com.subtitleedit.player.PlayerPreferences.getInstance(this).playerModeEnabled) return
         categoryRevealRequest = request
-        playerModel.collapse()
+        playerModel?.collapse()
         showTopLevelPage(R.id.nav_tools)
     }
 
@@ -655,7 +663,7 @@ class MainActivity : AppComposeActivity() {
             return
         }
         closeImagePreview()
-        playerModel.collapse()
+        playerModel?.collapse()
         showTopLevelPage(R.id.nav_directory)
         clearFileSearch(refreshDirectory = false)
         directoryRevealRequest = MainDirectoryRevealRequest(file.path, ++nextDirectoryScrollGeneration)
@@ -915,8 +923,15 @@ class MainActivity : AppComposeActivity() {
         searchInProgress = false
         directoryLoading = true
         publishScreenState()
-        watchDirectory(directory)
-        directorySnapshotLoader.load(directory, restoreScrollPosition)
+        if (stateModel.documentState.selectedTopLevelItem == R.id.nav_directory) directoryWatcher.watch(directory)
+        if (directorySnapshot == null && stateModel.documentState.selectedTopLevelItem == R.id.nav_directory) {
+            val options = directoryDisplayOptions()
+            directorySnapshotLoader.load(directory, restoreScrollPosition) { snapshot ->
+                directoryDisplayPreparer.prefetch(snapshot, options)
+            }
+        } else {
+            directorySnapshotLoader.load(directory, restoreScrollPosition)
+        }
         return true
     }
 
@@ -925,6 +940,17 @@ class MainActivity : AppComposeActivity() {
         pendingDirectorySnapshot = snapshot
         if (stateModel.documentState.selectedTopLevelItem != R.id.nav_directory) return
         displayDirectoryFiles(restoreScrollPosition)
+    }
+
+    private fun directoryDisplayOptions(): DirectoryDisplayOptions {
+        val document = stateModel.documentState
+        return DirectoryDisplayOptions(
+            if (document.isFileSearchActive) document.searchQuery.trim() else "",
+            showHiddenFiles, showAllFileTypes,
+            document.sortField ?: FileSortField.NAME,
+            document.sortDirection ?: FileSortDirection.ASCENDING,
+            revealPath = directoryRevealRequest?.path
+        )
     }
 
     private fun displayDirectoryFiles(restoreScrollPosition: Boolean = false) {
@@ -936,23 +962,13 @@ class MainActivity : AppComposeActivity() {
             publishScreenState()
             return
         }
-        val query = if (stateModel.documentState.isFileSearchActive) {
-            stateModel.documentState.searchQuery.trim()
-        } else {
-            ""
-        }
         val snapshot = (pendingDirectorySnapshot ?: directorySnapshot)
             ?.takeIf { it.directory.absolutePath == directory.absolutePath }
         // Sorting or clearing search during a jump must not publish an empty target list.
         if (snapshot == null && directoryLoading) return
         directoryDisplayPreparer.prepare(
             snapshot ?: BrowserDirectorySnapshot(directory, emptyList()),
-            DirectoryDisplayOptions(
-                query, showHiddenFiles, showAllFileTypes,
-                stateModel.documentState.sortField ?: FileSortField.NAME,
-                stateModel.documentState.sortDirection ?: FileSortDirection.ASCENDING,
-                revealPath = directoryRevealRequest?.path
-            ),
+            directoryDisplayOptions(),
             restoreScrollPosition
         )
         publishScreenState()
@@ -967,9 +983,7 @@ class MainActivity : AppComposeActivity() {
         directorySnapshot = snapshot
         if (pendingDirectorySnapshot === snapshot) pendingDirectorySnapshot = null
         directoryLoading = false
-        if (stateModel.documentState.selectedTopLevelItem == R.id.nav_directory) {
-            watchDirectory(directory, prepared.childDirectories)
-        }
+        directoryWatcher.watch(directory, prepared.childDirectories)
         val query = prepared.options.query
         if (query.isEmpty()) {
             showDirectoryFiles(
@@ -1016,15 +1030,12 @@ class MainActivity : AppComposeActivity() {
     ) {
         visibleFiles = displayed
 
-        val adapterItems = mutableListOf<File>()
         val directory = stateModel.documentState.currentDirectory
         val parent = directorySnapshot?.takeIf { it.directory.absolutePath == directory?.absolutePath }?.parent.takeIf { showParent }
-        parent?.let { adapterItems.add(it.file) }
-        adapterItems.addAll(displayed)
         this.relativePathRoot = relativePathRoot
-        displayedFiles = adapterItems
+        displayedFiles = if (parent == null) displayed else listOf(parent.file) + displayed
         displayedMetadata = if (parent == null) metadata else metadata + (parent.path to parent)
-        directoryEmptyStateVisible = adapterItems.isEmpty()
+        directoryEmptyStateVisible = displayedFiles.isEmpty()
         directoryEmptyStateMessage = if (searching) R.string.file_searching else R.string.no_files
         val directoryPath = stateModel.documentState.currentDirectory?.let(::directoryPath)
         val savedScrollPosition = if (restoreScrollPosition && directoryPath != null) {
@@ -1069,39 +1080,12 @@ class MainActivity : AppComposeActivity() {
     }
 
     private fun refreshWatchedDirectory(changes: DirectoryChanges) {
-        if (changes.directoryPath in MediaLibraryFileObserver.observedDirectories.value) return
+        if (stateModel.documentState.selectedTopLevelItem != R.id.nav_directory ||
+            stateModel.documentState.currentDirectory?.absolutePath != changes.directoryPath) return
         directorySnapshotLoader.update(changes)
     }
 
-    private fun watchDirectory(directory: File, children: List<File>? = null) {
-        val observed = MediaLibraryFileObserver.observedDirectories.value
-        if (directory.absolutePath in observed) directoryWatcher.stop()
-        else directoryWatcher.watch(directory, children?.filter { it.absolutePath !in observed })
-    }
-
     private fun observeSharedLibraryCache() {
-        lifecycleScope.launch {
-            var previousCoverage = emptySet<String>()
-            MediaLibraryFileObserver.observedDirectories.collect { observed ->
-                val oldCoverage = previousCoverage
-                previousCoverage = observed
-                val directory = stateModel.documentState.currentDirectory ?: return@collect
-                val wasCovered = directory.absolutePath in oldCoverage
-                val isCovered = directory.absolutePath in observed
-                val entries = directorySnapshot?.takeIf { it.directory == directory }?.entries.orEmpty()
-                val coverageChanged = wasCovered != isCovered || (!isCovered && entries.any {
-                    it.isDirectory && !it.restricted && (it.path in oldCoverage) != (it.path in observed)
-                })
-                if (!coverageChanged) return@collect
-                if (isCovered) directoryWatcher.stop()
-                else if (stateModel.documentState.selectedTopLevelItem == R.id.nav_directory &&
-                    lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                    watchDirectory(directory, entries
-                        .filter { it.isDirectory && !it.restricted }.map { it.file })
-                    if (wasCovered) directorySnapshotLoader.load(directory)
-                }
-            }
-        }
         lifecycleScope.launch {
             var previousPath: String? = null
             var previousVersion = -1L
@@ -1603,9 +1587,10 @@ class MainActivity : AppComposeActivity() {
         val files = pendingDeleteFiles ?: return
         val mediaSuccess = pendingMediaDeleteSuccess
         dismissMainDialog()
-        val suspendedPlayer = !playerModel.outputSuspended.value &&
-            files.any { it.path == playerModel.state.value.currentTrack?.path }
-        if (suspendedPlayer) playerModel.suspendOutput()
+        val player = playerModel
+        val suspendedPlayer = player != null && !player.outputSuspended.value &&
+            files.any { it.path == player.state.value.currentTrack?.path }
+        if (suspendedPlayer) player.suspendOutput()
         val progress = showArchiveProgress(
             title = "正在删除",
             message = "正在准备删除...",
@@ -1665,8 +1650,8 @@ class MainActivity : AppComposeActivity() {
                         if (preview.absolutePath in removed) activity.closeImagePreview()
                     }
                     activity.stateModel.mediaSelection.removePaths(removed)
-                    activity.playerModel.removeQueueTracks(removed)
-                    if (suspendedPlayer) activity.playerModel.resumeOutput()
+                    activity.playerModel?.removeQueueTracks(removed)
+                    if (suspendedPlayer) activity.playerModel?.resumeOutput()
                     if (removed.isNotEmpty()) com.subtitleedit.player.PlayerLibraryWriter.submit {
                         com.subtitleedit.library.MediaLibraryRepository.getInstance(activity).updateObservedPaths(removed)
                     }
@@ -2318,7 +2303,8 @@ class MainActivity : AppComposeActivity() {
     private fun refreshPlayerModeNavigation() {
         val enabled = com.subtitleedit.player.PlayerPreferences.getInstance(this).playerModeEnabled
         volumeControlStream = if (enabled) AudioManager.STREAM_MUSIC else mainVolumeControlStream ?: volumeControlStream
-        if (!enabled && playerModel.state.value.currentTrack != null) playerModel.closeSession()
+        if (enabled) playerController.connect()
+        else playerModel?.takeIf { it.state.value.currentTrack != null }?.closeSession()
         val current = stateModel.documentState.selectedTopLevelItem
         val target = MainNavigationPolicy.pageForMode(
             current, enabled
@@ -2354,7 +2340,7 @@ class MainActivity : AppComposeActivity() {
             val file = File(path)
             PlayerTrack(path, file.name, FileTypePolicy.isVideo(file))
         }
-        playerModel.openQueue(tracks, startIndex, mode, queueSource)
+        playerController.connect().openQueue(tracks, startIndex, mode, queueSource)
     }
 
     private fun openMediaFileForEdit(
@@ -2528,7 +2514,7 @@ class MainActivity : AppComposeActivity() {
         val now = System.currentTimeMillis()
         if (now - lastBackExitPromptAt <= BACK_EXIT_CONFIRM_WINDOW_MS) {
             lastBackExitPromptAt = 0L
-            playerModel.pauseForAppExit()
+            playerModel?.pauseForAppExit()
             backNavigationCallback.isEnabled = false
             onBackPressedDispatcher.onBackPressed()
         } else {

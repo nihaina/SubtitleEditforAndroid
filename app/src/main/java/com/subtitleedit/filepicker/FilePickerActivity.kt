@@ -78,16 +78,21 @@ class FilePickerActivity : AppComposeActivity() {
 
     override fun onResume() {
         super.onResume()
-        refreshPermission()
+        refreshPermission(resuming = true)
     }
 
-    private fun refreshPermission() {
+    override fun onPause() {
+        model.stopWatching()
+        super.onPause()
+    }
+
+    private fun refreshPermission(resuming: Boolean = false) {
         model.updateStoragePermission(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Environment.isExternalStorageManager()
         } else {
             ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED &&
                 ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-        })
+        }, resuming)
     }
 
     private fun requestStoragePermission() {

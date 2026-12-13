@@ -2,10 +2,13 @@ package com.subtitleedit
 
 import android.graphics.Bitmap
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -26,11 +29,14 @@ import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.subtitleedit.feature.ui.MainActivityScreenState
 import com.subtitleedit.model.FileBrowserViewMode
+import com.subtitleedit.player.PlayerViewModel
 import com.subtitleedit.util.DirectoryWatcher
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,6 +49,44 @@ class MainDirectoryReturnStateTest {
     @Test fun systemBackRestoresTheParentListViewport() = checkReturn(FileBrowserViewMode.DETAILED)
 
     @Test fun systemBackRestoresTheParentGridAnchor() = checkReturn(FileBrowserViewMode.GRID)
+
+    @Test fun previewReloadsAnImageOverwrittenAtTheSamePath() {
+        val root = File(compose.activity.cacheDir, "preview-rewrite-${System.nanoTime()}").apply { check(mkdir()) }
+        val image = File(root, "cover.png")
+        val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        fun paint(color: Int) {
+            bitmap.eraseColor(color)
+            image.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        }
+        val label = compose.activity.getString(R.string.directory_image_preview)
+        fun awaitColor(color: Color) {
+            compose.waitUntil(5_000) {
+                if (compose.onAllNodes(hasContentDescription(label)).fetchSemanticsNodes().isEmpty()) return@waitUntil false
+                val pixels = compose.onNodeWithContentDescription(label).captureToImage().toPixelMap()
+                pixels[pixels.width / 2, pixels.height / 2] == color
+            }
+        }
+        val original = screen()
+        try {
+            paint(android.graphics.Color.RED)
+            compose.runOnIdle { load(root) }
+            awaitDirectory(root)
+            compose.onNodeWithTag("directory-file:${image.path}").performClick()
+            awaitColor(Color.Red)
+            val stamp = image.lastModified()
+            paint(android.graphics.Color.BLUE)
+            check(image.setLastModified(stamp))
+            awaitColor(Color.Blue)
+            compose.onNodeWithText(image.name).assertIsDisplayed()
+        } finally {
+            compose.runOnIdle {
+                call("closeImagePreview", emptyArray())
+                original.currentDirectory?.takeIf { it.isDirectory }?.let(::load)
+            }
+            bitmap.recycle()
+            root.deleteRecursively()
+        }
+    }
 
     @Test fun imagePreviewKeepsTheViewportAndUsesDirectorySelection() {
         val activity = compose.activity
@@ -85,9 +129,13 @@ class MainDirectoryReturnStateTest {
             assertTrue(columns.zipWithNext().all { (left, right) -> left < right })
             val previewBounds = preview.fetchSemanticsNode().boundsInRoot
             val checkboxBounds = checkbox.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val titleBounds = title.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertTrue(
-                "Selection checkbox should be in the top right",
-                checkboxBounds.bottom <= previewBounds.top && checkboxBounds.center.x > previewBounds.center.x
+                "Selection checkbox should sit beside the title in the upper-right overlay",
+                checkboxBounds.top >= previewBounds.top && checkboxBounds.bottom < previewBounds.center.y &&
+                    checkboxBounds.left >= titleBounds.right && checkboxBounds.center.x > previewBounds.center.x &&
+                    checkboxBounds.right <= previewBounds.right &&
+                    checkboxBounds.center.y in titleBounds.top..titleBounds.bottom
             )
             fun awaitToolbar(visible: Boolean) {
                 compose.waitUntil(5_000L) {
@@ -103,7 +151,11 @@ class MainDirectoryReturnStateTest {
             preview.performTouchInput { click(center) }
             awaitToolbar(true)
             checkbox.assertIsOff()
+            // The toolbar overlays the image and must consume taps inside its bounds.
             preview.performTouchInput { click(Offset(centerX, 8f)) }
+            title.assertIsDisplayed()
+            checkbox.assertIsOff()
+            preview.performTouchInput { click(Offset(centerX, height * 0.25f)) }
             awaitToolbar(false)
             controls.forEach { it.assertDoesNotExist() }
             title.assertDoesNotExist()
@@ -142,7 +194,7 @@ class MainDirectoryReturnStateTest {
             }
 
             checkbox.performClick().assertIsOn()
-            preview.performTouchInput { click(Offset(centerX, 8f)) }
+            preview.performTouchInput { click(center) }
             checkbox.assertIsOn()
             title.assertIsDisplayed()
             copyAction.assertIsDisplayed()
@@ -244,6 +296,30 @@ class MainDirectoryReturnStateTest {
                 original.currentDirectory?.takeIf { it.isDirectory }?.let(::load)
             }
             root.deleteRecursively()
+        }
+    }
+
+    @Test fun editorStartDefersPlayerConnectionUntilModeSwitchAndKeepsItAcrossRecreation() {
+        assumeFalse(screen().playerModeEnabled)
+        fun player() = call("getPlayerModel", emptyArray()) as PlayerViewModel?
+        try {
+            compose.runOnIdle { assertNull(player()) }
+            compose.activityRule.scenario.recreate()
+            compose.runOnIdle { assertNull(player()) }
+            compose.onNodeWithTag("directory-player-mode").performClick()
+            val connected = compose.runOnIdle { checkNotNull(player()) }
+            compose.activityRule.scenario.recreate()
+            compose.runOnIdle {
+                assertTrue(screen().playerModeEnabled)
+                assertSame(connected, player())
+            }
+            compose.onNodeWithTag("directory-player-mode").performClick()
+            compose.activityRule.scenario.recreate()
+            compose.runOnIdle { assertNull(player()) }
+        } finally {
+            compose.runOnIdle {
+                if (screen().playerModeEnabled) call("togglePlayerMode", emptyArray())
+            }
         }
     }
 

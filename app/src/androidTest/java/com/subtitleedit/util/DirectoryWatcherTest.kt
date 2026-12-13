@@ -31,6 +31,59 @@ class DirectoryWatcherTest {
     }
 
     @Test
+    fun simultaneousWatchersReceiveEventsAndClosingEitherLeavesTheOtherActive() {
+        val first = CountDownLatch(1)
+        val second = CountDownLatch(1)
+        val remaining = CountDownLatch(1)
+        lateinit var other: DirectoryWatcher
+        instrumentation.runOnMainSync {
+            watcher = DirectoryWatcher(onRefresh = {
+                if ("both.srt" in it.changedNames) first.countDown()
+                if ("still-watched.srt" in it.changedNames) remaining.countDown()
+            }).also { it.setEnabled(true); it.watch(root) }
+            other = DirectoryWatcher(onRefresh = {
+                if ("both.srt" in it.changedNames) second.countDown()
+            }).also { it.setEnabled(true); it.watch(root) }
+        }
+        try {
+            File(root, "both.srt").writeText("one")
+            assertTrue(first.await(5, TimeUnit.SECONDS))
+            assertTrue(second.await(5, TimeUnit.SECONDS))
+            instrumentation.runOnMainSync { other.stop() }
+            File(root, "still-watched.srt").writeText("two")
+            assertTrue(remaining.await(5, TimeUnit.SECONDS))
+        } finally {
+            instrumentation.runOnMainSync { other.stop() }
+        }
+    }
+
+    @Test
+    fun movingTheDisplayedDirectoryAndRecreatingItRebindsTheWatch() {
+        val displayed = File(root, "displayed").apply { check(mkdir()) }
+        val moved = File(root, "moved")
+        val invalidated = CountDownLatch(1)
+        val rebound = CountDownLatch(1)
+        val changed = CountDownLatch(1)
+        instrumentation.runOnMainSync {
+            watcher = DirectoryWatcher(onRefresh = { changes ->
+                if (changes.fullRefresh) {
+                    if (invalidated.count != 0L) invalidated.countDown() else rebound.countDown()
+                }
+                if ("new.srt" in changes.changedNames) changed.countDown()
+            }).also {
+                it.setEnabled(true)
+                it.watch(displayed)
+            }
+        }
+        check(displayed.renameTo(moved))
+        assertTrue(invalidated.await(5, TimeUnit.SECONDS))
+        check(displayed.mkdir())
+        assertTrue(rebound.await(5, TimeUnit.SECONDS))
+        File(displayed, "new.srt").writeText("new")
+        assertTrue(changed.await(5, TimeUnit.SECONDS))
+    }
+
+    @Test
     fun renamingAFileReportsBothEndpoints() {
         val delivered = CountDownLatch(1)
         instrumentation.runOnMainSync {

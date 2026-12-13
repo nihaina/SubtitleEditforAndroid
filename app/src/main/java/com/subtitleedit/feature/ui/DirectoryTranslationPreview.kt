@@ -23,6 +23,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -96,18 +97,19 @@ internal fun rememberDirectoryTranslationPreview(
 ): DirectoryTranslationPreviewState {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
-    val systemLocale = remember(configuration) { FoxletPageTranslation.systemLocale() }
     val previewer = remember { DirectoryNamePreviewer() }
     val directoryPath = state.currentDirectory?.absolutePath?.takeIf {
         pageVisible && state.selectedTopLevelItem == R.id.nav_directory && !state.isSearchExpanded
     }
     val preview = remember(directoryPath) { DirectoryTranslationPreviewState() }
-    val ready = directoryPath != null && state.canTranslateDirectory() && FoxletPageTranslation.isSupported
     val request = preview.request
-    val entriesKey = if (ready && request != null) BrowserFileRefreshKey(state.files) else null
+    val entriesKey = if (request != null && directoryPath != null && state.canTranslateDirectory()) {
+        BrowserFileRefreshKey(state.files)
+    } else null
+    val systemLocale = if (request != null) remember(configuration) { FoxletPageTranslation.systemLocale() } else null
 
     LaunchedEffect(preview, request, entriesKey, systemLocale) {
-        if (entriesKey == null || request !== preview.request) return@LaunchedEffect
+        if (entriesKey == null || systemLocale == null || request !== preview.request) return@LaunchedEffect
         val token = preview.beginRequest()
         try {
             val options = SettingsManager.getInstance(context).getPageTranslationOptions()
@@ -250,19 +252,22 @@ private fun MissingDirectoryTranslationModelsDialog(
 
 @Composable
 internal fun DirectoryTranslationButton(preview: DirectoryTranslationPreviewState, enabled: Boolean) {
-    val supported = FoxletPageTranslation.isSupported
+    // The first capability check loads the native library. Keep the button in place while it runs.
+    val supported by produceState<Boolean?>(null) {
+        value = withContext(Dispatchers.IO) { FoxletPageTranslation.isSupported }
+    }
     val colors = IconButtonDefaults.iconToggleButtonColors()
     val description = stringResource(when {
-        !supported -> R.string.page_translation_unsupported
+        supported == false -> R.string.page_translation_unsupported
         preview.enabled -> R.string.page_translation_show_original
         else -> R.string.page_translation_show_preview
     })
     IconToggleButton(
         checked = preview.enabled,
         onCheckedChange = preview::setPreviewEnabled,
-        enabled = enabled && supported,
+        enabled = enabled && supported == true,
         // Keep the icon steady during directory loads and pager gestures while blocking taps.
-        colors = if (supported) colors.copy(
+        colors = if (supported != false) colors.copy(
             disabledContentColor = if (preview.enabled) colors.checkedContentColor else colors.contentColor,
         ) else colors,
         modifier = Modifier.semantics { contentDescription = description },

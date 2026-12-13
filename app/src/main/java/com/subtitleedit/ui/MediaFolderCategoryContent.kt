@@ -239,6 +239,7 @@ private fun MediaFolderDetail(
     if (previewFile != null) {
         DirectoryImagePreview(
             file = previewFile, files = images, isSelected = false, selectionTitle = null,
+            fileMetadata = remember(entries) { entries.associateBy { it.path } },
             controlsVisible = previewControls, quarterTurns = 0, onPageChanged = { previewPath = it.absolutePath },
             onNavigationClick = { previewPath = null }, onToggleSelection = {},
             onToggleControls = { previewControls = !previewControls }, modifier = Modifier.fillMaxSize()

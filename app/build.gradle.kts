@@ -167,6 +167,10 @@ android {
     }
 
     packaging {
+        // Allow ART to map DEX directly from the APK on cold starts.
+        dex {
+            useLegacyPackaging = false
+        }
         jniLibs {
             // Keep native libraries uncompressed in the APK. The local llama
             // runtime stages only CPU backend variants to its cache when an

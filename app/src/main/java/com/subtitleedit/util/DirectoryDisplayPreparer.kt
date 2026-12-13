@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -46,7 +47,16 @@ internal class DirectoryDisplayPreparer(
     private var generation = 0L
     private var pendingDirectoryPath: String? = null
     private var pendingRestoreScroll = false
-    private var lastPrepared: PreparedDirectoryDisplay? = null
+    @Volatile private var lastPrepared: PreparedDirectoryDisplay? = null
+
+    // Run directly after the first scan, while the main thread is still creating the window.
+    // Publication stays in prepare(), which rechecks both snapshot identity and current options.
+    suspend fun prefetch(snapshot: BrowserDirectorySnapshot, options: DirectoryDisplayOptions) {
+        if (cached(snapshot, options) == null) lastPrepared = buildDisplay(snapshot, options)
+    }
+
+    private fun cached(snapshot: BrowserDirectorySnapshot, options: DirectoryDisplayOptions) =
+        lastPrepared?.takeIf { it.snapshot === snapshot && it.options == options }
 
     fun cancel() {
         generation++
@@ -62,7 +72,7 @@ internal class DirectoryDisplayPreparer(
         cancel()
         // Snapshot identity changes when the cache changes; returning to an unchanged
         // directory can reuse its filtered rows without another sort or list allocation.
-        lastPrepared?.takeIf { it.snapshot === snapshot && it.options == options }?.let {
+        cached(snapshot, options)?.let {
             onPrepared(it, restore)
             return
         }
@@ -70,20 +80,7 @@ internal class DirectoryDisplayPreparer(
         pendingRestoreScroll = restore
         val requestGeneration = generation
         job = scope.launch {
-            val prepared = withContext(worker) {
-                val entries = snapshot.entries.filter { entry ->
-                    ensureActive()
-                    entry.path == options.revealPath || (options.showHiddenFiles || !entry.file.name.startsWith(".")) &&
-                        (options.query.isEmpty() || entry.file.name.contains(options.query, ignoreCase = true)) &&
-                        (entry.isDirectory || includeFile(entry, options.showAllFileTypes))
-                }
-                val ordered = FileBrowserOrder.sortMetadata(entries, options.sortField, options.sortDirection)
-                ensureActive()
-                PreparedDirectoryDisplay(
-                    snapshot, options, ordered.map { it.file }, ordered.associateBy { it.path },
-                    snapshot.entries.filter { it.isDirectory && !it.restricted }.map { it.file }
-                )
-            }
+            val prepared = withContext(worker) { buildDisplay(snapshot, options) }
             if (generation == requestGeneration) {
                 pendingDirectoryPath = null
                 pendingRestoreScroll = false
@@ -91,5 +88,23 @@ internal class DirectoryDisplayPreparer(
                 onPrepared(prepared, restore)
             }
         }
+    }
+
+    private suspend fun buildDisplay(
+        snapshot: BrowserDirectorySnapshot, options: DirectoryDisplayOptions
+    ): PreparedDirectoryDisplay {
+        val context = currentCoroutineContext()
+        val entries = snapshot.entries.filter { entry ->
+            context.ensureActive()
+            entry.path == options.revealPath || (options.showHiddenFiles || !entry.file.name.startsWith(".")) &&
+                (options.query.isEmpty() || entry.file.name.contains(options.query, ignoreCase = true)) &&
+                (entry.isDirectory || includeFile(entry, options.showAllFileTypes))
+        }
+        val ordered = FileBrowserOrder.sortMetadata(entries, options.sortField, options.sortDirection)
+        context.ensureActive()
+        return PreparedDirectoryDisplay(
+            snapshot, options, ordered.map { it.file }, ordered.associateBy { it.path },
+            snapshot.entries.filter { it.isDirectory && !it.restricted }.map { it.file }
+        )
     }
 }

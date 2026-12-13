@@ -3,7 +3,11 @@ package com.subtitleedit.feature.ui
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -11,6 +15,7 @@ import com.subtitleedit.R
 import com.subtitleedit.model.BrowserFileMetadata
 import com.subtitleedit.model.FileBrowserViewMode
 import com.subtitleedit.translation.DirectoryTranslationResult
+import com.subtitleedit.translation.FoxletPageTranslation
 import com.subtitleedit.translation.PageTranslationLanguage
 import com.subtitleedit.translation.PageTranslationModel
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
@@ -24,6 +29,34 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class DirectoryTranslationDisplayTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun translationButtonReflectsNativeSupportAndOnlyRequestsPreviewAfterTap() {
+        val preview = DirectoryTranslationPreviewState()
+        val enabled = mutableStateOf(false)
+        compose.setContent {
+            SubtitleEditComposeTheme { DirectoryTranslationButton(preview, enabled.value) }
+        }
+        val supported = FoxletPageTranslation.isSupported
+        val label = text(if (supported) R.string.page_translation_show_preview else R.string.page_translation_unsupported)
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasContentDescription(label)).fetchSemanticsNodes().isNotEmpty()
+        }
+        val button = compose.onNodeWithContentDescription(label)
+        button.assertIsDisplayed().assertIsNotEnabled()
+        compose.runOnIdle { enabled.value = true }
+        if (supported) {
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasContentDescription(label) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.runOnIdle { assertEquals(null, preview.request) }
+            button.performClick()
+            compose.onNodeWithContentDescription(text(R.string.page_translation_show_original)).assertIsDisplayed()
+            compose.runOnIdle { assertTrue(preview.enabled) }
+        } else {
+            button.assertIsNotEnabled()
+            compose.runOnIdle { assertEquals(null, preview.request) }
+        }
+    }
 
     @Test fun allDirectoryViewsDisplayPreviewAndOpenTheOriginalEntries() {
         val directory = File(compose.activity.cacheDir, "directory-translation-preview-test")

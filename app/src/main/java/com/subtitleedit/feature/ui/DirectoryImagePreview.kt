@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import com.subtitleedit.R
+import com.subtitleedit.model.BrowserFileMetadata
 import com.subtitleedit.nativebridge.DirectoryImageDecoder
 import com.subtitleedit.nativebridge.DirectoryImageSource
 import com.subtitleedit.ui.components.AppTopBar
@@ -65,6 +66,7 @@ internal fun DirectoryImagePreview(
     onToggleSelection: () -> Unit,
     onToggleControls: () -> Unit,
     modifier: Modifier = Modifier,
+    fileMetadata: Map<String, BrowserFileMetadata> = emptyMap(),
     bottomBar: @Composable () -> Unit = {}
 ) {
     val isSelectionActive = selectionTitle != null
@@ -98,18 +100,21 @@ internal fun DirectoryImagePreview(
                 val adjacentPage: (Float) -> Int = { delta ->
                     page + if ((delta < 0f) != isRtl) 1 else -1
                 }
-                DirectoryImagePreviewPage(
-                    file = pageFile,
-                    quarterTurns = if (pageFile == file) quarterTurns else 0,
-                    canPage = { delta -> adjacentPage(delta) in files.indices },
-                    onPageSwipe = { delta ->
-                        val target = adjacentPage(delta)
-                        if (pager.settledPage == page && !pager.isScrollInProgress && target in files.indices) {
-                            pagerScope.launch { pager.animateScrollToPage(target) }
-                        }
-                    },
-                    onTap = onToggleControls.takeIf { pageFile == file && !isSelectionActive }
-                )
+                // Reopen the decoder on an in-place rewrite without resetting the pager.
+                key(fileMetadata[pageFile.absolutePath]?.revision) {
+                    DirectoryImagePreviewPage(
+                        file = pageFile,
+                        quarterTurns = if (pageFile == file) quarterTurns else 0,
+                        canPage = { delta -> adjacentPage(delta) in files.indices },
+                        onPageSwipe = { delta ->
+                            val target = adjacentPage(delta)
+                            if (pager.settledPage == page && !pager.isScrollInProgress && target in files.indices) {
+                                pagerScope.launch { pager.animateScrollToPage(target) }
+                            }
+                        },
+                        onTap = onToggleControls.takeIf { pageFile == file && !isSelectionActive }
+                    )
+                }
             }
         }
         if (isSelectionActive || controlsVisible) {

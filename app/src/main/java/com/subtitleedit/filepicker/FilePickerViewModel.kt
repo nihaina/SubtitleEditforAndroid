@@ -12,6 +12,7 @@ import com.subtitleedit.model.FileBrowserOrder
 import com.subtitleedit.model.FileSortDirection
 import com.subtitleedit.model.FileSortField
 import com.subtitleedit.util.AndroidDirectoryPolicy
+import com.subtitleedit.util.DirectoryWatcher
 import com.subtitleedit.util.SelectionRangePolicy
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.SharedFileCache
@@ -62,6 +63,17 @@ internal class FilePickerViewModel @JvmOverloads constructor(
     private var loadJob: Job? = null
     private var actionJob: Job? = null
     private var loadGeneration = 0L
+    private var resumed = false
+    private var pendingRefresh = false
+    private val directoryWatcher = DirectoryWatcher(onRefresh = { changes ->
+        val target = currentState.pendingDirectory ?: currentState.directory
+        if (target.absolutePath == changes.directoryPath) {
+            changes.changedNames.forEach { name ->
+                SharedFileCache.attributes.invalidateEntryAndValidateDescendants(File(target, name).absolutePath)
+            }
+            if (loadJob?.isActive == true) pendingRefresh = true else refresh(silent = true)
+        }
+    })
     private val settings = SettingsManager.getInstance(application)
 
     fun initialize(value: FilePickerRequest) {
@@ -92,10 +104,27 @@ internal class FilePickerViewModel @JvmOverloads constructor(
         }
     }
 
-    fun updateStoragePermission(granted: Boolean) {
+    fun updateStoragePermission(granted: Boolean, resuming: Boolean = false) {
+        if (resuming) resumed = true
+        directoryWatcher.setEnabled(resumed && granted)
         val changed = currentState.hasStoragePermission != granted
         setState { copy(hasStoragePermission = granted) }
-        if (granted && (changed || currentState.files.isEmpty())) refresh()
+        if (!granted) {
+            pendingRefresh = false
+            return
+        }
+        if (resuming || changed || currentState.files.isEmpty()) refresh()
+    }
+
+    fun stopWatching() {
+        resumed = false
+        directoryWatcher.setEnabled(false)
+        pendingRefresh = false
+    }
+
+    override fun onCleared() {
+        stopWatching()
+        super.onCleared()
     }
 
     fun navigate(directory: File): Boolean {
@@ -331,13 +360,17 @@ internal class FilePickerViewModel @JvmOverloads constructor(
         }
     }
 
-    fun refresh() {
+    fun refresh() = refresh(silent = false)
+
+    private fun refresh(silent: Boolean) {
         if (!currentState.hasStoragePermission || request == null) return
-        loadJob?.cancel()
         val generation = ++loadGeneration
+        pendingRefresh = false
+        loadJob?.cancel()
         val snapshot = currentState.let { it.copy(directory = it.pendingDirectory ?: it.directory) }
+        directoryWatcher.watch(snapshot.directory)
         val pickerRequest = request!!
-        setState { copy(loading = true, error = null) }
+        if (!silent) setState { copy(loading = true, error = null) }
         loadJob = viewModelScope.launch {
             try {
                 val listing = withContext(Dispatchers.IO) {
@@ -362,18 +395,26 @@ internal class FilePickerViewModel @JvmOverloads constructor(
                 }
                 if (generation == loadGeneration) setState {
                     copy(directory = snapshot.directory, pendingDirectory = null,
-                        files = listing.first, unsupportedPaths = listing.second, loading = false,
+                        files = listing.first, unsupportedPaths = listing.second, loading = false, error = null,
                         fileMetadata = listing.third, metadataRefreshVersion = generation)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 if (generation == loadGeneration) {
-                    if (currentState.pendingDirectory != null) savedState["directory"] = currentState.directory.path
+                    if (currentState.pendingDirectory != null) {
+                        savedState["directory"] = currentState.directory.path
+                        directoryWatcher.watch(currentState.directory)
+                    }
                     setState {
                         if (pendingDirectory != null) copy(pendingDirectory = null, loading = false, error = error.message)
                         else copy(files = emptyList(), fileMetadata = emptyMap(), unsupportedPaths = emptySet(), loading = false, error = error.message)
                     }
+                }
+            } finally {
+                if (generation == loadGeneration && pendingRefresh) {
+                    loadJob = null
+                    refresh(silent = true)
                 }
             }
         }

@@ -152,6 +152,28 @@ class DirectoryDisplayPreparerTest {
         }
     }
 
+    @Test fun `prefetched rows cannot override a later sort or changed directory`() = runBlocking {
+        val snapshot = BrowserDirectorySnapshot(File("browser"), listOf(metadata("a.srt"), metadata("b.srt")))
+        val changed = snapshot.copy(entries = listOf(metadata("new.srt")))
+        val owner = Job()
+        val results = Channel<PreparedDirectoryDisplay>(Channel.UNLIMITED)
+        val preparer = DirectoryDisplayPreparer(CoroutineScope(coroutineContext + owner), { result, _ ->
+            results.trySend(result)
+        })
+        try {
+            preparer.prefetch(snapshot, options())
+            assertTrue(results.tryReceive().isFailure)
+            preparer.prepare(snapshot, options(descending = true))
+            assertEquals(listOf("b.srt", "a.srt"), withTimeout(5000) { results.receive() }.files.map { it.name })
+            preparer.prefetch(snapshot, options())
+            preparer.prepare(changed, options())
+            assertSame(changed, withTimeout(5000) { results.receive() }.snapshot)
+            assertTrue(results.tryReceive().isFailure)
+        } finally {
+            owner.cancelAndJoin()
+        }
+    }
+
     @Test fun `unchanged snapshot and options reuse prepared rows without filtering again`() = runBlocking {
         val snapshot = BrowserDirectorySnapshot(File("browser"), listOf(metadata("a.srt"), metadata("b.srt")))
         val filteringCalls = AtomicInteger()

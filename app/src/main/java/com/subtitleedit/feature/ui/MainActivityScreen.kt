@@ -303,6 +303,7 @@ internal fun MainActivityScreen(
             DirectoryImagePreview(
                 file = previewFile,
                 files = previewFiles.takeIf { previewFile in it } ?: listOf(previewFile),
+                fileMetadata = state.fileMetadata,
                 isSelected = previewFile.absolutePath in state.selectedPaths,
                 selectionTitle = state.toolbarTitle.takeIf { isSelectionActive },
                 controlsVisible = previewControlsVisible,

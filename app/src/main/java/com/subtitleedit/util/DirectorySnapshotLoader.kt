@@ -17,7 +17,10 @@ internal class DirectorySnapshotLoader(
 ) {
     private sealed interface Request {
         data class Load(val directory: File, var restoreScrollPosition: Boolean, val generation: Long,
-            val attributeGeneration: Long) : Request
+            val attributeGeneration: Long,
+            val prefetch: (suspend (BrowserDirectorySnapshot) -> Unit)?) : Request {
+            @Volatile var ready: BrowserDirectorySnapshot? = null
+        }
         data class Change(val changes: DirectoryChanges, val generation: Long) : Request
     }
 
@@ -36,11 +39,12 @@ internal class DirectorySnapshotLoader(
                             }
                             continue
                         }
-                        val snapshot = withContext(worker) { cache.load(request.directory) }
-                        if (pendingLoads[request.directory.absolutePath] === request) {
-                            pendingLoads.remove(request.directory.absolutePath)
+                        withContext(worker) {
+                            val loaded = cache.load(request.directory)
+                            request.prefetch?.invoke(loaded)
+                            request.ready = loaded
                         }
-                        if (request.generation == generation) onLoaded(snapshot, request.restoreScrollPosition)
+                        deliver(request)
                     }
                     is Request.Change -> {
                         if (request.generation != generation) continue
@@ -58,8 +62,26 @@ internal class DirectorySnapshotLoader(
         }.invokeOnCompletion { requests.close() }
     }
 
+    // The first traversal can run before a completed load's main-thread continuation.
+    // Both paths consume the same result once, without waiting for the worker.
+    fun deliverIfReady(directory: File) {
+        pendingLoads[directory.absolutePath]?.let(::deliver)
+    }
+
+    private fun deliver(request: Request.Load) {
+        val snapshot = request.ready ?: return
+        request.ready = null
+        val path = request.directory.absolutePath
+        if (pendingLoads[path] === request) pendingLoads.remove(path)
+        if (request.generation == generation) onLoaded(snapshot, request.restoreScrollPosition)
+    }
+
     // Requests originate on the UI thread; cache IO is confined to the serial worker above.
-    fun load(directory: File, restoreScrollPosition: Boolean = false) {
+    fun load(
+        directory: File,
+        restoreScrollPosition: Boolean = false,
+        prefetch: (suspend (BrowserDirectorySnapshot) -> Unit)? = null
+    ) {
         val path = directory.absolutePath
         val attributeGeneration = cache.attributes.generation
         pendingLoads[path]?.takeIf { it.generation == generation &&
@@ -67,7 +89,7 @@ internal class DirectorySnapshotLoader(
             it.restoreScrollPosition = it.restoreScrollPosition || restoreScrollPosition
             return
         }
-        val request = Request.Load(directory, restoreScrollPosition, generation, attributeGeneration)
+        val request = Request.Load(directory, restoreScrollPosition, generation, attributeGeneration, prefetch)
         pendingLoads[path] = request
         requests.trySend(request)
     }

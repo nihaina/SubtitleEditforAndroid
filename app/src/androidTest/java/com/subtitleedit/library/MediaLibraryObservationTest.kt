@@ -3,6 +3,8 @@ package com.subtitleedit.library
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.subtitleedit.util.DirectoryWatcher
 import com.subtitleedit.util.SharedFileCache
 import java.io.File
 import java.util.concurrent.CountDownLatch
@@ -22,6 +24,45 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class MediaLibraryObservationTest {
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
+
+    @Test fun foregroundDirectoryAndLibraryKeepIndependentSubscriptions() = runBlocking {
+        val directory = File(context.cacheDir, "library-browser-${System.nanoTime()}").apply { check(mkdir()) }
+        val database = "library-browser-${System.nanoTime()}.db"
+        val repository = MediaLibraryRepository.open(context, database,
+            albumMetadataReader = { MediaAlbumMetadata() }) { metadata, _ ->
+            MediaLibraryTrack(metadata.path, metadata.file.name)
+        }
+        val observation = MediaLibraryObservation(repository)
+        val names = CopyOnWriteArrayList<String>()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val browser = DirectoryWatcher(onRefresh = { names.addAll(it.changedNames) })
+        try {
+            observation.reconcile(context, listOf(directory))
+            instrumentation.runOnMainSync {
+                browser.setEnabled(true)
+                browser.watch(directory)
+            }
+            File(directory, ".hidden.srt").writeText("hidden")
+            val first = File(directory, "one.wav").apply { writeText("first") }
+            await { names.containsAll(listOf(".hidden.srt", first.name)) }
+            await { repository.getIndexedTracks().any { it.path == first.path } }
+            instrumentation.runOnMainSync { browser.stop() }
+            val next = File(directory, "two.wav").apply { writeText("next") }
+            await { repository.getIndexedTracks().any { it.path == next.path } }
+            instrumentation.runOnMainSync { browser.watch(directory) }
+            observation.removeDirectory(context, directory, emptyList())
+            observation.reconcile(context, emptyList())
+            File(directory, "remaining.srt").writeText("browser")
+            await { "remaining.srt" in names }
+        } finally {
+            instrumentation.runOnMainSync { browser.stop() }
+            observation.stop()
+            repository.close()
+            context.deleteDatabase(database)
+            SharedFileCache.directories.invalidate(directory.path)
+            directory.deleteRecursively()
+        }
+    }
 
     @Test fun registeringALargeTreePublishesOneCoverageSnapshotAndStillObservesNestedChanges() = runBlocking {
         val directory = File(context.cacheDir, "library-coverage-${System.nanoTime()}").apply { check(mkdir()) }

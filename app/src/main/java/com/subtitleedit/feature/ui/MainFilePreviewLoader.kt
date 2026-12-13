@@ -39,7 +39,7 @@ internal object MainFilePreviewLoader {
     private var diskDirectory: File? = null
     private val diskEntries = LinkedHashMap<File, Long>(16, 0.75f, true)
     private var diskBytes = 0L
-    private val sessionId = UUID.randomUUID().toString()
+    private val sessionId by lazy { UUID.randomUUID().toString() }
 
     /** Keeps the file row's media-duration slot stable while an async preview is loading. */
     fun isMediaFile(file: File): Boolean {
@@ -49,9 +49,9 @@ internal object MainFilePreviewLoader {
 
     /** Memory-only first frame; loading a cold preview remains asynchronous. */
     fun peek(metadata: BrowserFileMetadata, targetSize: Int): MainFilePreview? {
+        if (metadata.isDirectory) return MainFilePreview()
         val file = metadata.file
         val extension = file.extension.lowercase(Locale.ROOT)
-        if (metadata.isDirectory) return MainFilePreview()
         if (extension in audioExtensions || extension in videoExtensions) {
             return SharedMediaCache.peekPreview(metadata, targetSize)
                 ?.let { MainFilePreview(it.bitmap, formatMediaDuration(it.durationMs)) }
@@ -66,12 +66,13 @@ internal object MainFilePreviewLoader {
         } else null
 
     suspend fun preview(context: Context, metadata: BrowserFileMetadata, targetSize: Int): MainFilePreview {
+        if (metadata.isDirectory) return MainFilePreview()
         val file = metadata.file
         val extension = file.extension.lowercase(Locale.ROOT)
         val isMedia = extension in audioExtensions || extension in videoExtensions
         val isImage = extension in FileTypePolicy.imageExtensions
         val isApk = extension == "apk"
-        if (isMedia && !metadata.isDirectory) {
+        if (isMedia) {
             return loadPermits.withPermit {
                 withContext(Dispatchers.IO) {
                     val media = SharedMediaCache.preview(metadata, targetSize)
@@ -79,7 +80,7 @@ internal object MainFilePreviewLoader {
                 }
             }
         }
-        if (metadata.isDirectory || (!isMedia && !isImage && !isApk)) return MainFilePreview()
+        if (!isImage && !isApk) return MainFilePreview()
         val size = targetSize.coerceAtLeast(1)
         val version = "$sessionId:${metadata.cacheKey}:$size"
         return previews.get(file.absolutePath, version) {

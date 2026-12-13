@@ -1,14 +1,15 @@
 package com.subtitleedit.library
 
 import android.content.Context
-import android.os.Build
 import android.os.FileObserver
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
 import com.subtitleedit.util.SharedFileCache
+import com.subtitleedit.util.DirectoryFileEvents
 import com.subtitleedit.util.DirectoryUpdateTracker
 import com.subtitleedit.util.FavoriteDirectoryStore
+import java.io.Closeable
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
@@ -65,7 +66,7 @@ internal class MediaLibraryObservation(
             val reset: Boolean, val membershipChanged: Boolean, val version: Long) : Request
         data class Stop(val finished: CompletableDeferred<Unit>) : Request
     }
-    private data class Watch(val token: Long, val observer: FileObserver, val canonicalPath: String)
+    private data class Watch(val token: Long, val subscription: Closeable, val canonicalPath: String)
     private data class Pending(val paths: MutableSet<String> = linkedSetOf(), var reset: Boolean = false,
         var membershipChanged: Boolean = false)
 
@@ -308,7 +309,6 @@ internal class MediaLibraryObservation(
         onDirectoriesUpdated(setOf(request.directory).withParents())
     }
 
-    @Suppress("DEPRECATION")
     private fun observe(directory: File) {
         val path = directory.absolutePath
         if (path in watches) return
@@ -337,18 +337,12 @@ internal class MediaLibraryObservation(
                 }
             }
         }
-        val observer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            object : FileObserver(directory, EVENTS) {
-                override fun onEvent(event: Int, path: String?) = receive(event, path)
-            }
-        } else {
-            object : FileObserver(path, EVENTS) {
-                override fun onEvent(event: Int, path: String?) = receive(event, path)
-            }
+        val subscription = DirectoryFileEvents.subscribe(directory) { event, name ->
+            // Index completed writes only; the foreground browser also follows in-progress writes.
+            if (event and FileObserver.MODIFY == 0) receive(event, name)
         }
-        watches[path] = Watch(token, observer, canonicalPath)
+        watches[path] = Watch(token, subscription, canonicalPath)
         canonicalWatches[canonicalPath] = path
-        observer.startWatching()
         coverageDirty = true
     }
 
@@ -356,7 +350,7 @@ internal class MediaLibraryObservation(
         watches.keys.filter(predicate).forEach { path ->
             val watch = watches.remove(path) ?: return@forEach
             canonicalWatches.remove(watch.canonicalPath)
-            watch.observer.stopWatching()
+            watch.subscription.close()
             coverageDirty = true
         }
         // Hand removed paths back to browser watchers before a replacement scan can block.
@@ -381,6 +375,4 @@ internal class MediaLibraryObservation(
     private val SELF_EVENTS = FileObserver.DELETE_SELF or FileObserver.MOVE_SELF
     private val MEMBERSHIP_EVENTS = FileObserver.CREATE or FileObserver.DELETE or FileObserver.MOVED_FROM or
         FileObserver.MOVED_TO or SELF_EVENTS
-    private val EVENTS = FileObserver.CREATE or FileObserver.DELETE or FileObserver.MOVED_FROM or
-        FileObserver.MOVED_TO or FileObserver.CLOSE_WRITE or FileObserver.ATTRIB or SELF_EVENTS
 }

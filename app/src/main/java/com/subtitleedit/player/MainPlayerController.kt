@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Lifecycle
@@ -20,19 +21,16 @@ import com.subtitleedit.util.PickedUriAccess
 import java.io.File
 
 /** Activity integrations shared by the expanded player and the main window's mini player. */
-internal class MainPlayerController(
-    private val activity: MainActivity,
-    private val viewModel: PlayerViewModel
-) : DefaultLifecycleObserver {
+internal class MainPlayerController(private val activity: MainActivity) : DefaultLifecycleObserver {
+    private val viewModel by activity.viewModels<PlayerViewModel>()
+    var connectedPlayer: PlayerViewModel? = null
+        private set
+
     private val playbackOwnerChanged: () -> Unit = {
         if (PlayerOutputHandoff.hasExclusiveOwner) viewModel.suspendOutput()
         else if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) viewModel.resumeOutput()
     }
-    init {
-        PlayerOutputHandoff.addListener(playbackOwnerChanged)
-        viewModel.connectMainPlayer()
-    }
-    private val audioManager = activity.getSystemService(AudioManager::class.java)
+    private val audioManager by lazy { activity.getSystemService(AudioManager::class.java) }
     private var outputDeviceIds: Set<Int>? = null
     private var audioDevicesRegistered = false
     private val audioDevices = object : AudioDeviceCallback() {
@@ -40,7 +38,7 @@ internal class MainPlayerController(
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = refreshAudioRoute()
     }
     private val tagEditor = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        viewModel.resumeAfterTagEditing()
+        connectedPlayer?.resumeAfterTagEditing()
     }
     private var subtitlePickerTrackPath: String? = null
     private val subtitlePickerContract = AppFilePickerContracts.OpenDocument(SUBTITLE_EXTENSIONS)
@@ -48,28 +46,40 @@ internal class MainPlayerController(
         val expectedTrackPath = subtitlePickerTrackPath
         subtitlePickerTrackPath = null
         val uri = subtitlePickerContract.parseResult(result.resultCode, result.data)
-        if (expectedTrackPath != null && viewModel.state.value.currentTrack?.path == expectedTrackPath) {
+        if (expectedTrackPath != null && connectedPlayer?.state?.value?.currentTrack?.path == expectedTrackPath) {
             uri?.let(PickedUriAccess::file)?.let { viewModel.importSubtitle(it, expectedTrackPath) }
         }
     }
 
     fun restoreState(savedInstanceState: Bundle?) {
         subtitlePickerTrackPath = savedInstanceState?.getString(STATE_SUBTITLE_PICKER_TRACK)
-        if (!PlayerPreferences.getInstance(activity).playerModeEnabled) {
-            viewModel.closeSession()
-        } else if (PlayerOutputHandoff.hasExclusiveOwner) {
-            viewModel.suspendOutput()
+        if (PlayerPreferences.getInstance(activity).playerModeEnabled) {
+            connect(savedInstanceState?.getBoolean(STATE_EXPANDED) == true)
+        } else {
+            if (savedInstanceState?.containsKey(STATE_EXPANDED) == true) viewModel.closeSession()
+            MainPlayerSessionStore(activity).clear()
         }
-        viewModel.restoreMainSession(expanded = savedInstanceState?.getBoolean(STATE_EXPANDED) == true)
+    }
+
+    // Register result launchers during creation, but attach audio callbacks only on first use.
+    fun connect(expanded: Boolean = false): PlayerViewModel {
+        connectedPlayer?.let { return it }
+        connectedPlayer = viewModel
+        PlayerOutputHandoff.addListener(playbackOwnerChanged)
+        viewModel.connectMainPlayer()
+        if (PlayerOutputHandoff.hasExclusiveOwner) viewModel.suspendOutput()
+        viewModel.restoreMainSession(expanded)
+        activity.lifecycle.addObserver(this)
+        return viewModel
     }
 
     fun saveState(outState: Bundle) {
         subtitlePickerTrackPath?.let { outState.putString(STATE_SUBTITLE_PICKER_TRACK, it) }
-        outState.putBoolean(STATE_EXPANDED, viewModel.expanded.value)
+        connectedPlayer?.let { outState.putBoolean(STATE_EXPANDED, it.expanded.value) }
     }
 
     fun cancelPlaybackActivityLaunch() {
-        if (!PlayerOutputHandoff.hasExclusiveOwner) viewModel.resumeOutput()
+        if (!PlayerOutputHandoff.hasExclusiveOwner) connectedPlayer?.resumeOutput()
     }
 
     fun openTagEditor() {

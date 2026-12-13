@@ -234,9 +234,9 @@ class SettingsManager private constructor(context: Context) {
             ASR_MODEL_FUNASR_NANO
         )
 
-        val TRANSCRIPTION_LANGUAGE_OPTIONS = AsrLanguageCatalog.allOptions.map(AsrLanguageOption::label)
+        val TRANSCRIPTION_LANGUAGE_OPTIONS by lazy { AsrLanguageCatalog.allOptions.map(AsrLanguageOption::label) }
 
-        val TRANSCRIPTION_LANGUAGE_IDS = AsrLanguageCatalog.allOptions.map(AsrLanguageOption::id)
+        val TRANSCRIPTION_LANGUAGE_IDS by lazy { AsrLanguageCatalog.allOptions.map(AsrLanguageOption::id) }
 
         const val DEMIX_MODEL_GENERAL = "general"
         const val DEMIX_MODEL_FT = "ft"

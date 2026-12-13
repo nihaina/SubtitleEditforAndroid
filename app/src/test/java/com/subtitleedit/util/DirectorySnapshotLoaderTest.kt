@@ -1,13 +1,17 @@
 package com.subtitleedit.util
 
 import com.subtitleedit.model.BrowserFileMetadata
+import com.subtitleedit.model.FileSortDirection
+import com.subtitleedit.model.FileSortField
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -52,6 +56,84 @@ class DirectorySnapshotLoaderTest {
         }
 
         fun remove(name: String) = synchronized(files) { files.remove(name) }
+    }
+
+    @Test
+    fun `first traversal can consume a ready result once and skips an invalidated scan`() {
+        class QueuedDispatcher : CoroutineDispatcher() {
+            val queue = ArrayDeque<Runnable>()
+            override fun dispatch(context: CoroutineContext, block: Runnable) { queue.addLast(block) }
+            fun runNext() = queue.removeFirst().run()
+        }
+        val main = QueuedDispatcher()
+        val worker = QueuedDispatcher()
+        val owner = Job()
+        val fs = Filesystem(temporaryFolder.root).apply { put("a.srt") }
+        val deliveries = mutableListOf<Boolean>()
+        val loader = DirectorySnapshotLoader(CoroutineScope(owner + main), fs.cache,
+            { _, restore -> deliveries += restore }, worker)
+        try {
+            loader.load(fs.directory)
+            main.runNext()
+            loader.deliverIfReady(fs.directory)
+            assertTrue(deliveries.isEmpty())
+            worker.runNext()
+            loader.load(fs.directory, restoreScrollPosition = true)
+            loader.deliverIfReady(fs.directory)
+            assertEquals(listOf(true), deliveries)
+            main.runNext()
+            assertEquals(listOf(true), deliveries)
+
+            loader.load(fs.directory)
+            main.runNext()
+            worker.runNext()
+            loader.invalidate(fs.directory.absolutePath)
+            loader.deliverIfReady(fs.directory)
+            main.runNext()
+            assertEquals(listOf(true), deliveries)
+        } finally {
+            owner.cancel()
+            while (main.queue.isNotEmpty()) main.runNext()
+        }
+    }
+
+    @Test
+    fun `first load prepares on the scan worker and publishes once with the merged scroll request`() = runBlocking {
+        val fs = Filesystem(temporaryFolder.root).apply { put("b.srt"); put("a.srt") }
+        val options = DirectoryDisplayOptions("", false, false, FileSortField.NAME, FileSortDirection.ASCENDING)
+        val owner = Job()
+        val scope = CoroutineScope(coroutineContext + owner)
+        val results = Channel<Pair<PreparedDirectoryDisplay, Boolean>>(Channel.UNLIMITED)
+        val filtering = CompletableDeferred<Unit>()
+        val finishFiltering = CountDownLatch(1)
+        val filterThreads = CopyOnWriteArrayList<Thread>()
+        val preparer = DirectoryDisplayPreparer(scope, { display, restore -> results.trySend(display to restore) },
+            includeFile = { _, _ ->
+                filterThreads += Thread.currentThread()
+                filtering.complete(Unit)
+                check(finishFiltering.await(5, TimeUnit.SECONDS))
+                true
+            })
+        val loader = DirectorySnapshotLoader(scope, fs.cache, { snapshot, restore ->
+            preparer.prepare(snapshot, options, restore)
+        })
+        try {
+            loader.load(fs.directory) { preparer.prefetch(it, options) }
+            withTimeout(5000) { filtering.await() }
+            assertTrue(results.tryReceive().isFailure)
+            loader.load(fs.directory, restoreScrollPosition = true)
+            finishFiltering.countDown()
+            val (display, restore) = withTimeout(5000) { results.receive() }
+            assertTrue(restore)
+            assertEquals(listOf("a.srt", "b.srt"), display.files.map { it.name })
+            assertEquals(1, fs.listings.get())
+            assertEquals(2, filterThreads.size)
+            assertTrue(filterThreads.all { it === fs.ioThreads.first() && it !== Thread.currentThread() })
+            assertTrue(results.tryReceive().isFailure)
+        } finally {
+            finishFiltering.countDown()
+            owner.cancelAndJoin()
+        }
     }
 
     @Test

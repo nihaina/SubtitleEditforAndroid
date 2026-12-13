@@ -21,6 +21,46 @@ class FilePickerNavigationTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val app get() = instrumentation.targetContext.applicationContext as Application
 
+    @Test fun activePickerFollowsItsCurrentDirectoryAndCatchesUpWhenResumed() {
+        withPicker(listDirectory = { it.listFiles() }) { fixture ->
+            val model = fixture.model
+            fun awaitListing(predicate: (FilePickerUiState) -> Boolean) = runBlocking {
+                withTimeout(5_000) { model.state.first { !it.loading && predicate(it) } }
+            }
+            onMain {
+                model.updateStoragePermission(true, resuming = true)
+                model.select(fixture.oldFile)
+                model.search("old")
+            }
+            fixture.awaitLoaded()
+            val added = File(fixture.oldFile.parentFile, "old-copy.srt").apply { writeText("copy") }
+            val updated = awaitListing { added in it.files }
+            assertEquals("old", updated.query)
+            assertEquals(setOf(fixture.oldFile.path), updated.selectedPaths)
+            added.appendText("2")
+            awaitListing { it.fileMetadata[added.path]?.size == 5L }
+            onMain { model.navigate(fixture.child) }
+            fixture.awaitLoaded()
+            val renamed = File(fixture.child, "renamed.srt")
+            check(fixture.childFile.renameTo(renamed))
+            awaitListing { renamed in it.files && fixture.childFile !in it.files }
+            onMain { model.stopWatching() }
+            check(renamed.delete())
+            val offline = File(fixture.child, "offline.srt").apply { writeText("gap") }
+            onMain { model.updateStoragePermission(true, resuming = true) }
+            awaitListing { offline in it.files && renamed !in it.files }
+            check(offline.delete())
+            awaitListing { offline !in it.files }
+            onMain {
+                model.updateStoragePermission(false)
+                model.updateStoragePermission(true)
+            }
+            fixture.awaitLoaded()
+            offline.writeText("permission restored")
+            awaitListing { offline in it.files }
+        }
+    }
+
     @Test fun navigationKeepsThePreviousDirectoryUntilItsReplacementAndMetadataAreReady() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
