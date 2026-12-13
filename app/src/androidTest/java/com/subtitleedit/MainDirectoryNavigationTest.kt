@@ -1,6 +1,7 @@
 package com.subtitleedit
 
 import android.content.Context
+import android.os.Build
 import android.os.Environment
 import android.os.ParcelFileDescriptor
 import androidx.activity.compose.setContent
@@ -14,13 +15,16 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.subtitleedit.feature.ui.MainActivityScreenState
 import com.subtitleedit.model.FileBrowserViewMode
+import com.subtitleedit.util.AndroidDirectoryPolicy
 import com.subtitleedit.util.BrowserDirectoryCache
 import com.subtitleedit.util.BrowserDirectorySnapshot
 import com.subtitleedit.util.DirectorySnapshotLoader
 import com.subtitleedit.util.DirectoryWatcher
+import com.subtitleedit.util.listDirectoryEntries
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +42,125 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class MainDirectoryNavigationTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+
+    @Suppress("DEPRECATION")
+    @Test fun androidAndMediaOpenWhileProtectedDirectoriesSkipAutomaticReads() {
+        org.junit.Assume.assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            Environment.isExternalStorageManager())
+        val root = Environment.getExternalStorageDirectory()
+        val android = File(root, "Android")
+        val media = File(android, "media")
+        // Request our own media directory so a freshly booted emulator has a media folder.
+        instrumentation.targetContext.externalMediaDirs
+        assertFalse(AndroidDirectoryPolicy.isRestricted(android))
+        assertFalse(AndroidDirectoryPolicy.isRestricted(media))
+        assertFalse(AndroidDirectoryPolicy.isRestricted(File(root, "Download/Android/data")))
+        assertTrue(AndroidDirectoryPolicy.isRestricted(File(root, "Android/data")))
+        assertTrue(AndroidDirectoryPolicy.isRestricted(File(root, "Android/obb")))
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        lateinit var activity: MainActivity
+        fun waitFor(directory: File) = await {
+            onMain { screen(activity).let { it.currentDirectory == directory && !it.isDirectoryLoading } }
+        }
+        fun click(directory: File) = onMain {
+            invoke(activity, "onFileClicked", arrayOf(File::class.java), directory)
+        }
+        try {
+            scenario.onActivity {
+                activity = it
+                selectPage(it, R.id.nav_directory)
+                assertTrue(load(it, root))
+            }
+            waitFor(root)
+            assertFalse(onMain { screen(activity).fileMetadata.getValue(android.path).restricted })
+            click(android)
+            waitFor(android)
+            assertFalse(onMain { screen(activity).fileMetadata.getValue(media.path).restricted })
+            for (name in listOf("data", "obb")) {
+                val folder = File(android, name)
+                val entry = onMain { screen(activity).fileMetadata[folder.path] } ?: continue
+                assertTrue(entry.restricted)
+                val readable = folder.canRead() && folder.listDirectoryEntries() != null
+                click(folder)
+                waitFor(if (readable) folder else android)
+                if (readable) {
+                    onMain { invoke(activity, "goUpLevel", emptyArray()) }
+                    waitFor(android)
+                }
+            }
+            click(media)
+            waitFor(media)
+            onMain {
+                assertTrue(invoke(activity, "navigateToDirectoryBreadcrumb", arrayOf(File::class.java), android) as Boolean)
+            }
+            waitFor(android)
+            onMain { invoke(activity, "goUpLevel", emptyArray()) }
+            waitFor(root)
+        } finally {
+            scenario.close()
+        }
+    }
+
+    @Test fun deniedNavigationRestoresRowsHistoryAndWatchesAndAllowsRetry() {
+        val root = File(instrumentation.targetContext.cacheDir, "denied-${System.nanoTime()}").apply { check(mkdir()) }
+        val child = File(root, "child").apply { check(mkdir()) }
+        val grandchild = File(child, "grandchild").apply { check(mkdir()) }
+        val denied = AtomicBoolean(true)
+        val cache = BrowserDirectoryCache(listFiles = {
+            if (it == child && denied.get()) throw SecurityException("denied")
+            it.listFiles()?.toList()
+        })
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        lateinit var activity: MainActivity
+        fun waitFor(directory: File) = await {
+            onMain { screen(activity).let { it.currentDirectory == directory && !it.isDirectoryLoading } }
+        }
+        fun enter() = onMain { invoke(activity, "onFileClicked", arrayOf(File::class.java), child) }
+        try {
+            scenario.onActivity {
+                activity = it
+                selectPage(it, R.id.nav_directory)
+                val loader = DirectorySnapshotLoader(scope, cache, { snapshot, restore ->
+                    invoke(it, "applyDirectorySnapshot", arrayOf(BrowserDirectorySnapshot::class.java,
+                        Boolean::class.javaPrimitiveType!!), snapshot, restore)
+                })
+                setField(it, "directorySnapshotLoader", loader)
+                assertTrue(load(it, root))
+            }
+            waitFor(root)
+            val model = onMain { ViewModelProvider(activity)[MainViewModel::class.java] }
+            val history = onMain { model.directoryHistory.toList() }
+            enter()
+            waitFor(root)
+            onMain {
+                assertEquals(root, model.currentDirectory)
+                assertEquals(history, model.directoryHistory)
+                assertTrue(child in screen(activity).files)
+            }
+            val added = File(root, "after-denial.srt").apply { writeText("ok") }
+            await { onMain { added in screen(activity).files } }
+            denied.set(false)
+            enter()
+            waitFor(child)
+            onMain {
+                invoke(activity, "onFileClicked", arrayOf(File::class.java), grandchild)
+                assertTrue(screen(activity).isDirectoryNavigationPending)
+                invoke(activity, "handleBackNavigation", emptyArray())
+            }
+            waitFor(child)
+            onMain {
+                assertEquals(history + root, model.directoryHistory)
+                invoke(activity, "goUpLevel", emptyArray())
+            }
+            waitFor(root)
+            onMain { assertEquals(history, model.directoryHistory) }
+        } finally {
+            scenario.close()
+            scope.cancel()
+            root.deleteRecursively()
+        }
+    }
 
     @Suppress("DEPRECATION")
     @Test fun downloadsReflectFilesCreatedByAnotherProcess() {

@@ -345,7 +345,7 @@ object FileUtils {
         val mediaCharacters = mediaTitle.codePoints().toArray()
         val mediaTokens = subtitleNameTokens(mediaTitle)
 
-        return directory.listFiles().orEmpty().asSequence()
+        return directory.listDirectoryEntries().orEmpty().asSequence()
             .filter { it != mediaFile && isSubtitleFile(it) && it.isFile }
             .mapNotNull { file ->
                 val stem = normalizedSubtitleStem(file)
@@ -465,7 +465,7 @@ object FileUtils {
             return emptyList()
         }
         
-        return directory.listFiles { file ->
+        return directory.listDirectoryEntries()?.filter { file ->
             file.isFile && isSubtitleFile(file)
         }?.sortedBy { it.name } ?: emptyList()
     }

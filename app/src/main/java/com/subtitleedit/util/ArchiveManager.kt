@@ -844,7 +844,8 @@ object ArchiveManager {
         checkCancelled()
         if (file.isFile) return file.length().coerceAtLeast(0L)
         if (!file.isDirectory) return 0L
-        val children = file.listFiles() ?: throw IOException("无法读取文件夹内容：${file.name}")
+        val children = file.listDirectoryEntries(requireComplete = true)
+            ?: throw IOException("无法读取文件夹内容：${file.name}")
         var total = 0L
         children.forEach { child ->
             total = addArchiveBytes(total, sourceTreeBytes(child, checkCancelled))
@@ -856,7 +857,7 @@ object ArchiveManager {
         val prefix = ".${destination.name}."
         val splitPrefix = "${destination.name}."
         var total = 0L
-        destination.parentFile?.listFiles { file ->
+        destination.parentFile?.listDirectoryEntries()?.filter { file ->
             file == destination || file.name.startsWith(prefix) || file.name.startsWith(splitPrefix)
         }?.forEach { file ->
             total = addArchiveBytes(total, file.length().coerceAtLeast(0L))
@@ -867,7 +868,7 @@ object ArchiveManager {
     private fun deleteCompressionOutputFiles(destination: File) {
         val prefix = ".${destination.name}."
         val splitPrefix = "${destination.name}."
-        destination.parentFile?.listFiles { file ->
+        destination.parentFile?.listDirectoryEntries()?.filter { file ->
             file == destination || file.name.startsWith(prefix) || file.name.startsWith(splitPrefix)
         }?.forEach { file ->
             runCatching { file.deleteRecursively() }
@@ -913,7 +914,7 @@ object ArchiveManager {
         checkCancelled()
         if (Files.isSymbolicLink(file.toPath())) throw IOException("不支持压缩符号链接：$archiveName")
         if (file.isDirectory) {
-            val children = file.listFiles()
+            val children = file.listDirectoryEntries(requireComplete = true)
                 ?: throw IOException("无法读取文件夹内容：$archiveName")
             children.sortedBy { it.name.lowercase() }.forEach { child ->
                 checkCancelled()
@@ -968,7 +969,7 @@ object ArchiveManager {
         destination: File,
         checkCancelled: () -> Unit
     ) {
-        val parts = temp.parentFile?.listFiles { file ->
+        val parts = temp.parentFile?.listDirectoryEntries()?.filter { file ->
             file.name.startsWith("${temp.name}.") && file.name.substringAfterLast('.').matches(Regex("\\d{3,}"))
         }?.sortedBy { it.name }.orEmpty()
         if (parts.isEmpty()) throw IOException("7-Zip 分卷文件缺失")
@@ -1016,7 +1017,7 @@ object ArchiveManager {
     private fun deleteSplitFiles(temp: File) {
         val parts = buildList {
             add(temp)
-            temp.parentFile?.listFiles { file ->
+            temp.parentFile?.listDirectoryEntries()?.filter { file ->
                 file != temp && file.name.startsWith("${temp.name}.")
             }?.let(::addAll)
         }

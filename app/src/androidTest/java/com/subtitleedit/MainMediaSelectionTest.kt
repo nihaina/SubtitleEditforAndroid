@@ -205,14 +205,15 @@ class MainMediaSelectionTest {
                 onMain { screen(activity).currentDirectory == root && !screen(activity).isDirectoryLoading }
             }
             compose.onNode(hasText(context.getString(R.string.nav_library)) and hasClickAction()).performClick()
-            compose.onNodeWithText(root.name).performClick()
+            // The off-screen directory breadcrumb also contains the folder name.
+            compose.onNode(hasText(root.name) and hasText(root.path)).performClick()
             compose.onNodeWithTag("library-file:${audio.path}").performTouchInput { longClick() }
             compose.onNodeWithTag("library-selection-panel").assertIsDisplayed()
             compose.onNode(hasText(context.getString(R.string.nav_directory)) and hasClickAction()).performClick()
             compose.onNodeWithText("复制").assertDoesNotExist()
-            compose.onNodeWithText(video.name).performClick()
-            compose.onNodeWithText(subtitle.name).performClick()
-            compose.onNodeWithText(folder.name).performTouchInput { longClick() }
+            compose.onNodeWithTag("directory-file:${video.path}").performClick()
+            compose.onNodeWithTag("directory-file:${subtitle.path}").performClick()
+            compose.onNodeWithTag("directory-file:${folder.path}").performTouchInput { longClick() }
             onMain {
                 assertEquals(setOf(audio.path, video.path), model.mediaSelection.selectedPaths.toSet())
                 assertTrue("Media selection must leave legacy editor selection untouched", model.selectedPaths.isEmpty())
@@ -229,7 +230,7 @@ class MainMediaSelectionTest {
                     assertEquals(setOf(audio.path, video.path), model.mediaSelection.selectedPaths.toSet())
                 }
             }
-            compose.onNodeWithText(audio.name).assertIsDisplayed()
+            compose.onNodeWithTag("directory-file:${audio.path}").assertIsDisplayed()
             onMain { assertEquals(root, screen(activity).currentDirectory) }
             compose.onNodeWithTag("library-selection-options").performClick()
             compose.onNodeWithTag("media-selection-options-dialog").assertIsDisplayed()
@@ -244,7 +245,7 @@ class MainMediaSelectionTest {
             onMain { assertEquals(setOf(audio.path, video.path), model.mediaSelection.selectedPaths.toSet()) }
             compose.onNodeWithTag("library-selection-cancel").performClick()
             compose.onNodeWithTag("library-selection-panel").assertDoesNotExist()
-            compose.onNodeWithText(audio.name).performTouchInput { longClick() }
+            compose.onNodeWithTag("directory-file:${audio.path}").performTouchInput { longClick() }
             compose.onNodeWithText("复制").assertIsDisplayed()
             onMain {
                 assertFalse(model.mediaSelection.active)

@@ -9,6 +9,7 @@ import java.io.File
 internal class MainDocumentState {
     var currentDirectory: File? = null
     val directoryHistory = mutableListOf<File>()
+    var pendingDirectoryHistory: List<File>? = null
     val directoryScrollPositions = mutableMapOf<String, DirectoryScrollPosition>()
     val selectedPaths = linkedSetOf<String>()
     var pendingFileOperation: FileOperation? = null
@@ -19,4 +20,12 @@ internal class MainDocumentState {
     var sortField: FileSortField? = null
     var sortDirection: FileSortDirection? = null
     var viewMode: FileBrowserViewMode? = null
+
+    fun clearDirectoryNavigation() {
+        directoryHistory.clear()
+        pendingDirectoryHistory = null
+        selectedPaths.clear()
+        pendingFileOperation = null
+        pendingArchiveFile = null
+    }
 }

@@ -5,15 +5,18 @@ import android.os.Environment
 import java.io.File
 
 internal object AndroidDirectoryPolicy {
-    fun isRestricted(file: File, isDirectory: Boolean = file.isDirectory): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
-            !isDirectory ||
-            !file.name.equals("Android", ignoreCase = true)
-        ) return false
+    // Skip automatic counts, watches and recursive scans. A user-initiated listing
+    // can still succeed for the entries Android makes visible to this application.
+    fun isRestricted(file: File, isDirectory: Boolean = true): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !isDirectory) return false
+        if (!file.name.equals("data", ignoreCase = true) &&
+            !file.name.equals("obb", ignoreCase = true)) return false
+        val android = file.parentFile ?: return false
+        if (!android.name.equals("Android", ignoreCase = true)) return false
 
-        val storageRoot = Environment.getExternalStorageDirectory()
-        val parentPath = runCatching { file.parentFile?.canonicalPath }.getOrNull()
-        val storageRootPath = runCatching { storageRoot.canonicalPath }.getOrNull()
-        return parentPath != null && parentPath == storageRootPath
+        val volume = android.parentFile ?: return false
+        val primary = Environment.getExternalStorageDirectory()
+        return volume == primary || volume.parent == "/storage" ||
+            FilePathPolicy.canonicalOrAbsolute(volume) == FilePathPolicy.canonicalOrAbsolute(primary)
     }
 }

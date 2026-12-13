@@ -92,6 +92,8 @@ import com.subtitleedit.util.ArchiveActionUiPolicy
 import com.subtitleedit.util.ArchiveActionUiPolicy.ArchiveAction
 import com.subtitleedit.util.ArchivePasswordVault
 import com.subtitleedit.util.DirectoryWatcher
+import com.subtitleedit.util.directoryReadOrNull
+import com.subtitleedit.util.walkDirectoryEntries
 import com.subtitleedit.util.DirectoryChanges
 import com.subtitleedit.util.BrowserDirectorySnapshot
 import com.subtitleedit.util.DirectorySnapshotLoader
@@ -301,7 +303,7 @@ class MainActivity : AppComposeActivity() {
         )
         directorySearchController = DirectorySearchController(
             scope = lifecycleScope,
-            canEnterDirectory = { file -> !isRestrictedAndroidDirectory(file) },
+            canEnterDirectory = { file -> !AndroidDirectoryPolicy.isRestricted(file) },
             onPartialResult = { files ->
                 showSearchDirectoryFiles(files, searching = true)
             },
@@ -337,7 +339,7 @@ class MainActivity : AppComposeActivity() {
             },
             stopDirectoryWatcher = { directoryWatcher.stop() },
             clearDirectorySelection = {
-                stateModel.documentState.directoryHistory.clear()
+                stateModel.documentState.pendingDirectoryHistory = emptyList()
                 stateModel.documentState.selectedPaths.clear()
                 stateModel.documentState.pendingFileOperation = null
                 stateModel.documentState.pendingArchiveFile = null
@@ -670,8 +672,9 @@ class MainActivity : AppComposeActivity() {
         val position = DirectoryScrollPosition(file.path, 0, 0,
             stateModel.documentState.viewMode ?: FileBrowserViewMode.DETAILED)
         stateModel.documentState.directoryScrollPositions[directoryPath(parent)] = position
-        stateModel.documentState.directoryHistory.clear()
-        loadDirectory(parent, restoreScrollPosition = true)
+        if (loadDirectory(parent, restoreScrollPosition = true)) {
+            stateModel.documentState.pendingDirectoryHistory = emptyList()
+        }
     }
 
     private fun publishScreenState() {
@@ -895,25 +898,26 @@ class MainActivity : AppComposeActivity() {
     }
 
     private fun loadInitialDirectory() {
-        val restored = stateModel.documentState.currentDirectory?.takeIf { it.exists() && it.canRead() }
-        if (loadDirectory(restored ?: getDefaultDirectory(), restoreScrollPosition = restored != null)) return
-        if (restored == null) return
-
-        stateModel.documentState.directoryHistory.clear()
-        stateModel.documentState.selectedPaths.clear()
-        stateModel.documentState.pendingFileOperation = null
-        stateModel.documentState.pendingArchiveFile = null
+        val restored = stateModel.documentState.currentDirectory
+        if (restored != null) {
+            if (restored.isReadableDirectory() && loadDirectory(restored, restoreScrollPosition = true)) return
+            stateModel.documentState.clearDirectoryNavigation()
+        }
         loadDirectory(getDefaultDirectory())
     }
     
+    private fun File.isReadableDirectory() = directoryReadOrNull { isDirectory && canRead() } == true
+
     private fun loadDirectory(directory: File, restoreScrollPosition: Boolean = false): Boolean {
         if (activeInstance?.get() !== this) return false
-        if (!directory.exists() || !directory.canRead()) {
+        if (!directory.isReadableDirectory()) {
             com.subtitleedit.util.OverwritingToast.makeText(this, "无法访问目录：${directory.name}", Toast.LENGTH_SHORT).show()
             return false
         }
         
-        stateModel.documentState.currentDirectory = directory
+        val document = stateModel.documentState
+        if (document.currentDirectory != directory) document.pendingDirectoryHistory = null
+        document.currentDirectory = directory
         if (directoryRevealRequest?.path?.let { File(it).parentFile?.absolutePath != directory.absolutePath } == true) {
             directoryRevealRequest = null
         }
@@ -936,7 +940,26 @@ class MainActivity : AppComposeActivity() {
     }
 
     private fun applyDirectorySnapshot(snapshot: BrowserDirectorySnapshot, restoreScrollPosition: Boolean) {
-        if (stateModel.documentState.currentDirectory?.absolutePath != snapshot.directory.absolutePath) return
+        val document = stateModel.documentState
+        if (document.currentDirectory?.absolutePath != snapshot.directory.absolutePath) return
+        if (!snapshot.listingSucceeded) {
+            directoryDisplayPreparer.cancel()
+            pendingDirectorySnapshot = null
+            document.pendingDirectoryHistory = null
+            directoryRevealRequest = null
+            directoryLoading = false
+            val previous = directorySnapshot?.directory
+            val fallback = previous ?: getDefaultDirectory()
+            document.currentDirectory = fallback
+            if (previous == null) document.clearDirectoryNavigation()
+            if (document.selectedTopLevelItem == R.id.nav_directory) {
+                showShortToast(getString(R.string.android_directory_access_denied))
+                // Reattach the previous watch and catch up on changes during the failed jump.
+                if (snapshot.directory != fallback && loadDirectory(fallback, restoreScrollPosition = true)) return
+            }
+            publishScreenState()
+            return
+        }
         pendingDirectorySnapshot = snapshot
         if (stateModel.documentState.selectedTopLevelItem != R.id.nav_directory) return
         displayDirectoryFiles(restoreScrollPosition)
@@ -980,6 +1003,12 @@ class MainActivity : AppComposeActivity() {
         if (stateModel.documentState.currentDirectory?.absolutePath != directory.absolutePath) return
         if (stateModel.documentState.selectedTopLevelItem != R.id.nav_directory) return
         // Publish the path and prepared rows together, after the worker has finished.
+        val document = stateModel.documentState
+        document.pendingDirectoryHistory?.let { history ->
+            document.directoryHistory.clear()
+            document.directoryHistory.addAll(history)
+            document.pendingDirectoryHistory = null
+        }
         directorySnapshot = snapshot
         if (pendingDirectorySnapshot === snapshot) pendingDirectorySnapshot = null
         directoryLoading = false
@@ -1121,13 +1150,10 @@ class MainActivity : AppComposeActivity() {
             return
         }
 
-        if (isRestrictedAndroidDirectory(file)) {
-            showShortToast(getString(R.string.android_directory_access_denied))
-            return
-        }
-
+        val isDirectory = displayedMetadata[file.absolutePath]?.isDirectory
+            ?: (directoryReadOrNull { file.isDirectory } == true)
         if (stateModel.documentState.pendingFileOperation != null) {
-            if (file.isDirectory) {
+            if (isDirectory) {
                 navigateDestinationInto(file)
             } else {
                 showShortToast("请选择目标文件夹")
@@ -1142,7 +1168,7 @@ class MainActivity : AppComposeActivity() {
             return
         }
         
-        if (file.isDirectory) {
+        if (isDirectory) {
             // 进入子目录
             navigateIntoDirectory(file)
         } else if (archiveRepository.isRecognizedArchive(file)) {
@@ -1194,15 +1220,11 @@ class MainActivity : AppComposeActivity() {
         if (stateModel.documentState.selectedPaths.isNotEmpty() &&
             stateModel.documentState.pendingFileOperation == null
         ) return false
-        if (!directory.isAbsolute || !directory.isDirectory) {
+        if (!directory.isAbsolute || directoryReadOrNull { directory.isDirectory } != true) {
             showShortToast(getString(R.string.directory_not_found))
             return false
         }
         val target = File(directoryPath(directory))
-        if (isRestrictedAndroidDirectory(target)) {
-            showShortToast(getString(R.string.android_directory_access_denied))
-            return false
-        }
         if (directoryPath(current) == directoryPath(target)) {
             if (searchExpanded || isFileSearchQueryActive()) clearFileSearch(refreshDirectory = true)
             return true
@@ -1211,7 +1233,7 @@ class MainActivity : AppComposeActivity() {
         saveCurrentDirectoryScrollPosition()
         if (loadDirectory(target, restoreScrollPosition = true)) {
             // Back should continue to the target's parent, not a skipped descendant.
-            stateModel.documentState.directoryHistory.clear()
+            stateModel.documentState.pendingDirectoryHistory = emptyList()
             clearFileSearch(refreshDirectory = false)
             return true
         }
@@ -1232,7 +1254,7 @@ class MainActivity : AppComposeActivity() {
         }
 
         if (loadDirectory(directory, restoreScrollPosition = true)) {
-            stateModel.documentState.directoryHistory.addAll(historyEntries)
+            stateModel.documentState.pendingDirectoryHistory = stateModel.documentState.directoryHistory + historyEntries
         }
     }
 
@@ -1248,9 +1270,6 @@ class MainActivity : AppComposeActivity() {
         if (refreshDirectory) displayDirectoryFiles()
         else publishScreenState()
     }
-
-    private fun isRestrictedAndroidDirectory(file: File): Boolean =
-        AndroidDirectoryPolicy.isRestricted(file)
 
     private fun enterSelectionMode(file: File) {
         if (directoryNavigationPending) return
@@ -1607,7 +1626,8 @@ class MainActivity : AppComposeActivity() {
                             worker.ensureActive()
                             val mediaFiles = when {
                                 isAudioOrVideoFile(file) -> sequenceOf(file)
-                                file.isDirectory -> file.walkTopDown().onEach { worker.ensureActive() }
+                                file.isDirectory -> file.walkDirectoryEntries(requireComplete = true)
+                                    .onEach { worker.ensureActive() }
                                     .filter(::isAudioOrVideoFile)
                                 else -> emptySequence()
                             }
@@ -2393,7 +2413,7 @@ class MainActivity : AppComposeActivity() {
         val current = stateModel.documentState.currentDirectory ?: return
         saveCurrentDirectoryScrollPosition()
         if (loadDirectory(directory, restoreScrollPosition = true)) {
-            stateModel.documentState.directoryHistory += current
+            stateModel.documentState.pendingDirectoryHistory = stateModel.documentState.directoryHistory + current
         }
     }
 
@@ -2405,18 +2425,17 @@ class MainActivity : AppComposeActivity() {
         if (currentPath == rootPath) return false
 
         val target = current.parentFile ?: return false
-        if (!target.exists() || !target.canRead()) return false
+        if (!target.isReadableDirectory()) return false
         saveCurrentDirectoryScrollPosition()
         if (loadDirectory(target, restoreScrollPosition = true)) {
             val historyTarget = stateModel.documentState.directoryHistory.lastOrNull()
             val historyPath = historyTarget?.let { history ->
                 runCatching { history.canonicalPath }.getOrElse { history.absolutePath }
             }
-            if (historyPath == runCatching { target.canonicalPath }.getOrElse { target.absolutePath }) {
-                stateModel.documentState.directoryHistory.removeAt(stateModel.documentState.directoryHistory.lastIndex)
-            } else {
-                stateModel.documentState.directoryHistory.clear()
-            }
+            stateModel.documentState.pendingDirectoryHistory =
+                if (historyPath == FilePathPolicy.canonicalOrAbsolute(target)) {
+                    stateModel.documentState.directoryHistory.dropLast(1)
+                } else emptyList()
             return true
         }
         return false
@@ -2425,8 +2444,10 @@ class MainActivity : AppComposeActivity() {
     private fun goUpLevel() {
         if (stateModel.documentState.directoryHistory.isNotEmpty()) {
             saveCurrentDirectoryScrollPosition()
-            val parent = stateModel.documentState.directoryHistory.removeAt(stateModel.documentState.directoryHistory.size - 1)
-            loadDirectory(parent, restoreScrollPosition = true)
+            val history = stateModel.documentState.directoryHistory
+            if (loadDirectory(history.last(), restoreScrollPosition = true)) {
+                stateModel.documentState.pendingDirectoryHistory = history.dropLast(1)
+            }
         } else if (hasNavigableParentDirectory()) {
             stateModel.documentState.currentDirectory?.parentFile?.let { parent ->
                 saveCurrentDirectoryScrollPosition()
@@ -2442,7 +2463,7 @@ class MainActivity : AppComposeActivity() {
         val rootPath = runCatching { storageRoot.canonicalPath }.getOrElse { storageRoot.absolutePath }
         if (currentPath == rootPath) return false
         val parent = current.parentFile ?: return false
-        return parent.exists() && parent.canRead()
+        return parent.isReadableDirectory()
     }
     
     private fun openFileForEdit(file: File) {
@@ -2463,6 +2484,13 @@ class MainActivity : AppComposeActivity() {
         if (stateModel.mediaSelection.active) {
             stateModel.mediaSelection.cancel()
             return
+        }
+        if (stateModel.documentState.selectedTopLevelItem == R.id.nav_directory && directoryNavigationPending) {
+            // History still belongs to the displayed folder until the pending jump succeeds.
+            directorySnapshot?.let {
+                loadDirectory(it.directory, restoreScrollPosition = true)
+                return
+            }
         }
         if (stateModel.documentState.selectedTopLevelItem == R.id.nav_directory &&
             stateModel.documentState.selectedPaths.isEmpty() &&

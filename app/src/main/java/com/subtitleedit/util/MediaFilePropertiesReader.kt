@@ -30,7 +30,7 @@ internal object MediaFilePropertiesReader {
         }
         val isVideo = mediaInfoTitle == R.string.media_details_video_title
         val type = if (file.isDirectory) "文件夹" else file.extension.uppercase().ifBlank { "未知" } + " 文件"
-        val size = if (file.isDirectory) directorySize(file) else file.length()
+        val size = if (file.isDirectory) DirectorySizeReader.size(file) else file.length()
         val modified = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(file.lastModified()))
         val mediaDetails = buildList {
             val metadata = if (mediaInfoTitle != null) SharedFileCache.attributes.get(file) else null
@@ -57,7 +57,4 @@ internal object MediaFilePropertiesReader {
             mediaDetails = mediaDetails
         )
     }
-
-    private fun directorySize(directory: File): Long =
-        directory.walkTopDown().filter { it.isFile }.sumOf { it.length() }
 }

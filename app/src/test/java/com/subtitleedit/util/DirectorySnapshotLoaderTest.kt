@@ -4,6 +4,7 @@ import com.subtitleedit.model.BrowserFileMetadata
 import com.subtitleedit.model.FileSortDirection
 import com.subtitleedit.model.FileSortField
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -56,6 +57,45 @@ class DirectorySnapshotLoaderTest {
         }
 
         fun remove(name: String) = synchronized(files) { files.remove(name) }
+    }
+
+    @Test
+    fun `failed loads and refreshes do not stop later navigation or prefetch a failed listing`() = runBlocking {
+        val target = temporaryFolder.newFolder("Android")
+        val other = temporaryFolder.newFolder("Music")
+        val attempts = AtomicInteger()
+        val cache = BrowserDirectoryCache(listFiles = {
+            if (it == other) emptyList() else when (attempts.incrementAndGet()) {
+                1 -> throw SecurityException("denied")
+                2 -> null
+                3 -> throw IOException("unmounted")
+                else -> emptyList()
+            }
+        })
+        val results = Channel<BrowserDirectorySnapshot>(Channel.UNLIMITED)
+        val owner = Job()
+        val loader = DirectorySnapshotLoader(CoroutineScope(coroutineContext + owner), cache,
+            { snapshot, _ -> results.trySend(snapshot) })
+        suspend fun expect(directory: File, success: Boolean) {
+            val snapshot = withTimeout(5_000) { results.receive() }
+            assertEquals(directory, snapshot.directory)
+            assertEquals(success, snapshot.listingSucceeded)
+        }
+        try {
+            loader.load(target) { error("failed listing was prefetched") }
+            expect(target, false)
+            loader.load(target)
+            expect(target, false)
+            loader.update(DirectoryChanges(target.path, emptySet(), fullRefresh = true))
+            expect(target, false)
+            loader.load(other)
+            expect(other, true)
+            loader.load(target)
+            expect(target, true)
+            assertEquals(4, attempts.get())
+        } finally {
+            owner.cancelAndJoin()
+        }
     }
 
     @Test

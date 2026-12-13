@@ -17,6 +17,7 @@ import com.subtitleedit.ui.MediaAlbumPreferences
 import com.subtitleedit.ui.MediaSingerPreferences
 import com.subtitleedit.util.FileTypePolicy
 import com.subtitleedit.util.FileUtils
+import com.subtitleedit.util.listDirectoryEntries
 import com.subtitleedit.util.SettingsManager
 import java.io.File
 
@@ -170,9 +171,5 @@ internal class PlayerQueueSourceResolver(
     private fun playable(file: File): Boolean = file.isFile && file.canRead() &&
         (FileUtils.isAudioFile(file) || FileTypePolicy.isVideo(file))
 
-    private fun children(directory: File): List<File> = try {
-        directory.listFiles()?.toList().orEmpty()
-    } catch (_: SecurityException) {
-        emptyList()
-    }
+    private fun children(directory: File): List<File> = directory.listDirectoryEntries().orEmpty()
 }

@@ -4,5 +4,5 @@ import java.io.File
 
 internal object DirectorySizeReader {
     fun size(directory: File): Long =
-        directory.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        directory.walkDirectoryEntries().filter { it.isFile }.sumOf { it.length() }
 }

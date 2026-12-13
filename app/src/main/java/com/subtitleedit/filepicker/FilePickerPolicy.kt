@@ -3,8 +3,9 @@ package com.subtitleedit.filepicker
 import android.content.Context
 import android.os.Environment
 import android.webkit.MimeTypeMap
-import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.FileUtils
+import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.directoryReadOrNull
 import java.io.File
 import java.util.Locale
 
@@ -21,8 +22,8 @@ internal object FilePickerPolicy {
             SettingsManager.getInstance(context).getSoftwareDirectory().path)
             .filterNotNull()
             .map(::File)
-            .map { if (it.isFile) it.parentFile ?: it else it }
-            .firstOrNull { it.isAbsolute && it.isDirectory && it.canRead() }
+            .mapNotNull { directoryReadOrNull { if (it.isFile) it.parentFile ?: it else it } }
+            .firstOrNull { it.isAbsolute && directoryReadOrNull { it.isDirectory && it.canRead() } == true }
             ?: defaultRoot()
     }
 

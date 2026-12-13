@@ -15,7 +15,7 @@ internal data class BrowserDirectorySnapshot(
 /** Directory membership and shared attributes are refreshed independently, only on worker threads. */
 internal class BrowserDirectoryCache(
     val attributes: FileMetadataCache = FileMetadataCache(),
-    private val listFiles: (File) -> List<File>? = { it.listFiles()?.toList() },
+    private val listFiles: (File) -> List<File>? = { it.listDirectoryEntries() },
     private val maxDirectories: Int = 12
 ) {
     private class Entry {
@@ -35,10 +35,18 @@ internal class BrowserDirectoryCache(
 
     init { require(maxDirectories > 0) }
 
-    fun load(directory: File): BrowserDirectorySnapshot = withDirectory(directory) { entry ->
+    private fun readListing(directory: File) =
+        directoryReadOrNull { listFiles(directory) }?.distinctBy { it.absolutePath }
+
+    fun load(
+        directory: File,
+        retryFailedListing: Boolean = false
+    ): BrowserDirectorySnapshot = withDirectory(directory) { entry ->
         while (true) {
             val state = synchronized(lock) {
                 drainInvalidations()
+                // A denied count is cached for row rendering, but must not veto a later click.
+                if (retryFailedListing && entry.listing == null) entry.listingValid = false
                 Triple(entry.snapshot, entry.valid && entry.listingValid, entry.invalidation)
             }
             val previous = state.first
@@ -58,7 +66,7 @@ internal class BrowserDirectoryCache(
                 }
             }
 
-            val listing = if (entry.listingValid) entry.listing else listFiles(directory)?.distinctBy { it.absolutePath }
+            val listing = if (entry.listingValid) entry.listing else readListing(directory)
             val children = listing.orEmpty()
             val entries = if (listing == null) previous?.entries.orEmpty() else readEntries(children)
             val childPaths = children.mapTo(HashSet()) { it.absolutePath }
@@ -67,7 +75,7 @@ internal class BrowserDirectoryCache(
                     attributes.invalidate(it.path, recursive = it.isDirectory)
                 }
             }
-            val parent = directory.parentFile?.takeIf { it.canRead() }?.let {
+            val parent = directory.parentFile?.takeIf { directoryReadOrNull { it.canRead() } == true }?.let {
                 previous?.parent ?: BrowserFileMetadata(
                     file = File(directory.absolutePath + "/.."), isDirectory = true,
                     size = 0L, modifiedTimeMillis = 0L, revision = BrowserFileMetadata.nextRevision()
@@ -80,7 +88,7 @@ internal class BrowserDirectoryCache(
                 entry.snapshot = snapshot
                 entry.listing = listing
                 entry.listingValid = entry.invalidation == state.third
-                entry.valid = entry.listingValid
+                entry.valid = entry.listingValid && snapshot.listingSucceeded
                 entry.attributeGeneration = attributes.generation
                 return@withDirectory snapshot
             }
@@ -101,7 +109,7 @@ internal class BrowserDirectoryCache(
                 if (entry.listingValid) return@withDirectory entry.listing?.size ?: -1
                 entry.invalidation
             }
-            val listing = listFiles(directory)?.distinctBy { it.absolutePath }
+            val listing = readListing(directory)
             synchronized(lock) {
                 drainInvalidations()
                 if (entry.invalidation == generation) {
@@ -144,7 +152,7 @@ internal class BrowserDirectoryCache(
                 entry.listingValid = false
                 entry.invalidation++
             }
-            return@withDirectory load(directory)
+            return@withDirectory load(directory, retryFailedListing = true)
         }
         val previous = entry.snapshot!!
         val byPath = previous.entries.associateByTo(LinkedHashMap()) { it.path }

@@ -1,5 +1,7 @@
 package com.subtitleedit.model
 
+import com.subtitleedit.util.directoryReadOrNull
+import com.subtitleedit.util.listDirectoryEntries
 import java.io.File
 import java.util.ArrayDeque
 
@@ -27,20 +29,19 @@ object FileBrowserSearch {
                 .getOrElse { directory.absolutePath }
             if (!visitedDirectories.add(directoryPath)) continue
 
-            val children = runCatching { directory.listFiles()?.toList().orEmpty() }
-                .getOrDefault(emptyList())
+            val children = directory.listDirectoryEntries().orEmpty()
             children.forEach { file ->
                 onEntryVisited()
                 if (!includeHidden && file.name.startsWith(".")) return@forEach
 
                 when {
-                    file.isDirectory -> {
+                    directoryReadOrNull { file.isDirectory } == true -> {
                         if (file.name.contains(normalizedQuery, ignoreCase = true)) {
                             matches.add(file)
                         }
                         if (canEnterDirectory(file)) pendingDirectories.add(file)
                     }
-                    file.isFile && includeFile(file) &&
+                    directoryReadOrNull { file.isFile } == true && includeFile(file) &&
                         file.name.contains(normalizedQuery, ignoreCase = true) -> {
                         matches.add(file)
                     }

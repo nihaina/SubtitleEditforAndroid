@@ -44,15 +44,19 @@ internal object DirectoryFileEvents {
     private fun retire(path: String, watch: Watch) {
         if (watches[path] !== watch) return
         watches.remove(path)
-        watch.observer.stopWatching()
+        directoryReadOrNull { watch.observer.stopWatching() }
     }
 
     @Synchronized
     fun subscribe(directory: File, listener: (Int, String?) -> Unit): Closeable {
         val path = directory.absolutePath
-        val watch = watches.getOrPut(path) { Watch(directory) }
-        watch.listeners.add(listener)
-        if (watch.listeners.size == 1) watch.observer.startWatching()
+        val watch = watches[path]?.also { it.listeners.add(listener) } ?: directoryReadOrNull {
+            Watch(directory).also {
+                it.listeners.add(listener)
+                it.observer.startWatching()
+                watches[path] = it
+            }
+        } ?: return Closeable {}
         return Closeable {
             synchronized(this) {
                 if (watch.listeners.remove(listener) && watch.listeners.isEmpty()) retire(path, watch)

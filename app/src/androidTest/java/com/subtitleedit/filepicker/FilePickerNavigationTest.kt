@@ -1,10 +1,13 @@
 package com.subtitleedit.filepicker
 
 import android.app.Application
+import android.os.Build
+import android.os.Environment
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.subtitleedit.util.listDirectoryEntries
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -20,6 +23,26 @@ import org.junit.runner.RunWith
 class FilePickerNavigationTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val app get() = instrumentation.targetContext.applicationContext as Application
+
+    @Suppress("DEPRECATION")
+    @Test fun pickerCanVisitAndroidAndMediaAndReturn() {
+        org.junit.Assume.assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            Environment.isExternalStorageManager())
+        val root = Environment.getExternalStorageDirectory()
+        val android = File(root, "Android")
+        val media = File(android, "media")
+        app.externalMediaDirs
+        withPicker(listDirectory = { it.listDirectoryEntries()?.toTypedArray() }) { fixture ->
+            onMain { assertTrue(fixture.model.navigate(android)) }
+            val listing = fixture.awaitLoaded()
+            assertEquals(android, listing.directory)
+            assertTrue(media in listing.files)
+            onMain { fixture.model.select(media) }
+            assertEquals(media, fixture.awaitLoaded().directory)
+            onMain { fixture.model.back() }
+            assertEquals(android, fixture.awaitLoaded().directory)
+        }
+    }
 
     @Test fun activePickerFollowsItsCurrentDirectoryAndCatchesUpWhenResumed() {
         withPicker(listDirectory = { it.listFiles() }) { fixture ->
@@ -133,6 +156,23 @@ class FilePickerNavigationTest {
             assertNotNull(failed.error)
             assertNull(failed.pendingDirectory)
             assertEquals(before.directory.path, fixture.saved.get<String>("directory"))
+        }
+    }
+
+    @Test fun permissionFailureDoesNotExposeTheExceptionAndTheSameFolderCanBeRetried() {
+        val failOnce = java.util.concurrent.atomic.AtomicBoolean(true)
+        withPicker(listDirectory = {
+            if (it.name == "child" && failOnce.getAndSet(false)) throw SecurityException("denied")
+            it.listFiles()
+        }) { fixture ->
+            val before = fixture.model.state.value
+            onMain { fixture.model.navigate(fixture.child) }
+            val failure = fixture.awaitLoaded()
+            assertEquals(before.directory, failure.directory)
+            assertSame(before.files, failure.files)
+            assertEquals(app.getString(com.subtitleedit.R.string.file_picker_directory_inaccessible), failure.error)
+            onMain { fixture.model.navigate(fixture.child) }
+            assertEquals(fixture.child, fixture.awaitLoaded().directory)
         }
     }
 

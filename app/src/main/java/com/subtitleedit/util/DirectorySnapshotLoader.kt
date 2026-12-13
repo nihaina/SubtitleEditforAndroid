@@ -40,9 +40,11 @@ internal class DirectorySnapshotLoader(
                             continue
                         }
                         withContext(worker) {
-                            val loaded = cache.load(request.directory)
-                            request.prefetch?.invoke(loaded)
-                            request.ready = loaded
+                            request.ready = scan(request.directory) {
+                                val loaded = cache.load(request.directory, retryFailedListing = true)
+                                if (loaded.listingSucceeded) request.prefetch?.invoke(loaded)
+                                loaded
+                            }
                         }
                         deliver(request)
                     }
@@ -50,10 +52,11 @@ internal class DirectorySnapshotLoader(
                         if (request.generation != generation) continue
                         val changes = request.changes
                         val snapshot = withContext(worker) {
-                            cache.update(
-                                File(changes.directoryPath), changes.changedNames,
-                                changes.countChangedDirectories, changes.fullRefresh
-                            )
+                            val directory = File(changes.directoryPath)
+                            scan(directory) {
+                                cache.update(directory, changes.changedNames,
+                                    changes.countChangedDirectories, changes.fullRefresh)
+                            }
                         }
                         if (request.generation == generation) onLoaded(snapshot, false)
                     }
@@ -61,6 +64,10 @@ internal class DirectorySnapshotLoader(
             }
         }.invokeOnCompletion { requests.close() }
     }
+
+    // Keep the serialized worker alive for the next navigation after a failed request.
+    private inline fun scan(directory: File, block: () -> BrowserDirectorySnapshot): BrowserDirectorySnapshot =
+        directoryReadOrNull(block) ?: BrowserDirectorySnapshot(directory, emptyList(), listingSucceeded = false)
 
     // The first traversal can run before a completed load's main-thread continuation.
     // Both paths consume the same result once, without waiting for the worker.

@@ -11,11 +11,12 @@ import com.subtitleedit.model.BrowserFileMetadata
 import com.subtitleedit.model.FileBrowserOrder
 import com.subtitleedit.model.FileSortDirection
 import com.subtitleedit.model.FileSortField
-import com.subtitleedit.util.AndroidDirectoryPolicy
 import com.subtitleedit.util.DirectoryWatcher
 import com.subtitleedit.util.SelectionRangePolicy
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.SharedFileCache
+import com.subtitleedit.util.directoryReadOrNull
+import com.subtitleedit.util.listDirectoryEntries
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,7 +58,7 @@ internal sealed interface FilePickerEvent {
 internal class FilePickerViewModel @JvmOverloads constructor(
     application: Application,
     private val savedState: SavedStateHandle,
-    private val listDirectory: (File) -> Array<File>? = { it.listFiles() }
+    private val listDirectory: (File) -> Array<File>? = { it.listDirectoryEntries()?.toTypedArray() }
 ) : AppViewModel<FilePickerUiState, FilePickerEvent>(application, FilePickerUiState()) {
     private var request: FilePickerRequest? = null
     private var loadJob: Job? = null
@@ -128,15 +129,12 @@ internal class FilePickerViewModel @JvmOverloads constructor(
     }
 
     fun navigate(directory: File): Boolean {
-        if (AndroidDirectoryPolicy.isRestricted(directory)) {
-            toast(R.string.file_picker_directory_inaccessible)
-            return false
-        }
-        if (!directory.isAbsolute || !directory.isDirectory) {
+        val isDirectory = directoryReadOrNull { directory.isDirectory }
+        if (!directory.isAbsolute || isDirectory == false) {
             toast(R.string.directory_not_found)
             return false
         }
-        if (!directory.canRead()) {
+        if (isDirectory == null || directoryReadOrNull { directory.canRead() } != true) {
             toast(R.string.file_picker_directory_inaccessible)
             return false
         }
@@ -166,7 +164,7 @@ internal class FilePickerViewModel @JvmOverloads constructor(
         val isRoot = directory.absolutePath == FilePickerPolicy.defaultRoot().absolutePath ||
             currentState.locations.any { it.directory.absolutePath == directory.absolutePath }
         val parent = directory.parentFile
-        if (isRoot || parent == null || !parent.canRead()) sendEvent(FilePickerEvent.Cancelled)
+        if (isRoot || parent == null || directoryReadOrNull { parent.canRead() } != true) sendEvent(FilePickerEvent.Cancelled)
         else navigate(parent)
     }
 
@@ -204,11 +202,13 @@ internal class FilePickerViewModel @JvmOverloads constructor(
 
     fun select(file: File) {
         if (currentState.pendingDirectory != null) return
-        if (file.isDirectory) {
+        val isDirectory = currentState.fileMetadata[file.absolutePath]?.isDirectory
+            ?: (directoryReadOrNull { file.isDirectory } == true)
+        if (isDirectory) {
             navigate(file)
             return
         }
-        if (!file.isFile || !file.canRead()) {
+        if (directoryReadOrNull { file.isFile && file.canRead() } != true) {
             toast(R.string.file_picker_file_inaccessible)
             return
         }
@@ -374,7 +374,7 @@ internal class FilePickerViewModel @JvmOverloads constructor(
         loadJob = viewModelScope.launch {
             try {
                 val listing = withContext(Dispatchers.IO) {
-                    val children = listDirectory(snapshot.directory)
+                    val children = directoryReadOrNull { listDirectory(snapshot.directory) }
                         ?: throw IllegalStateException(string(R.string.file_picker_directory_inaccessible))
                     val unsupported = mutableSetOf<String>()
                     val filtered = children.filter { file ->
@@ -394,8 +394,10 @@ internal class FilePickerViewModel @JvmOverloads constructor(
                     Triple(sorted, unsupported, metadata)
                 }
                 if (generation == loadGeneration) setState {
+                    // A validation message may have been posted while this listing was in flight.
                     copy(directory = snapshot.directory, pendingDirectory = null,
-                        files = listing.first, unsupportedPaths = listing.second, loading = false, error = null,
+                        files = listing.first, unsupportedPaths = listing.second, loading = false,
+                        error = if (error == snapshot.error) null else error,
                         fileMetadata = listing.third, metadataRefreshVersion = generation)
                 }
             } catch (cancelled: CancellationException) {
@@ -405,6 +407,9 @@ internal class FilePickerViewModel @JvmOverloads constructor(
                     if (currentState.pendingDirectory != null) {
                         savedState["directory"] = currentState.directory.path
                         directoryWatcher.watch(currentState.directory)
+                        if (currentState.files.isNotEmpty() && currentState.mode != FilePickerMode.SAVE_FILE) {
+                            toast(R.string.file_picker_directory_inaccessible)
+                        }
                     }
                     setState {
                         if (pendingDirectory != null) copy(pendingDirectory = null, loading = false, error = error.message)
@@ -430,7 +435,7 @@ internal class FilePickerViewModel @JvmOverloads constructor(
                 }
             }
         } else {
-            File("/storage").listFiles()?.filter { it.isDirectory && it.canRead() && it.name != "emulated" && it.name != "self" }
+            File("/storage").listDirectoryEntries()?.filter { it.isDirectory && it.canRead() && it.name != "emulated" && it.name != "self" }
                 ?.forEach { locations += FilePickerLocation(it.name, it) }
         }
         val favorites = app.getSharedPreferences("favorite_directories", Application.MODE_PRIVATE)

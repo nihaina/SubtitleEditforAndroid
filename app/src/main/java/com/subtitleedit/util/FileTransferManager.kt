@@ -153,7 +153,8 @@ object FileTransferManager {
     }
 
     private suspend fun mergeDirectory(source: File, target: File, targets: CopyTargets, onBytesCopied: (Long) -> Unit) {
-        val children = source.listFiles() ?: throw IllegalStateException("无法读取目录：${source.name}")
+        val children = source.listDirectoryEntries(requireComplete = true)
+            ?: throw IllegalStateException("无法读取目录：${source.name}")
         children.forEach { child ->
             coroutineContext.ensureActive()
             copyEntry(child, File(target, child.name), targets, onBytesCopied)
@@ -203,7 +204,7 @@ object FileTransferManager {
             if (!target.mkdirs() && !target.isDirectory) {
                 throw IllegalStateException("无法创建目录：${target.name}")
             }
-            val children = source.listFiles()
+            val children = source.listDirectoryEntries(requireComplete = true)
                 ?: throw IllegalStateException("无法读取目录：${source.name}")
             children.forEach { child ->
                 copyRecursively(child, File(target, child.name), onBytesCopied)
@@ -235,7 +236,8 @@ object FileTransferManager {
         coroutineContext.ensureActive()
         if (file.isFile) return file.length().coerceAtLeast(0L)
         if (!file.isDirectory) return 0L
-        val children = file.listFiles() ?: return 0L
+        val children = file.listDirectoryEntries(requireComplete = true)
+            ?: throw IllegalStateException("无法读取目录：${file.name}")
         var total = 0L
         children.forEach { child ->
             total = addFileSize(total, fileTreeSize(child))

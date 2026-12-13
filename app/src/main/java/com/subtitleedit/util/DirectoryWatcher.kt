@@ -46,6 +46,7 @@ class DirectoryWatcher(
         if (path != observedPath) {
             stop()
             observedPath = path
+            if (AndroidDirectoryPolicy.isRestricted(directory)) return
             accumulator = DirectoryChangeAccumulator(path)
             rootObserver = observe(directory, path, childPath = null)
         }
@@ -123,7 +124,8 @@ class DirectoryWatcher(
         val parent = directory.parentFile ?: return
         val token = ++nextToken
         fun attachIfPresent() {
-            if (!enabled || token != nextToken || replacementObserver == null || !directory.isDirectory) return
+            if (!enabled || token != nextToken || replacementObserver == null ||
+                directoryReadOrNull { directory.isDirectory } != true) return
             rootObserver = observe(directory, directory.absolutePath, childPath = null)
             replacementObserver?.close()
             replacementObserver = null

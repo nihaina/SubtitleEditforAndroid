@@ -45,7 +45,7 @@ internal fun BrowserFileRow(
     val context = LocalContext.current
     // FavoritesFragment historically used FileListAdapter without an
     // isItemRestricted callback. Preserve that behavior for its rows while
-    // keeping the Android/data restriction for the main browser.
+    // skipping automatic access to protected Android directories in the main browser.
     val fileMetadata = rememberBrowserFileMetadata(file, metadata, metadataRefreshKey, initialMetadata)
     val restricted = restrictedOverride ?: fileMetadata?.restricted ?: false
     val previewKey = fileMetadata?.cacheKey

@@ -14,6 +14,19 @@ import org.junit.rules.TemporaryFolder
 class BrowserDirectoryCacheTest {
     @get:Rule val temporaryFolder = TemporaryFolder()
 
+    @Test fun nioPreservesReplacementCharactersNonBmpNamesAndEmptyDirectories() {
+        val root = temporaryFolder.root
+        val replacement = temporaryFolder.newFile("\uFFFD.srt")
+        val music = temporaryFolder.newFile("\u5b57\u5e55\uD83C\uDFB5.srt")
+        val empty = temporaryFolder.newFolder("empty")
+        val cache = BrowserDirectoryCache()
+        assertEquals(3, cache.itemCount(root))
+        assertEquals(setOf(replacement, music, empty), cache.load(root).entries.map { it.file }.toSet())
+        assertEquals(3, root.listDirectoryEntries(requireComplete = true)?.size)
+        assertEquals(emptyList<File>(), empty.listDirectoryEntries())
+        assertNull(music.listDirectoryEntries())
+    }
+
     private class Filesystem(val directory: File) {
         val files = linkedMapOf<String, BrowserFileMetadata>()
         val reads = mutableListOf<String>()
@@ -192,6 +205,27 @@ class BrowserDirectoryCacheTest {
         assertTrue(snapshot.entries.isEmpty())
         assertFalse(snapshot.listingSucceeded)
         assertEquals(1, listings)
+    }
+
+    @Test fun `denied count is unknown and a user load retries without invalidating other folders`() {
+        val directory = temporaryFolder.newFolder("Android")
+        val media = temporaryFolder.newFolder("Android", "media")
+        var attempts = 0
+        val cache = BrowserDirectoryCache(listFiles = {
+            if (it == directory && ++attempts == 1) throw SecurityException("denied")
+            it.listFiles()?.toList()
+        })
+        val empty = cache.load(media)
+        assertTrue(empty.listingSucceeded)
+        assertEquals(0, cache.itemCount(media))
+        assertEquals(-1, cache.itemCount(directory))
+        assertEquals(-1, cache.itemCount(directory))
+        assertEquals(1, attempts)
+        val result = cache.load(directory, retryFailedListing = true)
+        assertTrue(result.listingSucceeded)
+        assertEquals(listOf(media), result.entries.map { it.file })
+        assertEquals(2, attempts)
+        assertSame(empty, cache.load(media))
     }
 
     @Test fun `unreadable listing never invalidates previously known files as removals`() {
