@@ -2,6 +2,7 @@ package com.subtitleedit.player
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -64,5 +65,31 @@ class PlayerEqualizerTest {
             assertEquals(PlayerEqualizer.BAND_COUNT, preset.gains.size)
             assertTrue(preset.gains.all { it in PlayerEqualizer.MIN_GAIN..PlayerEqualizer.MAX_GAIN })
         }
+    }
+
+    @Test fun savedPresetsRoundTripInOrderWithUserNamesAndHalfDecibelGains() {
+        val presets = listOf(
+            PlayerEqualizer.Preset("晚间 \"A\", 1", List(10) { it - 4.5f }),
+            PlayerEqualizer.Preset("bass", PlayerEqualizer.FLAT)
+        )
+        assertEquals(emptyList<PlayerEqualizer.Preset>(), EqualizerPresetJson.decode("[]"))
+        assertEquals(presets, EqualizerPresetJson.decode(EqualizerPresetJson.encode(presets)))
+    }
+
+    @Test fun restoredPresetsUseTheSameLimitsAsSliders() {
+        val raw = """[{"name":"  试听  ","gains":[20,-18,0.3,-2.4,0,0,0,0,0,0]}]"""
+        val restored = requireNotNull(EqualizerPresetJson.decode(raw)).single()
+        assertEquals("试听", restored.id)
+        assertEquals(listOf(12f, -12f, 0.5f, -2.5f), restored.gains.take(4))
+    }
+
+    @Test fun invalidPresetBackupsAreDistinguishableFromAnEmptyList() {
+        val entry = """{"name":"A","gains":[1,2,3,4,5,6,7,8,9,10]}"""
+        listOf(
+            "broken", "{}", "[null]", "[$entry,$entry]",
+            """[{"name":"  ","gains":[1,2,3,4,5,6,7,8,9,10]}]""",
+            """[{"name":"A","gains":[0,1]}]""",
+            """[{"name":"A","gains":[1,2,3,4,5,6,7,8,9,"bad"]}]"""
+        ).forEach { raw -> assertNull(raw, EqualizerPresetJson.decode(raw)) }
     }
 }

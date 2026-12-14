@@ -41,6 +41,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -246,21 +247,14 @@ private fun PlayerEqualizerPanel(state: PlayerUiState, viewModel: PlayerViewMode
         )
     }
     Spacer(Modifier.height(10.dp))
-    PlayerEqualizer.PRESETS.chunked(3).forEach { presets ->
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            presets.forEach { preset ->
-                Box(Modifier.weight(1f)) {
-                    PlayerChip(
-                        text = stringResource(presetLabel(preset.id)),
-                        selected = state.equalizer.gains == preset.gains,
-                        onClick = { viewModel.applyPreset(preset) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-    }
+    val savedPresets by viewModel.equalizerPresets.collectAsState(initial = emptyList())
+    PlayerEqualizerPresetControls(
+        gains = state.equalizer.gains,
+        savedPresets = savedPresets,
+        onApply = viewModel::applyPreset,
+        onSave = viewModel::saveEqualizerPreset,
+        onDelete = viewModel::deleteEqualizerPreset
+    )
     Spacer(Modifier.height(14.dp))
     PlayerEqualizer.FREQUENCIES.forEachIndexed { index, frequency ->
         val gain = state.equalizer.gains.getOrNull(index) ?: 0f
@@ -334,15 +328,6 @@ private fun PlayerEqualizerBandSlider(
         },
         modifier = modifier
     )
-}
-
-private fun presetLabel(id: String): Int = when (id) {
-    "flat" -> R.string.player_preset_flat
-    "bass" -> R.string.player_preset_bass
-    "vocal" -> R.string.player_preset_vocal
-    "treble" -> R.string.player_preset_treble
-    "asmr" -> R.string.player_preset_asmr
-    else -> R.string.player_preset_night
 }
 
 @Composable

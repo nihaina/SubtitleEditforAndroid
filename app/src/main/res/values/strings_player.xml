@@ -69,6 +69,16 @@
     <string name="player_mode_shuffle">随机播放</string>
 
     <string name="player_eq_enable">启用均衡器</string>
+    <string name="player_eq_builtin">内置</string>
+    <string name="player_eq_presets">预设</string>
+    <string name="player_eq_builtin_title">内置预设</string>
+    <string name="player_eq_saved_title">我的预设</string>
+    <string name="player_eq_empty">暂无预设</string>
+    <string name="player_eq_add">新建预设</string>
+    <string name="player_eq_name">预设名称</string>
+    <string name="player_eq_name_taken">该预设名称已存在</string>
+    <string name="player_eq_delete">删除预设</string>
+    <string name="player_eq_delete_confirm">确定删除预设“%1$s”吗？</string>
     <string name="player_preset_flat">原声</string>
     <string name="player_preset_bass">低音</string>
     <string name="player_preset_vocal">人声</string>

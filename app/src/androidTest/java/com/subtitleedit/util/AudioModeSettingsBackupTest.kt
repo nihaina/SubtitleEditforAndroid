@@ -255,6 +255,30 @@ class AudioModeSettingsBackupTest {
         assertCustomPlayerSettings()
     }
 
+    @Test fun namedEqualizerPresetsAreIndependentOfTheActiveCurveAndSurviveRestore() {
+        val gains = MutableList(10) { it - 4.5f }
+        val originalCurve = gains.toList()
+        assertTrue(player.equalizerPresets.isEmpty())
+        assertFalse(player.addEqualizerPreset("  ", gains))
+        assertTrue(player.addEqualizerPreset("  试听  ", gains))
+        gains[0] = 12f
+        player.equalizer = PlayerEqualizerState(true, gains)
+        assertFalse(player.addEqualizerPreset("试听", gains))
+        val saved = PlayerPreferences(prefs("player_settings")).equalizerPresets.single()
+        assertEquals("试听", saved.id)
+        assertEquals(originalCurve, saved.gains)
+        val backup = exportAudioSettings()
+        player.deleteEqualizerPreset(saved)
+        assertTrue(player.equalizerPresets.isEmpty())
+        assertEquals(gains, player.equalizer.gains)
+
+        restoreAudioSettings(backup)
+        assertEquals(listOf(saved), player.equalizerPresets)
+        val invalid = JSONObject().put("player", JSONObject().put("eq_presets", typed("string", "bad")))
+        assertEquals(1, restoreAudioSettings(invalid).skippedSettings)
+        assertEquals(listOf(saved), player.equalizerPresets)
+    }
+
     @Test fun olderFloatingSubtitleAlignmentAndVerticalPositionStillLoad() {
         val raw = prefs("player_settings")
         assertTrue(raw.edit()

@@ -198,6 +198,24 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
             .putString(KEY_EQ_GAINS, PlayerEqualizer.normalize(value.gains).joinToString(",") { it.toString() })
             .apply()
 
+    var equalizerPresets: List<PlayerEqualizer.Preset>
+        get() = prefs.getString(KEY_EQ_PRESETS, null)?.let(EqualizerPresetJson::decode).orEmpty()
+        private set(value) = prefs.edit().putString(KEY_EQ_PRESETS, EqualizerPresetJson.encode(value)).apply()
+
+    val equalizerPresetChanges = observe(setOf(KEY_EQ_PRESETS)) { equalizerPresets }
+
+    fun addEqualizerPreset(name: String, gains: List<Float>): Boolean {
+        val id = name.trim()
+        val presets = equalizerPresets
+        if (id.isEmpty() || presets.any { it.id == id }) return false
+        equalizerPresets = presets + PlayerEqualizer.Preset(id, PlayerEqualizer.normalize(gains))
+        return true
+    }
+
+    fun deleteEqualizerPreset(preset: PlayerEqualizer.Preset) {
+        equalizerPresets = equalizerPresets - preset
+    }
+
     var subtitleFontSize: Int
         get() = prefs.getInt(KEY_SUB_SIZE, DEFAULT_SUBTITLE_FONT_SIZE)
             .coerceIn(MIN_SUBTITLE_FONT_SIZE, MAX_SUBTITLE_FONT_SIZE)
@@ -427,6 +445,7 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
             KEY_SPEED to defaultSpeed,
             KEY_EQ_ENABLED to eq.enabled,
             KEY_EQ_GAINS to eq.gains.joinToString(","),
+            KEY_EQ_PRESETS to EqualizerPresetJson.encode(equalizerPresets),
             KEY_SUB_SIZE to subtitleFontSize,
             KEY_AUDIO_SUB_SPACING to audioSubtitleLineSpacing,
             KEY_AUDIO_SUB_PARAGRAPH_SPACING to audioSubtitleParagraphSpacing,
@@ -487,6 +506,7 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
         return skipped + prefs.restoreSettingsSnapshot(normalized, exportSettingsSnapshot(), remove) { key, value ->
             when (key) {
                 KEY_MODE -> PlayerPlayMode.entries.any { it.name == value }
+                KEY_EQ_PRESETS -> value is String && EqualizerPresetJson.decode(value) != null
                 "track_end_action" -> PlayerTrackEndAction.entries.any { it.name == value }
                 "queue_end_action" -> PlayerQueueEndAction.entries.any { it.name == value }
                 KEY_USB_VOLUME_MODE -> PlayerUsbVolumeMode.entries.any { it.name == value }
@@ -545,6 +565,7 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
         private const val KEY_SPEED = "default_speed"
         private const val KEY_EQ_ENABLED = "eq_enabled"
         private const val KEY_EQ_GAINS = "eq_gains"
+        private const val KEY_EQ_PRESETS = "eq_presets"
         private const val KEY_SUB_SIZE = "subtitle_font_size"
         private const val KEY_AUDIO_SUB_SPACING = "audio_subtitle_line_spacing"
         private const val KEY_AUDIO_SUB_PARAGRAPH_SPACING = "audio_subtitle_paragraph_spacing"

@@ -1614,6 +1614,13 @@ internal class PlayerViewModel @JvmOverloads constructor(
         setEqualizer(_state.value.equalizer.copy(enabled = true, gains = preset.gains))
     }
 
+    val equalizerPresets = preferences.equalizerPresetChanges
+
+    fun saveEqualizerPreset(name: String): Boolean =
+        preferences.addEqualizerPreset(name, _state.value.equalizer.gains)
+
+    fun deleteEqualizerPreset(preset: PlayerEqualizer.Preset) = preferences.deleteEqualizerPreset(preset)
+
     fun selectSubtitle(option: PlayerSubtitleOption) {
         if (_state.value.subtitleOptions.none { it.id == option.id }) return
         subtitleImportVersion++

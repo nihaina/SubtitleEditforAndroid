@@ -1,5 +1,9 @@
 package com.subtitleedit.player
 
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
 /**
  * Ten-band curve carried by a lavfi graph. Brackets quote the graph for mpv; the inner
  * single quotes preserve gain-expression commas for FFmpeg's graph parser.
@@ -15,6 +19,7 @@ internal object PlayerEqualizer {
     )
     val FLAT: List<Float> = List(BAND_COUNT) { 0f }
 
+    /** Built-in IDs are resource keys. A saved preset's ID is its user-supplied name. */
     data class Preset(val id: String, val gains: List<Float>)
 
     val PRESETS: List<Preset> = listOf(
@@ -71,5 +76,36 @@ internal object PlayerEqualizer {
         val text = if (value == value.toInt().toFloat()) value.toInt().toString()
         else String.format(java.util.Locale.US, "%.1f", value)
         return "${if (value > 0f) "+" else ""}${text}dB"
+    }
+}
+
+internal object EqualizerPresetJson {
+    fun encode(presets: List<PlayerEqualizer.Preset>): String = JSONArray().apply {
+        for (preset in presets) {
+            put(JSONObject().put("name", preset.id).put("gains", JSONArray(preset.gains)))
+        }
+    }.toString()
+
+    /** A malformed backup must not replace a valid list with an empty one. */
+    fun decode(raw: String): List<PlayerEqualizer.Preset>? {
+        val entries = try {
+            JSONArray(raw)
+        } catch (_: JSONException) {
+            return null
+        }
+        val names = mutableSetOf<String>()
+        return List(entries.length()) { index ->
+            val entry = entries.optJSONObject(index) ?: return null
+            val name = (entry.opt("name") as? String)?.trim() ?: return null
+            if (name.isEmpty() || !names.add(name)) return null
+            val values = entry.optJSONArray("gains") ?: return null
+            if (values.length() != PlayerEqualizer.BAND_COUNT) return null
+            val gains = List(values.length()) { band ->
+                val gain = (values.opt(band) as? Number)?.toFloat() ?: return null
+                if (!gain.isFinite()) return null
+                PlayerEqualizer.clamp(gain)
+            }
+            PlayerEqualizer.Preset(name, gains)
+        }
     }
 }
