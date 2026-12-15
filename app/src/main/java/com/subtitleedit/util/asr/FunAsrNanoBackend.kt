@@ -1,0 +1,96 @@
+package com.subtitleedit.util.asr
+
+import android.net.Uri
+import android.util.Log
+import com.subtitleedit.util.FunAsrNanoModel
+import com.subtitleedit.util.FunAsrNanoRecognizer
+import com.subtitleedit.util.FunAsrNanoRecovery
+import com.subtitleedit.util.PickedUriAccess
+import com.subtitleedit.util.TokenTimestampSegmenter
+import com.subtitleedit.util.WhisperRecognizer.SubtitleSegment
+import java.util.concurrent.CancellationException
+
+internal class FunAsrNanoBackend(
+    private val language: String,
+    tokenTimestamps: Boolean,
+    private val hotwords: String,
+) : AsrBackend("Fun-ASR-Nano", tokenTimestamps) {
+    override val require16kHz = true
+    override val useSegmentBounds = !tokenTimestamps
+    override val maxSamples = 30 * ASR_SAMPLE_RATE
+    private var funAsrNanoRecognizer: FunAsrNanoRecognizer? = null
+
+    override fun open(files: AsrModelFiles, onHotwordsPrepared: HotwordsPrepared?, initializeVad: () -> Unit) {
+        val directory = PickedUriAccess.file(Uri.parse(files.encoderPath))
+            ?: throw IllegalArgumentException("无法读取 Fun-ASR-Nano 模型目录")
+        require(FunAsrNanoModel.isComplete(directory)) {
+            "请重新导入 Fun-ASR-Nano 完整 INT8 组件包"
+        }
+        val local = FunAsrNanoRecognizer(
+            directory, files.settings.getSpeechWhisperThreads(), language, hotwords
+        )
+        funAsrNanoRecognizer = local
+        onHotwordsPrepared?.invoke(local.hotwordUsage, null)
+        Log.i(ASR_TAG, "Fun-ASR-Nano 热词 ${local.hotwordUsage}")
+        initializeVad()
+    }
+
+    override fun decode(
+        input: RecognitionInput,
+        isCancelled: () -> Boolean,
+        retry: ((LongRange) -> String)?,
+    ): List<SubtitleSegment> {
+        val audio = input.audioData
+        val range = input.bounds
+        val start = range.startTimeMs
+        val end = range.endTimeMs
+        // Only the nested quick pass has no retry callback. The caller aligns its text once.
+        val align = tokenTimestamps && retry != null
+        fun alignmentFailed(error: Exception) {
+            Log.w(ASR_TAG, "Fun-ASR-Nano ${start}..${end}ms CTC 对齐失败，保留整段文本", error)
+        }
+        fun recover(raw: String): String {
+            if (retry == null) return raw
+            return FunAsrNanoRecovery.recoverText(raw, retry = {
+                if (isCancelled()) throw CancellationException("用户取消")
+                Log.w(ASR_TAG, "Fun-ASR-Nano ${start}..${end}ms 检测到异常重复，扩展选区快速转录")
+                retry(start..end)
+            }, onFailure = { Log.w(ASR_TAG, "快速转录重试失败，保留首轮有效文本", it) })
+        }
+
+        val local = checkNotNull(funAsrNanoRecognizer) { "Fun-ASR-Nano 识别器未初始化" }
+        val result = local.recognize(
+            audio = audio,
+            alignTokens = align,
+            recoverText = ::recover,
+            onAlignmentFailure = ::alignmentFailed,
+            isCancelled = isCancelled,
+        )
+        if (isCancelled()) throw CancellationException("用户取消")
+        return FunAsrNanoRecovery.alignOrKeepText(result.text, start, end, ::alignmentFailed) {
+            if (result.tokens.isEmpty()) emptyList() else funAsrNanoTokenSegments(result.tokens, start, audio.size)
+        }
+    }
+
+    private fun funAsrNanoTokenSegments(
+        tokens: List<FunAsrNanoRecognizer.TokenSpan>,
+        audioStartTimeMs: Long,
+        audioSampleCount: Int,
+    ): List<SubtitleSegment> = TokenTimestampSegmenter.fromTokens(
+        tokens = tokens.map { it.text }.toTypedArray(),
+        timestamps = tokens.map { it.startTimeMs / 1000f }.toFloatArray(),
+        durations = tokens.map { (it.endTimeMs - it.startTimeMs) / 1000f }.toFloatArray(),
+        audioStartTimeMs = audioStartTimeMs,
+        audioEndTimeMs = audioStartTimeMs + audioSampleCount.toLong() * 1000L / ASR_SAMPLE_RATE,
+    ).map { SubtitleSegment(it.startTimeMs, it.endTimeMs, it.text, it.parts) }
+
+    override fun close() {
+        val local = funAsrNanoRecognizer ?: return
+        funAsrNanoRecognizer = null
+        try {
+            local.close()
+        } catch (error: Exception) {
+            Log.w(ASR_TAG, "释放 Fun-ASR-Nano 会话失败", error)
+        }
+    }
+}
