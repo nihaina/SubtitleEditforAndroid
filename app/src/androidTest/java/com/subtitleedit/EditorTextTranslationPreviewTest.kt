@@ -111,8 +111,11 @@ class EditorTextTranslationPreviewTest {
     }
 
     private fun assertSameIcon(expected: Drawable?, actual: Drawable?) {
-        val expectedBitmap = requireNotNull(expected).toBitmap()
-        val actualBitmap = requireNotNull(actual).toBitmap()
+        // colorControlNormal is stateful on some devices. Render the reference drawable
+        // with the same enabled/focused state as the toolbar before comparing every pixel.
+        val menuIcon = requireNotNull(actual)
+        val expectedBitmap = requireNotNull(expected).apply { state = menuIcon.state }.toBitmap()
+        val actualBitmap = menuIcon.toBitmap()
         assertTrue(expectedBitmap.sameAs(actualBitmap))
     }
 

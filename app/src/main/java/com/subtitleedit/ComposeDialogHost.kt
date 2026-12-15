@@ -36,7 +36,8 @@ internal object ComposeDialogHost {
 }
 
 internal class ComposeDialogHandle internal constructor(
-    private val hostView: ComposeView
+    // Dialogs rendered by an existing Compose tree only need the dismissal listeners.
+    private val hostView: ComposeView? = null
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val dismissListeners = mutableListOf<() -> Unit>()
@@ -51,7 +52,7 @@ internal class ComposeDialogHandle internal constructor(
         if (!showing) return
         showing = false
         val remove = {
-            (hostView.parent as? ViewGroup)?.removeView(hostView)
+            hostView?.let { (it.parent as? ViewGroup)?.removeView(it) }
             dismissListeners.toList().forEach { it() }
             dismissListeners.clear()
         }

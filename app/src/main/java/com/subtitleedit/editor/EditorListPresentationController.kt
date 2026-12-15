@@ -14,6 +14,20 @@ internal class EditorListPresentationController(
         const val BULK_NOTIFY_THRESHOLD = 200
     }
 
+    /**
+     * A freshly parsed file normally has only newly allocated IDs. DiffUtil would search for
+     * moves between two unrelated lists. Reset and submit in the same UI turn in that case.
+     * This is only called when opening a document, never for edits or source/list transitions.
+     */
+    fun prepareDocumentReplacement(largeListThreshold: Int) {
+        val list = adapter()
+        val previous = list.currentList
+        val incoming = entries()
+        if (previous.size < largeListThreshold || incoming.size < largeListThreshold) return
+        val lastAllocated = previous.maxOf { it.stableId }
+        if (incoming.all { it.stableId > lastAllocated }) list.submitList(null)
+    }
+
     fun targetSelection(
         selectedIndices: Set<Int>?,
         selectedStableIds: Set<Long>?,

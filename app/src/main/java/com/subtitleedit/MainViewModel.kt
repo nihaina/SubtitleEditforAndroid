@@ -2,6 +2,7 @@ package com.subtitleedit
 
 import androidx.lifecycle.ViewModel
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.subtitleedit.feature.ui.BatchRenameDialogUi
@@ -10,6 +11,7 @@ import com.subtitleedit.model.FileSortField
 import com.subtitleedit.model.FileBrowserViewMode
 import com.subtitleedit.util.SharedFileCache
 import java.io.File
+import kotlinx.coroutines.Job
 
 internal enum class FileOperation { COPY, MOVE, EXTRACT }
 
@@ -24,6 +26,9 @@ internal class MainViewModel : ViewModel() {
     val documentState = MainDocumentState()
     val mediaSelection = com.subtitleedit.ui.MediaSelectionController()
     val directoryCache = SharedFileCache.directories
+    var fileCopyJob: Job? = null
+    val fileProgress = mutableStateListOf<ArchiveProgressDialogController.ProgressUi>()
+    var pendingMediaCacheFiles: List<File>? = null
     var batchRenameDialog by mutableStateOf<BatchRenameDialogUi?>(null)
     var imagePreviewFile by mutableStateOf<File?>(null)
 

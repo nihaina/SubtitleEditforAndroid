@@ -5,7 +5,7 @@ import com.subtitleedit.util.ArchiveActionUiPolicy
 import com.subtitleedit.util.ArchiveActionUiPolicy.ArchiveAction
 import java.io.File
 
-/** Owns archive action selection and simple archive-operation progress dialogs. */
+/** Owns archive action selection. */
 internal class ArchiveActionDialogController(
     private val activityProvider: () -> AppCompatActivity?
 ) {
@@ -30,15 +30,6 @@ internal class ArchiveActionDialogController(
                     }
                 }
             )
-        }
-    }
-
-    fun showBlockingProgress(title: String, message: String): ComposeDialogHandle {
-        val activity = activityProvider()
-            ?: error("Archive action UI is not attached to an Activity")
-        return ComposeDialogHost.show(activity) { _ ->
-            // Archive preview only lists entries. Tests use the cancelable task dialog.
-            ArchiveBlockingProgressDialog(title, message)
         }
     }
 }

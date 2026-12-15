@@ -3,6 +3,7 @@ package com.subtitleedit
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import com.subtitleedit.ui.components.AppDialog
@@ -12,15 +13,27 @@ import com.subtitleedit.util.FileUtils
 
 /** Owns archive, compression, and copy progress dialog presentation. */
 internal class ArchiveProgressDialogController(
+    private val retained: MutableList<ProgressUi>? = null,
     private val activityProvider: () -> AppCompatActivity?
 ) {
     class ProgressUi internal constructor(
-        val state: MutableState<ArchiveProgressDialogState>
+        val state: MutableState<ArchiveProgressDialogState>,
+        private val blocking: Boolean
     ) {
         lateinit var dialog: ComposeDialogHandle
             internal set
 
         private var cancelAction: (() -> Unit)? = null
+
+        @Composable
+        fun Content() {
+            val current = state.value
+            if (blocking) {
+                ArchiveBlockingProgressDialog(current.title, current.message)
+            } else {
+                ArchiveProgressDialog(current, onCancel = ::requestCancel)
+            }
+        }
 
         fun setCancelAction(action: () -> Unit) {
             cancelAction = action
@@ -51,9 +64,12 @@ internal class ArchiveProgressDialogController(
         }
     }
 
-    fun show(title: String, message: String, showCancel: Boolean = false): ProgressUi {
-        val activity = activityProvider()
-            ?: error("Archive progress UI is not attached to an Activity")
+    fun show(
+        title: String,
+        message: String,
+        showCancel: Boolean = false,
+        blocking: Boolean = false
+    ): ProgressUi {
         val state = mutableStateOf(
             ArchiveProgressDialogState(
                 title = title,
@@ -61,9 +77,17 @@ internal class ArchiveProgressDialogController(
                 showCancel = showCancel
             )
         )
-        val progress = ProgressUi(state)
-        progress.dialog = ComposeDialogHost.show(activity) { _ ->
-            ArchiveProgressDialog(state.value, onCancel = progress::requestCancel)
+        val progress = ProgressUi(state, blocking)
+        if (retained != null) {
+            // The current MainActivity composes these dialogs. Never keep its View in a job.
+            progress.dialog = ComposeDialogHandle().apply {
+                addOnDismissListener { retained.remove(progress) }
+            }
+            retained.add(progress)
+        } else {
+            val activity = activityProvider()
+                ?: error("Archive progress UI is not attached to an Activity")
+            progress.dialog = ComposeDialogHost.show(activity) { progress.Content() }
         }
         return progress
     }
@@ -153,7 +177,7 @@ internal class ArchiveProgressDialogController(
 
     fun updateFileCopy(progress: ProgressUi, message: String, completed: Long, total: Long) {
         runOnUiThread {
-            if (!progress.dialog.isShowing) return@runOnUiThread
+            if (!progress.dialog.isShowing || !progress.state.value.cancelEnabled) return@runOnUiThread
             if (total > 0L) {
                 val ratio = completed.coerceIn(0L, total).toDouble() / total.toDouble()
                 progress.state.value = progress.state.value.copy(

@@ -41,13 +41,7 @@ import com.subtitleedit.player.putPlayerQueueSource
 import com.subtitleedit.player.hidePlayerSystemBars
 import com.subtitleedit.player.updatePlayerCutoutMode
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.viewModelScope
 import com.subtitleedit.editor.EditorMediaType
-import com.subtitleedit.feature.ui.ArchiveCreateSubmission
-import com.subtitleedit.feature.ui.ArchiveCreationDialogUi
-import com.subtitleedit.feature.ui.ArchiveFormatOptionUi
-import com.subtitleedit.feature.ui.ArchiveSplitOptionUi
-import com.subtitleedit.feature.ui.BatchRenameDialogUi
 import com.subtitleedit.feature.ui.MainCreateItemError
 import com.subtitleedit.feature.ui.MainCreateItemField
 import com.subtitleedit.feature.ui.MainCreateItemKind
@@ -56,17 +50,9 @@ import com.subtitleedit.feature.ui.MainActivityScreen
 import com.subtitleedit.feature.ui.MainActivityScreenState
 import com.subtitleedit.feature.ui.MainDirectoryScrollRequest
 import com.subtitleedit.feature.ui.MainDirectoryRevealRequest
-import com.subtitleedit.feature.ui.MainFileOperationDialogs
 import com.subtitleedit.feature.ui.MediaProcessingChooserDialog
-import com.subtitleedit.feature.ui.SubtitleConversionDialogUi
-import com.subtitleedit.feature.ui.SubtitleConversionResultUi
 import com.subtitleedit.repository.ArchiveRepository
-import com.subtitleedit.ui.components.AppOption
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
-import com.subtitleedit.util.ArchiveManager
-import com.subtitleedit.util.BatchRename
-import com.subtitleedit.util.BatchRenameConflictResolver
-import com.subtitleedit.util.ArchivePreviewCache
 import com.subtitleedit.model.FileBrowserOrder
 import com.subtitleedit.model.BrowserFileMetadata
 import com.subtitleedit.library.MediaLibraryFileObserver
@@ -74,11 +60,7 @@ import com.subtitleedit.model.FileSortDirection
 import com.subtitleedit.model.FileSortField
 import com.subtitleedit.model.FileBrowserViewMode
 import com.subtitleedit.util.FileUtils
-import com.subtitleedit.util.FileTransferManager
-import com.subtitleedit.util.FileDeletionManager
 import com.subtitleedit.util.FileBrowserNavigation
-import com.subtitleedit.util.ArchiveNamePolicy
-import com.subtitleedit.util.ArchiveErrorPolicy
 import com.subtitleedit.util.AndroidDirectoryPolicy
 import com.subtitleedit.util.FilePathPolicy
 import com.subtitleedit.util.SelectionRangePolicy
@@ -88,12 +70,8 @@ import com.subtitleedit.util.MainLifecycleCoordinator
 import com.subtitleedit.util.FileTypePolicy
 import com.subtitleedit.util.FileSelectionPolicy
 import com.subtitleedit.util.FileOperationUiPolicy
-import com.subtitleedit.util.ArchiveActionUiPolicy
-import com.subtitleedit.util.ArchiveActionUiPolicy.ArchiveAction
-import com.subtitleedit.util.ArchivePasswordVault
 import com.subtitleedit.util.DirectoryWatcher
 import com.subtitleedit.util.directoryReadOrNull
-import com.subtitleedit.util.walkDirectoryEntries
 import com.subtitleedit.util.DirectoryChanges
 import com.subtitleedit.util.BrowserDirectorySnapshot
 import com.subtitleedit.util.DirectorySnapshotLoader
@@ -103,25 +81,13 @@ import com.subtitleedit.util.PreparedDirectoryDisplay
 import com.subtitleedit.util.SharedFileCache
 import com.subtitleedit.util.DirectorySearchController
 import com.subtitleedit.util.SettingsManager
-import com.subtitleedit.util.MediaCacheCleaner
-import com.subtitleedit.util.SubtitleFormatConverter
-import com.subtitleedit.util.SubtitleConversionOptions
-import com.subtitleedit.util.SubtitleOutputWriter
 import com.subtitleedit.util.UpdateChecker
-import com.subtitleedit.ui.settings.SettingsCacheItem
 import com.subtitleedit.ui.MediaCategoryRevealRequest
 import java.io.File
 import java.lang.ref.WeakReference
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import androidx.lifecycle.Lifecycle
-import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 主界面 - 文件浏览器
@@ -138,18 +104,40 @@ class MainActivity : AppComposeActivity() {
         const val BACK_EXIT_CONFIRM_WINDOW_MS = 2_000L
     }
 
-    private fun isCurrentTaskHost(): Boolean = activeInstance?.get() === this
+    /** 非 inner 类。后台任务只保留应用和本次导航的模型，回调时才查询当前界面。 */
+    internal class FileTaskHost(val model: MainViewModel, val application: android.app.Application) {
+        fun activity(): MainActivity? = activeInstance?.get()?.takeIf {
+            !it.isDestroyed && !it.isFinishing && it.stateModel === model
+        }
+
+        val conflicts = ArchiveConflictDialogController(::activity)
+        val progress = ArchiveProgressDialogController(model.fileProgress, ::activity)
+        val player get() = activity()?.playerModel
+
+        fun toast(message: String) { activity()?.showShortToast(message) }
+        fun showDialog(dialog: MainActivityDialogUi) { activity()?.mainDialog = dialog }
+        fun dismissDialog() { activity()?.dismissMainDialog() }
+        fun hasDialog() = activity()?.mainDialog != null
+        fun selectedFiles() = FileSelectionPolicy.existingFiles(model.documentState.selectedPaths)
+        fun stopWatching() { activity()?.directoryWatcher?.stop() }
+        fun refresh() { activity()?.publishScreenState() }
+        fun loadDirectory(directory: File) { activity()?.loadDirectory(directory) }
+        fun exitSelection() { activity()?.exitSelectionMode() }
+        fun closePreview() { activity()?.closeImagePreview() }
+
+        fun reopenRename(file: File, name: String) {
+            activity()?.renames?.showRenameDialog(file, name)
+        }
+    }
 
     private lateinit var filePropertiesDialogController: FilePropertiesDialogController
     private lateinit var topLevelNavigationCoordinator: MainTopLevelNavigationCoordinator
     private lateinit var mediaOpenController: MediaOpenController
-    private lateinit var archivePasswordDialogController: ArchivePasswordDialogController
-    private lateinit var archiveConflictDialogController: ArchiveConflictDialogController
-    private lateinit var archiveProgressDialogController: ArchiveProgressDialogController
-    private lateinit var archiveCompressionController: ArchiveCompressionController
-    private lateinit var archiveExtractionRunner: ArchiveExtractionRunner
-    private lateinit var archiveTestRunner: ArchiveTestRunner
-    private lateinit var archiveActionDialogController: ArchiveActionDialogController
+    private lateinit var transfers: MainFileTransferController
+    private lateinit var renames: MainRenameController
+    private lateinit var deletions: MainFileDeletionController
+    private lateinit var mediaActions: MainMediaActionsController
+    private lateinit var archives: MainArchiveCoordinator
     private val stateModel: MainViewModel by viewModels()
     private lateinit var playerController: MainPlayerController
     private val playerModel: PlayerViewModel?
@@ -187,18 +175,13 @@ class MainActivity : AppComposeActivity() {
     private var directoryRevealRequest: MainDirectoryRevealRequest? = null
     private var nextDirectoryScrollGeneration = 0L
     private var screenState by mutableStateOf(MainActivityScreenState())
-    private var subtitleConversionDialog by mutableStateOf<SubtitleConversionDialogUi?>(null)
-    private var subtitleConversionResult by mutableStateOf<SubtitleConversionResultUi?>(null)
-    private var archiveCreationDialog by mutableStateOf<ArchiveCreationDialogUi?>(null)
+    private val subtitleConversion by lazy {
+        MainSubtitleConversionController(this, lifecycleScope, ::showShortToast) {
+            exitSelectionMode()
+            stateModel.documentState.currentDirectory?.let(::loadDirectory)
+        }
+    }
     private var mainDialog by mutableStateOf<MainActivityDialogUi?>(null)
-    private var mediaProcessingSelection by mutableStateOf<MediaProcessingSelection?>(null)
-    private var pendingSubtitleConversionSources: List<SubtitleConversionSource>? = null
-    private var pendingArchiveDraft: PendingArchiveDraft? = null
-    private var pendingRenameFile: File? = null
-    private var pendingDeleteFiles: List<File>? = null
-    private var pendingMediaDeleteSuccess: (() -> Unit)? = null
-    private var pendingMediaCacheFiles: List<File>? = null
-    private var nextSubtitleConversionDialogId = 0
     private val directoryWatcher = DirectoryWatcher(
         onRefresh = ::refreshWatchedDirectory,
         onWatchGap = { path ->
@@ -211,8 +194,6 @@ class MainActivity : AppComposeActivity() {
     private lateinit var backNavigationCallback: OnBackPressedCallback
     private var lastBackExitPromptAt = 0L
     private lateinit var lifecycleCoordinator: MainLifecycleCoordinator
-    private var fileCopyJob: Job? = null
-    private data class PendingArchiveDraft(val sources: List<File>, val outputDirectory: File)
 
     // 权限请求
     private val permissionLauncher = registerForActivityResult(
@@ -268,39 +249,12 @@ class MainActivity : AppComposeActivity() {
             stateModel.documentState.searchQuery.isNotEmpty()
         filePropertiesDialogController = FilePropertiesDialogController(this, ::showShortToast)
         mediaOpenController = MediaOpenController(this, ::openMediaWithSubtitle)
-        archivePasswordDialogController = ArchivePasswordDialogController(
-            activityProvider = { activeInstance?.get() },
-            showToast = { message -> activeInstance?.get()?.showShortToast(message) }
-        )
-        archiveConflictDialogController = ArchiveConflictDialogController { activeInstance?.get() }
-        archiveProgressDialogController = ArchiveProgressDialogController { activeInstance?.get() }
-        archiveActionDialogController = ArchiveActionDialogController { activeInstance?.get() }
-        archiveCompressionController = ArchiveCompressionController(
-            scope = stateModel.viewModelScope,
-            repository = archiveRepository,
-            progressController = archiveProgressDialogController,
-            onExitSelection = { activeInstance?.get()?.exitSelectionMode() },
-            onRefreshDirectory = { directory -> activeInstance?.get()?.loadDirectory(directory) },
-            onToast = { message -> activeInstance?.get()?.showShortToast(message) },
-            onError = { title, error -> activeInstance?.get()?.showOperationError(title, error) },
-            onDeleteFailures = { output, count -> activeInstance?.get()?.let { current ->
-                current.mainDialog = MainActivityDialogUi.Message(
-                    title = "压缩已完成",
-                    message = "${output.name} 已创建，但有 $count 个源文件无法删除。"
-                )
-            }
-            }
-        )
-        archiveExtractionRunner = ArchiveExtractionRunner(
-            scope = stateModel.viewModelScope,
-            repository = archiveRepository,
-            progressController = archiveProgressDialogController
-        )
-        archiveTestRunner = ArchiveTestRunner(
-            scope = stateModel.viewModelScope,
-            repository = archiveRepository,
-            progressController = archiveProgressDialogController
-        )
+        val host = FileTaskHost(stateModel, application)
+        transfers = MainFileTransferController(host)
+        renames = MainRenameController(host)
+        deletions = MainFileDeletionController(host)
+        mediaActions = MainMediaActionsController(host)
+        archives = MainArchiveCoordinator(host, archiveRepository)
         directorySearchController = DirectorySearchController(
             scope = lifecycleScope,
             canEnterDirectory = { file -> !AndroidDirectoryPolicy.isRestricted(file) },
@@ -393,7 +347,7 @@ class MainActivity : AppComposeActivity() {
                         }) },
                         onEditTags = playerController::openTagEditor,
                         onLocate = ::locateMediaFile,
-                        onDeleteFiles = ::confirmDeleteMediaFiles,
+                        onDeleteFiles = deletions::confirmDeleteMediaFiles,
                         immersive = player.expanded.collectAsState().value,
                         onNavigateToCategory = ::revealPlayerTrackInCategory
                     )
@@ -438,43 +392,43 @@ class MainActivity : AppComposeActivity() {
                         },
                         onCloseImagePreview = ::closeImagePreview,
                         onShareImagePreview = ::shareImagePreview,
-                        onDeleteImagePreview = { file -> confirmDeleteFiles(listOf(file).filter(File::isFile)) },
+                        onDeleteImagePreview = { file -> deletions.confirmDeleteFiles(listOf(file).filter(File::isFile)) },
                         onShowImagePreviewInfo = { file -> filePropertiesDialogController.show(listOf(file)) },
                         onCopy = { startDestinationSelection(FileOperation.COPY) },
                         onMove = { startDestinationSelection(FileOperation.MOVE) },
-                        onRename = ::renameSelectedFile,
-                        onDelete = ::confirmDeleteSelectedFiles,
+                        onRename = { renames.renameSelectedFile(displayedFiles) },
+                        onDelete = { deletions.confirmDeleteFiles(selectedFiles()) },
                         onConvertSelection = ::showSubtitleFormatConvertDialog,
-                        onCompressSelection = ::showCreateArchiveDialog,
-                        onEditTagsSelection = ::editSelectedMediaTags,
-                        onProcessMediaSelection = ::processSelectedMedia,
-                        onClearCacheSelection = ::showSelectedMediaCacheDialog,
+                        onCompressSelection = archives::showCreateArchiveDialog,
+                        onEditTagsSelection = mediaActions::editSelectedMediaTags,
+                        onProcessMediaSelection = mediaActions::processSelectedMedia,
+                        onClearCacheSelection = mediaActions::showSelectedMediaCacheDialog,
                         onShowSelectionProperties = ::showSelectedProperties,
                         onConfirmDestination = ::completeDestinationOperation,
                         onCancelDestination = ::cancelDestinationSelection,
-                        subtitleConversion = subtitleConversionDialog,
-                        subtitleConversionResult = subtitleConversionResult,
-                        archiveCreation = archiveCreationDialog,
-                        onDismissSubtitleConversion = ::dismissSubtitleConversion,
-                        onConvertSubtitle = ::convertSelectedSubtitles,
-                        onDismissConversionResult = { subtitleConversionResult = null },
-                        onDismissArchiveCreation = ::dismissCreateArchiveDialog,
-                        onCreateArchive = ::submitArchiveCreation,
-                        onLoadArchivePasswords = ::loadArchivePasswords,
-                        onSaveArchivePassword = ::saveArchivePassword,
-                        onClearArchivePasswordBook = ::clearArchivePasswordBook,
+                        subtitleConversion = subtitleConversion.subtitleConversionDialog,
+                        subtitleConversionResult = subtitleConversion.subtitleConversionResult,
+                        archiveCreation = archives.archiveCreationDialog,
+                        onDismissSubtitleConversion = subtitleConversion::dismissSubtitleConversion,
+                        onConvertSubtitle = subtitleConversion::convertSelectedSubtitles,
+                        onDismissConversionResult = subtitleConversion::dismissResult,
+                        onDismissArchiveCreation = archives::dismissCreateArchiveDialog,
+                        onCreateArchive = archives::submitArchiveCreation,
+                        onLoadArchivePasswords = archives::loadArchivePasswords,
+                        onSaveArchivePassword = archives::saveArchivePassword,
+                        onClearArchivePasswordBook = archives::clearArchivePasswordBook,
                         mainDialog = mainDialog,
                         onDismissMainDialog = ::dismissMainDialog,
                         onPermissionDialogConfirm = ::confirmPermissionDialog,
-                        onRenameConfirm = ::confirmRename,
+                        onRenameConfirm = renames::confirmRename,
                         batchRename = stateModel.batchRenameDialog,
-                        onDismissBatchRename = ::dismissBatchRename,
-                        onBatchRenameConfirm = ::confirmBatchRename,
-                        onBatchRenameOrderChanged = ::changeBatchRenameOrder,
-                        onDeleteBatchRenameHistory = ::deleteBatchRenameHistory,
-                        onDeleteConfirm = ::deleteConfirmedSelection,
-                        onCacheItemSelected = ::confirmSelectedMediaCacheClear,
-                        onCacheClearConfirm = ::clearSelectedMediaCache,
+                        onDismissBatchRename = renames::dismissBatchRename,
+                        onBatchRenameConfirm = renames::confirmBatchRename,
+                        onBatchRenameOrderChanged = renames::changeBatchRenameOrder,
+                        onDeleteBatchRenameHistory = renames::deleteBatchRenameHistory,
+                        onDeleteConfirm = deletions::deleteConfirmedSelection,
+                        onCacheItemSelected = mediaActions::confirmSelectedMediaCacheClear,
+                        onCacheClearConfirm = mediaActions::clearSelectedMediaCache,
                         miniPlayerSlot = miniPlayerSlot,
                         categoryRevealRequest = categoryRevealRequest,
                         onDirectoryRevealFinished = { token ->
@@ -484,14 +438,15 @@ class MainActivity : AppComposeActivity() {
                             }
                         }
                 )
-                mediaProcessingSelection?.let { selection ->
+                mediaActions.mediaProcessingSelection?.let { selection ->
                     MediaProcessingChooserDialog(
                         canConvert = selection.supports(MediaProcessingPage.CONVERT),
                         canMux = selection.supports(MediaProcessingPage.MUX),
-                        onDismiss = { mediaProcessingSelection = null },
-                        onSelect = ::openSelectedMediaProcessingPage
+                        onDismiss = { mediaActions.mediaProcessingSelection = null },
+                        onSelect = mediaActions::openSelectedMediaProcessingPage
                     )
                 }
+                stateModel.fileProgress.forEach { it.Content() }
                 }
                 }
                 }
@@ -882,10 +837,9 @@ class MainActivity : AppComposeActivity() {
 
     private fun dismissMainDialog() {
         mainDialog = null
-        pendingRenameFile = null
-        pendingDeleteFiles = null
-        pendingMediaDeleteSuccess = null
-        pendingMediaCacheFiles = null
+        renames.dismissPending()
+        deletions.dismissPending()
+        mediaActions.dismissPending()
     }
 
     private fun confirmPermissionDialog() {
@@ -1173,7 +1127,7 @@ class MainActivity : AppComposeActivity() {
             navigateIntoDirectory(file)
         } else if (archiveRepository.isRecognizedArchive(file)) {
             if (archiveRepository.isSupportedArchive(file)) {
-                showArchiveActions(file)
+                archives.showArchiveActions(file)
             } else {
                 showShortToast("当前库暂不支持 ${file.extension.uppercase()} 格式")
             }
@@ -1358,7 +1312,7 @@ class MainActivity : AppComposeActivity() {
                 cancelDestinationSelection()
                 return
             }
-            extractArchive(archive, destination)
+            archives.extractArchive(archive, destination)
             return
         }
         val sources = selectedFiles()
@@ -1367,74 +1321,7 @@ class MainActivity : AppComposeActivity() {
             return
         }
 
-        if (operation == FileOperation.MOVE) {
-            // 移动使用文件系统的重命名操作，启动后立即退出选择模式。
-            exitSelectionMode()
-            stateModel.viewModelScope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    runCatching {
-                        FileTransferManager.validateMove(sources, destination)
-                        sources.forEach { source -> moveFile(source, destination) }
-                    }
-                }
-                result.onSuccess {
-                    showShortToast("已移动")
-                    loadDirectory(destination)
-                }.onFailure { error ->
-                    showShortToast("移动失败：${error.message ?: "未知错误"}")
-                    loadDirectory(destination)
-                }
-            }
-            return
-        }
-
-        if (fileCopyJob?.isActive == true) return
-        val progress = showArchiveProgress(
-            title = "正在复制",
-            message = "正在准备复制...",
-            showCancel = true
-        )
-        val cancelledByUser = AtomicBoolean(false)
-        fileCopyJob = stateModel.viewModelScope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    copyFiles(
-                        sources = sources,
-                        destination = destination,
-                        onConflict = { conflict ->
-                            try {
-                                archiveConflictDialogController.awaitResolution(conflict)
-                            } catch (error: CancellationException) {
-                                cancelledByUser.set(true)
-                                throw error
-                            }
-                        },
-                        onProgress = { message, completed, total ->
-                            updateFileCopyProgress(progress, message, completed, total)
-                        }
-                    )
-                }
-                exitSelectionMode()
-                loadDirectory(destination)
-                showShortToast("已复制")
-            } catch (error: CancellationException) {
-                if (!cancelledByUser.get()) throw error
-                exitSelectionMode()
-                loadDirectory(destination)
-                showShortToast("已取消复制")
-            } catch (error: Throwable) {
-                showShortToast("复制失败：${error.message ?: "未知错误"}")
-            } finally {
-                progress.dialog.dismiss()
-                fileCopyJob = null
-            }
-        }
-        progress.setCancelAction {
-            progress.setCancelEnabled(false)
-            progress.showCancelling()
-            cancelledByUser.set(true)
-            fileCopyJob?.cancel(CancellationException("用户取消复制"))
-        }
+        transfers.execute(operation, sources, destination)
     }
 
     private fun cancelDestinationSelection() {
@@ -1443,862 +1330,8 @@ class MainActivity : AppComposeActivity() {
         updateSelectionUi()
     }
 
-    private fun moveFile(source: File, destination: File) {
-        FileTransferManager.move(source, destination)
-    }
-
-    private suspend fun copyFiles(
-        sources: List<File>,
-        destination: File,
-        onConflict: suspend (ArchiveManager.DestinationConflict) -> ArchiveManager.ConflictResolution,
-        onProgress: (message: String, completed: Long, total: Long) -> Unit
-    ) = FileTransferManager.copy(sources, destination, onConflict, onProgress)
-
-    private fun renameSelectedFile() {
-        val files = selectedFiles()
-        if (files.isEmpty()) return
-        if (files.size == 1) {
-            showRenameDialog(files.first())
-        } else {
-            // Number in the same order as the visible list, including search results.
-            val selectedPaths = files.map { it.absolutePath }.toSet()
-            val ordered = displayedFiles.filter { it.absolutePath in selectedPaths }
-            val remaining = files.filterNot { file -> ordered.any { it.absolutePath == file.absolutePath } }
-            stateModel.batchRenameDialog = BatchRenameDialogUi(
-                sources = ordered + remaining,
-                history = SettingsManager.getInstance(this).getBatchRenameHistory()
-            )
-        }
-    }
-
-    private fun dismissBatchRename() {
-        if (stateModel.batchRenameDialog?.running != true) stateModel.batchRenameDialog = null
-    }
-
-    private fun changeBatchRenameOrder(sources: List<File>) {
-        val dialog = stateModel.batchRenameDialog ?: return
-        if (dialog.running || sources.size != dialog.sources.size ||
-            sources.map { it.absolutePath }.toSet() != dialog.sources.map { it.absolutePath }.toSet()
-        ) return
-        stateModel.batchRenameDialog = dialog.copy(sources = sources, error = null)
-    }
-
-    private fun deleteBatchRenameHistory(id: String) {
-        val dialog = stateModel.batchRenameDialog ?: return
-        if (dialog.running) return
-        val settings = SettingsManager.getInstance(this)
-        settings.removeBatchRenameHistory(id)
-        stateModel.batchRenameDialog = dialog.copy(history = settings.getBatchRenameHistory())
-    }
-
-    private fun confirmBatchRename(options: BatchRename.Options) {
-        val dialog = stateModel.batchRenameDialog ?: return
-        if (dialog.running) return
-        stateModel.batchRenameDialog = dialog.copy(running = true, error = null)
-        directoryWatcher.stop()
-        stateModel.viewModelScope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    val plan = resolveRenameConflicts(BatchRename.preview(dialog.sources, options))
-                    ensureActive()
-                    // Conflict prompts remain cancellable; finish or roll back once file changes start.
-                    withContext(NonCancellable) { BatchRename.execute(plan) }
-                }
-            }
-            val current = activeInstance?.get()?.takeIf { it.stateModel === stateModel }
-            result.fold(
-                onSuccess = { count ->
-                    val historySaved = runCatching {
-                        SettingsManager.getInstance(application).recordBatchRenameHistory(options)
-                    }.isSuccess
-                    stateModel.batchRenameDialog = null
-                    stateModel.documentState.selectedPaths.clear()
-                    current?.publishScreenState()
-                    current?.showShortToast(getString(
-                        if (historySaved) R.string.batch_rename_success else R.string.batch_rename_history_save_failed,
-                        count
-                    ))
-                },
-                onFailure = { error ->
-                    stateModel.batchRenameDialog = dialog.copy(
-                        error = if (error is CancellationException) null else {
-                            getString(R.string.batch_rename_failed, error.message ?: getString(R.string.error))
-                        }
-                    )
-                }
-            )
-            if (current?.stateModel?.documentState?.selectedTopLevelItem == R.id.nav_directory) {
-                current.stateModel.documentState.currentDirectory?.let { current.loadDirectory(it) }
-            }
-        }
-    }
-
-    private suspend fun resolveRenameConflicts(
-        entries: List<BatchRename.Entry>,
-        strictNames: Boolean = true
-    ): BatchRenameConflictResolver.Plan =
-        BatchRenameConflictResolver.resolve(entries, strictNames) { conflict ->
-            archiveConflictDialogController.awaitResolution(conflict)
-        }
-
-    private fun showRenameDialog(file: File, initialName: String = file.name) {
-        pendingRenameFile = file
-        mainDialog = MainActivityDialogUi.Rename(initialName)
-    }
-
-    private fun confirmRename(rawName: String) {
-        val file = pendingRenameFile ?: return
-        dismissMainDialog()
-        val newName = rawName.trim()
-        when {
-            newName.isEmpty() || newName == "." || newName == ".." || newName.contains('/') || newName.contains('\\') ->
-                showShortToast("文件名无效")
-            newName == file.name -> Unit
-            else -> {
-                val target = File(file.parentFile, newName)
-                stateModel.viewModelScope.launch {
-                    val result = runCatching {
-                        withContext(Dispatchers.IO) {
-                            val plan = resolveRenameConflicts(listOf(BatchRename.Entry(file, target)), strictNames = false)
-                            ensureActive()
-                            withContext(NonCancellable) { BatchRename.execute(plan) }
-                        }
-                    }
-                    val current = activeInstance?.get()?.takeIf { it.stateModel === stateModel } ?: return@launch
-                    result.fold(
-                        onSuccess = { count ->
-                            if (count > 0) {
-                                if (current.stateModel.imagePreviewFile == file) current.closeImagePreview()
-                                current.exitSelectionMode()
-                                current.stateModel.documentState.currentDirectory?.let { current.loadDirectory(it) }
-                                current.showShortToast("已重命名")
-                            }
-                        },
-                        onFailure = { error ->
-                            if (error is CancellationException) {
-                                if (file.exists()) current.showRenameDialog(file, newName)
-                            } else {
-                                current.showShortToast(getString(R.string.batch_rename_failed, error.message ?: getString(R.string.error)))
-                            }
-                        }
-                    )
-                }
-            }
-        }
-    }
-
-    private fun confirmDeleteSelectedFiles() {
-        confirmDeleteFiles(selectedFiles())
-    }
-
-    private fun confirmDeleteMediaFiles(paths: List<String>, onSuccess: () -> Unit) {
-        confirmDeleteFiles(paths.distinct().map(::File).filter(::isAudioOrVideoFile), onSuccess)
-    }
-
-    private fun confirmDeleteFiles(files: List<File>, onSuccess: (() -> Unit)? = null) {
-        if (files.isEmpty()) return
-        pendingDeleteFiles = files
-        pendingMediaDeleteSuccess = onSuccess
-        mainDialog = MainActivityDialogUi.DeleteConfirmation(files.size)
-    }
-
-    private fun deleteConfirmedSelection() {
-        val files = pendingDeleteFiles ?: return
-        val mediaSuccess = pendingMediaDeleteSuccess
-        dismissMainDialog()
-        val player = playerModel
-        val suspendedPlayer = player != null && !player.outputSuspended.value &&
-            files.any { it.path == player.state.value.currentTrack?.path }
-        if (suspendedPlayer) player.suspendOutput()
-        val progress = showArchiveProgress(
-            title = "正在删除",
-            message = "正在准备删除...",
-            showCancel = true
-        )
-        val cancelledByUser = AtomicBoolean(false)
-        val deletionJob = stateModel.viewModelScope.launch {
-            try {
-                val result = withContext(Dispatchers.IO) {
-                    val worker = kotlin.coroutines.coroutineContext
-                    val cacheSnapshots = linkedMapOf<File, MediaCacheCleaner.CacheSnapshot>()
-                    try {
-                        files.forEach { file ->
-                            worker.ensureActive()
-                            val mediaFiles = when {
-                                isAudioOrVideoFile(file) -> sequenceOf(file)
-                                file.isDirectory -> file.walkDirectoryEntries(requireComplete = true)
-                                    .onEach { worker.ensureActive() }
-                                    .filter(::isAudioOrVideoFile)
-                                else -> emptySequence()
-                            }
-                            mediaFiles.forEach { mediaFile ->
-                                worker.ensureActive()
-                                cacheSnapshots[mediaFile] = MediaCacheCleaner.snapshotForMedia(
-                                    mediaFiles = listOf(mediaFile),
-                                    kinds = MediaCacheCleaner.Kind.values().asList(),
-                                    appCacheDir = cacheDir
-                                )
-                            }
-                        }
-                        FileDeletionManager.delete(files) { message, completed, total ->
-                            if (!cancelledByUser.get()) updateFileDeletionProgress(progress, message, completed, total)
-                        }
-                    } finally {
-                        // Preserve caches for surviving media in a partially deleted directory.
-                        cacheSnapshots.forEach { (source, snapshot) ->
-                            if (!source.exists()) MediaCacheCleaner.clear(snapshot)
-                        }
-                    }
-                }
-                if (result.allDeleted) {
-                    mediaSuccess?.invoke()
-                    showShortToast("已删除")
-                } else {
-                    showShortToast("删除失败")
-                }
-            } catch (error: CancellationException) {
-                if (!cancelledByUser.get()) throw error
-                showShortToast("已取消删除")
-            } catch (error: Throwable) {
-                showShortToast("删除失败：${error.message ?: "未知错误"}")
-            } finally {
-                progress.dialog.dismiss()
-                val current = activeInstance?.get()?.takeIf { it.stateModel === stateModel }
-                current?.let { activity ->
-                    val removed = files.filterNot { it.exists() }.mapTo(hashSetOf()) { it.absolutePath }
-                    activity.stateModel.imagePreviewFile?.let { preview ->
-                        if (preview.absolutePath in removed) activity.closeImagePreview()
-                    }
-                    activity.stateModel.mediaSelection.removePaths(removed)
-                    activity.playerModel?.removeQueueTracks(removed)
-                    if (suspendedPlayer) activity.playerModel?.resumeOutput()
-                    if (removed.isNotEmpty()) com.subtitleedit.player.PlayerLibraryWriter.submit {
-                        com.subtitleedit.library.MediaLibraryRepository.getInstance(activity).updateObservedPaths(removed)
-                    }
-                    activity.exitSelectionMode()
-                    activity.stateModel.documentState.currentDirectory?.let(activity::loadDirectory)
-                }
-            }
-        }
-        progress.setCancelAction {
-            progress.showCancelling()
-            cancelledByUser.set(true)
-            deletionJob.cancel(CancellationException("用户取消删除"))
-        }
-    }
-
-    private fun showSelectedMediaCacheDialog() {
-        val mediaFiles = selectedFiles().filter(::isAudioOrVideoFile)
-        if (mediaFiles.isEmpty()) return
-        pendingMediaCacheFiles = mediaFiles
-        stateModel.viewModelScope.launch {
-            val cacheStats = withContext(Dispatchers.IO) {
-                MediaCacheCleaner.statsForMedia(mediaFiles, cacheDir)
-            }
-            val items = MediaCacheCleaner.Kind.values().map { kind ->
-                val stats = cacheStats.getValue(kind)
-                val labelRes = when (kind) {
-                    MediaCacheCleaner.Kind.WAVEFORM -> R.string.settings_cache_waveform_label
-                    MediaCacheCleaner.Kind.SPECTROGRAM -> R.string.settings_cache_spectrogram_label
-                    MediaCacheCleaner.Kind.QUICK_TRANSCRIBE -> R.string.settings_cache_quick_transcribe_label
-                }
-                val emptyRes = when (kind) {
-                    MediaCacheCleaner.Kind.WAVEFORM -> R.string.settings_cache_waveform_empty
-                    MediaCacheCleaner.Kind.SPECTROGRAM -> R.string.settings_cache_spectrogram_empty
-                    MediaCacheCleaner.Kind.QUICK_TRANSCRIBE -> R.string.settings_cache_quick_transcribe_empty
-                }
-                val label = getString(labelRes)
-                SettingsCacheItem(
-                    key = kind.key,
-                    label = label,
-                    sizeBytes = stats.sizeBytes,
-                    emptyMessage = getString(emptyRes),
-                    confirmationMessage = getString(
-                        R.string.file_manager_cache_confirm,
-                        mediaFiles.size,
-                        label,
-                        formatCacheSize(stats.sizeBytes)
-                    ),
-                    fileCount = stats.fileCount
-                )
-            }
-            if (pendingMediaCacheFiles == mediaFiles && mainDialog == null) {
-                mainDialog = MainActivityDialogUi.CacheSelection(items)
-            }
-        }
-    }
-
-    private fun confirmSelectedMediaCacheClear(item: SettingsCacheItem) {
-        if (item.fileCount <= 0) {
-            dismissMainDialog()
-            showShortToast(item.emptyMessage)
-        } else {
-            mainDialog = MainActivityDialogUi.CacheConfirmation(item)
-        }
-    }
-
-    private fun clearSelectedMediaCache(item: SettingsCacheItem) {
-        val mediaFiles = pendingMediaCacheFiles ?: selectedFiles().filter(::isAudioOrVideoFile)
-        dismissMainDialog()
-        val kind = MediaCacheCleaner.Kind.fromKey(item.key) ?: return
-        stateModel.viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                MediaCacheCleaner.clearForMedia(
-                    mediaFiles = mediaFiles,
-                    kinds = listOf(kind),
-                    appCacheDir = cacheDir
-                )
-            }
-            val kindLabel = item.label.removeSuffix("缓存")
-            showShortToast(getString(R.string.settings_cache_cleared, result.fileCount, kindLabel))
-        }
-    }
-
-    private fun editSelectedMediaTags() {
-        val files = selectedFiles()
-        if (files.size != stateModel.documentState.selectedPaths.size) return
-        val selection = MediaTagFileSelectionPolicy.fromFiles(files, ::isAudioOrVideoFile) ?: return
-        startActivity(Intent(this, MediaTagEditorActivity::class.java).apply {
-            putStringArrayListExtra(MediaTagEditorActivity.EXTRA_FILE_PATHS, ArrayList(selection.mediaFiles.map { it.absolutePath }))
-            selection.coverFile?.let { putExtra(MediaTagEditorActivity.EXTRA_COVER_PATH, it.absolutePath) }
-        })
-    }
-
-    private fun isAudioOrVideoFile(file: File): Boolean = file.isFile &&
-        (FileUtils.isAudioFile(file) || FileTypePolicy.isVideo(file))
-
-    private fun processSelectedMedia() {
-        val files = selectedFiles()
-        if (files.size != stateModel.documentState.selectedPaths.size) return
-        mediaProcessingSelection = MediaProcessingSelectionPolicy.fromFiles(files, ::isAudioOrVideoFile)
-    }
-
-    private fun openSelectedMediaProcessingPage(page: MediaProcessingPage) {
-        val pending = mediaProcessingSelection ?: return
-        // Recheck the snapshot in case a selected file disappeared while the chooser was open.
-        val selection = MediaProcessingSelectionPolicy.fromFiles(pending.files, ::isAudioOrVideoFile)
-        mediaProcessingSelection = null
-        if (selection == null || !selection.supports(page)) return
-        val media = if (page == MediaProcessingPage.CONVERT) {
-            requireNotNull(selection.conversion).mediaFiles
-        } else requireNotNull(selection.muxFiles)
-        val subtitles = if (page == MediaProcessingPage.CONVERT) selection.conversion?.subtitleFiles.orEmpty() else emptyList()
-        startActivity(Intent(this, MediaConvertActivity::class.java).apply {
-            putExtra(MediaConvertActivity.EXTRA_PAGE, page.name)
-            putStringArrayListExtra(MediaConvertActivity.EXTRA_FILE_PATHS,
-                ArrayList(media.map { it.absolutePath }))
-            putStringArrayListExtra(MediaConvertActivity.EXTRA_SUBTITLE_PATHS,
-                ArrayList(subtitles.map { it.absolutePath }))
-        })
-    }
-
-    private fun formatCacheSize(bytes: Long): String = when {
-        bytes < 1024L -> "$bytes B"
-        bytes < 1024L * 1024 -> "${"%.1f".format(java.util.Locale.getDefault(), bytes / 1024.0)} KB"
-        else -> "${"%.2f".format(java.util.Locale.getDefault(), bytes / 1024.0 / 1024.0)} MB"
-    }
-
     private fun showSubtitleFormatConvertDialog() {
-        val sources = selectedFiles().filter { it.isFile && FileUtils.isSubtitleFile(it) }
-        if (sources.isEmpty() || sources.size != stateModel.documentState.selectedPaths.size) return
-
-        lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    sources.map { source ->
-                        SubtitleConversionSource(
-                            file = source,
-                            source = SubtitleFormatConverter.readFile(this@MainActivity, source)
-                        )
-                    }
-                }
-            }
-            result.onFailure { error ->
-                showShortToast(getString(R.string.dialog_subtitle_convert_failed, error.message ?: "未知错误"))
-            }.onSuccess { conversionSources ->
-                val targetFormats = SubtitleFormatConverter.supportedTargetFormats
-                val unsupportedSource = conversionSources.firstOrNull {
-                    it.source.format !in SubtitleFormatConverter.supportedSourceFormats
-                }
-                if (unsupportedSource != null) {
-                    showShortToast(
-                        getString(
-                            R.string.dialog_subtitle_convert_unsupported_file,
-                            unsupportedSource.file.name
-                        )
-                    )
-                    return@onSuccess
-                }
-
-                val sourceFileText = if (conversionSources.size == 1) {
-                    getString(
-                        R.string.dialog_subtitle_convert_source_file,
-                        conversionSources.first().file.name
-                    )
-                } else {
-                    getString(R.string.dialog_subtitle_convert_source_files, conversionSources.size)
-                }
-                val sourceFormatText = if (conversionSources.size == 1) {
-                    getString(
-                        R.string.dialog_subtitle_convert_source_format,
-                        SubtitleFormatConverter.displayName(conversionSources.first().source.format)
-                    )
-                } else {
-                    getString(
-                        R.string.dialog_subtitle_convert_source_formats,
-                        conversionSources
-                            .groupingBy { it.source.format }
-                            .eachCount()
-                            .entries
-                            .joinToString("、") { (format, count) ->
-                                "${SubtitleFormatConverter.displayName(format)} × $count"
-                            }
-                    )
-                }
-                val sourceFormats = conversionSources.map { it.source.format }.toSet()
-                val defaultTargetIndex = targetFormats.indexOfFirst { it !in sourceFormats }
-                    .takeIf { it >= 0 } ?: 0
-                nextSubtitleConversionDialogId += 1
-                pendingSubtitleConversionSources = conversionSources
-                subtitleConversionResult = null
-                subtitleConversionDialog = SubtitleConversionDialogUi(
-                    id = nextSubtitleConversionDialogId,
-                    sourceFileText = sourceFileText,
-                    sourceFormatText = sourceFormatText,
-                    targetFormats = targetFormats.mapIndexed { index, format ->
-                        AppOption(index, SubtitleFormatConverter.displayName(format))
-                    },
-                    initialTargetIndex = defaultTargetIndex
-                )
-            }
-        }
-    }
-
-    private fun dismissSubtitleConversion(dialogId: Int) {
-        if (subtitleConversionDialog?.id != dialogId) return
-        subtitleConversionDialog = null
-        pendingSubtitleConversionSources = null
-    }
-
-    private fun convertSelectedSubtitles(
-        dialogId: Int,
-        targetIndex: Int,
-        keepOriginal: Boolean,
-        options: SubtitleConversionOptions
-    ): Boolean {
-        val dialog = subtitleConversionDialog?.takeIf { it.id == dialogId } ?: return false
-        val conversionSources = pendingSubtitleConversionSources ?: return false
-        val targetFormats = SubtitleFormatConverter.supportedTargetFormats
-        if (targetFormats.isEmpty()) return false
-        val targetFormat = targetFormats[targetIndex.coerceIn(targetFormats.indices)]
-        val hasActiveOperations = options.activeOperations.isNotEmpty()
-        val (filesToConvert, skippedSources) = conversionSources.partition {
-            it.source.format != targetFormat || hasActiveOperations
-        }
-        if (filesToConvert.isEmpty()) {
-            showShortToast(getString(R.string.dialog_subtitle_convert_same_format))
-            return false
-        }
-
-        lifecycleScope.launch {
-            val conversionResult = withContext(Dispatchers.IO) {
-                runCatching {
-                    val successFiles = mutableListOf<String>()
-                    val skippedFiles = skippedSources.map { it.file.name }
-                    val failedFiles = mutableListOf<String>()
-                    filesToConvert.forEach { conversionSource ->
-                        runCatching {
-                            val sourceFile = conversionSource.file
-                            val extension = SubtitleFormatConverter.extension(targetFormat)
-                            val parent = requireNotNull(sourceFile.parentFile)
-                            val convertedContent = SubtitleFormatConverter.convert(
-                                conversionSource.source,
-                                targetFormat,
-                                options
-                            )
-                            val targetFile = if (conversionSource.source.format == targetFormat) {
-                                // Same-format processing needs a distinct output so the source stays
-                                // available until the new copy has been written successfully.
-                                val outputName = SubtitleOutputWriter.writeText(
-                                    this@MainActivity,
-                                    Uri.fromFile(parent),
-                                    sourceFile.nameWithoutExtension,
-                                    extension,
-                                    convertedContent
-                                )
-                                File(parent, outputName)
-                            } else {
-                                val output = File(parent, "${sourceFile.nameWithoutExtension}.$extension")
-                                if (output.exists()) {
-                                    error(
-                                        getString(
-                                            R.string.dialog_subtitle_convert_target_exists,
-                                            output.name
-                                        )
-                                    )
-                                }
-                                FileUtils.writeFile(output, convertedContent)
-                                output
-                            }
-                            if (!keepOriginal && !sourceFile.delete()) {
-                                targetFile.delete()
-                                error("无法删除原文件")
-                            }
-                            successFiles += targetFile.name
-                        }.onFailure {
-                            failedFiles += "${conversionSource.file.name}: ${it.message ?: "未知错误"}"
-                        }
-                    }
-                    SubtitleConversionResult(successFiles, skippedFiles, failedFiles)
-                }
-            }
-            conversionResult.onSuccess { batchResult ->
-                dismissSubtitleConversion(dialog.id)
-                exitSelectionMode()
-                stateModel.documentState.currentDirectory?.let(::loadDirectory)
-                val message = buildString {
-                    append(
-                        getString(
-                            R.string.dialog_subtitle_convert_batch_success,
-                            batchResult.successFiles.size
-                        )
-                    )
-                    if (batchResult.skippedFiles.isNotEmpty()) {
-                        append(
-                            getString(
-                                R.string.dialog_subtitle_convert_batch_skipped,
-                                batchResult.skippedFiles.size
-                            )
-                        )
-                    }
-                    if (batchResult.failedFiles.isNotEmpty()) {
-                        append(
-                            getString(
-                                R.string.dialog_subtitle_convert_batch_failed,
-                                batchResult.failedFiles.size
-                            )
-                        )
-                    }
-                }
-                if (batchResult.failedFiles.isEmpty()) {
-                    showShortToast(message)
-                } else {
-                    subtitleConversionResult = SubtitleConversionResultUi(
-                        title = getString(R.string.dialog_subtitle_convert_title),
-                        message = message + "\n\n" + batchResult.failedFiles.joinToString("\n")
-                    )
-                }
-            }.onFailure { error ->
-                dismissSubtitleConversion(dialog.id)
-                showShortToast(
-                    getString(
-                        R.string.dialog_subtitle_convert_failed,
-                        error.message ?: "未知错误"
-                    )
-                )
-            }
-        }
-        return true
-    }
-
-    private data class SubtitleConversionSource(
-        val file: File,
-        val source: SubtitleFormatConverter.Source
-    )
-
-    private data class SubtitleConversionResult(
-        val successFiles: List<String>,
-        val skippedFiles: List<String>,
-        val failedFiles: List<String>
-    )
-
-    private fun showCreateArchiveDialog() {
-        val sources = selectedFiles()
-        val outputDirectory = stateModel.documentState.currentDirectory ?: return
-        if (sources.isEmpty()) return
-
-        val formats = listOf(
-            ArchiveManager.CreateFormat.ZIP,
-            ArchiveManager.CreateFormat.SEVEN_Z,
-            ArchiveManager.CreateFormat.TAR
-        )
-        val splitOptions = listOf(
-            ArchiveSplitOptionUi("不分卷", null),
-            ArchiveSplitOptionUi("10 MB", 10L * 1024 * 1024),
-            ArchiveSplitOptionUi("50 MB", 50L * 1024 * 1024),
-            ArchiveSplitOptionUi("100 MB", 100L * 1024 * 1024),
-            ArchiveSplitOptionUi("500 MB", 500L * 1024 * 1024)
-        )
-        pendingArchiveDraft = PendingArchiveDraft(sources, outputDirectory)
-        archiveCreationDialog = ArchiveCreationDialogUi(
-            initialName = ArchiveNamePolicy.defaultName(sources),
-            formats = formats.map { format ->
-                ArchiveFormatOptionUi(
-                    format = format,
-                    compressionMethods = archiveRepository.compressionMethods(format),
-                    encryptionMethods = archiveRepository.encryptionMethods(format)
-                )
-            },
-            splitOptions = splitOptions
-        )
-    }
-
-    private fun dismissCreateArchiveDialog() {
-        archiveCreationDialog = null
-        pendingArchiveDraft = null
-    }
-
-    private fun submitArchiveCreation(submission: ArchiveCreateSubmission): String? {
-        val draft = pendingArchiveDraft ?: return "压缩文件信息已失效"
-        val baseName = ArchiveNamePolicy.stripExtension(submission.name.trim())
-        if (!ArchiveNamePolicy.isValidName(baseName)) return "请输入有效名称"
-        val extension = archiveRepository.outputExtension(submission.format, submission.method)
-        val output = File(draft.outputDirectory, "$baseName.$extension")
-        if (output.exists()) return "同名压缩包已存在"
-
-        pendingArchiveDraft = null
-        archiveCreationDialog = null
-        createArchive(
-            sources = draft.sources,
-            output = output,
-            format = submission.format,
-            method = submission.method,
-            password = submission.password,
-            encryptionMethod = submission.encryptionMethod,
-            splitSizeBytes = submission.splitSizeBytes,
-            deleteSources = submission.deleteSources
-        )
-        return null
-    }
-
-    private fun loadArchivePasswords(): List<String>? = runCatching {
-        ArchivePasswordVault(this).getPasswords()
-    }.onFailure {
-        showShortToast("无法读取密码本")
-    }.getOrNull()
-
-    private fun saveArchivePassword(password: String) {
-        if (password.isEmpty()) {
-            showShortToast("请先输入密码")
-            return
-        }
-        runCatching { ArchivePasswordVault(this).savePassword(password) }
-            .onSuccess { showShortToast("密码已保存") }
-            .onFailure { showShortToast("密码保存失败") }
-    }
-
-    private fun clearArchivePasswordBook() {
-        runCatching { ArchivePasswordVault(this).clear() }
-            .onSuccess { showShortToast("密码本已清空") }
-            .onFailure { showShortToast("密码本清空失败") }
-    }
-
-    private fun createArchive(
-        sources: List<File>, output: File, format: ArchiveManager.CreateFormat,
-        method: ArchiveManager.CompressionMethod, password: String,
-        encryptionMethod: ArchiveManager.EncryptionMethod?, splitSizeBytes: Long?,
-        deleteSources: Boolean
-    ) = archiveCompressionController.create(sources, output, format, method, password, encryptionMethod, splitSizeBytes, deleteSources)
-
-    private fun showArchiveActions(archive: File) = archiveActionDialogController.showActions(
-        archive = archive,
-        onAction = { action -> runArchiveAction(archive, action) },
-        onExtractToDestination = { startExtractDestinationSelection(archive) }
-    )
-
-    private fun runArchiveAction(
-        archive: File,
-        action: ArchiveAction,
-        password: String? = null
-    ) {
-        if (!isCurrentTaskHost()) return
-        if (action == ArchiveAction.EXTRACT_CURRENT) {
-            prepareArchiveExtraction(
-                archive = archive,
-                destination = archive.parentFile ?: error("找不到目标目录"),
-                password = password,
-                onCompleted = { archive.parentFile?.let(::loadDirectory) }
-            )
-            return
-        }
-        if (action == ArchiveAction.TEST) {
-            archiveTestRunner.run(
-                archive = archive,
-                password = password,
-                onCompleted = { tested ->
-                    activeInstance?.get()?.mainDialog = MainActivityDialogUi.Message(
-                        title = "解压测试通过",
-                        message = "压缩包完整可读。\n\n条目：${tested.entryCount}\n解压大小：${FileUtils.formatFileSize(tested.totalBytes)}"
-                    )
-                },
-                onCancelled = { activeInstance?.get()?.showShortToast("已取消压缩包测试") },
-                onFailure = { error ->
-                    activeInstance?.get()?.let { current ->
-                        if (ArchiveErrorPolicy.needsPassword(archive, error, password != null)) {
-                            current.showArchivePasswordDialog(archive, { entered ->
-                                current.runArchiveAction(archive, action, entered)
-                            })
-                        } else {
-                            current.showOperationError("操作失败", error)
-                        }
-                    }
-                }
-            )
-            return
-        }
-        val title = ArchiveActionUiPolicy.progressTitle(action)
-        val progress = showBlockingProgress(title, archive.name)
-        stateModel.viewModelScope.launch {
-            val passwordChars = password?.toCharArray()
-            val result = try {
-                withContext(Dispatchers.IO) {
-                    runCatching {
-                        when (action) {
-                            ArchiveAction.PREVIEW -> {
-                                val entries = archiveRepository.listEntries(archive, passwordChars)
-                                ArchivePreviewCache.write(this@MainActivity, entries)
-                            }
-                            ArchiveAction.TEST -> error("压缩包测试应使用可取消任务")
-                            ArchiveAction.EXTRACT_CURRENT -> error("不应直接执行解压操作")
-                        }
-                    }
-                }
-            } finally {
-                passwordChars?.fill('\u0000')
-                progress.dismiss()
-            }
-            result.onSuccess { value ->
-                if (!isCurrentTaskHost()) return@onSuccess
-                when (action) {
-                    ArchiveAction.PREVIEW -> startActivity(
-                        ArchivePreviewActivity.createIntent(this@MainActivity, archive.name, value as File)
-                    )
-                    ArchiveAction.EXTRACT_CURRENT -> Unit
-                    ArchiveAction.TEST -> Unit
-                }
-            }.onFailure { error ->
-                if (ArchiveErrorPolicy.needsPassword(archive, error, password != null)) {
-                    showArchivePasswordDialog(
-                        archive = archive,
-                        onPassword = { enteredPassword ->
-                            runArchiveAction(archive, action, enteredPassword)
-                        }
-                    )
-                } else {
-                    showOperationError("操作失败", error)
-                }
-            }
-        }
-    }
-
-    private fun startExtractDestinationSelection(archive: File) {
-        stateModel.documentState.selectedPaths.clear()
-        stateModel.documentState.pendingArchiveFile = archive
-        stateModel.documentState.pendingFileOperation = FileOperation.EXTRACT
-        updateSelectionUi()
-    }
-
-    private fun extractArchive(archive: File, destination: File) {
-        prepareArchiveExtraction(
-            archive = archive,
-            destination = destination,
-            onCompleted = {
-                exitSelectionMode()
-                loadDirectory(destination)
-            },
-            onCancelled = ::exitSelectionMode
-        )
-    }
-
-    private fun prepareArchiveExtraction(
-        archive: File,
-        destination: File,
-        password: String? = null,
-        onCompleted: () -> Unit,
-        onCancelled: () -> Unit = {}
-    ) {
-        executeArchiveExtraction(archive, destination, password, onCompleted, onCancelled)
-    }
-
-    private fun executeArchiveExtraction(
-        archive: File,
-        destination: File,
-        password: String?,
-        onCompleted: () -> Unit,
-        onCancelled: () -> Unit = {}
-    ) {
-        if (!isCurrentTaskHost()) {
-            onCancelled()
-            return
-        }
-        archiveExtractionRunner.run(
-            archive = archive,
-            destination = destination,
-            password = password,
-            conflictPolicy = ArchiveManager.ConflictPolicy.FAIL,
-            conflictPolicies = emptyMap(),
-            onCompleted = {
-                showExtractionCompleted(it)
-                onCompleted()
-            },
-            onCancelled = onCancelled,
-            onConflict = ::awaitArchiveConflictResolution,
-            onFailure = { error ->
-                when {
-                    ArchiveErrorPolicy.isCancelled(error) -> onCancelled()
-                    ArchiveErrorPolicy.needsPassword(archive, error, password != null) ->
-                        showArchivePasswordDialog(archive, { entered ->
-                            prepareArchiveExtraction(archive, destination, entered, onCompleted, onCancelled)
-                        }, onCancelled)
-                    else -> {
-                        onCancelled()
-                        showOperationError("解压失败", error)
-                    }
-                }
-            }
-        )
-    }
-
-    private suspend fun awaitArchiveConflictResolution(
-        conflict: ArchiveManager.DestinationConflict
-    ): ArchiveManager.ConflictResolution = archiveConflictDialogController.awaitResolution(conflict)
-
-    private fun showExtractionCompleted(result: ArchiveManager.ExtractResult) {
-        if (!isCurrentTaskHost()) return
-        val message = if (result.skippedCount > 0) {
-            "解压完成：${result.entryCount} 项，跳过 ${result.skippedCount} 项"
-        } else {
-            "解压完成：${result.entryCount} 项"
-        }
-        showShortToast(message)
-    }
-
-    private fun showArchivePasswordDialog(
-        archive: File,
-        onPassword: (String) -> Unit,
-        onCancelled: () -> Unit = {}
-    ) {
-        if (!isCurrentTaskHost()) {
-            onCancelled()
-            return
-        }
-        archivePasswordDialogController.showPasswordDialog(archive, onPassword, onCancelled)
-    }
-
-    private fun showBlockingProgress(title: String, message: String): ComposeDialogHandle =
-        archiveActionDialogController.showBlockingProgress(title, message)
-
-    private fun showArchiveProgress(
-        title: String,
-        message: String,
-        showCancel: Boolean = false
-    ): ArchiveProgressDialogController.ProgressUi =
-        archiveProgressDialogController.show(title, message, showCancel)
-
-    private fun showOperationError(title: String, error: Throwable) {
-        if (activeInstance?.get() === this) {
-            archiveProgressDialogController.showError(title, error)
-        }
+        subtitleConversion.show(selectedFiles(), stateModel.documentState.selectedPaths.size)
     }
 
     private fun showSelectedProperties() {
@@ -2367,25 +1400,6 @@ class MainActivity : AppComposeActivity() {
         mediaFile: File,
         mediaType: EditorMediaType
     ) = mediaOpenController.open(mediaFile, mediaType)
-
-    private fun updateCompressionProgress(
-        progress: ArchiveProgressDialogController.ProgressUi,
-        compressionProgress: ArchiveManager.CompressionProgress
-    ) = archiveProgressDialogController.updateCompression(progress, compressionProgress)
-
-    private fun updateFileCopyProgress(
-        progress: ArchiveProgressDialogController.ProgressUi,
-        message: String,
-        completed: Long,
-        total: Long
-    ) = archiveProgressDialogController.updateFileCopy(progress, message, completed, total)
-
-    private fun updateFileDeletionProgress(
-        progress: ArchiveProgressDialogController.ProgressUi,
-        message: String,
-        completed: Long,
-        total: Long
-    ) = archiveProgressDialogController.updateFileDeletion(progress, message, completed, total)
 
     /**
      * 当存在多个同名字幕文件时，弹出选择对话框

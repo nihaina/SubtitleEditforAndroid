@@ -1,11 +1,8 @@
 package com.subtitleedit
 
 import android.app.AlertDialog
-import android.content.ClipData
 import android.content.Intent
 import android.content.res.Configuration
-import android.graphics.Color
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
@@ -16,7 +13,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
-import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -27,7 +23,6 @@ import com.subtitleedit.filepicker.AppFilePickerContracts
 import androidx.activity.viewModels
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
-import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.doOnPreDraw
@@ -43,7 +38,6 @@ import com.subtitleedit.editor.EditorMediaDocumentController
 import com.subtitleedit.util.SubtitleFormatPolicy
 import com.subtitleedit.util.SubtitleStableRange
 import com.subtitleedit.util.SubtitleSerialization
-import com.subtitleedit.util.SelectionRangePolicy
 import com.subtitleedit.editor.EditorPlaybackController
 import com.subtitleedit.editor.EditorSearchController
 import com.subtitleedit.editor.EditorSourcePreviewController
@@ -56,10 +50,12 @@ import com.subtitleedit.editor.EditorConfirmationDialogController
 import com.subtitleedit.editor.EditorHistoryCoordinator
 import com.subtitleedit.editor.EditorColorPickerDialog
 import com.subtitleedit.editor.EditorAlignmentPickerDialog
-import com.subtitleedit.editor.EditorCoordinatePickerView
 import com.subtitleedit.editor.EditorFontPickerDialog
-import com.subtitleedit.editor.EditorWebVttStyleDialog
+import com.subtitleedit.editor.EditorCoordinatePickerController
 import com.subtitleedit.editor.EditorFileSessionController
+import com.subtitleedit.editor.EditorFormattingController
+import com.subtitleedit.editor.EditorMergeController
+import com.subtitleedit.editor.EditorWebVttController
 import com.subtitleedit.editor.EditorListOperationsController
 import com.subtitleedit.editor.EditorSourceViewState
 import com.subtitleedit.editor.EditorSaveSessionController
@@ -79,30 +75,22 @@ import com.subtitleedit.editor.EditorNavigationCoordinator
 import com.subtitleedit.editor.EditorStateCoordinator
 import com.subtitleedit.util.DraftManager
 import com.subtitleedit.util.FileUtils
-import com.subtitleedit.util.FileTypePolicy
 import com.subtitleedit.util.CutPasteController
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.SubtitleEntryOps
 import com.subtitleedit.util.SubtitleTextSplitOps
 import com.subtitleedit.util.SubtitleFormattingTagOps
 import com.subtitleedit.util.SubtitleStyleOps
-import com.subtitleedit.util.SubtitleFontOps
-import com.subtitleedit.util.SubtitleAlignmentOps
 import com.subtitleedit.util.SubtitleCoordinate
-import com.subtitleedit.util.SubtitleCoordinateOps
 import com.subtitleedit.util.SubtitleFontManager
 import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.audio.Mp3FileIssues
 import com.subtitleedit.util.SubtitleParser
-import com.subtitleedit.util.subtitle.WebVttSubtitleFormatHandler
-import com.subtitleedit.util.subtitle.WebVttBrowserPreview
 import com.subtitleedit.util.SubtitleSourceSynchronizer
 import com.subtitleedit.view.SourceEditorView
 import com.subtitleedit.util.TimeUtils
 import com.subtitleedit.util.subtitle.SubtitleDocument
 import java.io.File
-import java.io.FileOutputStream
-import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -205,21 +193,13 @@ class EditorActivity : AppCompatActivity() {
     private var pendingStyleFontName: String = ""
     private var pendingStyleFontSelection: ((String) -> Unit)? = null
 
-    // Transient video coordinate picking session. The subtitle document remains unchanged until
-    // the user confirms the alignment dialog after returning from the picker.
-    private var coordinatePickerView: EditorCoordinatePickerView? = null
-    private var coordinatePickerBottomBar: LinearLayout? = null
-    private var coordinatePickerWasPlaying = false
-    private var coordinatePickerOverlayVisibility = View.VISIBLE
-    private var coordinatePickerOverlayAlpha = 1f
-    private var coordinatePreview: EditorCoordinatePreview? = null
-    private var coordinatePickerInitialAlignment: Int? = null
-    private var coordinatePickerInitialCoordinate: SubtitleCoordinate? = null
-    private var coordinatePickerInitialCoordinateEnabled: Boolean = false
-    private var coordinatePickerWasMixed = false
-    private var coordinatePickerWasFullscreen = false
-    private var coordinatePickerPending = false
-    private var coordinatePickerGeneration = 0L
+    private val webVtt by lazy {
+        EditorWebVttController(
+            this, stateModel, ::ensureListMode, { getCurrentEditableContent(requireNonEmptyList = true) },
+            ::vttTargetPositions, ::applyVttDocumentChanges, ::showStyleFontPicker, ::showShortToast
+        )
+    }
+    private lateinit var coordinatePicker: EditorCoordinatePickerController
 
     private val fontFileLauncher = registerForActivityResult(
         AppFilePickerContracts.OpenDocument()
@@ -398,6 +378,16 @@ class EditorActivity : AppCompatActivity() {
         setupAiControllers()
         setupMediaActions()
         setupVideoPanel()
+        coordinatePicker = EditorCoordinatePickerController(
+            binding, stateModel, playbackController, subtitlePreviewController,
+            fullscreen = { if (::videoFullscreenController.isInitialized) videoFullscreenController else null },
+            finishWaveformEdits = ::finishWaveformEdits,
+            scheduleSubtitlePreview = ::scheduleSubtitlePreview,
+            showShortToast = ::showShortToast,
+            returnToAlignment = { positions, coordinate, enabled, alignment ->
+                showSubtitleAlignmentPicker(positions, null, coordinate, enabled, alignment)
+            }
+        )
         val requestedMp3Inspection = if (intent.hasExtra(EXTRA_INSPECT_MP3)) {
             intent.getBooleanExtra(EXTRA_INSPECT_MP3, false)
         } else {
@@ -482,11 +472,8 @@ class EditorActivity : AppCompatActivity() {
         // Back from the transient coordinate editor means cancel the coordinate session first.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (coordinatePickerView != null) {
-                    finishCoordinatePicker(confirm = false)
-                } else if (coordinatePickerPending) {
-                    cancelPendingCoordinatePicker()
-                } else if (!textTranslationPreview.close()) {
+                if (coordinatePicker.cancelIfActive()) return
+                if (!textTranslationPreview.close()) {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
                     isEnabled = true
@@ -983,9 +970,7 @@ class EditorActivity : AppCompatActivity() {
 
     private fun scheduleSubtitlePreview(debounceMs: Long) {
         if (stateModel.mediaType != EditorMediaType.VIDEO || !::subtitlePreviewController.isInitialized) return
-        val previewEntries = coordinatePickerView?.coordinate()?.let { coordinate ->
-            coordinatePreview?.entries(stateModel.subtitleEntries, stateModel.currentFormat, stateModel.document.value, coordinate)
-        }
+        val previewEntries = if (::coordinatePicker.isInitialized) coordinatePicker.previewEntries() else null
         subtitlePreviewController.schedule(
             format = stateModel.currentFormat,
             entries = previewEntries ?: stateModel.subtitleEntries,
@@ -1381,9 +1366,7 @@ class EditorActivity : AppCompatActivity() {
 
         setDocumentTitle(file.name)
         // Automatic mode inspects the file bytes before decoding the document.
-        val settingsManager = SettingsManager.getInstance(this)
-        stateModel.currentCharset = settingsManager.getConfiguredEncoding()
-            ?: FileUtils.detectEncoding(file)
+        stateModel.currentCharset = fileSessionController.charsetFor(file)
         val charset = stateModel.currentCharset
 
         lifecycleScope.launch {
@@ -1401,64 +1384,6 @@ class EditorActivity : AppCompatActivity() {
         }
     }
 
-    private enum class OpenedUriKind { SUBTITLE, AUDIO, VIDEO, UNSUPPORTED }
-
-    private val subtitleOpenExtensions = FileUtils.SUBTITLE_EXTENSIONS + FileTypePolicy.textExtensions
-    private val subtitleOpenMimeTypes = setOf(
-        "text/vtt",
-        "text/srt",
-        "text/ass",
-        "text/ssa",
-        "application/x-subrip",
-        "application/srt",
-        "application/ttml+xml",
-        "text/plain"
-    )
-
-    private fun classifyOpenedUri(uri: Uri, fileName: String): OpenedUriKind {
-        val extension = fileName.substringAfterLast('.', "").lowercase()
-        val mime = contentResolver.getType(uri)?.lowercase().orEmpty()
-        return when {
-            mime.startsWith("audio/") || extension in FileUtils.AUDIO_EXTENSIONS ->
-                OpenedUriKind.AUDIO
-            mime.startsWith("video/") || extension in FileTypePolicy.videoExtensions ->
-                OpenedUriKind.VIDEO
-            extension in subtitleOpenExtensions || mime in subtitleOpenMimeTypes ->
-                OpenedUriKind.SUBTITLE
-            else -> OpenedUriKind.UNSUPPORTED
-        }
-    }
-
-    private fun isMp3MimeType(mimeType: String?): Boolean {
-        val mime = mimeType?.substringBefore(';')?.trim()?.lowercase() ?: return false
-        return mime in setOf("audio/mpeg", "audio/mp3", "audio/x-mpeg", "audio/x-mp3", "audio/mpeg3")
-    }
-
-    private suspend fun copyOpenedUriToCache(
-        uri: Uri,
-        fileName: String,
-        ensureMp3Extension: Boolean = false
-    ): File =
-        withContext(Dispatchers.IO) {
-            val mediaDir = File(cacheDir, "editor_open_media").apply { mkdirs() }
-            val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-                .ifBlank { "media" }
-            val cacheName = if (ensureMp3Extension &&
-                !safeName.substringAfterLast('.', "").equals("mp3", ignoreCase = true)
-            ) {
-                "${safeName.substringBeforeLast('.', safeName)}.mp3"
-            } else {
-                safeName
-            }
-            val target = File(mediaDir, "${System.currentTimeMillis()}_$cacheName")
-            val input = contentResolver.openInputStream(uri)
-                ?: throw IllegalStateException("无法读取文件")
-            input.use { source ->
-                FileOutputStream(target).use { output -> source.copyTo(output) }
-            }
-            target
-        }
-
     private fun openFileFromUri(uri: Uri) {
         // Invalidate both the preparation and the URI-copy request. The copy runs in a separate
         // coroutine, so cancelling only mediaLoadJob still lets a slow earlier open write
@@ -1469,21 +1394,12 @@ class EditorActivity : AppCompatActivity() {
         val openGeneration = ++mediaOpenGeneration
         mediaOpenJob = lifecycleScope.launch {
             try {
-                val fileName = withContext(Dispatchers.IO) { fileSessionController.fileName(uri) }
+                val opened = fileSessionController.prepareOpen(uri)
                 if (!isActive || openGeneration != mediaOpenGeneration) return@launch
-                val kind = classifyOpenedUri(uri, fileName)
-                when (kind) {
-                    OpenedUriKind.SUBTITLE -> {
-                        val settingsManager = SettingsManager.getInstance(this@EditorActivity)
-                        val configuredCharset = settingsManager.getConfiguredEncoding()
-                        val detectedCharset = configuredCharset ?: withContext(Dispatchers.IO) {
-                            FileUtils.detectEncoding(this@EditorActivity, uri)
-                        }
-                        stateModel.currentCharset = detectedCharset
-                        val content = withContext(Dispatchers.IO) {
-                            fileSessionController.readUri(uri, detectedCharset)
-                        }
-                        if (!isActive || openGeneration != mediaOpenGeneration) return@launch
+                when (opened) {
+                    is EditorFileSessionController.Opened.Subtitle -> {
+                        val (fileName, charset, content) = opened
+                        stateModel.currentCharset = charset
                         val mediaTitle = stateModel.documentTitle.takeIf {
                             stateModel.mediaType.hasPlayableMedia
                         }
@@ -1496,21 +1412,8 @@ class EditorActivity : AppCompatActivity() {
                         showShortToast("文件已打开：$fileName")
                     }
 
-                    OpenedUriKind.AUDIO, OpenedUriKind.VIDEO -> {
-                        val openedType = if (kind == OpenedUriKind.AUDIO) {
-                            EditorMediaType.AUDIO
-                        } else {
-                            EditorMediaType.VIDEO
-                        }
-                        val isMp3Mime = isMp3MimeType(contentResolver.getType(uri))
-                        val isMp3Name = fileName.substringAfterLast('.', "")
-                            .equals("mp3", ignoreCase = true)
-                        val mediaFile = copyOpenedUriToCache(
-                            uri,
-                            fileName,
-                            ensureMp3Extension = isMp3Mime || isMp3Name
-                        )
-                        if (!isActive || openGeneration != mediaOpenGeneration) return@launch
+                    is EditorFileSessionController.Opened.Media -> {
+                        val (fileName, mediaFile, openedType, inspectMp3) = opened
                         // A subtitle-only document keeps its local file as the subtitle sidecar
                         // when media is added, so saving still updates the original subtitle.
                         if (!stateModel.mediaType.hasPlayableMedia && stateModel.documentUri == null) {
@@ -1526,14 +1429,14 @@ class EditorActivity : AppCompatActivity() {
                         loadMediaFile(
                             stateModel.subtitleFilePath,
                             restoreDocument = true,
-                            inspectMp3 = isMp3Mime || isMp3Name
+                            inspectMp3 = inspectMp3
                         )
                         setDocumentTitle(fileName)
                         stateModel.documentLoaded = true
                         showShortToast("文件已打开：$fileName")
                     }
 
-                    OpenedUriKind.UNSUPPORTED -> {
+                    EditorFileSessionController.Opened.Unsupported -> {
                         showShortToast("请选择字幕或音视频文件")
                         if (intent.action == Intent.ACTION_VIEW) finish()
                     }
@@ -1599,6 +1502,7 @@ class EditorActivity : AppCompatActivity() {
             // subtitle blocks.
             enterSourceViewMode(preparedSource = preparedSource)
         } else {
+            listPresentationController.prepareDocumentReplacement(LARGE_LIST_LOADING_THRESHOLD)
             exitSourceViewMode()
         }
         
@@ -2075,68 +1979,6 @@ class EditorActivity : AppCompatActivity() {
      * Edit's browser preview: the edited VTT is embedded in the temporary page as a data URI,
      * while the video and page are exposed through FileProvider for Android browsers.
      */
-    private fun showVttBrowserPreview() {
-        if (stateModel.currentFormat != SubtitleParser.SubtitleFormat.VTT) return
-        if (stateModel.mediaType != EditorMediaType.VIDEO) {
-            showShortToast("浏览器预览需要打开视频")
-            return
-        }
-
-        val videoFile = stateModel.currentFile?.takeIf { it.isFile } ?: run {
-            showShortToast("请先打开视频文件")
-            return
-        }
-        if (!WebVttBrowserPreview.isSupportedVideoFile(videoFile.name)) {
-            showShortToast("当前视频格式不支持浏览器预览")
-            return
-        }
-        val vttText = getCurrentEditableContent(requireNonEmptyList = true) ?: return
-        val previewDirectory = File(cacheDir, "webvtt_browser_preview").apply { mkdirs() }
-        val htmlFile = File(previewDirectory, "WebVttPreview_${System.currentTimeMillis()}.html")
-        try {
-            val videoUri = runCatching {
-                FileProvider.getUriForFile(this, "$packageName.provider", videoFile)
-            }.getOrNull()
-            val videoUrl = videoUri?.toString() ?: WebVttBrowserPreview.fileUri(videoFile)
-            htmlFile.writeText(
-                WebVttBrowserPreview.generateHtml(vttText, videoUrl, videoFile.name),
-                Charsets.UTF_8
-            )
-            val htmlUri = FileProvider.getUriForFile(this, "$packageName.provider", htmlFile)
-            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
-            val browserIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(htmlUri, "text/html")
-                addFlags(flags)
-                // Include the nested video URI in the grant payload. This is required on
-                // Android 11+ when package visibility prevents queryIntentActivities() from
-                // enumerating every browser before the intent is dispatched.
-                clipData = ClipData.newUri(contentResolver, "WebVTT preview", htmlUri).apply {
-                    videoUri?.let { addItem(ClipData.Item(it)) }
-                }
-            }
-            // The video URI is nested in the HTML document, so grant it explicitly to the same
-            // browser packages receiving the temporary HTML URI.
-            packageManager.queryIntentActivities(browserIntent, 0).forEach { resolveInfo ->
-                val packageName = resolveInfo.activityInfo?.packageName ?: return@forEach
-                runCatching { grantUriPermission(packageName, htmlUri, flags) }
-                videoUri?.let { uri -> runCatching { grantUriPermission(packageName, uri, flags) } }
-            }
-            startActivity(browserIntent)
-            lifecycleScope.launch {
-                delay(60_000L)
-                runCatching { htmlFile.delete() }
-            }
-        } catch (error: Exception) {
-            runCatching { htmlFile.delete() }
-            showShortToast("无法打开浏览器预览：${error.message ?: "没有可用的浏览器"}")
-        }
-    }
-
-    private fun canShowVttBrowserPreview(): Boolean =
-        stateModel.currentFormat == SubtitleParser.SubtitleFormat.VTT &&
-            stateModel.mediaType == EditorMediaType.VIDEO &&
-            WebVttBrowserPreview.isSupportedVideoFile(stateModel.currentFile?.name)
-
     private fun vttTargetPositions(): Set<Int> {
         val selected = if (::subtitleAdapter.isInitialized) {
             subtitleAdapter.getSelectedPositions().toSet()
@@ -2144,153 +1986,6 @@ class EditorActivity : AppCompatActivity() {
         return selected.takeIf { it.isNotEmpty() }
             ?: longClickPosition.takeIf { it in stateModel.subtitleEntries.indices }?.let(::setOf)
             ?: emptySet()
-    }
-
-    /** Subtitle Edit's VTT style manager, scoped to CSS ::cue(.class) rules. */
-    private fun showVttStyleDialog() {
-        if (!ensureListMode() || stateModel.currentFormat != SubtitleParser.SubtitleFormat.VTT) return
-        val rows = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(menuDp(8), menuDp(2), menuDp(8), menuDp(2))
-        }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("VTT 样式")
-            .setView(ScrollView(this).apply { addView(rows) })
-            .setNegativeButton("关闭", null)
-            .create()
-
-        var refreshStyles: (() -> Unit)? = null
-        fun showStyleEditor(existing: com.subtitleedit.util.subtitle.WebVttStyleDefinition? = null) {
-            val usedNames = stateModel.vttStyles().map { it.name }
-            var nextName = "new"
-            var suffix = 2
-            while (usedNames.any { it.equals(nextName, true) }) nextName = "new${suffix++}"
-            var savedName = existing?.name
-            EditorWebVttStyleDialog(this).show(
-                existing = existing,
-                initialName = existing?.name ?: nextName,
-                onSave = { styleName, declarations ->
-                    if (stateModel.vttStyles().any {
-                            it.name.equals(styleName, true) && !it.name.equals(savedName, true)
-                        }) {
-                        showShortToast(getString(R.string.vtt_style_duplicate_name))
-                        false
-                    } else {
-                        if (applyVttDocumentChanges(EditorVttEdit.SaveStyle(savedName, styleName, declarations)) == null) {
-                            false
-                        } else {
-                            savedName = styleName
-                            refreshStyles?.invoke()
-                            true
-                        }
-                    }
-                },
-                onClosed = { refreshStyles?.invoke() },
-                onChooseFont = { currentName, onSelected ->
-                    showStyleFontPicker(currentName, onSelected)
-                }
-            )
-        }
-
-        fun rebuild() {
-            rows.removeAllViews()
-            val styles = stateModel.vttStyles()
-            if (styles.isEmpty()) {
-                rows.addView(TextView(this).apply {
-                    text = "暂无样式"
-                    setPadding(menuDp(12), menuDp(12), menuDp(12), menuDp(12))
-                })
-            }
-            styles.forEach { style ->
-                val row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(menuDp(8), menuDp(6), menuDp(4), menuDp(6))
-                }
-                row.addView(TextView(this).apply {
-                    text = "${style.name}  (${style.usageCount})"
-                    setTextSize(16f)
-                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                row.addView(TextView(this).apply {
-                    text = "应用"
-                    setPadding(menuDp(10), menuDp(8), menuDp(10), menuDp(8))
-                    setOnClickListener {
-                        val positions = vttTargetPositions()
-                        if (applyVttDocumentChanges(EditorVttEdit.ApplyStyle(positions, style.name)) != null) {
-                            dialog.dismiss()
-                        }
-                    }
-                })
-                row.addView(TextView(this).apply {
-                    text = "删除"
-                    setPadding(menuDp(10), menuDp(8), menuDp(10), menuDp(8))
-                    setOnClickListener {
-                        if (applyVttDocumentChanges(EditorVttEdit.DeleteStyle(style.name)) != null) rebuild()
-                    }
-                })
-                row.setOnClickListener { showStyleEditor(style) }
-                rows.addView(row)
-            }
-            rows.addView(TextView(this).apply {
-                text = "新建样式"
-                setTextColor(ContextCompat.getColor(this@EditorActivity, R.color.primary))
-                setPadding(menuDp(12), menuDp(12), menuDp(12), menuDp(12))
-                setOnClickListener { showStyleEditor() }
-            })
-        }
-        refreshStyles = ::rebuild
-        rebuild()
-        dialog.show()
-    }
-
-    /** Subtitle Edit's VTT voice list manages native <v Name> cue wrappers. */
-    private fun showVttSpeakerListDialog() {
-        if (!ensureListMode() || stateModel.currentFormat != SubtitleParser.SubtitleFormat.VTT) return
-        val rows = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(menuDp(8), menuDp(2), menuDp(8), menuDp(2))
-        }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("说话人列表")
-            .setView(ScrollView(this).apply { addView(rows) })
-            .setNegativeButton("关闭", null)
-            .create()
-
-        fun applyVoice(voice: String?) {
-            if (applyVttDocumentChanges(EditorVttEdit.Voice(vttTargetPositions(), voice)) != null) {
-                dialog.dismiss()
-            }
-        }
-        fun addVoice() {
-            val input = EditText(this).apply { hint = "说话人名称"; setSingleLine(true) }
-            AlertDialog.Builder(this)
-                .setTitle("新建说话人")
-                .setView(input)
-                .setPositiveButton("确定") { _, _ ->
-                    input.text?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let(::applyVoice)
-                }
-                .setNegativeButton("取消", null)
-                .show()
-        }
-        rows.addView(TextView(this).apply {
-            text = "移除说话人"
-            setPadding(menuDp(12), menuDp(12), menuDp(12), menuDp(12))
-            setOnClickListener { applyVoice(null) }
-        })
-        stateModel.vttVoices().forEach { voice ->
-            rows.addView(TextView(this).apply {
-                text = voice
-                setPadding(menuDp(12), menuDp(12), menuDp(12), menuDp(12))
-                setOnClickListener { applyVoice(voice) }
-            })
-        }
-        rows.addView(TextView(this).apply {
-            text = "新建说话人"
-            setTextColor(ContextCompat.getColor(this@EditorActivity, R.color.primary))
-            setPadding(menuDp(12), menuDp(12), menuDp(12), menuDp(12))
-            setOnClickListener { addVoice() }
-        })
-        dialog.show()
     }
 
     private fun applyVttDocumentChanges(edit: EditorVttEdit): EditorCommandResult? {
@@ -2395,10 +2090,10 @@ class EditorActivity : AppCompatActivity() {
         // Keep these actions format-scoped so SRT/LRC retain the existing menu order.
         val vttActions = if (stateModel.currentFormat == SubtitleParser.SubtitleFormat.VTT) {
             buildList {
-                add("样式" to { showVttStyleDialog() })
-                add("说话人列表" to { showVttSpeakerListDialog() })
-                if (canShowVttBrowserPreview()) {
-                    add("浏览器预览" to { showVttBrowserPreview() })
+                add("样式" to { webVtt.showVttStyleDialog() })
+                add("说话人列表" to { webVtt.showVttSpeakerListDialog() })
+                if (webVtt.canShowVttBrowserPreview()) {
+                    add("浏览器预览" to { webVtt.showVttBrowserPreview() })
                 }
             }
         } else {
@@ -2575,11 +2270,7 @@ class EditorActivity : AppCompatActivity() {
             showShortToast("已删除格式化标签")
             return
         }
-        val updates = positions.sorted().mapNotNull { position ->
-            val entry = stateModel.subtitleEntries.getOrNull(position) ?: return@mapNotNull null
-            val updatedText = SubtitleFormattingTagOps.remove(entry.text, kind)
-            (position to updatedText).takeIf { updatedText != entry.text }
-        }
+        val updates = EditorFormattingController.removeTags(stateModel.subtitleEntries, positions, kind)
         if (updates.isEmpty()) {
             showShortToast("没有可删除的格式化标签")
             return
@@ -2596,13 +2287,7 @@ class EditorActivity : AppCompatActivity() {
                 toggleSubtitleStyle(positions, style)
             }) return
         if (!ensureListMode()) return
-        val targets = positions.sorted().mapNotNull { position ->
-            stateModel.subtitleEntries.getOrNull(position)?.let { position to it.text }
-        }
-        val updatedTexts = SubtitleStyleOps.toggle(targets.map { it.second }, style)
-        val updates = targets.zip(updatedTexts).mapNotNull { (target, updatedText) ->
-            (target.first to updatedText).takeIf { updatedText != target.second }
-        }
+        val updates = EditorFormattingController.toggle(stateModel.subtitleEntries, positions, style)
         if (updates.isEmpty()) return
         commitListEdit(EditorCommand.UpdateTexts(updates, removeBlankEntries = false))
             ?.let(::renderCommittedListEdit)
@@ -2633,7 +2318,7 @@ class EditorActivity : AppCompatActivity() {
         if (!ensureListMode() || positions.isEmpty()) return
         val currentName = requestedName.ifBlank {
             positions.sorted().firstNotNullOfOrNull { position ->
-                stateModel.subtitleEntries.getOrNull(position)?.text?.let(::fontNameFromText)
+                stateModel.subtitleEntries.getOrNull(position)?.text?.let(EditorFormattingController::fontNameFromText)
             }.orEmpty()
         }
         var picker: AlertDialog? = null
@@ -2661,15 +2346,9 @@ class EditorActivity : AppCompatActivity() {
                 applySubtitleFont(positions, fontName)
             }) return
         if (!ensureListMode() || fontName.isBlank()) return
-        val targets = positions.sorted().mapNotNull { position ->
-            stateModel.subtitleEntries.getOrNull(position)?.let { position to it.text }
-        }
-        val updatedTexts = targets.map { (_, text) ->
-            SubtitleFontOps.setFontName(text, fontName, stateModel.currentFormat)
-        }
-        val updates = targets.zip(updatedTexts).mapNotNull { (target, updatedText) ->
-            (target.first to updatedText).takeIf { updatedText != target.second }
-        }
+        val updates = EditorFormattingController.font(
+            stateModel.subtitleEntries, positions, fontName, stateModel.currentFormat
+        )
         if (updates.isEmpty()) return
         commitListEdit(EditorCommand.UpdateTexts(updates, removeBlankEntries = false))
             ?.let(::renderCommittedListEdit)
@@ -2683,35 +2362,11 @@ class EditorActivity : AppCompatActivity() {
         alignmentOverride: Int? = null
     ) {
         if (!ensureListMode() || positions.isEmpty()) return
-        val initialAlignment = alignmentOverride ?: positions.sorted().firstNotNullOfOrNull { position ->
-            stateModel.subtitleEntries.getOrNull(position)?.text?.let(::alignmentFromText)
-        }
-        val initialCoordinate = coordinateOverride ?: positions.sorted().firstNotNullOfOrNull { position ->
-            stateModel.subtitleEntries.getOrNull(position)?.let {
-                SubtitleCoordinateOps.fromExplicitEntry(it, stateModel.currentFormat)
-            }
-        }
-        val firstVttEntry = positions.sorted().firstNotNullOfOrNull { position ->
-            stateModel.subtitleEntries.getOrNull(position)
-        }
-        val vttCoordinateMode = if (stateModel.currentFormat == SubtitleParser.SubtitleFormat.VTT) {
-            val settings = firstVttEntry?.cueSettings.orEmpty()
-            val hasPlacement = Regex("(?:^|\\s)(?:position|line):", RegexOption.IGNORE_CASE)
-                .containsMatchIn(settings)
-            if (!hasPlacement) {
-                false
-            } else {
-                val standard = SubtitleCoordinateOps.defaultForAlignment(initialAlignment ?: 2)
-                val exact = SubtitleCoordinateOps.fromVttSettings(settings)
-                initialAlignment == null || exact == null ||
-                    exact.xPercent != standard.xPercent || exact.yPercent != standard.yPercent
-            }
-        } else {
-            false
-        }
-        val inferredCoordinateEnabled = coordinateOverrideEnabled || (
-            vttCoordinateMode && alignmentOverride == null
-        )
+        val (initialAlignment, initialCoordinate, inferredCoordinateEnabled) =
+            EditorFormattingController.initialPlacement(
+                stateModel.subtitleEntries, positions, stateModel.currentFormat,
+                alignmentOverride, coordinateOverride, coordinateOverrideEnabled
+            )
         EditorAlignmentPickerDialog(this).show(
             initialAlignment = initialAlignment,
             initialCoordinate = initialCoordinate,
@@ -2722,7 +2377,7 @@ class EditorActivity : AppCompatActivity() {
             },
             onCoordinatePick = { alignment, coordinate, coordinateEnabled ->
                 parentDialog?.dismiss()
-                beginCoordinatePicker(
+                coordinatePicker.begin(
                     positions,
                     alignment,
                     coordinate,
@@ -2749,278 +2404,12 @@ class EditorActivity : AppCompatActivity() {
             applyVttDocumentChanges(EditorVttEdit.Placement(positions, alignment, coordinate))
             return
         }
-        val targets = positions.sorted().mapNotNull { position ->
-            stateModel.subtitleEntries.getOrNull(position)?.let { position to it.text }
-        }
-        val updates = targets.mapNotNull { (position, text) ->
-            val alignedText = alignment?.let { value ->
-                SubtitleAlignmentOps.set(text, value)
-            } ?: text
-            val updatedText = coordinate?.let { SubtitleCoordinateOps.set(alignedText, it) } ?: alignedText
-            (position to updatedText).takeIf { updatedText != text }
-        }
+        val updates = EditorFormattingController.placement(
+            stateModel.subtitleEntries, positions, alignment, coordinate
+        )
         if (updates.isEmpty()) return
         commitListEdit(EditorCommand.UpdateTexts(updates, removeBlankEntries = false))
             ?.let(::renderCommittedListEdit)
-    }
-
-    private fun alignmentFromText(text: String): Int? = Regex("\\\\an([1-9])")
-        .find(text)
-        ?.groupValues
-        ?.getOrNull(1)
-        ?.toIntOrNull()
-
-    private fun beginCoordinatePicker(
-        positions: Set<Int>,
-        initialAlignment: Int?,
-        initialCoordinate: SubtitleCoordinate,
-        initialCoordinateEnabled: Boolean = false
-    ) {
-        if (stateModel.mediaType != EditorMediaType.VIDEO || !::playbackController.isInitialized) {
-            showShortToast("坐标选择需要先打开视频")
-            return
-        }
-        if (coordinatePickerView != null) return
-        val firstAttempt = !coordinatePickerPending
-        if (firstAttempt) {
-            finishWaveformEdits()
-            // Capture the mixed/fullscreen state before normalizing the video layout.
-            // The normalizer clears isVideoMixed, so reading it afterwards would lose
-            // the user's layout and the picker could never restore it.
-            coordinatePickerPending = true
-            coordinatePickerGeneration++
-            coordinatePickerInitialAlignment = initialAlignment
-            coordinatePickerInitialCoordinate = initialCoordinate
-            coordinatePickerInitialCoordinateEnabled = initialCoordinateEnabled
-            coordinatePreview = EditorCoordinatePreview(
-                stateModel.subtitleEntries, stateModel.currentFormat, positions, stateModel.document.value
-            )
-            coordinatePickerWasMixed = stateModel.isVideoMixed
-            coordinatePickerWasFullscreen = stateModel.isVideoFullscreen
-            coordinatePickerWasPlaying = playbackController.isCurrentlyPlaying
-            coordinatePickerOverlayVisibility = binding.videoControlsOverlay.visibility
-            coordinatePickerOverlayAlpha = binding.videoControlsOverlay.alpha
-            if (::videoFullscreenController.isInitialized) {
-                // Mixed display moves mpvView into waveformVideoOverlay. Put it back in the
-                // normal viewport before placing the picker on top of the video.
-                videoFullscreenController.resetMixedDisplay()
-                exitVideoFullscreen()
-                if (coordinatePickerWasMixed) {
-                    videoFullscreenController.expandInlineDisplay()
-                }
-            }
-        }
-
-        val viewport = binding.videoViewportContainer
-        if (viewport.width <= 0 || viewport.height <= 0) {
-            val generation = coordinatePickerGeneration
-            viewport.post {
-                if (coordinatePickerPending && coordinatePickerGeneration == generation) {
-                    beginCoordinatePicker(
-                        positions,
-                        initialAlignment,
-                        initialCoordinate,
-                        initialCoordinateEnabled
-                    )
-                }
-            }
-            return
-        }
-        coordinatePickerPending = false
-
-        playbackController.pauseForLifecycle()
-        binding.videoControlsOverlay.animate().cancel()
-        binding.videoControlsOverlay.alpha = 0f
-        binding.videoControlsOverlay.visibility = View.GONE
-
-        val picker = EditorCoordinatePickerView(
-            context = this,
-            initial = initialCoordinate,
-            videoAspectRatio = videoDisplayAspectRatio()
-        ) { coordinate ->
-            updateCoordinatePickerPreview(coordinate)
-        }
-        coordinatePickerView = picker
-        viewport.addView(
-            picker,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
-        coordinatePickerBottomBar = createCoordinatePickerBottomBar()
-        (binding.editorRoot as? CoordinatorLayout)?.let { root ->
-            val params = CoordinatorLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                menuDp(56)
-            ).apply {
-                gravity = Gravity.BOTTOM
-            }
-            root.addView(coordinatePickerBottomBar, params)
-        }
-        updateCoordinatePickerPreview(initialCoordinate)
-    }
-
-    /** Returns the display aspect ratio used by the video surface, if media metadata is usable. */
-    private fun videoDisplayAspectRatio(): Float? {
-        val mediaFile = stateModel.currentFile?.takeIf { it.isFile } ?: return null
-        val retriever = MediaMetadataRetriever()
-        return try {
-            retriever.setDataSource(mediaFile.absolutePath)
-            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
-                ?.toFloatOrNull()
-            val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
-                ?.toFloatOrNull()
-            val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
-                ?.toIntOrNull() ?: 0
-            if (width == null || height == null || width <= 0f || height <= 0f) {
-                null
-            } else if (rotation == 90 || rotation == 270) {
-                height / width
-            } else {
-                width / height
-            }
-        } catch (_: Throwable) {
-            null
-        } finally {
-            runCatching { retriever.release() }
-        }
-    }
-
-    private fun createCoordinatePickerBottomBar(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(menuDp(16), menuDp(6), menuDp(16), menuDp(6))
-        setBackgroundColor(Color.argb(230, 20, 20, 20))
-        elevation = menuDp(4).toFloat()
-        addView(TextView(this@EditorActivity).apply {
-            text = "拖动绿色十字调整字幕位置"
-            textSize = 14f
-            setTextColor(Color.WHITE)
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        addView(android.widget.Button(this@EditorActivity).apply {
-            text = "取消"
-            setOnClickListener { finishCoordinatePicker(confirm = false) }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, menuDp(48)))
-        addView(android.widget.Button(this@EditorActivity).apply {
-            text = "确定"
-            setOnClickListener { finishCoordinatePicker(confirm = true) }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, menuDp(48)))
-    }
-
-    private fun updateCoordinatePickerPreview(coordinate: SubtitleCoordinate) {
-        if (coordinatePickerView == null) return
-        val entries = coordinatePreview?.entries(
-            stateModel.subtitleEntries, stateModel.currentFormat, stateModel.document.value, coordinate
-        ) ?: return
-        // Dragging can generate dozens of motion events. Keep the preview responsive while
-        // avoiding an mpv subtitle-track replacement for every event.
-        subtitlePreviewController.schedule(
-            format = stateModel.currentFormat,
-            entries = entries,
-            sourceViewMode = stateModel.isSourceViewMode,
-            sourceContent = if (stateModel.isSourceViewMode) stateModel.sourceViewContent else stateModel.originalFileContent,
-            debounceMs = 70L,
-            entriesHaveStableStructure = true
-        )
-    }
-
-    private fun finishCoordinatePicker(confirm: Boolean) {
-        val picker = coordinatePickerView ?: return
-        val selectedCoordinate = picker.coordinate()
-        val positions = coordinatePreview?.positions(
-            stateModel.subtitleEntries, stateModel.currentFormat, stateModel.document.value
-        ).orEmpty()
-        val selectedAlignment = coordinatePickerInitialAlignment
-        val coordinateWasEnabled = coordinatePickerInitialCoordinateEnabled
-
-        coordinatePickerView = null
-        coordinatePickerGeneration++
-        coordinatePickerBottomBar?.let { bar ->
-            (bar.parent as? ViewGroup)?.removeView(bar)
-        }
-        coordinatePickerBottomBar = null
-        (picker.parent as? ViewGroup)?.removeView(picker)
-
-        coordinatePreview = null
-        scheduleSubtitlePreview()
-        binding.videoControlsOverlay.animate().cancel()
-        binding.videoControlsOverlay.alpha = coordinatePickerOverlayAlpha
-        binding.videoControlsOverlay.visibility = coordinatePickerOverlayVisibility
-        playbackController.resumeAfterTransientOverlay(coordinatePickerWasPlaying)
-        if (coordinatePickerWasMixed && ::videoFullscreenController.isInitialized) {
-            videoFullscreenController.setMixedDisplay(true)
-        }
-
-        coordinatePickerInitialAlignment = null
-        val coordinateForDialog = if (confirm) selectedCoordinate else coordinatePickerInitialCoordinate
-        // The picker only stages a value. Keep the checkbox state from the
-        // alignment dialog so the final dialog confirmation remains the one
-        // place that applies a coordinate to subtitles.
-        val coordinateEnabled = coordinateWasEnabled
-        coordinatePickerInitialCoordinate = null
-        coordinatePickerInitialCoordinateEnabled = false
-        coordinatePickerWasMixed = false
-        val restoreFullscreen = coordinatePickerWasFullscreen
-        coordinatePickerWasFullscreen = false
-        if (restoreFullscreen && ::videoFullscreenController.isInitialized) {
-            // Coordinate picking temporarily uses the inline editor viewport. Restore
-            // the user's fullscreen state after the picker overlay is removed.
-            videoFullscreenController.toggle()
-        }
-        // Return to the alignment dialog in both cases. Confirm fills the newly picked
-        // coordinate; cancel keeps the value that was shown before entering the picker.
-        if (positions.isEmpty()) return
-        showSubtitleAlignmentPicker(
-            positions,
-            null,
-            coordinateForDialog,
-            coordinateOverrideEnabled = coordinateEnabled,
-            alignmentOverride = selectedAlignment
-        )
-    }
-
-    /** Cancels a picker that is waiting for the video viewport to obtain a size. */
-    private fun cancelPendingCoordinatePicker() {
-        if (!coordinatePickerPending || coordinatePickerView != null) return
-        val positions = coordinatePreview?.positions(
-            stateModel.subtitleEntries, stateModel.currentFormat, stateModel.document.value
-        ).orEmpty()
-        val initialCoordinate = coordinatePickerInitialCoordinate
-        val initialAlignment = coordinatePickerInitialAlignment
-        val initialCoordinateEnabled = coordinatePickerInitialCoordinateEnabled
-        val restoreMixed = coordinatePickerWasMixed
-        val restoreFullscreen = coordinatePickerWasFullscreen
-        coordinatePickerPending = false
-        coordinatePickerGeneration++
-        coordinatePreview = null
-        coordinatePickerInitialAlignment = null
-        coordinatePickerInitialCoordinate = null
-        coordinatePickerInitialCoordinateEnabled = false
-        coordinatePickerWasMixed = false
-        coordinatePickerWasFullscreen = false
-        if (restoreMixed && ::videoFullscreenController.isInitialized) {
-            videoFullscreenController.setMixedDisplay(true)
-        }
-        if (restoreFullscreen && ::videoFullscreenController.isInitialized) {
-            videoFullscreenController.toggle()
-        }
-        if (positions.isEmpty()) return
-        showSubtitleAlignmentPicker(
-            positions,
-            null,
-            initialCoordinate,
-            coordinateOverrideEnabled = initialCoordinateEnabled,
-            alignmentOverride = initialAlignment
-        )
-    }
-
-    private fun fontNameFromText(text: String): String? {
-        val match = Regex(
-            "<font\\b[^>]*\\b(?:face|font-family)\\s*=\\s*(['\"])(.*?)\\1",
-            RegexOption.IGNORE_CASE
-        ).find(text) ?: return null
-        return match.groupValues[2].trim().takeIf { it.isNotEmpty() }
     }
 
     private fun menuColumn(
@@ -3128,10 +2517,10 @@ class EditorActivity : AppCompatActivity() {
             selectedPositions.zipWithNext().all { (left, right) -> right == left + 1 }
         val actions = mutableListOf<Pair<String, () -> Unit>>()
         if (stateModel.currentFormat == SubtitleParser.SubtitleFormat.VTT) {
-            actions += "样式" to { showVttStyleDialog() }
-            actions += "说话人列表" to { showVttSpeakerListDialog() }
-            if (canShowVttBrowserPreview()) {
-                actions += "浏览器预览" to { showVttBrowserPreview() }
+            actions += "样式" to { webVtt.showVttStyleDialog() }
+            actions += "说话人列表" to { webVtt.showVttSpeakerListDialog() }
+            if (webVtt.canShowVttBrowserPreview()) {
+                actions += "浏览器预览" to { webVtt.showVttBrowserPreview() }
             }
         }
         actions.add("时间偏移" to { showOffsetDialogForSelection() })
@@ -3214,11 +2603,10 @@ class EditorActivity : AppCompatActivity() {
     private fun copySingle(position: Int) {
         if (stateModel.isSourceViewMode) return
         
-        if (position >= 0 && position < stateModel.subtitleEntries.size) {
-            stateModel.clipboardTexts = listOf(stateModel.subtitleEntries[position].text)
-            cutPasteController.clear()
-            com.subtitleedit.util.OverwritingToast.makeText(this, "已复制", Toast.LENGTH_SHORT).show()
-        }
+        stateModel.clipboardTexts = listOperationsController.copySingle(
+            stateModel.subtitleEntries, position, cutPasteController, cut = false
+        ) ?: return
+        com.subtitleedit.util.OverwritingToast.makeText(this, "已复制", Toast.LENGTH_SHORT).show()
     }
     
     /**
@@ -3227,12 +2615,10 @@ class EditorActivity : AppCompatActivity() {
     private fun cutSingle(position: Int) {
         if (stateModel.isSourceViewMode) return
         
-        if (position >= 0 && position < stateModel.subtitleEntries.size) {
-            // 先保存到剪贴板
-            stateModel.clipboardTexts = listOf(stateModel.subtitleEntries[position].text)
-            cutPasteController.markSingleCut(position)
-            com.subtitleedit.util.OverwritingToast.makeText(this, "已剪切", Toast.LENGTH_SHORT).show()
-        }
+        stateModel.clipboardTexts = listOperationsController.copySingle(
+            stateModel.subtitleEntries, position, cutPasteController, cut = true
+        ) ?: return
+        com.subtitleedit.util.OverwritingToast.makeText(this, "已剪切", Toast.LENGTH_SHORT).show()
     }
     
     /**
@@ -3243,8 +2629,9 @@ class EditorActivity : AppCompatActivity() {
         
         val selectedEntries = requireSelectedEntries("请先选择要剪切的字幕") ?: return
         
-        stateModel.clipboardTexts = listOperationsController.copy(stateModel.subtitleEntries, selectedEntries.map { it.second })
-        cutPasteController.markMultiCut(selectedEntries.map { it.second })
+        stateModel.clipboardTexts = listOperationsController.cut(
+            stateModel.subtitleEntries, selectedEntries.map { it.second }, cutPasteController
+        ).texts
         com.subtitleedit.util.OverwritingToast.makeText(this, "已剪切 ${stateModel.clipboardTexts.size} 项", Toast.LENGTH_SHORT).show()
     }
     
@@ -3254,9 +2641,7 @@ class EditorActivity : AppCompatActivity() {
     private fun performCutDelete(): Boolean {
         if (!cutPasteController.hasPendingCut()) return true
 
-        val deletedIndices = cutPasteController.snapshotDeletedIndices().filterTo(mutableSetOf()) {
-            it in stateModel.subtitleEntries.indices
-        }
+        val deletedIndices = listOperationsController.pendingDeletion(stateModel.subtitleEntries, cutPasteController)
         if (deletedIndices.isNotEmpty()) {
             val change = commitListEdit(EditorCommand.Delete(deletedIndices)) ?: return false
             syncAfterDelete(deletedIndices, change)
@@ -3275,18 +2660,12 @@ class EditorActivity : AppCompatActivity() {
         if (!ensureClipboardNotEmpty()) return
 
         if (position >= 0 && position < stateModel.subtitleEntries.size) {
-            val targetSnapshot = SubtitleEntryOps.deepCopy(stateModel.subtitleEntries[position])
-            var targetPosition = position
-            // 如果是剪切模式，先删除原字幕
-            if (cutPasteController.hasPendingCut()) {
-                targetPosition = cutPasteController.adjustPastePositionAfterCut(position)
-                if (!performCutDelete()) return
-            }
-
-            targetPosition = if (stateModel.subtitleEntries.isEmpty()) 0
-                else targetPosition.coerceIn(0, stateModel.subtitleEntries.lastIndex)
+            val anchor = listOperationsController.anchor(
+                stateModel.subtitleEntries, position, after = false, cuts = cutPasteController
+            )
+            if (!performCutDelete()) return
             val change = commitListEdit(
-                EditorCommand.PasteAt(targetPosition, stateModel.clipboardTexts, fallbackEntry = targetSnapshot)
+                listOperationsController.pasteCommand(anchor, stateModel.subtitleEntries.size, stateModel.clipboardTexts)
             ) ?: return
             renderCommittedListEdit(change)
             if (change.result.structureChanged) {
@@ -3334,24 +2713,15 @@ class EditorActivity : AppCompatActivity() {
         if (refPosition !in stateModel.subtitleEntries.indices) return
         if (pasteAfterInsert && !ensureClipboardNotEmpty()) return
 
-        // 剪切粘贴会删除来源行，先保留参考行时间并修正插入位置。
-        val refEntry = SubtitleEntryOps.deepCopy(stateModel.subtitleEntries[refPosition])
-        var insertPosition = if (after) refPosition + 1 else refPosition
-        if (pasteAfterInsert && cutPasteController.hasPendingCut()) {
-            insertPosition = cutPasteController.adjustPastePositionAfterCut(insertPosition)
-            if (!performCutDelete()) return
-        }
-        insertPosition = insertPosition.coerceIn(0, stateModel.subtitleEntries.size)
-
-        val durationPerEntryMs = if (pasteAfterInsert) SubtitleEntryOps.DEFAULT_INSERT_DURATION_MS
-            else SubtitleEntryOps.DEFAULT_NEW_SUBTITLE_DURATION_MS
-        val insertedEntries = listOperationsController.createInserted(
-            after, refEntry, stateModel.subtitleEntries.getOrNull(insertPosition - 1),
-            stateModel.subtitleEntries.getOrNull(insertPosition),
-            if (pasteAfterInsert) stateModel.clipboardTexts else listOf("新字幕"), insertPosition,
-            durationPerEntryMs
+        val anchor = listOperationsController.anchor(
+            stateModel.subtitleEntries, refPosition, after, cutPasteController.takeIf { pasteAfterInsert }
         )
-        val change = commitListEdit(EditorCommand.Insert(insertPosition, insertedEntries)) ?: return
+        if (pasteAfterInsert && !performCutDelete()) return
+        val change = commitListEdit(
+            listOperationsController.insertCommand(
+                stateModel.subtitleEntries, anchor, after, stateModel.clipboardTexts.takeIf { pasteAfterInsert }
+            )
+        ) ?: return
         renderCommittedListEdit(change)
         val message = if (pasteAfterInsert) {
             "已${if (after) "向后" else "向前"}粘贴 ${stateModel.clipboardTexts.size} 项"
@@ -3363,24 +2733,13 @@ class EditorActivity : AppCompatActivity() {
 
     private fun insertSubtitleFromTimestamp(startMs: Long, endMs: Long) {
         finishWaveformEdits()
-        val realStart = minOf(startMs, endMs)
-        val realEnd = maxOf(startMs, endMs)
-        if (realEnd - realStart < 100) return
+        val command = listOperationsController.timestampInsert(stateModel.subtitleEntries, startMs, endMs) ?: return
         if (stateModel.currentFormat.isSourceOnly) {
             showShortToast("当前格式不支持打轴插入")
             return
         }
 
-        val newEntry = SubtitleEntry().apply {
-            this.startTime = realStart
-            this.endTime = realEnd
-            this.text = "新字幕"
-        }
-        val insertPos = stateModel.subtitleEntries.indexOfFirst { it.startTime > realStart }
-            .let { if (it == -1) stateModel.subtitleEntries.size else it }
-
-        val change = commitListEdit(EditorCommand.Insert(insertPos, listOf(newEntry)), allowSourceMode = true)
-            ?: return
+        val change = commitListEdit(command, allowSourceMode = true) ?: return
         renderCommittedListEdit(change)
         com.subtitleedit.util.OverwritingToast.makeText(this, "已插入新字幕", Toast.LENGTH_SHORT).show()
     }
@@ -3450,25 +2809,13 @@ class EditorActivity : AppCompatActivity() {
             showShortToast("剪贴板行数不足：剪贴板 ${stateModel.clipboardTexts.size} 行，当前选中 ${selectedPositionsBeforeCut.size} 行")
             return
         }
-        var selectedPositions = selectedPositionsBeforeCut
-
-        // 如果是剪切模式，先删除原字幕，并同步调整目标选中位置
-        if (cutPasteController.hasPendingCut()) {
-            val deletedIndices = cutPasteController.snapshotDeletedIndices()
-            if (selectedPositionsBeforeCut.any { it in deletedIndices }) {
-                showShortToast("剪切来源不能同时作为粘贴目标")
-                return
-            }
-            val sortedDeleted = deletedIndices.sorted()
-            var deletedBefore = 0
-            selectedPositions = selectedPositionsBeforeCut.map { pos ->
-                while (deletedBefore < sortedDeleted.size && sortedDeleted[deletedBefore] < pos) {
-                    deletedBefore++
-                }
-                pos - deletedBefore
-            }.filter { it >= 0 }
-            if (!performCutDelete()) return
+        val selectedPositions = listOperationsController.pasteTargets(
+            selectedPositionsBeforeCut, cutPasteController
+        ) ?: run {
+            showShortToast("剪切来源不能同时作为粘贴目标")
+            return
         }
+        if (!performCutDelete()) return
 
         if (selectedPositions.isEmpty()) {
             showShortToast("没有可粘贴到的目标位置")
@@ -4299,19 +3646,11 @@ class EditorActivity : AppCompatActivity() {
     }
 
     private fun mergeSubtitles(maxGapMs: Long) {
-        val groups = buildMergeGroups(stateModel.subtitleEntries, maxGapMs)
-        val mergeGroups = groups.filter { it.entries.size > 1 }
-        if (mergeGroups.isEmpty()) {
+        val groups = EditorMergeController.groups(stateModel.subtitleEntries, maxGapMs)
+        val previewItems = EditorMergeController.preview(groups)
+        if (previewItems.isEmpty()) {
             showShortToast(getString(R.string.merge_subtitles_no_match))
             return
-        }
-
-        val previewItems = mergeGroups.map { group ->
-            TranslationPreviewItem(
-                entryPosition = group.startPosition,
-                originalText = group.entries.joinToString("\n") { it.text },
-                translatedText = group.mergedEntry.text
-            )
         }
         textPreviewDialog.show(
             title = "字幕合并预览",
@@ -4323,57 +3662,8 @@ class EditorActivity : AppCompatActivity() {
         )
     }
 
-    private data class MergeGroup(
-        val startPosition: Int,
-        val entries: List<SubtitleEntry>,
-        val mergedEntry: SubtitleEntry
-    )
-
-    /** 按实际合并规则保留每个连续分组，供预览和应用阶段共享。 */
-    private fun buildMergeGroups(
-        entries: List<SubtitleEntry>,
-        maxGapMs: Long
-    ): List<MergeGroup> {
-        if (entries.isEmpty()) return emptyList()
-
-        val groups = mutableListOf<MergeGroup>()
-        var startPosition = 0
-        var currentEntries = mutableListOf(entries.first())
-        var previousEntry = entries.first()
-
-        entries.drop(1).forEachIndexed { offset, entry ->
-            val position = offset + 1
-            val shouldMerge = entry.startTime <= previousEntry.endTime ||
-                entry.startTime - previousEntry.endTime <= maxGapMs
-            if (shouldMerge) {
-                currentEntries += entry
-            } else {
-                groups += createMergeGroup(startPosition, currentEntries)
-                startPosition = position
-                currentEntries = mutableListOf(entry)
-            }
-            previousEntry = entry
-        }
-        groups += createMergeGroup(startPosition, currentEntries)
-        return groups
-    }
-
-    private fun createMergeGroup(
-        startPosition: Int,
-        entries: List<SubtitleEntry>
-    ): MergeGroup {
-        val mergedEntry = entries.first().copyWithNewStableId()
-        entries.drop(1).forEach { entry ->
-            mergedEntry.startTime = minOf(mergedEntry.startTime, entry.startTime)
-            mergedEntry.endTime = maxOf(mergedEntry.endTime, entry.endTime)
-            mergedEntry.text = "${mergedEntry.text}；${entry.text}"
-            mergedEntry.endTimeModified = mergedEntry.endTimeModified || entry.endTimeModified
-        }
-        return MergeGroup(startPosition, entries.toList(), mergedEntry)
-    }
-
     private fun applyMergedPreview(
-        groups: List<MergeGroup>,
+        groups: List<EditorMergeController.Group>,
         appliedItems: List<TranslationPreviewItem>
     ) {
         if (appliedItems.isNotEmpty() && deferLargeListEdit(stateModel.subtitleEntries.size) {
@@ -4384,24 +3674,11 @@ class EditorActivity : AppCompatActivity() {
             return
         }
 
-        val appliedByStart = appliedItems.associateBy { it.entryPosition }
-        val mergedEntries = groups.flatMap { group ->
-            val appliedItem = appliedByStart[group.startPosition]
-            if (group.entries.size > 1 && appliedItem != null) {
-                listOf(group.mergedEntry.copy(text = appliedItem.translatedText))
-            } else {
-                group.entries.map { it.copy() }
-            }
-        }
-        val removedCount = stateModel.subtitleEntries.size - mergedEntries.size
-
+        val result = EditorMergeController.apply(groups, appliedItems)
+        val removedCount = stateModel.subtitleEntries.size - result.entries.size
         cutPasteController.clear()
-        val mergedEntryIds = groups
-            .filter { it.entries.size > 1 && it.startPosition in appliedByStart }
-            .flatMap { group -> group.entries }
-            .mapTo(mutableSetOf()) { it.stableId }
         val change = commitListEdit(
-            EditorCommand.ReplaceEntries(mergedEntries), selectedSubtitleIds() - mergedEntryIds
+            EditorCommand.ReplaceEntries(result.entries), selectedSubtitleIds() - result.replacedIds
         ) ?: return
         renderCommittedListEdit(change)
         showShortToast(getString(R.string.merge_subtitles_result, removedCount))
@@ -4477,26 +3754,11 @@ class EditorActivity : AppCompatActivity() {
         if (deferLargeListEdit(stateModel.subtitleEntries.size) { applyOffset(offsetMs, longClickPos) }) return
         if (!ensureListMode()) return
 
-        when {
-            // 有长按位置，对长按的那一行应用偏移（无论是否有选中状态）
-            longClickPos >= 0 && longClickPos < stateModel.subtitleEntries.size -> {
-                val change = commitListEdit(EditorCommand.ApplyOffset(setOf(longClickPos), offsetMs)) ?: return
-                renderCommittedListEdit(change)
-            }
-            // 没有长按位置但有选中的字幕，对选中的字幕应用偏移
-            subtitleAdapter.getSelectedCount() > 0 -> {
-                val selectedEntries = subtitleAdapter.getSelectedEntries()
-                val change = commitListEdit(EditorCommand.ApplyOffset(selectedEntries.map { it.second }.toSet(), offsetMs))
-                    ?: return
-                renderCommittedListEdit(change)
-            }
-            // 都没有，对所有字幕应用偏移
-            else -> {
-                val change = commitListEdit(EditorCommand.ApplyOffset(stateModel.subtitleEntries.indices.toSet(), offsetMs))
-                    ?: return
-                renderCommittedListEdit(change)
-            }
-        }
+        val targets = listOperationsController.offsetTargets(
+            stateModel.subtitleEntries.size, longClickPos, subtitleAdapter::getSelectedPositions
+        )
+        val change = commitListEdit(EditorCommand.ApplyOffset(targets, offsetMs)) ?: return
+        renderCommittedListEdit(change)
         showShortToast("已应用 ${offsetMs}ms 偏移")
     }
     
@@ -4578,15 +3840,13 @@ class EditorActivity : AppCompatActivity() {
         if (deferLargeListEdit(stateModel.subtitleEntries.size, ::selectRangeBetweenSelectedSubtitles)) return
         if (!ensureListMode()) return
 
-        val selectedPositions = subtitleAdapter.getSelectedPositions().sorted()
+        val selectedPositions = subtitleAdapter.getSelectedPositions()
         if (selectedPositions.size < 2) {
             showShortToast("请先选择至少两行字幕")
             return
         }
 
-        val range = SelectionRangePolicy.contiguousRange(selectedPositions) ?: return
-        val rangeSet = range.toSet()
-        if (rangeSet.all { it in selectedPositions }) return
+        val rangeSet = listOperationsController.expandedSelection(selectedPositions) ?: return
 
         subtitleAdapter.setSelectionByIndices(rangeSet)
         recordListStateChange()
@@ -4872,6 +4132,7 @@ class EditorActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (::coordinatePicker.isInitialized) coordinatePicker.close()
         textTranslationPreview.close()
         pendingFontParentDialog = null
         pendingStyleFontName = ""
@@ -5119,15 +4380,13 @@ class EditorActivity : AppCompatActivity() {
      * 加载字幕文件
      */
     private fun loadSubtitleFile(subtitleFile: File) {
-        val settingsManager = SettingsManager.getInstance(this)
-        stateModel.currentCharset = settingsManager.getConfiguredEncoding()
-            ?: FileUtils.detectEncoding(subtitleFile)
+        stateModel.currentCharset = fileSessionController.charsetFor(subtitleFile)
         val charset = stateModel.currentCharset
 
         lifecycleScope.launch {
             val content = runCatching {
                 withContext(Dispatchers.IO) {
-                    stateModel.subtitleRepository.readFile(subtitleFile, charset)
+                    fileSessionController.readFile(subtitleFile, charset)
                 }
             }.getOrElse {
                 com.subtitleedit.util.OverwritingToast.makeText(
@@ -5154,9 +4413,7 @@ class EditorActivity : AppCompatActivity() {
         playbackController.seekTo(entry.startTime)
         showShortToast("已跳转到 ${TimeUtils.formatForDisplay(entry.startTime)}")
     }
-    
-    
-    
+
     /**
      * 将字幕的开始时间设置为当前音频进度
      */

@@ -1,0 +1,299 @@
+package com.subtitleedit
+
+import android.net.Uri
+import android.view.View
+import android.widget.LinearLayout
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.RecyclerView
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.subtitleedit.adapter.SubtitleAdapter
+import com.subtitleedit.databinding.ActivityEditorBinding
+import com.subtitleedit.editor.EditorCoordinatePickerController
+import com.subtitleedit.editor.EditorFileSessionController
+import com.subtitleedit.editor.EditorMediaType
+import com.subtitleedit.editor.EditorMergeController
+import com.subtitleedit.util.SubtitleConversionOptions
+import com.subtitleedit.util.SubtitleCoordinate
+import com.subtitleedit.util.SubtitleFormatConverter
+import com.subtitleedit.util.SubtitleFormattingTagOps
+import com.subtitleedit.util.SubtitleParser.SubtitleFormat
+import java.io.File
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class ActivityBusinessControllersTest {
+    @get:Rule val compose = createEmptyComposeRule()
+    private val app get() = ApplicationProvider.getApplicationContext<SubtitleEditApplication>()
+    private val subtitle = "1\n00:00:00,000 --> 00:00:01,000\n<b>First</b>\n\n" +
+        "2\n00:00:01,010 --> 00:00:02,000\nSecond\n\n" +
+        "3\n00:00:04,000 --> 00:00:05,000\nThird\n\n" +
+        "4\n00:00:05,010 --> 00:00:06,000\nFourth\n"
+
+    private fun withFiles(test: (File) -> Unit) {
+        val root = File(app.cacheDir, "activity-controllers-" + System.nanoTime())
+        check(root.mkdir())
+        try {
+            test(root)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun progressAndCancellationFollowTheRecreatedActivity() {
+        lateinit var host: MainActivity.FileTaskHost
+        lateinit var progress: ArchiveProgressDialogController.ProgressUi
+        var requests = 0
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                host = MainActivity.FileTaskHost(ViewModelProvider(it)[MainViewModel::class.java], app)
+                progress = host.progress.show("测试复制", "准备中", showCancel = true)
+                progress.setCancelAction {
+                    requests++
+                    progress.showCancelling()
+                }
+            }
+            compose.onNodeWithText("测试复制").assertExists()
+            scenario.recreate()
+            scenario.onActivity {
+                assertSame(it, host.activity())
+                assertSame(progress, host.model.fileProgress.single())
+            }
+            host.progress.updateFileCopy(progress, "恢复后的进度", 2, 4)
+            compose.onNodeWithText("恢复后的进度").assertExists()
+            compose.onNodeWithText("取消").performClick()
+            host.progress.updateFileCopy(progress, "过期的文件进度", 3, 4)
+            compose.onNodeWithText("正在取消...").assertExists()
+            scenario.onActivity {
+                progress.requestCancel()
+                assertEquals(1, requests)
+                progress.dialog.dismiss()
+                assertTrue(host.model.fileProgress.isEmpty())
+            }
+        }
+        assertNull(host.activity())
+    }
+
+    @Test fun cancellingACopyConflictKeepsBothFilesAndReleasesTheJob() = withFiles { root ->
+        val source = File(root, "example.srt").apply { writeText(subtitle) }
+        val directory = File(root, "dest").apply { check(mkdir()) }
+        val existing = File(directory, source.name).apply { writeText("existing") }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var host: MainActivity.FileTaskHost
+            scenario.onActivity {
+                host = MainActivity.FileTaskHost(ViewModelProvider(it)[MainViewModel::class.java], app)
+                MainFileTransferController(host).execute(FileOperation.COPY, listOf(source), directory)
+            }
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(androidx.compose.ui.test.hasText("（example.srt）已存在"))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            scenario.onActivity { host.model.fileProgress.single().requestCancel() }
+            compose.waitUntil(10_000) { compose.runOnIdle { host.model.fileCopyJob == null } }
+            assertEquals(subtitle, source.readText())
+            assertEquals("existing", existing.readText())
+            assertEquals(listOf(existing), directory.listFiles()?.toList())
+            compose.onNodeWithText("（example.srt）已存在").assertDoesNotExist()
+        }
+    }
+
+    @Test fun partialDeletionDoesNotReportSuccessOrRemoveTheSurvivor() = withFiles { root ->
+        val removed = File(root, "remove.srt").apply { writeText(subtitle) }
+        val survivor = object : File(root, "survivor.srt") {
+            override fun delete(): Boolean = false
+        }.apply { writeText(subtitle) }
+        var success = false
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var host: MainActivity.FileTaskHost
+            scenario.onActivity {
+                host = MainActivity.FileTaskHost(ViewModelProvider(it)[MainViewModel::class.java], app)
+                val controller = MainFileDeletionController(host)
+                controller.confirmDeleteFiles(listOf(removed, survivor)) { success = true }
+                controller.deleteConfirmedSelection()
+            }
+            compose.waitUntil(10_000) { compose.runOnIdle { host.model.fileProgress.isEmpty() } }
+            assertFalse(success)
+            assertFalse(removed.exists())
+            assertEquals(subtitle, survivor.readText())
+        }
+    }
+
+    @Test fun quickConversionKeepsFailedSourcesAndDoesNotOverwriteTargets() = withFiles { root ->
+        val good = File(root, "good.srt").apply { writeText(subtitle) }
+        val blocked = File(root, "blocked.srt").apply { writeText(subtitle) }
+        val existing = File(root, "blocked.vtt").apply { writeText("existing") }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var conversion: MainSubtitleConversionController
+            var completed = 0
+            scenario.onActivity {
+                conversion = MainSubtitleConversionController(it, it.lifecycleScope, {}) { completed++ }
+                conversion.show(listOf(good, blocked), 2)
+            }
+            compose.waitUntil(10_000) { conversion.subtitleConversionDialog != null }
+            scenario.onActivity {
+                val id = conversion.subtitleConversionDialog!!.id
+                val formats = SubtitleFormatConverter.supportedTargetFormats
+                val options = SubtitleConversionOptions()
+                assertFalse(conversion.convertSelectedSubtitles(id, formats.indexOf(SubtitleFormat.SRT), false, options))
+                assertFalse(conversion.convertSelectedSubtitles(id + 1, 0, false, options))
+                assertTrue(conversion.convertSelectedSubtitles(id, formats.indexOf(SubtitleFormat.VTT), false, options))
+            }
+            compose.waitUntil(10_000) { conversion.subtitleConversionResult != null }
+            assertEquals(1, completed)
+            assertTrue(conversion.subtitleConversionResult!!.message.contains(blocked.name))
+            assertTrue(File(root, "good.vtt").readText().contains("First"))
+            assertFalse(good.exists())
+            assertEquals("existing", existing.readText())
+            assertEquals(subtitle, blocked.readText())
+        }
+    }
+
+    @Test fun fileSessionReadsSubtitlesAndCopiesMediaToAnIndependentCacheFile() = withFiles { root ->
+        val files = EditorFileSessionController(app, app.dependencies.subtitleRepository)
+        val source = File(root, "captions.srt").apply { writeText(subtitle) }
+        val audio = File(root, "测试.MP3").apply { writeBytes(byteArrayOf(0, 1, 2, 3)) }
+        runBlocking {
+            val opened = files.prepareOpen(Uri.fromFile(source)) as EditorFileSessionController.Opened.Subtitle
+            assertEquals(subtitle.trim(), opened.content.trim())
+            val media = files.prepareOpen(Uri.fromFile(audio)) as EditorFileSessionController.Opened.Media
+            try {
+                assertTrue(media.inspectMp3)
+                assertEquals(EditorMediaType.AUDIO, media.type)
+                assertNotEquals(audio, media.file)
+                assertArrayEquals(audio.readBytes(), media.file.readBytes())
+            } finally {
+                media.file.delete()
+            }
+            val missing = File(root, "missing-${System.nanoTime()}.mp3")
+            val failed = runCatching { files.prepareOpen(Uri.fromFile(missing)) }
+            assertTrue(failed.isFailure)
+            assertFalse(media.file.parentFile!!.listFiles().orEmpty().any { it.name.endsWith(missing.name) })
+        }
+    }
+
+    @Test fun openingAnUnrelatedLargeDocumentInstallsNewRowsWithoutCarryingOverSelection() {
+        val source = buildString {
+            repeat(1_000) { index ->
+                append("${index + 1}\n00:00:00,000 --> 00:00:01,000\nrow $index\n\n")
+            }
+        }
+        ActivityScenario.launch(EditorActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val adapter = activity.findViewById<RecyclerView>(R.id.rvSubtitles).adapter as SubtitleAdapter
+                activity.parseTestSubtitle(source, "first.srt")
+                assertEquals(1_000, adapter.itemCount)
+                val firstId = adapter.currentList.first().stableId
+                adapter.toggleSelection(0)
+                activity.parseTestSubtitle(source.replace("row ", "second "), "second.srt")
+                assertEquals(1_000, adapter.itemCount)
+                assertEquals("second 999", adapter.currentList.last().text)
+                assertNotEquals(firstId, adapter.currentList.first().stableId)
+                assertTrue(adapter.getSelectedPositions().isEmpty())
+                val model = ViewModelProvider(activity)[EditorViewModel::class.java]
+                assertTrue(model.historySelectionSnapshot.isEmpty())
+                assertNull(model.peekUndo())
+            }
+        }
+    }
+
+    @Test fun coordinatePreviewRestoresTheOverlayWithoutCommittingTheDocument() {
+        ActivityScenario.launch(EditorActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.parseTestSubtitle(subtitle, "test.srt")
+                val model = ViewModelProvider(activity)[EditorViewModel::class.java]
+                val binding = ActivityEditorBinding.bind(activity.findViewById(R.id.editorRoot))
+                @Suppress("UNCHECKED_CAST")
+                fun <T> field(name: String) = EditorActivity::class.java.getDeclaredField(name)
+                    .apply { isAccessible = true }.get(activity) as T
+                val original = model.subtitleEntries.map { it.copy() }
+                val initial = SubtitleCoordinate(45f, 76f)
+                val returned = mutableListOf<SubtitleCoordinate>()
+                val picker = EditorCoordinatePickerController(
+                    binding, model, field("playbackController"), field("subtitlePreviewController"),
+                    fullscreen = { null }, finishWaveformEdits = {}, scheduleSubtitlePreview = {},
+                    showShortToast = { fail(it) },
+                    returnToAlignment = { positions, coordinate, enabled, alignment ->
+                        assertEquals(setOf(0), positions)
+                        assertTrue(enabled)
+                        assertEquals(2, alignment)
+                        returned += coordinate
+                    }
+                )
+                val previousType = model.mediaType
+                try {
+                    model.mediaType = EditorMediaType.VIDEO
+                    val overlay = binding.videoControlsOverlay
+                    overlay.visibility = View.VISIBLE
+                    overlay.alpha = 0.6f
+                    val viewport = binding.videoViewportContainer
+                    viewport.layout(0, 0, 640, 360)
+                    val initialCount = viewport.childCount
+                    for (button in listOf(1, 2)) {
+                        picker.begin(setOf(0), 2, initial, true)
+                        assertEquals(View.GONE, overlay.visibility)
+                        assertNotNull(picker.previewEntries())
+                        val bar = binding.editorRoot.getChildAt(binding.editorRoot.childCount - 1) as LinearLayout
+                        assertTrue(bar.getChildAt(button).performClick())
+                        assertEquals(initialCount, viewport.childCount)
+                        assertEquals(View.VISIBLE, overlay.visibility)
+                        assertEquals(0.6f, overlay.alpha)
+                        assertNull(picker.previewEntries())
+                        assertEquals(original, model.subtitleEntries)
+                    }
+                    assertEquals(listOf(initial, initial), returned)
+                } finally {
+                    picker.close()
+                    model.mediaType = previousType
+                }
+            }
+        }
+    }
+
+    @Test fun partialMergeAndFormattingKeepHistoryAndUnmergedIds() {
+        ActivityScenario.launch(EditorActivity::class.java).use { scenario ->
+            scenario.onActivity { it.parseTestSubtitle(subtitle, "test.srt") }
+            compose.waitForIdle()
+            scenario.onActivity { activity ->
+                val model = ViewModelProvider(activity)[EditorViewModel::class.java]
+                val ids = model.subtitleEntries.map { it.stableId }
+                val adapter = activity.findViewById<RecyclerView>(R.id.rvSubtitles).adapter as SubtitleAdapter
+                // Use the row interaction path so the selection itself is recorded in history.
+                adapter.toggleSelection(0)
+                adapter.toggleSelection(3)
+                assertEquals(setOf(ids.first(), ids.last()), model.historySelectionSnapshot)
+                val groups = EditorMergeController.groups(model.subtitleEntries, 10)
+                val accepted = EditorMergeController.preview(groups).take(1)
+                fun invoke(name: String, types: Array<Class<*>> = emptyArray(), vararg args: Any) {
+                    EditorActivity::class.java.getDeclaredMethod(name, *types)
+                        .apply { isAccessible = true }.invoke(activity, *args)
+                }
+                invoke("applyMergedPreview", arrayOf(List::class.java, List::class.java), groups, accepted)
+                assertEquals(ids.drop(2), model.subtitleEntries.drop(1).map { it.stableId })
+                assertEquals(setOf(ids.last()), model.historySelectionSnapshot)
+                val mergedId = model.subtitleEntries.first().stableId
+                val bold = SubtitleFormattingTagOps.Kind.BOLD
+                invoke("removeFormattingTags", arrayOf(Set::class.java, bold.javaClass), setOf(0), bold)
+                assertEquals("First；Second", model.subtitleEntries.first().text)
+                invoke("undoEdit")
+                assertEquals("<b>First</b>；Second", model.subtitleEntries.first().text)
+                invoke("undoEdit")
+                assertEquals(ids, model.subtitleEntries.map { it.stableId })
+                assertEquals(setOf(ids.first(), ids.last()), model.historySelectionSnapshot)
+                invoke("redoEdit")
+                invoke("redoEdit")
+                assertEquals(mergedId, model.subtitleEntries.first().stableId)
+                assertEquals(setOf(ids.last()), model.historySelectionSnapshot)
+                assertEquals("First；Second", model.subtitleEntries.first().text)
+            }
+        }
+    }
+}
