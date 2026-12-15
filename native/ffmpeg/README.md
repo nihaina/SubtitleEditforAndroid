@@ -50,11 +50,70 @@ as Android raw resources. The combined application remains GPLv3.
 Previous `8.1.0-mpv2` AAR SHA-256:
 `c7243d77d75c5c41d0abe439adf8eee9e1baf9a74fd0dc7c677af070a6f322f8`.
 
-`MediaConvertCommandTest` checks command rules. For host conversion checks,
-set `MEDIA_CONVERT_SMOKE_FFMPEG` to a host FFmpeg executable and run
-`MediaConvertFfmpegSmokeTest`; it exercises every offered container/video
-encoder combination with generated input. Host checks do not substitute for
-Android execution or device performance testing.
+## Windows host tests
+
+From the repository root on Windows x64, use Python 3.9+, `curl.exe` and the
+usual Android build environment. The first command runs the complete host
+media suite. The other commands are optional.
+
+```powershell
+python native/ffmpeg/test-host.py
+python native/ffmpeg/test-host.py --check
+python native/ffmpeg/test-host.py --offline
+```
+
+The script reads `META-INF/subtitleedit-codecs.json` from the AAR selected by
+`app/build.gradle.kts`. The current FFmpegKit artifact `8.1.0-mpv5` contains
+FFmpeg `n8.1.2`. The script installs FFmpeg and FFprobe from the same
+[Gyan 8.1.2 release](https://github.com/GyanD/codexffmpeg/releases/tag/8.1.2)
+and verifies the ZIP against the pinned SHA-256 in the
+[WinGet manifest](https://github.com/microsoft/winget-pkgs/blob/master/manifests/g/Gyan/FFmpeg/Shared/8.1.2/Gyan.FFmpeg.Shared.installer.yaml).
+It checks both versions, Android external library flags, software encoders,
+filters and a generated WAV file. `--check` stops after these checks.
+
+The ZIP, tools and temporary media stay under the ignored `.cache/ffmpeg-host/`.
+For a manual download, place `ffmpeg-8.1.2-full_build-shared.zip` directly in
+that directory. `--offline` requires the cached ZIP and, when running tests,
+cached Gradle dependencies. The launcher sets `MEDIA_CONVERT_SMOKE_FFMPEG`,
+`TMP` and `TEMP` only for the Gradle invocation. It forces the selected tests
+to run again and rejects skipped tests. Open
+`app/build/reports/tests/testStandardDebugUnitTest/index.html` for results.
+
+The host build exercises CPU codecs and command behavior. Android MediaCodec,
+SAF, FFmpegKit callbacks and device performance require Android tests.
+When changing FFmpeg versions, update the host package and checksum together.
+
+### AAC and Theora reference checks
+
+The pinned Windows build uses libtheora 1.2.0. The Android build uses 1.1.1.
+To compare the two failing cases with the Android source versions, run the
+following command in WSL or Linux from the repository root.
+
+```bash
+bash native/ffmpeg/test-reference.sh
+```
+
+The first run needs the existing FFmpegKit checkout prepared by
+`rebuild-codecs.sh`, including its generated Ogg and Theora configure scripts.
+Set `FFMPEG_KIT_DIR` if it lives outside `$HOME/src/subtitleedit-ffmpeg-kit-next`.
+The script uses Git, GCC, GNU Make, pkg-config and tar to build a small Linux
+FFmpeg/FFprobe pair from FFmpeg n8.1.2, libogg v1.3.6 and libtheora v1.1.1.
+All compilation happens in a temporary directory. The binaries and build log
+are cached under `.cache/ffmpeg-host/reference-linux/`. Pass `--rebuild` to
+refresh them. These binaries support only the reference cases.
+
+With the current packages, both probes report seven channels with an unknown
+layout for AAC 7.0 in Matroska. The reference check prints the probe output
+and checks decoding. The Windows integration test still requires an explicit
+7.0 layout. Theora samples encoded by the Windows build produced
+`unpack_block_qpis` errors in both decoders. Samples encoded by the reference
+build decoded cleanly in both for YUV 4:2:0, 4:2:2 and 4:4:4. The Windows
+launcher preserves the original test failures and Gradle exit status.
+
+## Test coverage
+
+`MediaConvertCommandTest` checks command rules. `MediaConvertFfmpegSmokeTest`
+exercises container and video encoder combinations with generated input.
 
 `MediaConvertAudioFfmpegTest` encodes each offered audio codec in each video
 container, checks the codec ID with FFprobe, then decodes the audio back to PCM.

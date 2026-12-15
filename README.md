@@ -129,6 +129,14 @@ cd SubtitleEditforAndroid
 
 构建完成后，导出的 APK 位于 `app/build/outputs/apk/<flavor>/<buildType>/export/` 目录（命名格式如 `TsumugiSub-release-<version>-<abi>[-qnn].apk`）。
 
+### Windows 音视频集成测试
+
+在 Windows x64 上使用 Python 3.9+ 运行 `python native/ffmpeg/test-host.py`。脚本会下载并校验与 Android 端 FFmpeg 版本一致的 FFmpeg 和 FFprobe，然后运行媒体转换、封面及标签集成测试。工具和临时文件保存在项目的 `.cache/ffmpeg-host/`，无需修改系统 PATH。
+
+仅准备和检查环境可加 `--check`。工具包和 Gradle 依赖已缓存时可加 `--offline`。
+
+Windows 包与 Android 包内的 libtheora 版本不同。已准备好 FFmpegKit 源码的机器可在 WSL 中运行 `bash native/ffmpeg/test-reference.sh`，用 Android 所用版本的源码对照检查 Theora 解码和 AAC 7.0 声道布局。详见 [FFmpeg 测试环境说明](native/ffmpeg/README.md#windows-host-tests)。
+
 ### Release 自动签名
 
 普通版和 QNN 版共用用户目录下的 `~/.android/TsumugiSub/signing.properties`。配置后直接运行上面的 Release 构建命令即可自动签名。缺少该文件时，Release 产物保持未签名。Debug 构建不受影响。
