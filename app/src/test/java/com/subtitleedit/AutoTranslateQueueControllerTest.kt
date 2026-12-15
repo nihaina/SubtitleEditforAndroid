@@ -14,6 +14,58 @@ import org.junit.Test
 class AutoTranslateQueueControllerTest {
     private val configuration = AutoTranslateRunConfiguration(null, 8, "custom", false, true, false)
 
+    @Test fun oneHundredFilesPersistOnceAndRestoreInSelectionOrder() {
+        val initial = AutoTranslateQueueSnapshot(true, false, listOf(file("existing")))
+        val writes = mutableListOf<AutoTranslateQueueSnapshot>()
+        val queue = AutoTranslateQueueController({ initial }, { writes += it })
+        val selected = List(100) { file(it.toString()) }
+
+        assertTrue(queue.addAll(selected))
+
+        val expected = initial.copy(files = initial.files + selected)
+        assertEquals(expected, queue.snapshot())
+        assertEquals(expected, AutoTranslateQueueCodec.decode(AutoTranslateQueueCodec.encode(writes.single())))
+    }
+
+    @Test fun batchRejectsDuplicateUrisAndSessionsWithoutReservingUnusedKeys() {
+        val initial = AutoTranslateQueueSnapshot(false, true, listOf(file("A")))
+        val writes = mutableListOf<AutoTranslateQueueSnapshot>()
+        val queue = AutoTranslateQueueController({ initial }, { writes += it })
+        val selected = listOf(
+            file("B").copy(uri = file("A").uri),
+            file("C").copy(sessionId = "A"),
+            file("B"),
+            file("C").copy(sessionId = "B"),
+            file("D").copy(uri = file("B").uri),
+            file("C"), file("D"), file("C")
+        )
+
+        assertTrue(queue.addAll(selected))
+        assertFalse(queue.addAll(selected))
+        assertFalse(queue.addAll(emptyList()))
+        assertEquals(listOf("A", "B", "C", "D").map(::file), writes.single().files)
+    }
+
+    @Test fun batchKeepsLiveProgressAndDoesNotJoinTheRunningJob() = runBlocking {
+        val queue = queue(file("A"))
+        queue.prepare(setOf("A"), configuration)
+        val started = mutableListOf<String>()
+        queue.runPendingFiles(1) { id ->
+            started += id
+            queue.runFile(id, requirePrepared = true, onStop = {}) { execution ->
+                queue.liveProgress(execution, 3, 10, "live")
+                val running = queue.snapshot()
+                val additions = listOf(file("B"), file("C"))
+                assertTrue(queue.addAll(additions))
+                assertEquals(running.copy(files = running.files + additions), queue.snapshot())
+                queue.progress(execution, execution.initial.copy(status = "COMPLETED"))
+            }
+        }
+        assertEquals(listOf("A"), started)
+        assertEquals(listOf(file("B"), file("C")), queue.snapshot().files)
+        assertFalse(queue.snapshot().workRunning)
+    }
+
     @Test fun workerProgressPreservesNewFilesAndPageOptions(): Unit = runBlocking {
         var durable: AutoTranslateQueueSnapshot? = null
         val queue = AutoTranslateQueueController({ durable }, { durable = it })
@@ -139,10 +191,18 @@ class AutoTranslateQueueControllerTest {
         assertFalse(queue.snapshot().workRunning)
     }
 
-    @Test fun failedPersistenceDoesNotPublishUncommittedState() {
-        val queue = AutoTranslateQueueController({ null }, { throw IllegalStateException("disk full") })
-        assertNotNull(runCatching { queue.add(file("A")) }.exceptionOrNull())
-        assertTrue(queue.snapshot().files.isEmpty())
+    @Test fun failedPersistenceLeavesTheWholeBatchAvailableForRetry() {
+        val initial = AutoTranslateQueueSnapshot(false, true, listOf(file("A")))
+        var failWrite = true
+        val queue = AutoTranslateQueueController({ initial }, { if (failWrite) error("disk full") })
+        val selected = listOf(file("B"), file("C"))
+
+        assertThrows(IllegalStateException::class.java) { queue.addAll(selected) }
+        assertSame(initial, queue.snapshot())
+
+        failWrite = false
+        assertTrue(queue.addAll(selected))
+        assertEquals(initial.files + selected, queue.snapshot().files)
     }
 
     @Test fun pauseOrRemovalBeforeWorkerStartsClearsPendingRunningFlag() {

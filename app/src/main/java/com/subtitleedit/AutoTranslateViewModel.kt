@@ -77,6 +77,8 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
     private val files = mutableListOf<AutoTranslateFile>()
     private val queueController get() = dependencies.autoTranslateQueue
     private val queueCommands = Mutex()
+    // Keep picker batches ordered without blocking pause or removal on document queries.
+    private val fileImports = Mutex()
     private var queueRunning = false
     private var preparingWork = 0
     private var outputDirectoryUri: Uri? = null
@@ -224,18 +226,42 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
     )
 
     fun addFiles(uris: List<Uri>) {
-        uris.forEach { uri ->
-            if (files.any { it.uri == uri }) return@forEach
-            val fileName = getFileNameFromUri(uri) ?: string(R.string.unknown_file)
-            if (!SubtitleFormatConverter.isSupportedSourceFileName(fileName)) {
-                toast(R.string.auto_translate_unsupported_file, fileName)
-                return@forEach
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                fileImports.withLock {
+                    setState { copy(canStartQueue = false) }
+                    // Completed rows can still be visible after the worker removed them from disk.
+                    val seen = files.mapTo(hashSetOf()) { it.uri }
+                    withContext(Dispatchers.IO) {
+                        val candidates = uris.mapNotNull { uri ->
+                            ensureActive()
+                            if (seen.add(uri)) readQueueFile(uri) else null
+                        }
+                        ensureActive()
+                        queueController.addAll(candidates)
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                toast(error.message ?: string(R.string.auto_translate_processing_failed))
+            } finally {
+                val latest = queueController.snapshot()
+                if (latest === lastDisplayedSnapshot) publish() else applyPersistedQueueSnapshot(latest)
+                if (queueRunning) startPersistedQueueRefresh()
             }
-            runCatching { PickedUriAccess.retainPermission(app, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            val file = AutoTranslateFile(uri, fileName, getFileSizeFromUri(uri))
-            if (queueController.add(file.toSnapshot())) files += file
         }
-        publish()
+    }
+
+    private fun readQueueFile(uri: Uri): AutoTranslateFileSnapshot? {
+        val fileName = getFileNameFromUri(uri) ?: string(R.string.unknown_file)
+        if (!SubtitleFormatConverter.isSupportedSourceFileName(fileName)) {
+            toast(R.string.auto_translate_unsupported_file, fileName)
+            return null
+        }
+        runCatching { PickedUriAccess.retainPermission(app, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        return AutoTranslateFile(uri, fileName, getFileSizeFromUri(uri)).toSnapshot()
     }
 
     fun setPunctuationPrediction(enabled: Boolean) {
@@ -372,9 +398,8 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
     }
 
     fun startQueuedFiles() {
-        if (isRunning) return
+        if (!currentState.canStartQueue) return
         if (files.isEmpty()) return toast(R.string.auto_translate_no_files)
-        if (files.any { it.status == FileStatus.PAUSED }) return
         val runnable = files.filter { it.status == FileStatus.WAITING }
         if (runnable.isEmpty()) return
         val needsLocalModel =
@@ -399,7 +424,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
     }
 
     private fun startQueuedFilesValidated() {
-        if (isRunning || currentState.showOutputConflict) return
+        if (!currentState.canStartQueue || currentState.showOutputConflict) return
         val runnable = files.filter { it.status == FileStatus.WAITING }
         if (runnable.isEmpty()) return
         val config = if (currentState.translationEnabled) readTranslationConfig() else null
@@ -1142,7 +1167,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
                 outputDirectory = outputDirectoryLabel,
                 queueRunning = isRunning,
                 hasWaitingFiles = hasWaitingFiles,
-                canStartQueue = !isRunning && !hasPausedFiles,
+                canStartQueue = !isRunning && !fileImports.isLocked && !hasPausedFiles,
                 progressSummary = summary
             )
         }

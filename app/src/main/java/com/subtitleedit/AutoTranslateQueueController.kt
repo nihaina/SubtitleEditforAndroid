@@ -47,9 +47,22 @@ internal class AutoTranslateQueueController(
 
     fun snapshot(): AutoTranslateQueueSnapshot = state
 
-    fun add(file: AutoTranslateFileSnapshot): Boolean = synchronized(lock) {
-        if (state.files.any { it.uri == file.uri || it.sessionId == file.sessionId }) return false
-        commit(state.copy(files = state.files + file))
+    fun add(file: AutoTranslateFileSnapshot): Boolean = addAll(listOf(file))
+
+    fun addAll(candidates: List<AutoTranslateFileSnapshot>): Boolean = synchronized(lock) {
+        if (candidates.isEmpty()) return false
+        val uris = state.files.mapTo(hashSetOf()) { it.uri }
+        val sessionIds = state.files.mapTo(hashSetOf()) { it.sessionId }
+        val additions = buildList {
+            for (file in candidates) {
+                if (file.uri in uris || file.sessionId in sessionIds) continue
+                uris.add(file.uri)
+                sessionIds.add(file.sessionId)
+                add(file)
+            }
+        }
+        if (additions.isEmpty()) return false
+        commit(state.copy(files = state.files + additions))
         true
     }
 

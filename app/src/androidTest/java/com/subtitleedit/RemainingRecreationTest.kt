@@ -9,6 +9,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.subtitleedit.util.ModelDirectoryManager
 import com.subtitleedit.util.SettingsManager
 import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -154,19 +158,34 @@ class RemainingRecreationTest {
     @Test
     fun autoTranslateQueueSurvivesRecreation() {
         ActivityScenario.launch(AutoTranslateActivity::class.java).use { scenario ->
+            val prefix = "recreation-${UUID.randomUUID()}"
+            val names = listOf("$prefix-1.srt", "$prefix-2.vtt", "$prefix-3.txt")
+            val uris = names.map { Uri.parse("file:///nonexistent/$it") }
             lateinit var before: AutoTranslateViewModel
             scenario.onActivity { activity ->
                 before = ViewModelProvider(activity)[AutoTranslateViewModel::class.java]
-                before.addFiles(listOf(Uri.parse("file:///nonexistent/subtitles.srt")))
+                before.addFiles(listOf(uris[0], uris[0], Uri.parse("file:///nonexistent/$prefix.mp4"), uris[1]))
+                before.addFiles(listOf(uris[1], uris[2]))
             }
 
-            scenario.recreate()
-
-            scenario.onActivity { activity ->
-                val after = ViewModelProvider(activity)[AutoTranslateViewModel::class.java]
-                assertSame(before, after)
-                assertEquals(1, after.state.value.files.size)
-                assertTrue(after.state.value.files.single().fileName.contains("subtitles.srt"))
+            try {
+                scenario.recreate()
+                scenario.onActivity { activity ->
+                    assertSame(before, ViewModelProvider(activity)[AutoTranslateViewModel::class.java])
+                }
+                val state = runBlocking {
+                    withTimeout(5_000) { before.state.first { it.files.any { row -> row.fileName == names.last() } } }
+                }
+                assertEquals(names, state.files.map { it.fileName }.filter { it.startsWith(prefix) })
+                val store = AutoTranslateQueueStore(ApplicationProvider.getApplicationContext())
+                assertEquals(names, store.load()?.files?.map { it.fileName }?.filter { it.startsWith(prefix) })
+            } finally {
+                scenario.onActivity {
+                    before.state.value.files.filter { it.fileName.startsWith(prefix) }.forEach { before.requestRemove(it.key) }
+                }
+                runBlocking {
+                    withTimeout(5_000) { before.state.first { it.files.none { row -> row.fileName.startsWith(prefix) } } }
+                }
             }
         }
     }
