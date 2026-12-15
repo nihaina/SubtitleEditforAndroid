@@ -196,13 +196,27 @@ internal class EditorViewModel(
         )
     })
     private val listEditSession = EditorListEditSession(
-        documentState, ::recordCommittedListEdit,
+        documentState, ::recordPreparedListEdit,
         recordSource = { edit, before ->
             recordSourceHistory(edit, EditorHistoryDescriptionFormatter.describeSourceTextChange(edit, before))
         }
     )
     private val timingDragSession = EditorTimingDragSession(documentState, ::recordCommittedListEdit) { edit, before ->
         recordSourceHistory(edit, EditorHistoryDescriptionFormatter.describeSourceTextChange(edit, before))
+    }
+
+    private fun recordPreparedListEdit(
+        before: EditorEditHistory.ListState, after: EditorEditHistory.ListState,
+        beforeSource: String, afterSource: String, delta: EditorListDelta?
+    ) {
+        if (delta == null) return recordCommittedListEdit(before, after, beforeSource, afterSource)
+        val operation = EditorEditHistory.Operation.ListChange.fromDelta(
+            before, after, delta, beforeSource, afterSource, EditorHistoryDescriptionFormatter::describeListStateChange
+        )
+        val baseline = snapshotAfterRanges(before.entries, after.entries, delta.ranges)
+        editHistory.record(operation)
+        documentState.historyEntriesSnapshot = baseline
+        documentState.historySelectionSnapshot = after.selectedIds
     }
 
     private fun recordCommittedListEdit(
@@ -259,16 +273,42 @@ internal class EditorViewModel(
     ): EditorListChange? {
         if (isSourceViewTransitioning || (isSourceViewMode && !allowSourceMode)) return null
         val change = listEditSession.commit(command, selectedIds, selectedAfter, isSourceViewMode) ?: return null
-        publishChangedDocument(change.result.changedPositions.takeUnless { change.result.structureChanged })
+        publishChangedDocument(change.result.changedPositions.takeUnless { change.result.structureChanged }, change.ranges)
         return change
     }
 
-    private fun publishChangedDocument(changedPositions: Set<Int>? = null) {
+    /** Replay the same positional edits on an independently owned snapshot. Never
+     * publish live entries, even when an inserted row already has its final number. */
+    private fun snapshotAfterRanges(
+        previous: List<SubtitleEntry>, current: List<SubtitleEntry>, ranges: List<EditorListRangeChange>
+    ): List<SubtitleEntry> {
+        if (previous.size + ranges.sumOf { it.inserted.size - it.removedCount } != current.size) {
+            return current.mapTo(ArrayList(current.size)) { it.copy() }
+        }
+        val rows = previous.toMutableList()
+        for (range in ranges) {
+            if (range.removedCount > 0) rows.subList(range.start, range.start + range.removedCount).clear()
+            if (range.inserted.isNotEmpty()) rows.addAll(range.start, range.inserted)
+        }
+        for (position in current.indices) {
+            val entry = current[position]
+            val old = rows[position]
+            if (entry === old || entry != old) rows[position] = entry.copy()
+        }
+        return rows
+    }
+
+    private fun publishChangedDocument(
+        changedPositions: Set<Int>? = null,
+        ranges: List<EditorListRangeChange> = emptyList()
+    ) {
         val previous = _document.value
         val current = documentState.subtitleEntries
         // Reuse already owned snapshot rows. A row edit allocates one row copy
         // and a shallow list instead of deep-copying the entire large document.
-        val entries = if (changedPositions?.isEmpty() == true && previous.entries.size == current.size) {
+        val entries = if (ranges.isNotEmpty()) {
+            snapshotAfterRanges(previous.entries, current, ranges)
+        } else if (changedPositions?.isEmpty() == true && previous.entries.size == current.size) {
             previous.entries
         } else if (changedPositions != null && previous.entries.size == current.size) {
             previous.entries.toMutableList().also { snapshot ->
@@ -309,14 +349,19 @@ internal class EditorViewModel(
         documentState.historyBaselineInitialized = true
     }
 
-    fun syncHistoryBaseline(state: EditorEditHistory.ListState, sourceText: String?, sourceMode: Boolean) {
+    fun syncHistoryBaseline(
+        state: EditorEditHistory.ListState, sourceText: String?, sourceMode: Boolean,
+        ranges: List<EditorListRangeChange> = emptyList()
+    ) {
         if (!documentState.historyBaselineInitialized) {
             setHistoryBaseline(state, sourceText.orEmpty(), clear = false)
             return
         }
         // Undo/redo normally changes only one row. Advance the already-owned snapshot by copying
         // changed rows instead of deep-copying the entire document at the end of each operation.
-        documentState.historyEntriesSnapshot = advanceHistorySnapshot(
+        documentState.historyEntriesSnapshot = if (ranges.isNotEmpty()) {
+            snapshotAfterRanges(documentState.historyEntriesSnapshot, state.entries, ranges)
+        } else advanceHistorySnapshot(
             previous = documentState.historyEntriesSnapshot,
             current = state.entries
         )
@@ -536,10 +581,10 @@ internal class EditorViewModel(
             // the owned baseline and snapshot here; renderers only consume the result.
             syncHistoryBaseline(
                 EditorEditHistory.ListState(result.entries, result.selectedIds),
-                result.sourceText, isSourceViewMode
+                result.sourceText, isSourceViewMode, result.ranges
             )
             documentState.hasUnsavedChanges = true
-            publishChangedDocument(result.updatedPositions.takeUnless { result.structureChanged })
+            publishChangedDocument(result.updatedPositions.takeUnless { result.structureChanged }, result.ranges)
         } else {
             publishDocument()
         }

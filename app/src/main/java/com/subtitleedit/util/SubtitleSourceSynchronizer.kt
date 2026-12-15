@@ -38,12 +38,12 @@ object SubtitleSourceSynchronizer {
             SubtitleParser.SubtitleFormat.SRT ->
                 patchSingleSrtCue(content, associatedOldEntries, newEntries)
                     ?: patchMultipleSrtCues(content, associatedOldEntries, newEntries)
-                    ?: patchSrtStructuralChange(content, associatedOldEntries, newEntries)
+                    ?: patchStructure(content, associatedOldEntries, newEntries, vtt = false)
                     ?: patchSrt(content, associatedOldEntries, newEntries)
             SubtitleParser.SubtitleFormat.VTT ->
                 patchSingleVttCue(content, associatedOldEntries, newEntries)
                     ?: patchMultipleVttCues(content, associatedOldEntries, newEntries)
-                    ?: patchVttStructuralChange(content, associatedOldEntries, newEntries)
+                    ?: patchStructure(content, associatedOldEntries, newEntries, vtt = true)
                     ?: patchVtt(content, associatedOldEntries, newEntries)
             SubtitleParser.SubtitleFormat.LRC ->
                 patchSingleLrcText(content, associatedOldEntries, newEntries)
@@ -280,218 +280,114 @@ object SubtitleSourceSynchronizer {
         return applyReplacements(content, replacements)
     }
 
-    /** Apply inserts/deletes around stable SRT rows without constructing a document parse tree. */
-    private fun patchSrtStructuralChange(
+    /** The editor knows the unchanged runs. Other callers may supply an unrelated parse or a reorder. */
+    internal fun applySplices(
+        content: String,
+        format: SubtitleParser.SubtitleFormat,
+        oldEntries: List<SubtitleEntry>,
+        newEntries: List<SubtitleEntry>,
+        splices: List<SubtitleSplice>
+    ): String {
+        val vtt = format == SubtitleParser.SubtitleFormat.VTT
+        if (splices.isEmpty() || (!vtt && format != SubtitleParser.SubtitleFormat.SRT) ||
+            splices.sumOf { it.removed } == oldEntries.size
+        ) return apply(content, format, oldEntries, newEntries)
+
+        if (sameSerializedEntries(oldEntries, newEntries)) return content
+        return patchStructure(content, oldEntries, newEntries, vtt, splices)
+            ?: if (vtt) patchVtt(content, oldEntries, newEntries) else patchSrt(content, oldEntries, newEntries)
+    }
+
+    /** Only callers without edit ranges need to discover common IDs. Never infer a move as a delete + insert. */
+    private fun inferSplices(old: List<SubtitleEntry>, new: List<SubtitleEntry>): List<SubtitleSplice>? {
+        if (haveSameStableOrder(old, new)) return null
+        val oldIds = old.mapTo(hashSetOf()) { it.stableId }
+        val newIds = new.mapTo(hashSetOf()) { it.stableId }
+        if (oldIds.size != old.size || newIds.size != new.size) return null
+        val splices = mutableListOf<SubtitleSplice>()
+        var i = 0
+        var j = 0
+        while (i < old.size || j < new.size) {
+            val oldStart = i
+            val newStart = j
+            while (i < old.size && old[i].stableId !in newIds) i++
+            while (j < new.size && new[j].stableId !in oldIds) j++
+            if (i != oldStart || j != newStart) splices += SubtitleSplice(oldStart, i - oldStart, newStart, j - newStart)
+            if (i == old.size && j == new.size) break
+            if (i == old.size || j == new.size || old[i].stableId != new[j].stableId) return null
+            i++
+            j++
+        }
+        return splices
+    }
+
+    /** Stream raw cues in order. The output is discarded if any source guard fails. */
+    private fun patchStructure(
         content: String,
         oldEntries: List<SubtitleEntry>,
-        newEntries: List<SubtitleEntry>
+        newEntries: List<SubtitleEntry>,
+        vtt: Boolean,
+        knownSplices: List<SubtitleSplice>? = null
     ): String? {
-        if (haveSameStableOrder(oldEntries, newEntries)) return null
-        // One source scan owns the cue boundaries, count and frame-timing guard.
-        // Renumbering a suffix must not parse every timeline three more times.
-        val scan = scanCueSpans(content, targetIndices = null, vtt = false)
+        val splices = knownSplices ?: inferSplices(oldEntries, newEntries) ?: return null
+        if (vtt && content.contains("X-TIMESTAMP-MAP", ignoreCase = true)) return null
+        val ending = preferredEndingFromContent(content)
+        val output = StringBuilder(content.length + 64)
+        var cursor = 0
+        var next = 0
+        var newIndex = 0
+        fun appendInsertions(end: Int) {
+            while (newIndex < end) {
+                val row = newEntries[newIndex++]
+                output.append(if (vtt) appendVttCue(row, ending) else appendSrtCue(row, ending))
+            }
+        }
+        val scan = scanCueSpans(content, targetIndices = null, vtt) { oldIndex, span ->
+            val old = oldEntries.getOrNull(oldIndex) ?: return null
+            output.append(content, cursor, span.start)
+            cursor = span.endExclusive
+            // Insert at the next surviving cue, after any intervening NOTE/STYLE blocks.
+            val splice = splices.getOrNull(next)
+            if (splice != null && oldIndex == splice.oldEnd) {
+                appendInsertions(splice.newEnd)
+                next++
+            }
+            val removed = splice != null && oldIndex in splice.oldStart until splice.oldEnd
+            val new = if (removed) null else newEntries.getOrNull(newIndex++) ?: return null
+            if (new != null && new.stableId != old.stableId) return null
+            if (new != null && sameCueFields(old, new)) {
+                if (vtt || new.index == old.index) {
+                    output.append(content, span.start, span.endExclusive)
+                } else {
+                    if (!srtBodyMatches(content, span, old)) return null
+                    output.appendRenumberedSrtCue(content, span, new.index)
+                }
+            } else {
+                // Deleted blocks need the same validation: never discard a footer as cue text.
+                val block = splitLines(content.substring(span.start, span.endExclusive))
+                val timeline = block.indexOfFirst { isParsedTimeline(it.text, vtt) }
+                if (timeline < 0 || block.count { isParsedTimeline(it.text, vtt) } != 1) return null
+                if (vtt) {
+                    if (!vttBodyMatches(block, timeline, old)) return null
+                    if (new != null) output.append(patchVttCue(block, timeline, old, new))
+                } else {
+                    if (!srtBodyMatches(block, timeline, old)) return null
+                    if (new != null) output.append(patchSrtCue(block, timeline, old, new))
+                }
+            }
+        }
         if (scan.cueCount != oldEntries.size || scan.hasFrameTiming) return null
-        if (oldEntries.isEmpty()) {
-            if (newEntries.isEmpty()) return content
-            val ending = preferredEndingFromContent(content)
-            return buildString(content.length + newEntries.sumOf { it.text.length + 48 }) {
-                append(content)
-                if (isNotEmpty() && !endsWith("\n")) append(ending)
-                newEntries.forEach { append(appendSrtCue(it, ending)) }
-            }
-        }
-        val oldIndexById = oldEntries.mapIndexed { index, entry -> entry.stableId to index }.toMap()
-        val newIndexById = newEntries.mapIndexed { index, entry -> entry.stableId to index }.toMap()
-        val commonOldOrder = oldEntries.map { it.stableId }.filter { it in newIndexById }
-        val commonNewOrder = newEntries.map { it.stableId }.filter { it in oldIndexById }
-        if (oldIndexById.size != oldEntries.size || newIndexById.size != newEntries.size ||
-            commonOldOrder != commonNewOrder
+        if (vtt && oldEntries.isNotEmpty() && newIndex < newEntries.size &&
+            content.substring(cursor).any { !it.isWhitespace() }
         ) return null
-
-        val spans = scan.spans
-        if (spans.size != oldEntries.size) return null
-        val insertionsBeforeOld = Array(oldEntries.size) { mutableListOf<SubtitleEntry>() }
-        val trailingInsertions = mutableListOf<SubtitleEntry>()
-        var followingOldIndex: Int? = null
-        val nextOldIndex = arrayOfNulls<Int>(newEntries.size)
-        for (index in newEntries.indices.reversed()) {
-            nextOldIndex[index] = followingOldIndex
-            oldIndexById[newEntries[index].stableId]?.let { followingOldIndex = it }
+        output.append(content, cursor, content.length)
+        if (newIndex < newEntries.size) {
+            if (output.isNotEmpty() && !output.endsWith("\n")) output.append(ending)
+            appendInsertions(newEntries.size)
         }
-        newEntries.forEachIndexed { newIndex, entry ->
-            if (entry.stableId in oldIndexById) return@forEachIndexed
-            val insertionPoint = nextOldIndex[newIndex]
-            if (insertionPoint == null) trailingInsertions += entry
-            else insertionsBeforeOld[insertionPoint] += entry
-        }
-        if (newEntries.isEmpty() && oldEntries.isEmpty()) return content
-
-        val replacementsByOldIndex = HashMap<Int, String>()
-        val renumberedByOldIndex = HashMap<Int, Int>()
-        for (oldIndex in oldEntries.indices) {
-            val span = spans[oldIndex] ?: return null
-            val newIndex = newIndexById[oldEntries[oldIndex].stableId] ?: continue
-            val old = oldEntries[oldIndex]
-            val new = newEntries[newIndex]
-            if (sameSerializedEntry(old, new)) continue
-            if (sameCueFields(old, new)) {
-                // Inserting/deleting a row only changes the sequence numbers of
-                // surviving cues. Retain their raw timeline/body bytes and avoid
-                // splitting/reparsing the entire suffix merely to change a digit.
-                if (!srtBodyMatches(content, span, old)) return null
-                renumberedByOldIndex[oldIndex] = new.index
-                continue
-            }
-            val block = splitLines(content.substring(span.start, span.endExclusive))
-            val timelineOffset = block.indexOfFirst { SrtSubtitleFormatHandler.parseTimeLine(it.text) != null }
-            if (timelineOffset < 0 ||
-                block.count { SrtSubtitleFormatHandler.parseTimeLine(it.text) != null } != 1 ||
-                !srtBodyMatches(block, timelineOffset, old)
-            ) return null
-            replacementsByOldIndex[oldIndex] = patchSrtCue(block, timelineOffset, old, new)
-        }
-        // Deleted blocks must also be one ordinary cue; otherwise a trailing NOTE/footer could
-        // be removed with the row. Keeping that case on the format handler path preserves it.
-        for (oldIndex in oldEntries.indices) {
-            if (oldEntries[oldIndex].stableId in newIndexById) continue
-            val span = spans[oldIndex] ?: return null
-            val block = splitLines(content.substring(span.start, span.endExclusive))
-            val timelineOffset = block.indexOfFirst { SrtSubtitleFormatHandler.parseTimeLine(it.text) != null }
-            if (timelineOffset < 0 ||
-                block.count { SrtSubtitleFormatHandler.parseTimeLine(it.text) != null } != 1 ||
-                !srtBodyMatches(block, timelineOffset, oldEntries[oldIndex])
-            ) return null
-        }
-
-        val ending = preferredEndingFromContent(content)
-        return buildString(content.length + trailingInsertions.sumOf { it.text.length + 48 }) {
-            var cursor = 0
-            oldEntries.indices.forEach { oldIndex ->
-                val span = spans[oldIndex] ?: return@forEach
-                append(content, cursor, span.start)
-                insertionsBeforeOld[oldIndex].forEach { append(appendSrtCue(it, ending)) }
-                val newIndex = newIndexById[oldEntries[oldIndex].stableId]
-                if (newIndex != null) {
-                    val patched = replacementsByOldIndex[oldIndex]
-                    if (patched != null) append(patched)
-                    else if (oldIndex in renumberedByOldIndex) {
-                        appendRenumberedSrtCue(content, span, renumberedByOldIndex.getValue(oldIndex))
-                    }
-                    else append(content, span.start, span.endExclusive)
-                }
-                cursor = span.endExclusive
-            }
-            append(content, cursor, content.length)
-            if (trailingInsertions.isNotEmpty()) {
-                if (isNotEmpty() && last() != '\n' && last() != '\r') append(ending)
-                trailingInsertions.forEach { append(appendSrtCue(it, ending)) }
-            }
-        }
+        return output.toString()
     }
 
-    /** Apply ordinary one-entry-per-cue VTT structure edits using raw cue blocks. */
-    private fun patchVttStructuralChange(
-        content: String,
-        oldEntries: List<SubtitleEntry>,
-        newEntries: List<SubtitleEntry>
-    ): String? {
-        if (haveSameStableOrder(oldEntries, newEntries) ||
-            content.lineSequence().any { it.contains("X-TIMESTAMP-MAP", ignoreCase = true) }
-        ) return null
-        val scan = scanCueSpans(content, targetIndices = null, vtt = true)
-        if (scan.cueCount != oldEntries.size) return null
-        if (oldEntries.isEmpty()) {
-            if (newEntries.isEmpty()) return content
-            val ending = preferredEndingFromContent(content)
-            return buildString(content.length + newEntries.sumOf { it.text.length + 48 }) {
-                append(content)
-                if (isNotEmpty() && !endsWith("\n")) append(ending)
-                newEntries.forEach { append(appendVttCue(it, ending)) }
-            }
-        }
-        val oldIndexById = oldEntries.mapIndexed { index, entry -> entry.stableId to index }.toMap()
-        val newIndexById = newEntries.mapIndexed { index, entry -> entry.stableId to index }.toMap()
-        val commonOldOrder = oldEntries.map { it.stableId }.filter { it in newIndexById }
-        val commonNewOrder = newEntries.map { it.stableId }.filter { it in oldIndexById }
-        if (oldIndexById.size != oldEntries.size || newIndexById.size != newEntries.size ||
-            commonOldOrder != commonNewOrder
-        ) return null
-
-        val spans = scan.spans
-        if (spans.size != oldEntries.size) return null
-        val insertionsBeforeOld = Array(oldEntries.size) { mutableListOf<SubtitleEntry>() }
-        val trailingInsertions = mutableListOf<SubtitleEntry>()
-        var followingOldIndex: Int? = null
-        val nextOldIndex = arrayOfNulls<Int>(newEntries.size)
-        for (index in newEntries.indices.reversed()) {
-            nextOldIndex[index] = followingOldIndex
-            oldIndexById[newEntries[index].stableId]?.let { followingOldIndex = it }
-        }
-        newEntries.forEachIndexed { newIndex, entry ->
-            if (entry.stableId in oldIndexById) return@forEachIndexed
-            val insertionPoint = nextOldIndex[newIndex]
-            if (insertionPoint == null) trailingInsertions += entry
-            else insertionsBeforeOld[insertionPoint] += entry
-        }
-        val lastCueEnd = spans[oldEntries.lastIndex]?.endExclusive ?: return null
-        if (trailingInsertions.isNotEmpty() && content.substring(lastCueEnd).any { !it.isWhitespace() }) {
-            // Keep NOTE/STYLE/REGION sections after the final cue. The full VTT handler knows
-            // their insertion boundary; a raw append would otherwise put the new cue inside a
-            // trailing NOTE block.
-            return null
-        }
-
-        val replacementsByOldIndex = HashMap<Int, String>()
-        for (oldIndex in oldEntries.indices) {
-            val span = spans[oldIndex] ?: return null
-            val newIndex = newIndexById[oldEntries[oldIndex].stableId] ?: continue
-            val old = oldEntries[oldIndex]
-            val new = newEntries[newIndex]
-            // WebVTT does not serialize the editor's row number at all.
-            if (sameCueFields(old, new)) continue
-            val block = splitLines(content.substring(span.start, span.endExclusive))
-            val timelineOffset = block.indexOfFirst { WebVttSubtitleFormatHandler.parseTimeLine(it.text) != null }
-            if (timelineOffset < 0 ||
-                block.count { WebVttSubtitleFormatHandler.parseTimeLine(it.text) != null } != 1 ||
-                !vttBodyMatches(block, timelineOffset, old)
-            ) return null
-            replacementsByOldIndex[oldIndex] = patchVttCue(block, timelineOffset, old, new)
-        }
-        for (oldIndex in oldEntries.indices) {
-            if (oldEntries[oldIndex].stableId in newIndexById) continue
-            val span = spans[oldIndex] ?: return null
-            val block = splitLines(content.substring(span.start, span.endExclusive))
-            val timelineOffset = block.indexOfFirst { WebVttSubtitleFormatHandler.parseTimeLine(it.text) != null }
-            if (timelineOffset < 0 ||
-                block.count { WebVttSubtitleFormatHandler.parseTimeLine(it.text) != null } != 1 ||
-                !vttBodyMatches(block, timelineOffset, oldEntries[oldIndex])
-            ) return null
-        }
-
-        val ending = preferredEndingFromContent(content)
-        return buildString(content.length + trailingInsertions.sumOf { it.text.length + 48 }) {
-            var cursor = 0
-            oldEntries.indices.forEach { oldIndex ->
-                val span = spans[oldIndex] ?: return@forEach
-                append(content, cursor, span.start)
-                insertionsBeforeOld[oldIndex].forEach { append(appendVttCue(it, ending)) }
-                val newIndex = newIndexById[oldEntries[oldIndex].stableId]
-                if (newIndex != null) {
-                    val patched = replacementsByOldIndex[oldIndex]
-                    if (patched != null) append(patched)
-                    else append(content, span.start, span.endExclusive)
-                }
-                cursor = span.endExclusive
-            }
-            append(content, cursor, content.length)
-            if (trailingInsertions.isNotEmpty()) {
-                if (isNotEmpty() && last() != '\n' && last() != '\r') append(ending)
-                trailingInsertions.forEach { append(appendVttCue(it, ending)) }
-            }
-        }
-    }
-
-    /** Patch one ordinary VTT cue locally; merged/word-timestamp cues use the existing fallback. */
     private fun patchSingleVttCue(
         content: String,
         oldEntries: List<SubtitleEntry>,
@@ -600,11 +496,7 @@ object SubtitleSourceSynchronizer {
         val bodyStart: Int = -1
     )
 
-    private data class RawCueScan(
-        val spans: Map<Int, RawCueSpan>,
-        val cueCount: Int,
-        val hasFrameTiming: Boolean
-    )
+    private data class RawCueScan(val cueCount: Int, val hasFrameTiming: Boolean)
 
     private data class RawReplacement(val start: Int, val endExclusive: Int, val text: String)
 
@@ -642,19 +534,22 @@ object SubtitleSourceSynchronizer {
         content: String,
         targetIndices: Set<Int>,
         vtt: Boolean
-    ): Map<Int, RawCueSpan> = if (targetIndices.isEmpty()) emptyMap()
-        else scanCueSpans(content, targetIndices, vtt).spans
+    ): Map<Int, RawCueSpan> {
+        if (targetIndices.isEmpty()) return emptyMap()
+        val spans = HashMap<Int, RawCueSpan>(targetIndices.size)
+        scanCueSpans(content, targetIndices, vtt) { index, span -> spans[index] = span }
+        return spans
+    }
 
-    /** A null target set collects every cue without allocating an all-indices set. */
-    private fun scanCueSpans(
+    private inline fun scanCueSpans(
         content: String,
         targetIndices: Set<Int>?,
-        vtt: Boolean
+        vtt: Boolean,
+        visit: (Int, RawCueSpan) -> Unit
     ): RawCueScan {
-        val spans = HashMap<Int, RawCueSpan>(targetIndices?.size ?: 16)
         var cursor = 0
         var cueIndex = 0
-        var activeIndex: Int? = null
+        var activeIndex = -1
         var activeStart = -1
         var activeTimelineStart = -1
         var activeBodyStart = -1
@@ -662,28 +557,36 @@ object SubtitleSourceSynchronizer {
         var candidatePrefixStart = -1
         var blankSinceTimeline = true
         while (cursor <= content.length) {
-            val lineEnd = content.indexOfAny(charArrayOf('\r', '\n'), cursor)
-                .takeIf { it >= 0 } ?: content.length
-            val line = content.substring(cursor, lineEnd)
-            val canonical = isCanonicalCueTimeline(line, vtt)
-            val srtTimeline = if (vtt || canonical || '>' !in line) null else SrtSubtitleFormatHandler.parseTimeLine(line)
-            val timeline = canonical || if (vtt) isCueTimeline(line, true) else srtTimeline != null
+            // Common SRT rows can be classified in place. Only unusual timestamps,
+            // non-canonical numbers and WebVTT prefix lines need a String.
+            var lineEnd = cursor
+            var hasArrow = false
+            while (lineEnd < content.length) {
+                val ch = content[lineEnd]
+                if (ch == '\r' || ch == '\n') break
+                if (ch == '>') hasArrow = true
+                lineEnd++
+            }
+            val canonical = hasArrow && isCanonicalCueTimeline(content, vtt, cursor, lineEnd)
+            val line = if (canonical || (!vtt && !hasArrow)) null else content.substring(cursor, lineEnd)
+            val srtTimeline = if (!vtt && line != null) SrtSubtitleFormatHandler.parseTimeLine(line) else null
+            val timeline = canonical || srtTimeline != null || (vtt && line != null && isCueTimeline(line, true))
             if (srtTimeline?.isFrameCandidate == true) hasFrameTiming = true
-            val trimmed = line.trimStart('\uFEFF').trim()
-            if (vtt && activeIndex != null && cueIndex > activeIndex &&
+            val trimmed = if (vtt && line != null) line.trimStart('\uFEFF').trim() else ""
+            if (vtt && activeIndex >= 0 &&
                 (trimmed == "NOTE" || trimmed.startsWith("NOTE ") ||
                     trimmed == "STYLE" || trimmed.startsWith("STYLE ") ||
                     trimmed == "REGION" || trimmed.startsWith("REGION "))
             ) {
-                spans[activeIndex] = RawCueSpan(activeStart, cursor, activeTimelineStart, activeBodyStart)
-                activeIndex = null
+                visit(activeIndex, RawCueSpan(activeStart, cursor, activeTimelineStart, activeBodyStart))
+                activeIndex = -1
                 activeStart = -1
             }
             if (timeline) {
-                val start = candidatePrefixStart.takeIf { it >= 0 } ?: cursor
-                activeIndex?.let { spans[it] = RawCueSpan(activeStart, start, activeTimelineStart, activeBodyStart) }
-                activeIndex = cueIndex.takeIf { targetIndices == null || it in targetIndices }
-                activeStart = if (activeIndex != null) start else -1
+                val start = if (candidatePrefixStart >= 0) candidatePrefixStart else cursor
+                if (activeIndex >= 0) visit(activeIndex, RawCueSpan(activeStart, start, activeTimelineStart, activeBodyStart))
+                activeIndex = if (targetIndices == null || cueIndex in targetIndices) cueIndex else -1
+                activeStart = start
                 activeTimelineStart = cursor
                 activeBodyStart = lineEnd + when {
                     lineEnd >= content.length -> 0
@@ -693,9 +596,9 @@ object SubtitleSourceSynchronizer {
                 cueIndex++
                 candidatePrefixStart = -1
                 blankSinceTimeline = false
-            } else if (line.isBlank()) {
+            } else if (cursor == lineEnd || (content[cursor].isWhitespace() && content.substring(cursor, lineEnd).isBlank())) {
                 blankSinceTimeline = true
-            } else if (!vtt && trimmed.toIntOrNull() != null) {
+            } else if (!vtt && isSequenceNumber(content, cursor, lineEnd)) {
                 candidatePrefixStart = cursor
                 blankSinceTimeline = false
             } else if (vtt && blankSinceTimeline && !trimmed.equals("WEBVTT", ignoreCase = true) &&
@@ -713,8 +616,19 @@ object SubtitleSourceSynchronizer {
             if (lineEnd >= content.length) break
             cursor = lineEnd + if (content[lineEnd] == '\r' && content.getOrNull(lineEnd + 1) == '\n') 2 else 1
         }
-        activeIndex?.let { spans[it] = RawCueSpan(activeStart, content.length, activeTimelineStart, activeBodyStart) }
-        return RawCueScan(spans, cueIndex, hasFrameTiming)
+        if (activeIndex >= 0) visit(activeIndex, RawCueSpan(activeStart, content.length, activeTimelineStart, activeBodyStart))
+        return RawCueScan(cueIndex, hasFrameTiming)
+    }
+
+    private fun isSequenceNumber(content: String, start: Int, end: Int): Boolean {
+        val first = content[start]
+        if (first in '0'..'9' && end - start <= 9) {
+            var next = start + 1
+            while (next < end && content[next] in '0'..'9') next++
+            if (next == end) return true
+        }
+        if (!first.isDigit() && first != '+' && first != '-' && first != '\uFEFF' && !first.isWhitespace()) return false
+        return content.substring(start, end).trimStart('\uFEFF').trim().toIntOrNull() != null
     }
 
     private fun findCueSpan(content: String, targetIndex: Int, vtt: Boolean): RawCueSpan? {
@@ -781,25 +695,27 @@ object SubtitleSourceSynchronizer {
     }
 
     /** Boundary scans need no timestamp objects for the ordinary fixed-width form. */
-    private fun isCanonicalCueTimeline(line: String, vtt: Boolean): Boolean {
-        if (line.length != 29 || line[2] != ':' || line[5] != ':' ||
-            line[19] != ':' || line[22] != ':' ||
-            line[8] != (if (vtt) '.' else ',') || line[25] != line[8] ||
-            !line.regionMatches(12, " --> ", 0, 5)
+    private fun isCanonicalCueTimeline(line: String, vtt: Boolean, start: Int = 0, end: Int = line.length): Boolean {
+        if (end - start != 29 || line[start + 2] != ':' || line[start + 5] != ':' ||
+            line[start + 19] != ':' || line[start + 22] != ':' ||
+            line[start + 8] != (if (vtt) '.' else ',') || line[start + 25] != line[start + 8] ||
+            !line.regionMatches(start + 12, " --> ", 0, 5)
         ) return false
-        for (index in line.indices) {
+        for (index in 0 until 29) {
             if (index == 2 || index == 5 || index == 8 || index in 12..16 ||
                 index == 19 || index == 22 || index == 25
             ) continue
-            if (line[index] !in '0'..'9') return false
+            if (line[start + index] !in '0'..'9') return false
         }
         return true
     }
 
     private fun isCueTimeline(line: String, vtt: Boolean): Boolean =
-        isCanonicalCueTimeline(line, vtt) || ('>' in line &&
-            if (vtt) WebVttSubtitleFormatHandler.parseTimeLine(line) != null
-            else SrtSubtitleFormatHandler.parseTimeLine(line) != null)
+        isCanonicalCueTimeline(line, vtt) || ('>' in line && isParsedTimeline(line, vtt))
+
+    private fun isParsedTimeline(line: String, vtt: Boolean): Boolean =
+        if (vtt) WebVttSubtitleFormatHandler.parseTimeLine(line) != null
+        else SrtSubtitleFormatHandler.parseTimeLine(line) != null
 
     private fun sameSerializedEntry(old: SubtitleEntry, new: SubtitleEntry): Boolean =
         old.index == new.index && sameCueFields(old, new)
@@ -835,6 +751,14 @@ object SubtitleSourceSynchronizer {
     private fun StringBuilder.appendRenumberedSrtCue(content: String, span: RawCueSpan, index: Int) {
         if (span.start >= span.timelineStart) {
             append(content, span.start, span.endExclusive)
+            return
+        }
+        var digitEnd = span.start
+        while (digitEnd < span.timelineStart && content[digitEnd] in '0'..'9') digitEnd++
+        if (digitEnd > span.start && digitEnd < span.timelineStart &&
+            (content[digitEnd] == '\r' || content[digitEnd] == '\n')
+        ) {
+            append(index).append(content, digitEnd, span.endExclusive)
             return
         }
         val lineEnd = content.indexOfAny(charArrayOf('\r', '\n'), span.start)

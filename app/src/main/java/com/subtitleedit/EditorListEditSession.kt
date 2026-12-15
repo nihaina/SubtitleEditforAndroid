@@ -4,11 +4,18 @@ import com.subtitleedit.editor.EditorSourceTextEdit
 import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.usecase.ApplySubtitleEditUseCase
 import com.subtitleedit.util.SubtitleParser
+import com.subtitleedit.util.SubtitleSplice
 import com.subtitleedit.util.SubtitleSourceSynchronizer
 import java.util.IdentityHashMap
 
 /** A structural splice, in the order in which the command applied it. */
 internal data class EditorListRangeChange(val start: Int, val removedCount: Int, val inserted: List<SubtitleEntry>)
+
+internal data class EditorListDelta(
+    val ranges: List<EditorListRangeChange>,
+    val splices: List<SubtitleSplice>,
+    val updatedPositions: Set<Int>
+)
 
 /** The UI consumes the same small changes used to commit the operation. */
 internal data class EditorListChange(
@@ -30,6 +37,7 @@ internal class EditorPreparedEntryList(private val source: List<SubtitleEntry>) 
     private val originals = IdentityHashMap<SubtitleEntry, SubtitleEntry>()
     private val owned = java.util.Collections.newSetFromMap(IdentityHashMap<SubtitleEntry, Boolean>())
     private val splices = mutableListOf<EditorListRangeChange>()
+    private var renumbered: Array<SubtitleEntry?>? = null
     private val timeConflictEntries = mutableMapOf<Long, SubtitleEntry>()
     var copiedEntryCount = 0
         private set
@@ -50,8 +58,19 @@ internal class EditorPreparedEntryList(private val source: List<SubtitleEntry>) 
     }
 
     fun renumberFrom(start: Int) {
+        // Numbering runs after all commands. Keep a positional reference to each
+        // surviving row instead of putting the whole suffix in two identity maps.
         for (index in start.coerceAtLeast(0) until size) {
-            if (get(index).index != index + 1) editableEntry(index).index = index + 1
+            val entry = get(index)
+            if (entry.index == index + 1) continue
+            if (entry in owned) {
+                entry.index = index + 1
+            } else {
+                val rows = renumbered ?: arrayOfNulls<SubtitleEntry>(size - index).also { renumbered = it }
+                rows[index - (size - rows.size)] = entry
+                mutableStructure()[index] = entry.copy(index = index + 1)
+                copiedEntryCount++
+            }
         }
     }
 
@@ -80,6 +99,23 @@ internal class EditorPreparedEntryList(private val source: List<SubtitleEntry>) 
         }
         if (combined == null) splices += splice
         else splices[splices.lastIndex] = combined
+    }
+
+    /** Local commands replace one range or remove disjoint ranges from right to left. */
+    fun structuralDelta(updatedPositions: Set<Int>): EditorListDelta? {
+        if (splices.isEmpty()) return null
+        var shift = 0
+        var previousEnd = -1
+        val result = ArrayList<SubtitleSplice>(splices.size)
+        for (range in splices.asReversed()) {
+            if (range.start <= previousEnd) return null
+            val splice = SubtitleSplice(range.start, range.removedCount, range.start + shift, range.inserted.size)
+            if (splice.oldEnd > source.size || splice.newEnd > size) return null
+            result.add(splice)
+            previousEnd = splice.oldEnd
+            shift += splice.inserted - splice.removed
+        }
+        return EditorListDelta(splices, result, updatedPositions)
     }
 
     override fun add(index: Int, element: SubtitleEntry) {
@@ -160,12 +196,13 @@ internal class EditorPreparedEntryList(private val source: List<SubtitleEntry>) 
 
     fun hasChanges(): Boolean = splices.isNotEmpty() || originals.any { (updated, original) -> updated != original }
 
-    fun changedFieldPositions(): Set<Int> = originals.mapNotNullTo(mutableSetOf()) { (updated, original) ->
-        val position = updated.index - 1
-        position.takeIf {
-            position in indices && get(position) === updated &&
-                (EditorEditHistory.hasEditableDifference(original, updated) ||
-                    original.endTimeModified != updated.endTimeModified)
+    fun changedFieldPositions(candidates: Set<Int>): Set<Int> {
+        if (originals.isEmpty()) return emptySet()
+        return candidates.filterTo(mutableSetOf()) { position ->
+            val updated = getOrNull(position) ?: return@filterTo false
+            val original = originals[updated] ?: return@filterTo false
+            EditorEditHistory.hasEditableDifference(original, updated) ||
+                original.endTimeModified != updated.endTimeModified
         }
     }
 
@@ -180,6 +217,10 @@ internal class EditorPreparedEntryList(private val source: List<SubtitleEntry>) 
     }
 
     fun commitTo(target: MutableList<SubtitleEntry>): List<EditorListRangeChange> {
+        renumbered?.let { rows ->
+            val start = size - rows.size
+            rows.forEachIndexed { offset, original -> if (original != null) original.index = start + offset + 1 }
+        }
         originals.forEach { (updated, original) ->
             if (updated != original) {
                 EditorDocumentOperations.updateFields(original, updated)
@@ -197,11 +238,11 @@ internal class EditorPreparedEntryList(private val source: List<SubtitleEntry>) 
 /** Prepares batch/structural edits before committing source, rows and history together. */
 internal class EditorListEditSession(
     private val state: EditorDocumentState,
-    private val recordList: (EditorEditHistory.ListState, EditorEditHistory.ListState, String, String) -> Unit,
+    private val recordList: (EditorEditHistory.ListState, EditorEditHistory.ListState, String, String, EditorListDelta?) -> Unit,
     private val recordSource: (EditorSourceTextEdit, String) -> Unit,
-    private val synchronizeSource: (
+    private val synchronizeSource: ((
         String, SubtitleParser.SubtitleFormat, List<SubtitleEntry>, List<SubtitleEntry>
-    ) -> String = SubtitleSourceSynchronizer::apply
+    ) -> String)? = null
 ) {
     private val applyEdit = ApplySubtitleEditUseCase()
 
@@ -224,11 +265,13 @@ internal class EditorListEditSession(
         if ((result.changedPositions.isEmpty() && !result.structureChanged) || !entries.hasChanges()) return null
         entries.firstStructuralPosition?.let(entries::renumberFrom)
 
+        val updatedPositions = entries.changedFieldPositions(result.changedPositions)
+        val delta = if (command is EditorCommand.ReplaceEntries) null else entries.structuralDelta(updatedPositions)
         val beforeSource = state.originalFileContent
-        val afterSource = synchronizeSource(beforeSource, state.currentFormat, current, entries)
+        val afterSource = synchronizeSource?.invoke(beforeSource, state.currentFormat, current, entries)
+            ?: SubtitleSourceSynchronizer.applySplices(beforeSource, state.currentFormat, current, entries, delta?.splices.orEmpty())
         val selection = if (selectedAfter.isEmpty()) emptySet() else {
-            val remainingIds = entries.mapTo(mutableSetOf()) { it.stableId }
-            selectedAfter.filterTo(mutableSetOf()) { it in remainingIds }
+            entries.mapNotNullTo(mutableSetOf()) { entry -> entry.stableId.takeIf { it in selectedAfter } }
         }
         if (sourceMode) {
             val edit = EditorSourceTextEdit.between(beforeSource, afterSource)
@@ -245,11 +288,11 @@ internal class EditorListEditSession(
                     baseline,
                     if (state.historyBaselineInitialized) state.historySelectionSnapshot else selectedIds.toSet()
                 ),
-                EditorEditHistory.ListState(entries, selection), beforeSource, afterSource
+                EditorEditHistory.ListState(entries, selection), beforeSource, afterSource,
+                delta?.takeIf { baseline == current }
             )
         }
 
-        val updatedPositions = entries.changedFieldPositions()
         val ranges = entries.commitTo(current)
         state.lastIndexedEntryCount = current.size
         state.originalFileContent = afterSource

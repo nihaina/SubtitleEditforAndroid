@@ -25,13 +25,8 @@ internal class EditorListHistorySession(
         val structureChanged = operation.added.isNotEmpty() || operation.deleted.isNotEmpty() || targetOrder != null
         val targets = operation.updated.map { update -> if (undo) update.before else update.after }
         val originalUpdates = linkedMapOf<Long, SubtitleEntry>()
-        val removeIds = (if (undo) operation.added else operation.deleted).mapTo(mutableSetOf()) { it.entry.stableId }
+        val removals = if (undo) operation.added else operation.deleted
         val positioned = (if (undo) operation.deleted else operation.added).sortedBy { it.position }
-        val boundaryIds = mutableSetOf<Long>()
-
-        fun rememberBoundary(position: Int) {
-            prepared.getOrNull(position)?.let { boundaryIds += it.stableId }
-        }
 
         if (targetOrder == null) {
             // Address a surviving row by its expected current position first. A structural
@@ -48,20 +43,14 @@ internal class EditorListHistorySession(
                     }
                 }
             }
-            if (removeIds.isNotEmpty()) {
-                for (position in prepared.indices.reversed()) {
-                    if (prepared[position].stableId in removeIds) {
-                        rememberBoundary(position - 1)
-                        rememberBoundary(position + 1)
-                        prepared.removeAt(position)
-                    }
-                }
-            }
-            positioned.forEach { item ->
-                val position = item.position.coerceIn(0, prepared.size)
-                rememberBoundary(position - 1)
-                rememberBoundary(position)
-                prepared.add(position, item.entry.copy())
+            removeRanges(prepared, removals)
+            var start = 0
+            while (start < positioned.size) {
+                var end = start + 1
+                while (end < positioned.size && positioned[end].position == positioned[end - 1].position + 1) end++
+                val position = positioned[start].position.coerceIn(0, prepared.size)
+                prepared.addAll(position, positioned.subList(start, end).map { it.entry.copy() })
+                start = end
             }
         } else {
             // Explicit reordering is the one history operation that needs a new reference
@@ -73,10 +62,9 @@ internal class EditorListHistorySession(
                     byId[target.stableId] = target
                 }
             }
-            removeIds.forEach(byId::remove)
+            removals.forEach { byId.remove(it.entry.stableId) }
             positioned.forEach { byId[it.entry.stableId] = it.entry }
             prepared.replaceEntries(targetOrder.mapNotNull { byId[it] })
-            boundaryIds += targetOrder
         }
         if (structureChanged) {
             // A local insertion/removal only detaches rows whose suffix numbering changes.
@@ -118,10 +106,6 @@ internal class EditorListHistorySession(
             if (undo) operation.beforeFooter.orEmpty() else operation.afterFooter.orEmpty()
         } else state.documentFooter
         val metadataChanged = header != state.documentHeader || footer != state.documentFooter
-        // Resolve after every splice: an earlier deletion may shift a later
-        // boundary by many rows. Only time-color payloads are needed there.
-        val timeConflictPositions = if (boundaryIds.isEmpty()) emptySet() else
-            prepared.indices.filterTo(mutableSetOf()) { prepared[it].stableId in boundaryIds }
         // All source parsing/patch validation has succeeded. Install only the prepared fields
         // and splices, preserving the live list and surviving row objects used by the views.
         val ranges = prepared.commitTo(current)
@@ -141,9 +125,28 @@ internal class EditorListHistorySession(
             ranges = ranges,
             updatedPositions = updatedPositions,
             documentMetadataChanged = metadataChanged,
-            timeConflictPositions = timeConflictPositions,
+            timeConflictPositions = if (targetOrder != null) current.indices.toSet() else prepared.timeConflictPositions(current),
             copiedEntryCount = prepared.copiedEntryCount
         )
+    }
+
+    private fun removeRanges(entries: EditorPreparedEntryList, removals: List<ListChange.IndexedEntry>) {
+        if (removals.isEmpty()) return
+        // Check all coordinates before moving any rows. A stale position only
+        // requires one fallback scan, even for a large selection.
+        val positions = if (removals.all { entries.getOrNull(it.position)?.stableId == it.entry.stableId }) {
+            removals.map { it.position }.sorted()
+        } else {
+            val ids = removals.mapTo(hashSetOf()) { it.entry.stableId }
+            entries.indices.filter { entries[it].stableId in ids }
+        }
+        var last = positions.lastIndex
+        while (last >= 0) {
+            val end = positions[last] + 1
+            while (last > 0 && positions[last - 1] == positions[last] - 1) last--
+            entries.removeEntries(positions[last], end)
+            last--
+        }
     }
 
     private fun findPosition(entries: List<SubtitleEntry>, stableId: Long, expectedPosition: Int): Int =

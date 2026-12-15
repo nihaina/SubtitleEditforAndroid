@@ -40,7 +40,7 @@ class EditorListConflictRefreshTest {
     ) {
         ActivityScenario.launch(EditorActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
-                invoke(activity, "parseContent", arrayOf(String::class.java, String::class.java), source, "test.srt")
+                activity.parseTestSubtitle(source, "test.srt")
             }
             await(scenario) { adapter(it).itemCount == originalCount }
 

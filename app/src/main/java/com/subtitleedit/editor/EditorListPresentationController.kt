@@ -19,13 +19,13 @@ internal class EditorListPresentationController(
         selectedStableIds: Set<Long>?,
         clearSelection: Boolean
     ): Set<Long> {
-        val currentIds = entries().mapTo(mutableSetOf()) { it.stableId }
-        return when {
-            selectedStableIds != null -> selectedStableIds.filterTo(mutableSetOf()) { it in currentIds }
-            selectedIndices != null -> selectedIndices.mapNotNullTo(mutableSetOf()) { entries().getOrNull(it)?.stableId }
-            clearSelection -> emptySet()
-            else -> selectedIds().filterTo(mutableSetOf()) { it in currentIds }
+        if (selectedStableIds == null) {
+            if (selectedIndices != null) return selectedIndices.mapNotNullTo(mutableSetOf()) { entries().getOrNull(it)?.stableId }
+            if (clearSelection) return emptySet()
         }
+        val requested = selectedStableIds ?: selectedIds()
+        if (requested.isEmpty()) return emptySet()
+        return entries().mapNotNullTo(mutableSetOf()) { entry -> entry.stableId.takeIf { it in requested } }
     }
 
     fun notifyPositions(positions: Iterable<Int>, includeNeighbors: Boolean = true, allowFullRefresh: Boolean = true) {

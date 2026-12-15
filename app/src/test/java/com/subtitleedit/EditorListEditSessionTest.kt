@@ -405,7 +405,7 @@ class EditorListEditSessionTest {
         var sourceHistoryCalls = 0
         val session = EditorListEditSession(
             state,
-            { _, _, _, _ -> listHistoryCalls++ },
+            { _, _, _, _, _ -> listHistoryCalls++ },
             { _, _ -> sourceHistoryCalls++ },
             { _, _, _, _ -> throw IllegalStateException("source patch failed") }
         )

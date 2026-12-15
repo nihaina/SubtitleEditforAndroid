@@ -71,8 +71,8 @@ class EditorIncrementalEditingTest {
                 val source = source(size)
                 scenario.onActivity { activity ->
                     activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    invoke(activity, "parseContent", arrayOf(String::class.java, String::class.java), source, "test.srt")
-                    invoke(activity, "enterSourceViewMode", arrayOf(kotlin.jvm.functions.Function0::class.java), null)
+                    activity.parseTestSubtitle(source, "test.srt")
+                    activity.enterTestSourceView()
                 }
                 idle()
                 scenario.onActivity { activity ->
@@ -158,7 +158,7 @@ class EditorIncrementalEditingTest {
         ActivityScenario.launch(EditorActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                invoke(activity, "parseContent", arrayOf(String::class.java, String::class.java), source(30), "test.srt")
+                activity.parseTestSubtitle(source(30), "test.srt")
             }
             idle()
             var fullRefreshes = 0
@@ -196,7 +196,7 @@ class EditorIncrementalEditingTest {
         ActivityScenario.launch(EditorActivity::class.java).use { scenario ->
             val originalSource = source(30)
             scenario.onActivity { activity ->
-                invoke(activity, "parseContent", arrayOf(String::class.java, String::class.java), originalSource, "test.srt")
+                activity.parseTestSubtitle(originalSource, "test.srt")
             }
             idle()
             var fullRefreshes = 0
@@ -259,7 +259,7 @@ class EditorIncrementalEditingTest {
         ActivityScenario.launch(EditorActivity::class.java).use { scenario ->
             val originalSource = source(30)
             scenario.onActivity { activity ->
-                invoke(activity, "parseContent", arrayOf(String::class.java, String::class.java), originalSource, "test.srt")
+                activity.parseTestSubtitle(originalSource, "test.srt")
             }
             idle()
             scenario.onActivity { activity ->
@@ -359,7 +359,7 @@ class EditorIncrementalEditingTest {
                 assertCommittedHistory(model)
 
                 model.markDocumentSaved()
-                invoke(activity, "enterSourceViewMode", arrayOf(kotlin.jvm.functions.Function0::class.java), null)
+                activity.enterTestSourceView()
             }
             idle()
             scenario.onActivity { activity ->
@@ -374,7 +374,7 @@ class EditorIncrementalEditingTest {
         ActivityScenario.launch(EditorActivity::class.java).use { scenario ->
             val originalSource = "\uFEFF" + source(30).replace("\n", "\r\n")
             scenario.onActivity { activity ->
-                invoke(activity, "parseContent", arrayOf(String::class.java, String::class.java), originalSource, "test.srt")
+                activity.parseTestSubtitle(originalSource, "test.srt")
             }
             idle()
             var fullRefreshes = 0
@@ -432,8 +432,8 @@ class EditorIncrementalEditingTest {
         ActivityScenario.launch(EditorActivity::class.java).use { scenario ->
             samples.forEach { (original, fileName, marker) ->
                 scenario.onActivity { activity ->
-                    invoke(activity, "parseContent", arrayOf(String::class.java, String::class.java), original, fileName)
-                    invoke(activity, "enterSourceViewMode", arrayOf(kotlin.jvm.functions.Function0::class.java), null)
+                    activity.parseTestSubtitle(original, fileName)
+                    activity.enterTestSourceView()
                 }
                 idle()
                 scenario.onActivity { activity ->
@@ -476,8 +476,8 @@ class EditorIncrementalEditingTest {
             "second-id\r\n00:00:03.000 --> 00:00:04.000\r\nsecond\r\n"
         ActivityScenario.launch(EditorActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
-                invoke(activity, "parseContent", arrayOf(String::class.java, String::class.java), original, "test.vtt")
-                invoke(activity, "enterSourceViewMode", arrayOf(kotlin.jvm.functions.Function0::class.java), null)
+                activity.parseTestSubtitle(original, "test.vtt")
+                activity.enterTestSourceView()
             }
             idle()
             scenario.onActivity { activity ->
@@ -517,8 +517,8 @@ class EditorIncrementalEditingTest {
         val original = "\uFEFFWEBVTT\r\n\r\nfirst-id\r\n00:00:01.000 --> 00:00:02.000\r\nbody\r\n"
         ActivityScenario.launch(EditorActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
-                invoke(activity, "parseContent", arrayOf(String::class.java, String::class.java), original, "test.vtt")
-                invoke(activity, "enterSourceViewMode", arrayOf(kotlin.jvm.functions.Function0::class.java), null)
+                activity.parseTestSubtitle(original, "test.vtt")
+                activity.enterTestSourceView()
             }
             idle()
             scenario.onActivity { activity ->

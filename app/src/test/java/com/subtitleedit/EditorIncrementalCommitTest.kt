@@ -1,10 +1,138 @@
 package com.subtitleedit
 
+import com.subtitleedit.editor.EditorHistoryDescriptionFormatter
 import com.subtitleedit.model.SubtitleEntry
+import com.subtitleedit.util.SubtitleParser
+import com.subtitleedit.util.SubtitleSourceSynchronizer
 import org.junit.Assert.*
 import org.junit.Test
 
 class EditorIncrementalCommitTest {
+    @Test fun localHistoryMatchesTheFullDiffIncludingSelectionsAndShiftedEdits() {
+        val commands = listOf(
+            EditorCommand.Insert(0, listOf(SubtitleEntry(text = "first"), SubtitleEntry(text = "second"))),
+            EditorCommand.Insert(12, listOf(SubtitleEntry(text = "last"))),
+            EditorCommand.Delete(setOf(0, 3, 4, 8, 11)),
+            EditorCommand.UpdateTexts(listOf(0 to "a", 1 to "", 2 to "", 4 to "b", 6 to "", 9 to "c")),
+            EditorCommand.Split(5, 1500, "left", "right"),
+            EditorCommand.Merge(listOf(3, 4, 5)),
+            EditorCommand.PasteToSelection(listOf(1, 5), listOf("x", "y", "z", "extra"))
+        )
+        for (command in commands) {
+            val model = loaded(12)
+            val old = model.subtitleEntries.map { it.copy() }
+            val selected = old.mapTo(linkedSetOf()) { it.stableId }
+            val before = EditorEditHistory.ListState(old, selected)
+            val source = model.originalFileContent
+            model.setHistoryBaseline(before, source, true)
+            val requested = setOf(old[9].stableId, old[1].stableId)
+            val result = model.commitListEdit(command, selected, requested)!!
+            val after = EditorEditHistory.ListState(model.subtitleEntries, result.selectedIds)
+            val diff = EditorEditHistory.difference(before, after)
+            val expectedSource = SubtitleSourceSynchronizer.apply(source, model.currentFormat, old, after.entries)
+            val expected = EditorEditHistory.Operation.ListChange.fromStates(
+                before, after, EditorHistoryDescriptionFormatter.describeListStateChange(diff), source, expectedSource
+            )
+            assertEquals(command.toString(), expectedSource, model.originalFileContent)
+            assertEquals(command.toString(), expected, model.peekUndo())
+            assertEquals(after.entries, model.historyEntriesSnapshot)
+            assertEquals(after.entries, model.document.value.entries)
+            after.entries.forEachIndexed { i, row ->
+                assertNotSame(row, model.historyEntriesSnapshot[i])
+                assertNotSame(row, model.document.value.entries[i])
+            }
+        }
+    }
+
+    @Test fun staleHistoryCoordinatesRemoveOnlyTheExpectedIdsAndGroupAdjacentRows() {
+        val model = loaded(10)
+        val entries = model.subtitleEntries.toList()
+        val operation = EditorEditHistory.Operation.ListChange(
+            added = listOf(2, 3, 4, 8).map { i ->
+                EditorEditHistory.Operation.ListChange.IndexedEntry(i - 1, entries[i].copy())
+            }
+        )
+        val undone = model.executeHistoryCommand(operation, undo = true)
+        assertEquals(listOf(8 to 1, 2 to 3), undone.ranges.map { it.start to it.removedCount })
+        assertEquals(listOf(0, 1, 5, 6, 7, 9).map { entries[it] }, model.subtitleEntries)
+        assertEquals(setOf(1, 2, 4, 5), undone.timeConflictPositions)
+    }
+
+    @Test fun structuralEditRetainsEarlierUnrecordedFieldsWhenTheBaselineIsStale() {
+        val model = loaded(5)
+        model.subtitleEntries[1].text = "pending"
+        model.commitListEdit(EditorCommand.Delete(setOf(3)), emptySet())!!
+        val history = model.peekUndo() as EditorEditHistory.Operation.ListChange
+        assertEquals("row 1", history.updated.single().before.text)
+        assertEquals("pending", history.updated.single().after.text)
+        assertEquals("row 3", history.deleted.single().entry.text)
+        assertEquals(model.subtitleEntries, model.historyEntriesSnapshot)
+        assertEquals(model.subtitleEntries, model.document.value.entries)
+    }
+
+    @Test fun structuralSourceFailureDoesNotRenumberOrPublishAnySurvivors() {
+        val model = loaded(20)
+        val rows = model.subtitleEntries.map { it.copy() }
+        val original = model.originalFileContent
+        val published = model.document.value
+        val session = EditorListEditSession(
+            model.documentState,
+            { _, _, _, _, _ -> fail("Must validate the source before recording history") },
+            { _, _ -> fail("Unexpected source history") },
+            { _, _, old, new ->
+                assertEquals(18, new.last().index)
+                assertEquals(20, old.last().index)
+                error("cannot synchronize")
+            }
+        )
+        assertThrows(IllegalStateException::class.java) { session.commit(EditorCommand.Delete(setOf(1, 4)), emptySet()) }
+        assertEquals(rows, model.subtitleEntries)
+        assertEquals(rows, model.historyEntriesSnapshot)
+        assertSame(published, model.document.value)
+        assertEquals(original, model.originalFileContent)
+        assertNull(model.peekUndo())
+        assertFalse(model.hasUnsavedChanges)
+    }
+
+    @Test fun structuralVttFallbackPreservesTheTimeMapAndTrailingNotesAcrossUndo() {
+        val source = "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:900000\n\n" +
+            "00:01.000 --> 00:02.000\nOld\n\nNOTE footer\nretained"
+        val model = EditorViewModel()
+        model.loadSubtitleContent(source, "test.vtt")
+        model.setHistoryBaseline(EditorEditHistory.ListState(model.subtitleEntries, emptySet()), source, true)
+        val inserted = SubtitleEntry(startTime = 13_000, endTime = 14_000, text = "New")
+        model.commitListEdit(EditorCommand.Insert(1, listOf(inserted)), emptySet())!!
+        val edited = model.originalFileContent
+        assertTrue(edited.contains("NOTE footer\nretained"))
+        assertTrue(edited.contains("X-TIMESTAMP-MAP"))
+        assertEquals(listOf("Old" to 11_000L, "New" to 13_000L), SubtitleParser.parseVTT(edited).map { it.text to it.startTime })
+        assertTrue(model.undo(false) { op, undo -> model.executeHistoryCommand(op, undo) })
+        assertEquals(source, model.originalFileContent)
+        assertTrue(model.redo(false) { op, undo -> model.executeHistoryCommand(op, undo) })
+        assertEquals(edited, model.originalFileContent)
+    }
+
+    @Test fun rawSequenceFormattingAndNonSequentialPrefixSurviveStructuralHistory() {
+        val model = EditorViewModel()
+        val source = "\uFEFF99\r\n00:00:01,000 --> 00:00:02,000\r\none\r\n\r\n" +
+            "  22  \r\n00:00:03,000 --> 00:00:04,000\r\ntwo\r\n\r\n"
+        model.loadSubtitleContent(source, "test.srt")
+        model.setHistoryBaseline(EditorEditHistory.ListState(model.subtitleEntries, emptySet()), source, true)
+        val oldSnapshot = model.document.value
+        val after = model.commitListEdit(EditorCommand.PasteAt(0, listOf("edit", "new")), emptySet())!!
+        assertEquals(setOf(0), after.updatedPositions)
+        val patched = model.originalFileContent
+        assertTrue(patched.startsWith("\uFEFF99\r\n"))
+        assertTrue(patched.contains("  3  \r\n00:00:03,000 --> 00:00:04,000\r\ntwo\r\n"))
+        assertEquals("one", oldSnapshot.entries.first().text)
+        assertTrue(model.undo(false) { op, undo -> model.executeHistoryCommand(op, undo) })
+        assertEquals(source, model.originalFileContent)
+        assertEquals("one", model.subtitleEntries.first().text)
+        assertTrue(model.redo(false) { op, undo -> model.executeHistoryCommand(op, undo) })
+        assertEquals(patched, model.originalFileContent)
+        assertEquals(model.subtitleEntries, model.document.value.entries)
+    }
+
     @Test fun oneRowBatchPreparesOnlyOneWritableRowAndNeverReplacesTheLiveList() {
         val model = loaded(10_000)
         val originalList = model.subtitleEntries
@@ -49,7 +177,7 @@ class EditorIncrementalCommitTest {
         val live = model.subtitleEntries
         val before = live[50].copy()
         var calls = 0
-        val session = EditorListEditSession(model.documentState, { _, _, _, _ -> }, { _, _ -> },
+        val session = EditorListEditSession(model.documentState, { _, _, _, _, _ -> }, { _, _ -> },
             synchronizeSource = { source, _, old, updated ->
                 calls++
                 assertEquals(before, live[50])

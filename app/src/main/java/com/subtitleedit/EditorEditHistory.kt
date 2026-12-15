@@ -40,6 +40,59 @@ internal class EditorEditHistory {
             )
 
             companion object {
+                /** The prepared command already knows which rows moved, disappeared or changed. */
+                fun fromDelta(
+                    before: ListState,
+                    after: ListState,
+                    delta: EditorListDelta,
+                    beforeSource: String,
+                    afterSource: String,
+                    describe: (ListDifference) -> String
+                ): ListChange {
+                    val added = mutableListOf<IndexedEntry>()
+                    val deleted = mutableListOf<IndexedEntry>()
+                    for (splice in delta.splices) {
+                        for (i in splice.oldStart until splice.oldEnd) deleted += IndexedEntry(i, before.entries[i].copy())
+                        for (i in splice.newStart until splice.newEnd) added += IndexedEntry(i, after.entries[i].copy())
+                    }
+                    var next = 0
+                    var shift = 0
+                    val updated = delta.updatedPositions.sorted().mapNotNull { position ->
+                        while (next < delta.splices.size && delta.splices[next].newEnd <= position) {
+                            val splice = delta.splices[next++]
+                            shift += splice.inserted - splice.removed
+                        }
+                        val oldPosition = position - shift
+                        val old = before.entries[oldPosition]
+                        val new = after.entries[position]
+                        if (hasEditableDifference(old, new)) EntryUpdate(oldPosition, position, old.copy(), new.copy())
+                        else null
+                    }
+                    val selected = after.selectedIds - before.selectedIds
+                    val deselected = before.selectedIds - after.selectedIds
+                    // Descriptions follow document order, including removed selections last.
+                    val selectedOrder = mutableListOf<Long>()
+                    val deselectedOrder = mutableListOf<Long>()
+                    if (selected.isNotEmpty() || deselected.isNotEmpty()) {
+                        for (row in after.entries) {
+                            if (row.stableId in selected) selectedOrder += row.stableId
+                            if (row.stableId in deselected) deselectedOrder += row.stableId
+                        }
+                        for (row in deleted) {
+                            if (row.entry.stableId in deselected) deselectedOrder += row.entry.stableId
+                        }
+                    }
+                    return ListChange(
+                        added = added, deleted = deleted, updated = updated,
+                        selected = selected, deselected = deselected,
+                        sourceEdit = if (beforeSource == afterSource) null else EditorSourceTextEdit.between(beforeSource, afterSource),
+                        description = describe(ListDifference(
+                            deleted.map { it.entry }, added.map { it.entry }, updated.map { it.before to it.after },
+                            selectedOrder, deselectedOrder, orderChanged = true
+                        ))
+                    )
+                }
+
                 fun fromStates(
                     before: ListState,
                     after: ListState,

@@ -123,6 +123,7 @@ class SubtitleAdapter(
     }
 
     fun getSelectedPositions(): Set<Int> {
+        if (selectedEntries.isEmpty()) return emptySet()
         // 单次扫描当前列表。逐个对 selectedEntries 调用 indexOfFirst 会在全选大文件时退化为 O(n²)。
         return currentList.mapIndexedNotNullTo(mutableSetOf()) { index, entry ->
             index.takeIf { selectedEntries.contains(entry) }
@@ -172,10 +173,11 @@ class SubtitleAdapter(
     }
 
     fun setSelectionByStableIds(ids: Set<Long>) {
+        if (ids.isEmpty()) return setSelectionByIndices(emptySet())
         setSelectionByIndices(
-            currentList.mapIndexedNotNull { index, entry ->
+            currentList.mapIndexedNotNullTo(mutableSetOf()) { index, entry ->
                 index.takeIf { entry.stableId in ids }
-            }.toSet()
+            }
         )
     }
 
