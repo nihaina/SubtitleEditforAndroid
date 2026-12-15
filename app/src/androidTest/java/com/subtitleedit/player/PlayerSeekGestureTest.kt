@@ -64,6 +64,115 @@ class PlayerSeekGestureTest {
         }
     }
 
+    @Test fun draggingToFloatingActionsDoesNotSeekUntilTheTimeDialogIsConfirmed() {
+        Fixture().use { fixture ->
+            val audio = File(fixture.root, "seek.wav").apply { writeBytes(silenceWav()) }
+            openPlayer(audio).use { session ->
+                session.pauseAt(5_000L)
+                val model = session.model
+                fun dragToAction(tag: String): Long {
+                    val slider = requiredBounds("player-seek")
+                    val downTime = SystemClock.uptimeMillis()
+                    var point = Point(slider.left + slider.width() * 0.25f, slider.exactCenterY())
+                    injectTouch(downTime, MotionEvent.ACTION_DOWN, point)
+                    try {
+                        // The slider's accessibility bounds can extend asymmetrically past its track.
+                        moveFinger(downTime, point, Point(session.viewport().exactCenterX(), slider.exactCenterY())) { point = it }
+                        awaitState(model, "preview at midpoint") { abs((it.seekPreviewMs ?: 0L) - 20_000L) < 200L }
+                        val action = requiredBounds(tag)
+                        assertTrue("Seek actions should float above the track", action.bottom <= slider.top)
+                        moveFinger(downTime, point, Point(action.exactCenterX(), action.exactCenterY())) { point = it }
+                        awaitState(model, "preview follows the finger over $tag") {
+                            val preview = it.seekPreviewMs ?: return@awaitState false
+                            if (tag == "player-seek-jump") preview < 20_000L else preview > 20_000L
+                        }
+                        val held = state(model)
+                        assertTrue(abs(held.positionMs - 5_000L) < 200L)
+                        return requireNotNull(held.seekPreviewMs)
+                    } finally {
+                        injectTouch(downTime, MotionEvent.ACTION_UP, point)
+                    }
+                }
+
+                dragToAction("player-seek-cancel")
+                assertUnchangedPosition(model, 5_000L, "Cancel discards preview")
+                val preview = dragToAction("player-seek-jump")
+                val expected = (preview + 500L) / 1000L * 1000L
+                assertUnchangedPosition(model, 5_000L, "The dialog must defer seeking")
+                confirmSeekTime()
+                awaitState(model, "confirmed precise seek") {
+                    it.seekPreviewMs == null && !it.playing && abs(it.positionMs - expected) < 200L
+                }
+            }
+        }
+    }
+
+    private fun confirmSeekTime() {
+        // Wait until the IME finishes repositioning the dialog before taking tap coordinates.
+        requiredBounds("player-seek-confirm")
+        automation.waitForIdle(400L, 5_000L)
+        val button = requiredBounds("player-seek-confirm")
+        val tap = Point(button.exactCenterX(), button.exactCenterY())
+        val time = SystemClock.uptimeMillis()
+        injectTouch(time, MotionEvent.ACTION_DOWN, tap)
+        injectTouch(time, MotionEvent.ACTION_UP, tap)
+    }
+
+    @Test fun videoSwipesOfferActionsWithVisibleAndHiddenControls() {
+        Fixture().use { fixture ->
+            fixture.enableSwipeSeek()
+            openPlayer(fixture.createVideo()).use { session ->
+                val model = session.model
+                session.pauseAt(16_000L)
+                val area = session.viewport()
+                val y = (requiredBounds("player-top-overlay").bottom + requiredBounds("player-bottom-overlay").top) / 2f
+                fun swipeToAction(cancel: Boolean): Long {
+                    val time = SystemClock.uptimeMillis()
+                    var point = Point(area.left + area.width() * (if (cancel) 0.35f else 0.65f), y)
+                    injectTouch(time, MotionEvent.ACTION_DOWN, point)
+                    try {
+                        moveFinger(time, point, Point(area.exactCenterX(), y)) { point = it }
+                        awaitState(model, "video horizontal preview") { it.seekPreviewMs != null }
+                        val jumpButton = requiredBounds("player-seek-jump")
+                        val cancelButton = requiredBounds("player-seek-cancel")
+                        assertTrue(jumpButton.right < cancelButton.left)
+                        val first = if (cancel) jumpButton else cancelButton
+                        val last = if (cancel) cancelButton else jumpButton
+                        val middle = requireNotNull(state(model).seekPreviewMs)
+                        moveFinger(time, point, Point(first.exactCenterX(), first.exactCenterY())) { point = it }
+                        awaitState(model, "preview follows first action") {
+                            val value = it.seekPreviewMs ?: return@awaitState false
+                            if (cancel) value < middle else value > middle
+                        }
+                        moveFinger(time, point, Point(last.exactCenterX(), last.exactCenterY())) { point = it }
+                        awaitState(model, "preview follows second action") {
+                            val value = it.seekPreviewMs ?: return@awaitState false
+                            if (cancel) value > middle else value < middle
+                        }
+                        assertNull(boundsOrNull("player-seek-confirm"))
+                        assertTrue(abs(state(model).positionMs - 16_000L) < 200L)
+                        return requireNotNull(state(model).seekPreviewMs)
+                    } finally {
+                        injectTouch(time, MotionEvent.ACTION_UP, point)
+                    }
+                }
+                swipeToAction(cancel = true)
+                assertUnchangedPosition(model, 16_000L, "Video swipe cancellation")
+                await("actions disappear on release") { boundsOrNull("player-seek-cancel") == null }
+                onMain { model.setControlsVisible(false) }
+                await("controls hidden") { boundsOrNull("player-play") == null }
+                val preview = swipeToAction(cancel = false)
+                assertUnchangedPosition(model, 16_000L, "Precise seek waits for confirmation")
+                assertFalse(state(model).controlsVisible)
+                confirmSeekTime()
+                val expected = (preview + 500L) / 1000L * 1000L
+                awaitState(model, "confirmed video seek") {
+                    it.seekPreviewMs == null && !it.playing && abs(it.positionMs - expected) < 200L
+                }
+            }
+        }
+    }
+
     @Test fun videoSwipeMustStartOutsideMasksAndContinuesWhenEnteringOrReleasingInside() {
         Fixture().use { fixture ->
             openPlayer(fixture.createVideo()).use { session ->
@@ -204,16 +313,20 @@ class PlayerSeekGestureTest {
         injectTouch(downTime, MotionEvent.ACTION_DOWN, points.first())
         try {
             points.zipWithNext().forEach { (from, to) ->
-                repeat(14) { step ->
-                    Thread.sleep(18L)
-                    val fraction = (step + 1) / 14f
-                    injectTouch(downTime, MotionEvent.ACTION_MOVE,
-                        Point(from.x + (to.x - from.x) * fraction, from.y + (to.y - from.y) * fraction))
-                    afterMove()
-                }
+                moveFinger(downTime, from, to) { afterMove() }
             }
         } finally {
             injectTouch(downTime, MotionEvent.ACTION_UP, releaseAt)
+        }
+    }
+
+    private fun moveFinger(downTime: Long, from: Point, to: Point, afterMove: (Point) -> Unit) {
+        repeat(14) { step ->
+            Thread.sleep(18L)
+            val fraction = (step + 1) / 14f
+            val point = Point(from.x + (to.x - from.x) * fraction, from.y + (to.y - from.y) * fraction)
+            injectTouch(downTime, MotionEvent.ACTION_MOVE, point)
+            afterMove(point)
         }
     }
 
@@ -316,7 +429,12 @@ class PlayerSeekGestureTest {
 
     private fun requiredBounds(tag: String): Rect {
         var bounds: Rect? = null
-        await("visible $tag") { bounds = boundsOrNull(tag); bounds != null }
+        await("visible $tag") {
+            // The floating targets join the Compose tree during the same touch sequence.
+            if (android.os.Build.VERSION.SDK_INT >= 34 && tag.startsWith("player-seek-")) automation.clearCache()
+            bounds = boundsOrNull(tag)
+            bounds != null
+        }
         return requireNotNull(bounds)
     }
     private fun boundsOrNull(tag: String): Rect? {

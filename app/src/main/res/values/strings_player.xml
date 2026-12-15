@@ -49,6 +49,14 @@
     <string name="player_next">下一首</string>
     <string name="player_seek_back">后退 15 秒</string>
     <string name="player_seek_forward">前进 15 秒</string>
+    <string name="player_seek_jump">跳转</string>
+    <string name="player_seek_go_to">前往</string>
+    <string name="player_seek_hours">小时</string>
+    <string name="player_seek_minutes">分钟</string>
+    <string name="player_seek_seconds">秒</string>
+    <string name="player_seek_range_error">分钟和秒数应在 0 到 59 之间</string>
+    <string name="player_seek_duration_error">时间不能超过 %1$s</string>
+    <string name="player_seek_confirm">确定</string>
     <string name="player_queue_end">列表播放完毕</string>
     <string name="player_queue_position">第 %1$d 首 / 共 %2$d 首</string>
     <string name="player_volume_percent">音量 %1$d%%</string>

@@ -177,6 +177,10 @@ internal fun PlayerScreen(
     val currentAudioEdge by rememberUpdatedState(audioEdgeBounds)
     val currentVideoEdge by rememberUpdatedState(videoEdgeBounds)
     val currentGestureOrigin by rememberUpdatedState(gestureOrigin)
+    val entryId = state.currentTrack?.queueEntryId
+    val swipeSeek = if (acceptsInput && state.isVideo && state.ready && state.durationMs > 0 && !state.controlsLocked) {
+        key(entryId) { rememberPlayerSeekActions() }
+    } else null
     val collapseGestureHeightPx = with(density) { if (embedded) 112.dp.toPx() else 0f }
     var videoLockActivity by remember(state.currentTrack?.path) { mutableStateOf(0L) }
     var audioRestoreActivity by remember(state.currentTrack?.path) { mutableStateOf(0L) }
@@ -226,11 +230,15 @@ internal fun PlayerScreen(
                         }
                     })
                 .pointerInput(state.currentTrack?.path, state.showsVideo, state.durationMs, state.controlsLocked,
-                    acceptsInput, collapseGestureHeightPx, brightness, videoSwipe) {
+                    acceptsInput, collapseGestureHeightPx, brightness, videoSwipe, swipeSeek) {
                     if (!acceptsInput) return@pointerInput
                     var action = PlayerDragAction.NONE
                     var lastVolumeHapticAt = 0L
                     val steps = PlayerSwipeSteps()
+                    fun cancelSwipeSeek() {
+                        swipeSeek?.reset()
+                        viewModel.clearSeekPreview()
+                    }
                     fun outsideOverlays(position: Offset): Boolean {
                         val point = position + currentGestureOrigin
                         return currentTopOverlay?.contains(point) != true &&
@@ -260,7 +268,7 @@ internal fun PlayerScreen(
                                         videoSwipe.topAction == PlayerSwipeAction.SPEED &&
                                         down.position.y < size.height * videoSwipe.topHeightPercent / 100f -> PlayerDragAction.SPEED_HORIZONTAL
                                     !outsideCollapse -> PlayerDragAction.NONE
-                                    horizontal && current.isVideo && current.ready && (!current.showsVideo || videoSwipe.seekEnabled) -> PlayerDragAction.SEEK
+                                    horizontal && swipeSeek != null && (!current.showsVideo || videoSwipe.seekEnabled) -> PlayerDragAction.SEEK
                                     horizontal -> PlayerDragAction.NONE
                                     current.showsVideo -> {
                                         when (region) {
@@ -274,24 +282,38 @@ internal fun PlayerScreen(
                                     else -> PlayerDragAction.NONE
                                 }
                                 when (action) {
+                                    PlayerDragAction.SEEK -> {
+                                        val controlsTop = currentBottomOverlay?.top?.minus(currentGestureOrigin.y)
+                                        val bottom = controlsTop ?: (size.height - 32.dp.toPx())
+                                        val defaultY = bottom - 40.dp.toPx()
+                                        // Keep an ordinary horizontal swipe clear of the buttons.
+                                        val y = if (abs(down.position.y - defaultY) < 40.dp.toPx()) {
+                                            defaultY - 72.dp.toPx()
+                                        } else defaultY
+                                        swipeSeek?.begin(Offset(size.width / 2f, y.coerceAtLeast(24.dp.toPx())))
+                                    }
                                     PlayerDragAction.BRIGHTNESS -> brightness?.begin()
                                     PlayerDragAction.VOLUME -> viewModel.beginVolumeGesture()
                                     else -> Unit
                                 }
                             },
-                            onDragEnd = {
+                            onDragEnd = { up ->
                                 if (action == PlayerDragAction.BRIGHTNESS) savePlayerBrightness()
                                 if (action == PlayerDragAction.VOLUME) viewModel.endVolumeGesture(completed = true)
                                 if (action == PlayerDragAction.SEEK) {
-                                    viewModel.state.value.seekPreviewMs?.let { viewModel.seekTo(it) }
-                                    viewModel.clearSeekPreview()
+                                    val current = viewModel.state.value
+                                    val target = current.seekPreviewMs
+                                    if (swipeSeek != null && target != null && current.currentTrack?.queueEntryId == entryId &&
+                                        current.ready && !current.controlsLocked) {
+                                        swipeSeek.release(up.position, target, { viewModel.seekTo(it) }, viewModel::clearSeekPreview)
+                                    } else cancelSwipeSeek()
                                 }
                                 action = PlayerDragAction.NONE
                             },
                             onDragCancel = {
                                 if (action == PlayerDragAction.BRIGHTNESS) savePlayerBrightness()
                                 if (action == PlayerDragAction.VOLUME) viewModel.endVolumeGesture()
-                                if (action == PlayerDragAction.SEEK) viewModel.clearSeekPreview()
+                                if (action == PlayerDragAction.SEEK) cancelSwipeSeek()
                                 action = PlayerDragAction.NONE
                             }
                         ) { change, amount ->
@@ -302,6 +324,7 @@ internal fun PlayerScreen(
                             }
                             when (action) {
                                 PlayerDragAction.SEEK -> if (current.durationMs > 0 && size.width > 0) {
+                                    swipeSeek?.move(change.position)
                                     val sensitivity = if (current.showsVideo) videoSwipe.seekSensitivityPercent / 100f else 1f
                                     val delta = (amount.x / size.width * current.durationMs * 1.6f * sensitivity).toLong()
                                     val base = current.seekPreviewMs ?: current.positionMs
@@ -346,7 +369,7 @@ internal fun PlayerScreen(
                     } finally {
                         if (action == PlayerDragAction.BRIGHTNESS) savePlayerBrightness()
                         if (action == PlayerDragAction.VOLUME) viewModel.endVolumeGesture()
-                        if (action == PlayerDragAction.SEEK) viewModel.clearSeekPreview()
+                        if (action == PlayerDragAction.SEEK) cancelSwipeSeek()
                     }
                 }
                 .pointerInput(state.currentTrack?.path, acceptsInput) {
@@ -501,7 +524,14 @@ internal fun PlayerScreen(
                     bottomOverlayBounds = it
                     if (it != null) expandedAudioBottomInset = playerHeightPx - it.top + gestureOrigin.y
                 }) {
-                    PlayerControls(state, viewModel, landscape)
+                    PlayerControls(state, viewModel, landscape, acceptsInput)
+                }
+            }
+
+            if (swipeSeek != null) {
+                PlayerSeekActionsOverlay(swipeSeek, video = true, durationMs = state.durationMs) { target ->
+                    val current = viewModel.state.value
+                    if (current.ready && current.currentTrack?.queueEntryId == entryId) viewModel.seekTo(target)
                 }
             }
 
@@ -766,7 +796,12 @@ private fun PlayerTopBar(
 }
 
 @Composable
-private fun PlayerControls(state: PlayerUiState, viewModel: PlayerViewModel, landscape: Boolean) {
+private fun PlayerControls(
+    state: PlayerUiState,
+    viewModel: PlayerViewModel,
+    landscape: Boolean,
+    acceptsInput: Boolean = false
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -806,14 +841,17 @@ private fun PlayerControls(state: PlayerUiState, viewModel: PlayerViewModel, lan
                 PlayerLyricsSource(state, viewModel, Modifier.fillMaxWidth(0.55f))
             }
         }
+        val entryId = state.currentTrack?.queueEntryId
         PlayerSeekBar(
             state = state,
             onSeekPreview = { viewModel.seekTo(it, fromGesture = true) },
-            onSeekFinished = {
-                viewModel.state.value.seekPreviewMs?.let { viewModel.seekTo(it) }
-                viewModel.clearSeekPreview()
+            onSeekFinished = { target ->
+                val current = viewModel.state.value
+                if (current.ready && current.currentTrack?.queueEntryId == entryId) viewModel.seekTo(target)
             },
-            modifier = Modifier.padding(horizontal = 12.dp)
+            onSeekCancelled = viewModel::clearSeekPreview,
+            acceptsInput = acceptsInput,
+            modifier = Modifier.padding(horizontal = 12.dp).zIndex(2f)
         )
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("player-transport-row"),
@@ -935,10 +973,12 @@ private fun PlayerLyricsSource(state: PlayerUiState, viewModel: PlayerViewModel,
 internal fun PlayerSeekBar(
     state: PlayerUiState,
     onSeekPreview: (Long) -> Unit,
-    onSeekFinished: () -> Unit,
-    modifier: Modifier = Modifier
+    onSeekFinished: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    onSeekCancelled: () -> Unit = {},
+    acceptsInput: Boolean = true
 ) {
-    val enabled = state.ready && state.durationMs > 0
+    val enabled = acceptsInput && state.controlsVisible && !state.controlsLocked && state.ready && state.durationMs > 0
     val color = PlayerControlColors.Accent
     val colors = SliderDefaults.colors(
         thumbColor = color,
@@ -976,15 +1016,16 @@ internal fun PlayerSeekBar(
             overflow = TextOverflow.Clip
         )
         Box(Modifier.fillMaxWidth().padding(horizontal = timeWidth + 8.dp).align(Alignment.Center)) {
+            // The slider keeps its keyboard and accessibility actions. The overlay owns touch
+            // from down to release, including movement above the bounds of the track.
             Slider(
                 value = (state.seekPreviewMs ?: state.positionMs).toFloat(),
-                onValueChange = { onSeekPreview(it.toLong()) },
-                onValueChangeFinished = onSeekFinished,
+                onValueChange = { onSeekFinished(it.toLong()) },
                 valueRange = 0f..state.durationMs.coerceAtLeast(1L).toFloat(),
                 enabled = enabled,
                 colors = colors,
                 thumb = {
-                    Box(Modifier.size(20.dp)
+                    Box(Modifier.size(SeekThumbSize)
                         .shadow(1.dp, CircleShape)
                         .background(if (enabled) color else color.copy(alpha = 0.38f), CircleShape))
                 },
@@ -1000,6 +1041,18 @@ internal fun PlayerSeekBar(
                 },
                 modifier = Modifier.fillMaxWidth().height(48.dp).testTag("player-seek")
             )
+            if (enabled) key(state.currentTrack?.queueEntryId) {
+                PlayerSeekTouchLayer(
+                    durationMs = state.durationMs,
+                    video = state.isVideo,
+                    hasActionRow = LocalConfiguration.current.orientation != Configuration.ORIENTATION_LANDSCAPE ||
+                        (!state.showsVideo && state.lyricsVisible),
+                    onPreview = onSeekPreview,
+                    onCommit = onSeekFinished,
+                    onCancel = onSeekCancelled,
+                    modifier = Modifier.matchParentSize()
+                )
+            }
         }
         Text(
             durationText,
