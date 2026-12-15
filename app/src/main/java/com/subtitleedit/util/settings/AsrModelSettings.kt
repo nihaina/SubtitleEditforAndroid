@@ -1,0 +1,488 @@
+package com.subtitleedit.util.settings
+
+import android.content.SharedPreferences
+import android.net.Uri
+import com.subtitleedit.util.AsrHotwords
+import com.subtitleedit.util.AsrLanguageCatalog
+import com.subtitleedit.util.ModelDirectoryManager
+import com.subtitleedit.util.ModelDownloader
+import com.subtitleedit.util.PickedUriAccess
+import com.subtitleedit.util.Qwen3ForcedAlignerModelFiles
+import com.subtitleedit.util.QwenHuggingFaceTokenizer
+import com.subtitleedit.util.SettingsManager.Companion.ASR_MODEL_SENSEVOICE
+import com.subtitleedit.util.SettingsManager.Companion.ASR_MODEL_TYPES
+import com.subtitleedit.util.SettingsManager.Companion.SENSEVOICE_PROVIDER_CPU
+import com.subtitleedit.util.SettingsManager.Companion.SENSEVOICE_PROVIDER_NPU
+import com.subtitleedit.util.SettingsSnapshotFields
+
+private const val KEY_WHISPER_ENCODER_PATH = "whisper_encoder_path"
+private const val KEY_WHISPER_DECODER_PATH = "whisper_decoder_path"
+private const val KEY_WHISPER_TOKENS_PATH = "whisper_tokens_path"
+private const val KEY_ASR_MODEL_TYPE = "asr_model_type"
+private const val KEY_SENSEVOICE_MODEL_PATH = "sensevoice_model_path"
+private const val KEY_SENSEVOICE_TOKENS_PATH = "sensevoice_tokens_path"
+private const val KEY_SENSEVOICE_PROVIDER = "sensevoice_provider"
+private const val KEY_SENSEVOICE_PARALLEL_RECOGNITION = "sensevoice_parallel_recognition"
+private const val KEY_SENSEVOICE_NPU_MODEL_PATH = "sensevoice_npu_model_path"
+private const val KEY_SENSEVOICE_NPU_TOKENS_PATH = "sensevoice_npu_tokens_path"
+private const val KEY_SENSEVOICE_NPU_DURATION_SECONDS =
+    "sensevoice_npu_duration_seconds"
+private const val KEY_HAAS_ENCODER_PATH = "haas_encoder_path"
+private const val KEY_HAAS_DECODER_PATH = "haas_decoder_path"
+private const val KEY_HAAS_JOINER_PATH = "haas_joiner_path"
+private const val KEY_HAAS_TOKENS_PATH = "haas_tokens_path"
+private const val KEY_PARAKEET_TDT_ENCODER_PATH = "parakeet_tdt_encoder_path"
+private const val KEY_PARAKEET_TDT_DECODER_PATH = "parakeet_tdt_decoder_path"
+private const val KEY_PARAKEET_TDT_JOINER_PATH = "parakeet_tdt_joiner_path"
+private const val KEY_PARAKEET_TDT_TOKENS_PATH = "parakeet_tdt_tokens_path"
+private const val KEY_PARAKEET_CTC_MODEL_PATH = "parakeet_ctc_model_path"
+private const val KEY_PARAKEET_CTC_TOKENS_PATH = "parakeet_ctc_tokens_path"
+private const val KEY_FUNASR_NANO_MODEL_PATH = "funasr_nano_model_path"
+private const val KEY_QWEN3_ASR_ENCODER_PATH = "qwen3_asr_encoder_path"
+private const val KEY_QWEN3_ASR_DECODER_PATH = "qwen3_asr_decoder_path"
+private const val KEY_QWEN3_ASR_CONV_FRONTEND_PATH = "qwen3_asr_conv_frontend_path"
+private const val KEY_QWEN3_ASR_TOKENIZER_PATH = "qwen3_asr_tokenizer_path"
+private const val KEY_QWEN3_ASR_MODEL_VARIANT = "qwen3_asr_model_variant"
+private const val KEY_QWEN3_ASR_HOTWORDS_ENABLED = "qwen3_asr_hotwords_enabled"
+private const val KEY_QWEN3_ASR_HOTWORDS_TEXT = "qwen3_asr_hotwords_text"
+private const val KEY_FUNASR_NANO_HOTWORDS_ENABLED = "funasr_nano_hotwords_enabled"
+private const val KEY_FUNASR_NANO_HOTWORDS_TEXT = "funasr_nano_hotwords_text"
+private const val KEY_QWEN3_FORCED_ALIGNER_PATH = "qwen3_forced_aligner_path"
+private const val KEY_STT_WHISPER_THREADS = "stt_whisper_threads"
+private const val KEY_STT_HOTWORDS_ENABLED = "stt_hotwords_enabled"
+private const val KEY_STT_HOTWORDS = "stt_hotwords"
+private const val KEY_STT_HOTWORDS_SCORE = "stt_hotwords_score"
+private const val KEY_QUICK_TRANSCRIBE_SOURCE_LANGUAGE = "quick_transcribe_source_language"
+
+internal class AsrModelSettings(private val prefs: SharedPreferences) {
+    /**
+     * 获取 Whisper Encoder 文件路径
+     */
+    fun getWhisperEncoderPath(): String {
+        return prefs.getString(KEY_WHISPER_ENCODER_PATH, "") ?: ""
+    }
+
+    /**
+     * 设置 Whisper Encoder 文件路径
+     */
+    fun setWhisperEncoderPath(path: String) {
+        prefs.edit().putString(KEY_WHISPER_ENCODER_PATH, path).apply()
+    }
+
+    /**
+     * 获取 Whisper Decoder 文件路径
+     */
+    fun getWhisperDecoderPath(): String {
+        return prefs.getString(KEY_WHISPER_DECODER_PATH, "") ?: ""
+    }
+
+    /**
+     * 设置 Whisper Decoder 文件路径
+     */
+    fun setWhisperDecoderPath(path: String) {
+        prefs.edit().putString(KEY_WHISPER_DECODER_PATH, path).apply()
+    }
+
+    /**
+     * 获取 Whisper Tokens 文件路径
+     */
+    fun getWhisperTokensPath(): String {
+        return prefs.getString(KEY_WHISPER_TOKENS_PATH, "") ?: ""
+    }
+
+    /**
+     * 设置 Whisper Tokens 文件路径
+     */
+    fun setWhisperTokensPath(path: String) {
+        prefs.edit().putString(KEY_WHISPER_TOKENS_PATH, path).apply()
+    }
+
+    fun clearWhisperModelPaths() {
+        prefs.edit()
+            .putString(KEY_WHISPER_ENCODER_PATH, "")
+            .putString(KEY_WHISPER_DECODER_PATH, "")
+            .putString(KEY_WHISPER_TOKENS_PATH, "")
+            .apply()
+    }
+
+    fun getAsrModelType(): String = prefs.getString(KEY_ASR_MODEL_TYPE, ASR_MODEL_SENSEVOICE)
+        ?.takeIf { it in ASR_MODEL_TYPES }
+        ?: ASR_MODEL_SENSEVOICE
+
+    fun setAsrModelType(type: String) {
+        prefs.edit().putString(KEY_ASR_MODEL_TYPE, type).apply()
+    }
+
+    fun getSenseVoiceProvider(): String =
+        prefs.getString(KEY_SENSEVOICE_PROVIDER, SENSEVOICE_PROVIDER_CPU)
+            ?.takeIf { it == SENSEVOICE_PROVIDER_CPU || it == SENSEVOICE_PROVIDER_NPU }
+            ?: SENSEVOICE_PROVIDER_CPU
+
+    fun setSenseVoiceProvider(provider: String) {
+        val normalized = if (provider == SENSEVOICE_PROVIDER_NPU) {
+            SENSEVOICE_PROVIDER_NPU
+        } else {
+            SENSEVOICE_PROVIDER_CPU
+        }
+        prefs.edit().putString(KEY_SENSEVOICE_PROVIDER, normalized).apply()
+    }
+
+    fun isSenseVoiceParallelRecognitionEnabled(): Boolean =
+        prefs.getBoolean(KEY_SENSEVOICE_PARALLEL_RECOGNITION, false)
+
+    fun setSenseVoiceParallelRecognitionEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SENSEVOICE_PARALLEL_RECOGNITION, enabled).apply()
+    }
+
+    fun getSenseVoiceModelPath(provider: String): String {
+        val key = if (provider == SENSEVOICE_PROVIDER_NPU) {
+            KEY_SENSEVOICE_NPU_MODEL_PATH
+        } else {
+            KEY_SENSEVOICE_MODEL_PATH
+        }
+        return prefs.getString(key, "") ?: ""
+    }
+
+    fun setSenseVoiceModelPath(path: String) {
+        val key = if (getSenseVoiceProvider() == SENSEVOICE_PROVIDER_NPU) {
+            KEY_SENSEVOICE_NPU_MODEL_PATH
+        } else {
+            KEY_SENSEVOICE_MODEL_PATH
+        }
+        prefs.edit().putString(key, path).apply()
+    }
+
+    fun getSenseVoiceTokensPath(provider: String): String {
+        val key = if (provider == SENSEVOICE_PROVIDER_NPU) {
+            KEY_SENSEVOICE_NPU_TOKENS_PATH
+        } else {
+            KEY_SENSEVOICE_TOKENS_PATH
+        }
+        return prefs.getString(key, "") ?: ""
+    }
+
+    fun setSenseVoiceTokensPath(path: String) {
+        val key = if (getSenseVoiceProvider() == SENSEVOICE_PROVIDER_NPU) {
+            KEY_SENSEVOICE_NPU_TOKENS_PATH
+        } else {
+            KEY_SENSEVOICE_TOKENS_PATH
+        }
+        prefs.edit().putString(key, path).apply()
+    }
+
+    fun getSenseVoiceNpuDurationSeconds(): Int =
+        prefs.getInt(KEY_SENSEVOICE_NPU_DURATION_SECONDS, 5).takeIf { it == 10 } ?: 5
+
+    fun setSenseVoiceNpuDurationSeconds(seconds: Int) {
+        prefs.edit().putInt(KEY_SENSEVOICE_NPU_DURATION_SECONDS, if (seconds == 10) 10 else 5).apply()
+    }
+
+    fun clearSenseVoiceModelPaths(provider: String) {
+        if (provider == SENSEVOICE_PROVIDER_NPU) {
+            prefs.edit()
+                .putString(KEY_SENSEVOICE_NPU_MODEL_PATH, "")
+                .putString(KEY_SENSEVOICE_NPU_TOKENS_PATH, "")
+                .apply()
+        } else {
+            prefs.edit()
+                .putString(KEY_SENSEVOICE_MODEL_PATH, "")
+                .putString(KEY_SENSEVOICE_TOKENS_PATH, "")
+                .apply()
+        }
+    }
+
+    fun getHaasEncoderPath(): String = prefs.getString(KEY_HAAS_ENCODER_PATH, "") ?: ""
+
+    fun setHaasEncoderPath(path: String) {
+        prefs.edit().putString(KEY_HAAS_ENCODER_PATH, path).apply()
+    }
+
+    fun getHaasDecoderPath(): String = prefs.getString(KEY_HAAS_DECODER_PATH, "") ?: ""
+
+    fun setHaasDecoderPath(path: String) {
+        prefs.edit().putString(KEY_HAAS_DECODER_PATH, path).apply()
+    }
+
+    fun getHaasJoinerPath(): String = prefs.getString(KEY_HAAS_JOINER_PATH, "") ?: ""
+
+    fun setHaasJoinerPath(path: String) {
+        prefs.edit().putString(KEY_HAAS_JOINER_PATH, path).apply()
+    }
+
+    fun getHaasTokensPath(): String = prefs.getString(KEY_HAAS_TOKENS_PATH, "") ?: ""
+
+    fun setHaasTokensPath(path: String) {
+        prefs.edit().putString(KEY_HAAS_TOKENS_PATH, path).apply()
+    }
+
+    fun clearHaasModelPaths() {
+        prefs.edit()
+            .putString(KEY_HAAS_ENCODER_PATH, "")
+            .putString(KEY_HAAS_DECODER_PATH, "")
+            .putString(KEY_HAAS_JOINER_PATH, "")
+            .putString(KEY_HAAS_TOKENS_PATH, "")
+            .apply()
+    }
+
+    fun getParakeetTdtEncoderPath(): String = prefs.getString(KEY_PARAKEET_TDT_ENCODER_PATH, "") ?: ""
+
+    fun setParakeetTdtEncoderPath(path: String) {
+        prefs.edit().putString(KEY_PARAKEET_TDT_ENCODER_PATH, path).apply()
+    }
+
+    fun getParakeetTdtDecoderPath(): String = prefs.getString(KEY_PARAKEET_TDT_DECODER_PATH, "") ?: ""
+
+    fun setParakeetTdtDecoderPath(path: String) {
+        prefs.edit().putString(KEY_PARAKEET_TDT_DECODER_PATH, path).apply()
+    }
+
+    fun getParakeetTdtJoinerPath(): String = prefs.getString(KEY_PARAKEET_TDT_JOINER_PATH, "") ?: ""
+
+    fun setParakeetTdtJoinerPath(path: String) {
+        prefs.edit().putString(KEY_PARAKEET_TDT_JOINER_PATH, path).apply()
+    }
+
+    fun getParakeetTdtTokensPath(): String = prefs.getString(KEY_PARAKEET_TDT_TOKENS_PATH, "") ?: ""
+
+    fun setParakeetTdtTokensPath(path: String) {
+        prefs.edit().putString(KEY_PARAKEET_TDT_TOKENS_PATH, path).apply()
+    }
+
+    fun clearParakeetTdtModelPaths() {
+        prefs.edit()
+            .putString(KEY_PARAKEET_TDT_ENCODER_PATH, "")
+            .putString(KEY_PARAKEET_TDT_DECODER_PATH, "")
+            .putString(KEY_PARAKEET_TDT_JOINER_PATH, "")
+            .putString(KEY_PARAKEET_TDT_TOKENS_PATH, "")
+            .apply()
+    }
+
+    fun getParakeetCtcModelPath(): String = prefs.getString(KEY_PARAKEET_CTC_MODEL_PATH, "") ?: ""
+
+    fun setParakeetCtcModelPath(path: String) {
+        prefs.edit().putString(KEY_PARAKEET_CTC_MODEL_PATH, path).apply()
+    }
+
+    fun getParakeetCtcTokensPath(): String = prefs.getString(KEY_PARAKEET_CTC_TOKENS_PATH, "") ?: ""
+
+    fun setParakeetCtcTokensPath(path: String) {
+        prefs.edit().putString(KEY_PARAKEET_CTC_TOKENS_PATH, path).apply()
+    }
+
+    fun clearParakeetCtcModelPaths() {
+        prefs.edit()
+            .putString(KEY_PARAKEET_CTC_MODEL_PATH, "")
+            .putString(KEY_PARAKEET_CTC_TOKENS_PATH, "")
+            .apply()
+    }
+
+    fun getFunAsrNanoModelPath(): String = prefs.getString(KEY_FUNASR_NANO_MODEL_PATH, "").orEmpty()
+
+    fun setFunAsrNanoModelPath(path: String) {
+        prefs.edit().putString(KEY_FUNASR_NANO_MODEL_PATH, path).apply()
+    }
+
+    fun clearFunAsrNanoModelPath() = setFunAsrNanoModelPath("")
+
+    fun isQwen3AsrHotwordsEnabled(): Boolean = prefs.getBoolean(KEY_QWEN3_ASR_HOTWORDS_ENABLED, false)
+
+    fun setQwen3AsrHotwordsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_QWEN3_ASR_HOTWORDS_ENABLED, enabled).apply()
+    }
+
+    fun getQwen3AsrHotwordsText(): String = prefs.getString(KEY_QWEN3_ASR_HOTWORDS_TEXT, "").orEmpty()
+
+    fun setQwen3AsrHotwordsText(text: String) {
+        prefs.edit().putString(KEY_QWEN3_ASR_HOTWORDS_TEXT, text).apply()
+    }
+
+    fun getQwen3AsrHotwords(): String = if (isQwen3AsrHotwordsEnabled()) {
+        AsrHotwords.parse(getQwen3AsrHotwordsText()).joinToString(",")
+    } else ""
+
+    fun isFunAsrNanoHotwordsEnabled(): Boolean = prefs.getBoolean(KEY_FUNASR_NANO_HOTWORDS_ENABLED, false)
+
+    fun setFunAsrNanoHotwordsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_FUNASR_NANO_HOTWORDS_ENABLED, enabled).apply()
+    }
+
+    fun getFunAsrNanoHotwordsText(): String = prefs.getString(KEY_FUNASR_NANO_HOTWORDS_TEXT, "").orEmpty()
+
+    fun setFunAsrNanoHotwordsText(text: String) {
+        prefs.edit().putString(KEY_FUNASR_NANO_HOTWORDS_TEXT, text).apply()
+    }
+
+    fun getFunAsrNanoHotwords(): String = if (isFunAsrNanoHotwordsEnabled()) {
+        AsrHotwords.parse(getFunAsrNanoHotwordsText()).joinToString(", ")
+    } else ""
+
+    fun getQwen3AsrModelVariant(): String =
+        prefs.getString(KEY_QWEN3_ASR_MODEL_VARIANT, ModelDownloader.QWEN3_ASR_0_6B_MODEL.id)
+            ?.takeIf { it in ModelDownloader.QWEN3_ASR_MODELS.map(ModelDownloader.Qwen3AsrModelOption::id) }
+            ?: ModelDownloader.QWEN3_ASR_0_6B_MODEL.id
+
+    fun setQwen3AsrModelVariant(variant: String) {
+        val normalized = variant.takeIf {
+            it in ModelDownloader.QWEN3_ASR_MODELS.map(ModelDownloader.Qwen3AsrModelOption::id)
+        } ?: ModelDownloader.QWEN3_ASR_0_6B_MODEL.id
+        prefs.edit().putString(KEY_QWEN3_ASR_MODEL_VARIANT, normalized).apply()
+    }
+
+    private fun qwen3AsrPathKey(key: String, variant: String): String =
+        "$key.$variant"
+
+    fun getQwen3AsrEncoderPath(variant: String): String =
+        prefs.getString(qwen3AsrPathKey(KEY_QWEN3_ASR_ENCODER_PATH, variant), "") ?: ""
+
+    fun setQwen3AsrEncoderPath(path: String, variant: String) {
+        prefs.edit().putString(qwen3AsrPathKey(KEY_QWEN3_ASR_ENCODER_PATH, variant), path).apply()
+    }
+
+    fun getQwen3AsrDecoderPath(variant: String): String =
+        prefs.getString(qwen3AsrPathKey(KEY_QWEN3_ASR_DECODER_PATH, variant), "") ?: ""
+
+    fun setQwen3AsrDecoderPath(path: String, variant: String) {
+        prefs.edit().putString(qwen3AsrPathKey(KEY_QWEN3_ASR_DECODER_PATH, variant), path).apply()
+    }
+
+    fun getQwen3AsrConvFrontendPath(variant: String): String =
+        prefs.getString(qwen3AsrPathKey(KEY_QWEN3_ASR_CONV_FRONTEND_PATH, variant), "") ?: ""
+
+    fun setQwen3AsrConvFrontendPath(path: String, variant: String) {
+        prefs.edit().putString(qwen3AsrPathKey(KEY_QWEN3_ASR_CONV_FRONTEND_PATH, variant), path).apply()
+    }
+
+    internal fun getSelectedQwen3AsrTokenizerPath(variant: String): String =
+        prefs.getString(qwen3AsrPathKey(KEY_QWEN3_ASR_TOKENIZER_PATH, variant), "") ?: ""
+
+    fun getQwen3AsrTokenizerPath(variant: String): String {
+        val selected = getSelectedQwen3AsrTokenizerPath(variant)
+        val shared = Qwen3ForcedAlignerModelFiles.sharedTokenizerDirectory(ModelDirectoryManager.modelsDirectory())
+        if (QwenHuggingFaceTokenizer.hasRequiredFiles(shared) &&
+            (selected.isBlank() || !QwenHuggingFaceTokenizer.hasRequiredFiles(PickedUriAccess.file(Uri.parse(selected))))
+        ) {
+            return Uri.fromFile(shared).toString()
+        }
+        return selected
+    }
+
+    fun setQwen3AsrTokenizerPath(path: String, variant: String) {
+        prefs.edit().putString(qwen3AsrPathKey(KEY_QWEN3_ASR_TOKENIZER_PATH, variant), path).apply()
+    }
+
+    fun clearQwen3AsrModelPaths(variant: String) {
+        prefs.edit()
+            .putString(qwen3AsrPathKey(KEY_QWEN3_ASR_ENCODER_PATH, variant), "")
+            .putString(qwen3AsrPathKey(KEY_QWEN3_ASR_DECODER_PATH, variant), "")
+            .putString(qwen3AsrPathKey(KEY_QWEN3_ASR_CONV_FRONTEND_PATH, variant), "")
+            .putString(qwen3AsrPathKey(KEY_QWEN3_ASR_TOKENIZER_PATH, variant), "")
+            .apply()
+    }
+
+    /** Selected local Qwen3-ForcedAligner ONNX graph. */
+    fun getQwen3ForcedAlignerPath(): String =
+        prefs.getString(KEY_QWEN3_FORCED_ALIGNER_PATH, "") ?: ""
+
+    fun setQwen3ForcedAlignerPath(path: String) {
+        prefs.edit().putString(KEY_QWEN3_FORCED_ALIGNER_PATH, path).apply()
+    }
+
+    fun clearQwen3ForcedAlignerPath() {
+        prefs.edit().putString(KEY_QWEN3_FORCED_ALIGNER_PATH, "").apply()
+    }
+
+    fun getSpeechWhisperThreads(): Int {
+        return prefs.getInt(KEY_STT_WHISPER_THREADS, 4)
+    }
+
+    fun setSpeechWhisperThreads(threads: Int) {
+        prefs.edit().putInt(KEY_STT_WHISPER_THREADS, threads.coerceIn(1, 8)).apply()
+    }
+
+    fun isSpeechHotwordsEnabled(): Boolean {
+        return prefs.getBoolean(KEY_STT_HOTWORDS_ENABLED, false)
+    }
+
+    fun setSpeechHotwordsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_STT_HOTWORDS_ENABLED, enabled).apply()
+    }
+
+    fun getSpeechHotwords(): String {
+        return prefs.getString(KEY_STT_HOTWORDS, "") ?: ""
+    }
+
+    fun setSpeechHotwords(hotwords: String) {
+        prefs.edit().putString(KEY_STT_HOTWORDS, hotwords).apply()
+    }
+
+    fun getSpeechHotwordsScore(): Float {
+        return prefs.getFloat(KEY_STT_HOTWORDS_SCORE, 1.5f)
+    }
+
+    fun setSpeechHotwordsScore(score: Float) {
+        prefs.edit().putFloat(KEY_STT_HOTWORDS_SCORE, score.coerceIn(0.5f, 5.0f)).apply()
+    }
+
+    fun getQuickTranscribeSourceLanguage(): String =
+        transcriptionLanguageLabel(getQuickTranscribeSourceLanguageId())
+
+    fun setQuickTranscribeSourceLanguage(language: String) {
+        require(AsrLanguageCatalog.isKnownLabel(language))
+        setQuickTranscribeSourceLanguageId(AsrLanguageCatalog.idForLabel(language))
+    }
+
+    fun getQuickTranscribeSourceLanguageId(): String {
+        val stored = prefs.getString(KEY_QUICK_TRANSCRIBE_SOURCE_LANGUAGE, null)
+        return when {
+            stored != null && AsrLanguageCatalog.isKnownId(stored) -> stored
+            stored != null && AsrLanguageCatalog.isKnownLabel(stored) ->
+                AsrLanguageCatalog.idForLabel(stored)
+            else -> AsrLanguageCatalog.automatic.id
+        }
+    }
+
+    fun setQuickTranscribeSourceLanguageId(languageId: String) {
+        require(AsrLanguageCatalog.isKnownId(languageId))
+        prefs.edit().putString(KEY_QUICK_TRANSCRIBE_SOURCE_LANGUAGE, languageId).apply()
+    }
+
+    fun transcriptionLanguageLabel(languageId: String): String = AsrLanguageCatalog.labelForId(languageId)
+
+    fun modelPathGroups(): List<List<String>> = buildList {
+        add(listOf(KEY_WHISPER_ENCODER_PATH, KEY_WHISPER_DECODER_PATH, KEY_WHISPER_TOKENS_PATH))
+        add(listOf(KEY_SENSEVOICE_MODEL_PATH, KEY_SENSEVOICE_TOKENS_PATH))
+        add(listOf(KEY_SENSEVOICE_NPU_MODEL_PATH, KEY_SENSEVOICE_NPU_TOKENS_PATH))
+        add(listOf(KEY_HAAS_ENCODER_PATH, KEY_HAAS_DECODER_PATH, KEY_HAAS_JOINER_PATH, KEY_HAAS_TOKENS_PATH))
+        add(listOf(KEY_PARAKEET_TDT_ENCODER_PATH, KEY_PARAKEET_TDT_DECODER_PATH,
+            KEY_PARAKEET_TDT_JOINER_PATH, KEY_PARAKEET_TDT_TOKENS_PATH))
+        add(listOf(KEY_PARAKEET_CTC_MODEL_PATH, KEY_PARAKEET_CTC_TOKENS_PATH))
+        add(listOf(KEY_FUNASR_NANO_MODEL_PATH))
+        ModelDownloader.QWEN3_ASR_MODELS.forEach { model ->
+            add(listOf(KEY_QWEN3_ASR_ENCODER_PATH, KEY_QWEN3_ASR_DECODER_PATH,
+                KEY_QWEN3_ASR_CONV_FRONTEND_PATH, KEY_QWEN3_ASR_TOKENIZER_PATH)
+                .map { qwen3AsrPathKey(it, model.id) })
+        }
+        add(listOf(KEY_QWEN3_FORCED_ALIGNER_PATH))
+    }
+
+    fun registerFields(fields: SettingsSnapshotFields) = with(fields) {
+        field(KEY_ASR_MODEL_TYPE, ::getAsrModelType) { it in ASR_MODEL_TYPES }
+        field(KEY_SENSEVOICE_PROVIDER, ::getSenseVoiceProvider) { it == SENSEVOICE_PROVIDER_CPU || it == SENSEVOICE_PROVIDER_NPU }
+        field(KEY_SENSEVOICE_PARALLEL_RECOGNITION, ::isSenseVoiceParallelRecognitionEnabled)
+        field(KEY_SENSEVOICE_NPU_DURATION_SECONDS, ::getSenseVoiceNpuDurationSeconds) { it == 5 || it == 10 }
+        field(KEY_QWEN3_ASR_MODEL_VARIANT, ::getQwen3AsrModelVariant) { id ->
+            ModelDownloader.QWEN3_ASR_MODELS.any { it.id == id }
+        }
+        field(KEY_QWEN3_ASR_HOTWORDS_ENABLED, ::isQwen3AsrHotwordsEnabled)
+        field(KEY_QWEN3_ASR_HOTWORDS_TEXT, ::getQwen3AsrHotwordsText)
+        field(KEY_FUNASR_NANO_HOTWORDS_ENABLED, ::isFunAsrNanoHotwordsEnabled)
+        field(KEY_FUNASR_NANO_HOTWORDS_TEXT, ::getFunAsrNanoHotwordsText)
+        field(KEY_QUICK_TRANSCRIBE_SOURCE_LANGUAGE, ::getQuickTranscribeSourceLanguageId) {
+            AsrLanguageCatalog.isKnownId(it) || AsrLanguageCatalog.isKnownLabel(it)
+        }
+        field(KEY_STT_WHISPER_THREADS, ::getSpeechWhisperThreads) { it in 1..8 }
+        field(KEY_STT_HOTWORDS_ENABLED, ::isSpeechHotwordsEnabled)
+        field(KEY_STT_HOTWORDS, ::getSpeechHotwords)
+        field(KEY_STT_HOTWORDS_SCORE, ::getSpeechHotwordsScore) { it in 0.5f..5f }
+    }
+}

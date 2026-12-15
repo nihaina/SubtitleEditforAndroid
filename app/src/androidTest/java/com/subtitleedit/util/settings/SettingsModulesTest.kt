@@ -1,0 +1,122 @@
+package com.subtitleedit.util.settings
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.subtitleedit.util.SettingsManager
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.UUID
+
+/** Exercise the real Android preference store without changing the application's singleton. */
+@RunWith(AndroidJUnit4::class)
+class SettingsModulesTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val name = "settings-test-${UUID.randomUUID()}"
+    private val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+    private val credentials = context.getSharedPreferences("$name-credentials", Context.MODE_PRIVATE)
+    private val files = FileSettings(prefs)
+    private val editor = EditorSettings(prefs)
+    private val llm = LocalLlmSettings(prefs, context)
+    private val ai = AiSettings(prefs, credentials, llm)
+    private val asr = AsrModelSettings(prefs)
+    private val vad = VadSettings(prefs)
+    private val timeline = SpeechTimelineSettings(prefs)
+    private val snapshots = SettingsSnapshots(
+        prefs, GeneralSettings(prefs), editor, files, DemixSettings(prefs), llm, ai, asr, vad, timeline,
+    )
+
+    @After
+    fun cleanUp() {
+        context.deleteSharedPreferences(name)
+        context.deleteSharedPreferences("$name-credentials")
+    }
+
+    @Test
+    fun resetRetainsResourcePathsAndHistoryButResetsTheirActiveOptions() {
+        files.setOutputDirectoryPersistenceEnabled(true)
+        files.setPersistedOutputDirectory("batch_convert", "content://sample/output")
+        editor.rememberSubtitleColor(123)
+        vad.setVadModelPath("/models/custom.onnx")
+        asr.setSenseVoiceModelPath("/models/cpu.onnx")
+        asr.setSenseVoiceProvider(SettingsManager.SENSEVOICE_PROVIDER_NPU)
+        asr.setSenseVoiceModelPath("/models/npu.bin")
+        llm.setLlmModelPath("/models/local.gguf")
+        ai.setAiSubtitleConcurrentFiles(0)
+        assertFalse(vad.isVadUseBuiltInModel())
+
+        snapshots.resetToDefaults()
+
+        assertEquals(1, ai.getAiSubtitleConcurrentFiles())
+        assertTrue(vad.isVadUseBuiltInModel())
+        assertEquals("/models/custom.onnx", vad.getVadModelPath())
+        assertEquals(SettingsManager.SENSEVOICE_PROVIDER_CPU, asr.getSenseVoiceProvider())
+        assertEquals("/models/cpu.onnx", asr.getSenseVoiceModelPath(SettingsManager.SENSEVOICE_PROVIDER_CPU))
+        assertEquals("/models/npu.bin", asr.getSenseVoiceModelPath(SettingsManager.SENSEVOICE_PROVIDER_NPU))
+        assertEquals("/models/local.gguf", llm.getLlmModelPath())
+        assertEquals(123, editor.getRecentSubtitleColors().first())
+        assertFalse(prefs.contains("subtitle_color"))
+        assertNull(files.getPersistedOutputDirectory("batch_convert"))
+        files.setOutputDirectoryPersistenceEnabled(true)
+        assertEquals("content://sample/output", files.getPersistedOutputDirectory("batch_convert"))
+    }
+
+    @Test
+    fun partialRestoreValidatesEachFeatureAndAppliesTheIncomingContextLimit() {
+        ai.setAiSubtitleConcurrentFiles(4)
+        val skipped = snapshots.restoreSettingsSnapshot(linkedMapOf(
+            "llm_thinking_budget" to 8192,
+            "llm_context_size" to 2048,
+            "vad_threshold" to Float.NaN,
+            "hardware_decoding_enabled" to 1,
+            "ai_subtitle_concurrent_files" to -1,
+            "unknown" to true,
+        ))
+        assertEquals(4, skipped)
+        assertEquals(2048, llm.getLlmContextSize())
+        assertEquals(2048, prefs.getInt("llm_thinking_budget", -1))
+        assertEquals(4, ai.getAiSubtitleConcurrentFiles())
+        assertTrue(editor.isHardwareDecodingEnabled())
+        assertFalse(prefs.contains("vad_threshold"))
+        assertFalse(prefs.contains("unknown"))
+    }
+
+    @Test
+    fun timelineSnapshotRetainsMaskedChoicesAndSharedParakeetKeys() {
+        val qwen = SettingsManager.ASR_MODEL_QWEN3_ASR
+        timeline.setSpeechTokenTimestampEnabled(true, qwen)
+        timeline.setAsrVadTimestampEnabled(qwen, true)
+        timeline.setSpeechFixedSegmentSeconds(12, SettingsManager.ASR_MODEL_PARAKEET_TDT)
+        assertFalse(timeline.isSpeechTokenTimestampEnabled(qwen))
+        val exported = snapshots.exportSettingsSnapshot()
+        assertEquals(true, exported["asr_timeline_qwen3_asr_token_enabled"])
+        assertEquals(12, exported["asr_timeline_parakeet_fixed_segment_seconds"])
+
+        snapshots.resetToDefaults()
+        assertEquals(0, snapshots.restoreSettingsSnapshot(exported))
+        assertFalse(timeline.isSpeechTokenTimestampEnabled(qwen))
+        timeline.setAsrVadTimestampEnabled(qwen, false)
+        assertTrue(timeline.isSpeechTokenTimestampEnabled(qwen))
+        assertEquals(12, timeline.getSpeechFixedSegmentSeconds(SettingsManager.ASR_MODEL_PARAKEET_CTC_JA))
+    }
+
+    @Test
+    fun restoringHardwareDecodingNotifiesExistingCollectors() = runBlocking {
+        val values = withTimeout(5000) {
+            editor.hardwareDecodingChanges.onEach { enabled ->
+                if (enabled) snapshots.restoreSettingsSnapshot(mapOf("hardware_decoding_enabled" to false))
+            }.take(2).toList()
+        }
+        assertEquals(listOf(true, false), values)
+    }
+}
