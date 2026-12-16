@@ -11,7 +11,7 @@ import org.junit.runner.RunWith
 import java.io.File
 
 /** Opt-in smoke test. Reads installed ASR settings/models and an official sample staged by adb.
- * Run with -e qwenAsrAudio /data/user/0/com.subtitleedit/files/qwen-budget-test/repeated.wav.
+ * Run with -e qwenAsrAudio /data/user/0/com.TusmugiSub/files/qwen-budget-test/repeated.wav.
  * Does not change model settings or user media; normal test runs skip this model-sized check.
  */
 @RunWith(AndroidJUnit4::class)

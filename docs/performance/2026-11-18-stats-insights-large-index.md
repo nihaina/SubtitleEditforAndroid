@@ -38,7 +38,7 @@ Android 15 / x86_64 模拟器，Standard Debug。对比改动前的 `663603b` �
 ## 回归与复现
 
 1. 执行 `gradlew.bat :app:testStandardDebugUnitTest :app:assembleStandardDebug :app:assembleStandardDebugAndroidTest --console=plain`。
-2. 使用 `adb install -r` 覆盖安装 Standard Debug x86_64 主包和测试包。用 `adb shell am instrument -w -r -e class com.subtitleedit.ui.MediaLibraryLargeIndexTest com.subtitleedit.test/androidx.test.runner.AndroidJUnitRunner` 运行大库用例。
+2. 使用 `adb install -r` 覆盖安装 Standard Debug x86_64 主包和测试包。用 `adb shell am instrument -w -r -e class com.subtitleedit.ui.MediaLibraryLargeIndexTest com.TusmugiSub.test/androidx.test.runner.AndroidJUnitRunner` 运行大库用例。
 3. 对主包启用 atrace 并采集 `sched_switch` / `sched_waking`，可查阅 `Stats:insights-most:query` 与 `Stats:insights-never:query` 切片；扫描日志标签为 `LargeMediaIndexTest`。
 
 本轮 JVM 通过 1,971 项、跳过 22 项；模拟器大库用例及 38 项定向回归通过。日志、首载对照轨迹和大库轨迹保存在本地 `tmp/stats-insights-20261118/`，未加入版本控制。

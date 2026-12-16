@@ -106,7 +106,7 @@ android {
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
-        applicationId = "com.subtitleedit"
+        applicationId = "com.TusmugiSub"
         minSdk = 26
         targetSdk = 34
         versionCode = 19
@@ -162,6 +162,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Keep instrumentation installs and their data separate from normal APKs.
+            if (providers.gradleProperty("ciDeviceTests").orNull == "true") {
+                applicationIdSuffix = ".ci"
+            }
+        }
         release {
             signingConfig = releaseSigning
             isMinifyEnabled = true

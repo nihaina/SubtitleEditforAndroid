@@ -34,7 +34,7 @@ Android 上的 `EXPLAIN QUERY PLAN` 显示，两条 v5 查询都没有临时排�
 
 1. `gradlew.bat :app:testStandardDebugUnitTest :app:assembleStandardDebug :app:assembleStandardDebugAndroidTest :app:assembleStandardRelease --console=plain`
    若原有 2 GB Gradle 堆在 Release 分 ABI 打包时出现 `Java heap space`，可单独重试 `gradlew.bat :app:assembleStandardRelease --no-daemon --max-workers=1 '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' --console=plain`。本轮以这些临时参数通过，未修改项目默认构建配置。
-2. 用 `adb install -r` 覆盖安装 Standard Debug x86_64 主包和测试包。通过 `adb shell am instrument -w -r -e class com.subtitleedit.library.MediaPlaybackRankingTest,com.subtitleedit.ui.MediaLibraryLargeIndexTest com.subtitleedit.test/androidx.test.runner.AndroidJUnitRunner` 可单独复跑两个数据压力用例。
+2. 用 `adb install -r` 覆盖安装 Standard Debug x86_64 主包和测试包。通过 `adb shell am instrument -w -r -e class com.subtitleedit.library.MediaPlaybackRankingTest,com.subtitleedit.ui.MediaLibraryLargeIndexTest com.TusmugiSub.test/androidx.test.runner.AndroidJUnitRunner` 可单独复跑两个数据压力用例。
 3. 给统计页采集应用 atrace 时，可以用 `Stats:summary:aggregate` 单独观察区间聚合，不要将其与包含该工作的列表或页面时间相加。
 
 本地日志、执行计划和测试类清单保留在忽略目录 `tmp/stats-final-batch-20261118/`。

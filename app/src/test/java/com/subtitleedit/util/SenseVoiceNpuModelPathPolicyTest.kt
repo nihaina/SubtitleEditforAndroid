@@ -11,7 +11,7 @@ class SenseVoiceNpuModelPathPolicyTest {
     fun contextBinarySelectionRecognizesFileAndContentPaths() {
         assertTrue(
             SenseVoiceNpuModelPathPolicy.isContextBinarySelection(
-                "file:///data/user/0/com.subtitleedit/files/model.bin"
+                "file:///data/user/0/com.TusmugiSub/files/model.bin"
             )
         )
         assertTrue(

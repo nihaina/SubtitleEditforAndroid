@@ -8,7 +8,7 @@
 
 ## 统计页跟踪
 
-对 `com.subtitleedit` 开启应用 atrace（`atrace_apps`），从第一次打开统计页之前开始录制。Perfetto 中搜索 `Stats:`：
+对 `com.TusmugiSub` 开启应用 atrace（`atrace_apps`），从第一次打开统计页之前开始录制。Perfetto 中搜索 `Stats:`：
 
 - `Stats:list:measure`：列表测量；惰性列表在测量中可能执行首次子组合。
 - `Stats:summary:*`、`Stats:heatmap:*`、`Stats:top-works:*`：摘要、热力图、热门作品的组合与测量。

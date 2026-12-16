@@ -42,5 +42,5 @@ python3 native/foxlet/package_aar.py "$workdir/upstream.aar" app/libs/foxlet-v0.
 ```bash
 adb shell am instrument -w -e foxletDeviceSmoke true \
   -e class com.subtitleedit.translation.FoxletPageTranslationDeviceTest \
-  com.subtitleedit.test/androidx.test.runner.AndroidJUnitRunner
+  com.TusmugiSub.test/androidx.test.runner.AndroidJUnitRunner
 ```

@@ -1,5 +1,6 @@
 /gradlew text eol=lf
 /.github/workflows/*.yml text eol=lf
+/.github/scripts/*.sh text eol=lf
 /native/ffmpeg/*.sh text eol=lf
 /native/mpv/build-runtime.sh text eol=lf
 /native/mpv/verify-runtime.sh text eol=lf

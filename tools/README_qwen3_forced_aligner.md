@@ -125,11 +125,11 @@ processor 生成的四组 token ID/时间戳位置样例。桌面数值校验、
 构建并安装对应 ABI 的 debug APK 和 `standardDebugAndroidTest` APK 后运行：
 
 ```text
-adb shell am instrument -w -e class com.subtitleedit.util.QwenForcedAlignmentNativeTest -e qwenTestDirectory /data/user/0/com.subtitleedit/files/qwen-alignment-test com.subtitleedit.test/androidx.test.runner.AndroidJUnitRunner
+adb shell am instrument -w -e class com.subtitleedit.util.QwenForcedAlignmentNativeTest -e qwenTestDirectory /data/user/0/com.TusmugiSub/files/qwen-alignment-test com.TusmugiSub.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
 如需执行包含 log-mel 和 ONNX 推理的第三项测试，再添加
-`-e qwenAlignerModel /data/user/0/com.subtitleedit/files/models/qwen3-asr/forced-aligner/forced_aligner.onnx`。
+`-e qwenAlignerModel /data/user/0/com.TusmugiSub/files/models/qwen3-asr/forced-aligner/forced_aligner.onnx`。
 该测试只读取模型文件，将中文样例的全部起止时间戳与官方参考结果逐一比较。
 
 ## 本地产物与隐私

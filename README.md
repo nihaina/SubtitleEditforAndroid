@@ -101,6 +101,8 @@
 - **普通版（Standard）**：适合绝大多数设备。现代手机通常选择 `arm64-v8a`；若不确定设备架构，可选择 `universal` 通用包。
 - **QNN 版（QNN）**：仅提供 `arm64-v8a` 架构，适合搭载兼容高通骁龙处理器、希望使用 NPU 加速运行 SenseVoice 语音识别的设备。
 
+两个版本的 Android 应用 ID 均为 `com.TusmugiSub`（区分大小写）。原包 `com.subtitleedit` 可以与新包共存。安装新包不会自动继承旧应用的设置、模型和私有文件。迁移时请先保留旧应用，导出设置并备份需要的文件，在新应用中导入和核对后再决定是否卸载旧版。
+
 ---
 
 ## 本地构建
@@ -129,6 +131,25 @@ cd SubtitleEditforAndroid
 
 构建完成后，导出的 APK 位于 `app/build/outputs/apk/<flavor>/<buildType>/export/` 目录（命名格式如 `TsumugiSub-release-<version>-<abi>[-qnn].apk`）。
 
+### 持续集成与设备回归
+
+[Android CI](.github/workflows/android-ci.yml) 在推送到 `main`、向 `main` 提交 PR 或手动触发时并行执行三组检查。
+
+- 运行 Standard 单元测试，构建 Standard 和 QNN Debug APK。
+- 构建两个 Release 版本，检查 R8 映射、应用 ID、启动入口、调试标志和原生 ABI。CI 无需正式签名密钥，也不发布 Release APK。
+- 在 API 35 x86_64 模拟器上运行 [关键设备测试](tools/ci_device_tests.py)，覆盖文件操作、重建恢复、编辑器增量同步、波形、媒体转换和设置。失败、跳过或缺少预期测试都会使检查失败。模拟器日志与测试记录保留 7 天。QNN 硬件推理仍需在兼容的高通设备上验证。
+
+本地复测使用独立的 `com.TusmugiSub.ci` 和 `com.TusmugiSub.ci.test`。以下命令适用于 ARM64 设备，x86_64 模拟器请将两处 `arm64-v8a` 改成 `x86_64`。将 `SERIAL` 换成 `adb devices` 显示的序列号。安装后请在系统设置中为测试应用授予文件管理权限，再运行最后一条命令。
+
+```bash
+bash ./gradlew -PciDeviceTests=true -Pandroid.injected.build.abi=arm64-v8a :app:assembleStandardDebug :app:assembleStandardDebugAndroidTest -x :app:exportStandardDebugApks
+adb -s SERIAL install -t app/build/intermediates/apk/standard/debug/app-standard-arm64-v8a-debug.apk
+adb -s SERIAL install -t app/build/intermediates/apk/androidTest/standard/debug/app-standard-debug-androidTest.apk
+python3 tools/ci_device_tests.py --serial SERIAL
+```
+
+常规构建不传 `-PciDeviceTests=true`。Kotlin、JNI 和测试类名继续使用 `com.subtitleedit` 命名空间，手动运行常规测试包时使用 `com.TusmugiSub.test/androidx.test.runner.AndroidJUnitRunner`。
+
 ### Windows 音视频集成测试
 
 在 Windows x64 上使用 Python 3.9+ 运行 `python native/ffmpeg/test-host.py`。脚本会下载并校验与 Android 端 FFmpeg 版本一致的 FFmpeg 和 FFprobe，然后运行媒体转换、封面及标签集成测试。工具和临时文件保存在项目的 `.cache/ffmpeg-host/`，无需修改系统 PATH。
@@ -153,7 +174,7 @@ storePassword=<本机密钥库口令>
 
 **升级兼容性**：新签名的 APK 无法直接覆盖使用旧调试密钥签名的版本。切换前请先备份应用数据。后续发布请沿用同一把正式密钥，并用 `apksigner verify --print-certs <APK>` 核对证书的 SHA-256 指纹。
 
-仅在需要为旧版用户构建兼容包时，才在保留原调试密钥的发布机上单独使用 `useDebugSigning=true`。此选项优先于上述 PKCS12 配置。
+`useDebugSigning=true` 优先于上述 PKCS12 配置。覆盖升级要求应用 ID 和签名均兼容，仅沿用原调试密钥无法覆盖旧包 `com.subtitleedit`。
 
 ## 快速使用指南
 

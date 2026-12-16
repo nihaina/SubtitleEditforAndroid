@@ -29,7 +29,7 @@ class LocalModelImportDeviceTest {
 
     @Test fun cachedDemixModelIsSelectedWithoutAWorkManagerNetworkConstraint() = runBlocking(Dispatchers.IO) {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as SubtitleEditApplication
-        assumeTrue(app.packageName != "com.subtitleedit")
+        assumeTrue("Use an isolated test application ID", app.packageName.startsWith("com.TusmugiSub."))
         val settings = SettingsManager.getInstance(app)
         val previousDirectory = settings.getSoftwareDirectory()
         val previousUri = settings.getDemixModelUri("general")
