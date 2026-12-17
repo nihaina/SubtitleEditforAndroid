@@ -50,6 +50,7 @@ git apply "$patches/sherpa-onnx-v2.0.3-sensevoice-ctc-durations.patch"
 git apply "$patches/sherpa-onnx-v2.0.3-qwen3-asr-detected-language.patch"
 git apply "$patches/sherpa-onnx-v2.0.3-qwen3-asr-hotword-cache.patch"
 git apply "$patches/sherpa-onnx-v2.0.3-haas-tdt.patch"
+git apply "$patches/sherpa-onnx-v2.0.3-vad-pcm16.patch"
 ```
 
 构建使用 Android API 26、NDK `28.2.13676358`、静态 libc++ 和共享 ONNX Runtime 1.28.2，启用 JNI、TTS 和说话人分离。仅 arm64-v8a 启用 `SHERPA_ONNX_ENABLE_QNN=ON`，使用 QAIRT 2.40.0.251030 的头文件。Haas TDT 兼容补丁对应上游 #4310。每个 ABI 只复制去除调试符号后的 `libsherpa-onnx-jni.so`。
@@ -57,6 +58,8 @@ git apply "$patches/sherpa-onnx-v2.0.3-haas-tdt.patch"
 补丁统计 CTC greedy search 中连续相同非 blank token 的帧数，并由通用 CTC 结果转换器输出秒单位的
 `durations`；SenseVoice、QNN/Ascend CTC 路径也复用这套转换。它不是基于指定文本的强制对齐，
 而是 CTC 贪心解码中每个 token 连续占用的输出帧数，因此 Parakeet CTC 也会返回对应的 `durations`。
+
+`vad-pcm16` 补丁和 Kotlin `Vad` 接口需一同更新。Android 直接传入交错的小端 PCM16 缓冲区，每块最多 16 帧。原生层按原顺序每 512 个采样点调用一次 Silero。固定分段只计算完整帧的概率，流式检测保留尾帧并在区间末尾刷新。仅需语音边界时，`popBounds` 返回起点与采样数。
 
 ### Qwen3-ASR 热词
 

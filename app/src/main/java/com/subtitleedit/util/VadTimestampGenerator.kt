@@ -207,57 +207,15 @@ class VadTimestampGenerator(private val context: Context) {
         val segments = mutableListOf<VadSegment>()
 
         try {
-            reader.forEachChunk(chunkSamples = 512) { chunk, _ ->
-                vad.acceptWaveform(chunk)
-
-                // 立即检查是否有语音段产生
-                while (!vad.empty()) {
-                    val speechSegment = vad.front()
-                    vad.pop()
-
-                    val startSample = speechSegment.start
-                    val endSample = startSample + speechSegment.samples.size
-                    val startTime = (startSample * 1000L) / SAMPLE_RATE
-                    val endTime = (endSample * 1000L) / SAMPLE_RATE
-
-                    segments.add(
-                        VadSegment(
-                            startTime = startTime,
-                            endTime = endTime,
-                            startSample = startSample.toInt(),
-                            sampleCount = speechSegment.samples.size
-                        )
-                    )
-                    Log.d(TAG, "检测到语音段: ${startTime}ms - ${endTime}ms")
-                }
+            VadFrameReader.forEachSpeechSegment(reader, vad) { start, count ->
+                segments.add(VadSegment(
+                    startSample = start.toInt(),
+                    sampleCount = count,
+                    startTime = start * 1000L / SAMPLE_RATE,
+                    endTime = (start + count) * 1000L / SAMPLE_RATE,
+                ))
             }
-
-            // 刷新 VAD 缓冲区
-            vad.flush()
-
-            // 提取 flush 后产生的语音段
-            while (!vad.empty()) {
-                val speechSegment = vad.front()
-                vad.pop()
-
-                val startSample = speechSegment.start
-                val endSample = startSample + speechSegment.samples.size
-                val startTime = (startSample * 1000L) / SAMPLE_RATE
-                val endTime = (endSample * 1000L) / SAMPLE_RATE
-
-                segments.add(
-                    VadSegment(
-                        startTime = startTime,
-                        endTime = endTime,
-                        startSample = startSample.toInt(),
-                        sampleCount = speechSegment.samples.size
-                    )
-                )
-                Log.d(TAG, "flush 后检测到语音段: ${startTime}ms - ${endTime}ms")
-            }
-
             vad.reset()
-
         } catch (e: Exception) {
             Log.e(TAG, "语音段检测失败", e)
         }
@@ -457,49 +415,28 @@ class VadTimestampGenerator(private val context: Context) {
         val segments = mutableListOf<VadSegment>()
         return try {
             vadInstance.reset()
-            var cursor = rangeStart
-            while (cursor < rangeEnd) {
-                val chunkSize = minOf(512L, rangeEnd - cursor).toInt()
-                vadInstance.acceptWaveform(reader.readRange(cursor, chunkSize))
-                cursor += chunkSize
-                drainSecondaryVadSegments(vadInstance, rangeStart, rangeEnd, segments)
-            }
+            VadFrameReader.forEachSpeechSegment(reader, vadInstance, rangeStart, rangeEnd) { relativeStart, sampleCount ->
+                val startSample = (rangeStart + relativeStart)
+                    .coerceIn(rangeStart, rangeEnd)
+                val endSample = (rangeStart + relativeStart + sampleCount)
+                    .coerceIn(startSample, rangeEnd)
+                if (endSample <= startSample) return@forEachSpeechSegment
 
-            vadInstance.flush()
-            drainSecondaryVadSegments(vadInstance, rangeStart, rangeEnd, segments)
+                segments.add(
+                    VadSegment(
+                        startTime = (startSample * 1000L) / SAMPLE_RATE,
+                        endTime = (endSample * 1000L) / SAMPLE_RATE,
+                        startSample = startSample.toInt(),
+                        sampleCount = (endSample - startSample).toInt()
+                    )
+                )
+            }
             segments
         } catch (e: Exception) {
             Log.e(TAG, "二次 VAD 检测失败: $rangeStart - $rangeEnd 采样点", e)
             emptyList()
         } finally {
             runCatching { vadInstance.reset() }
-        }
-    }
-
-    private fun drainSecondaryVadSegments(
-        vadInstance: Vad,
-        rangeStart: Long,
-        rangeEnd: Long,
-        output: MutableList<VadSegment>
-    ) {
-        while (!vadInstance.empty()) {
-            val speechSegment = vadInstance.front()
-            vadInstance.pop()
-
-            val startSample = (rangeStart + speechSegment.start.toLong())
-                .coerceIn(rangeStart, rangeEnd)
-            val endSample = (rangeStart + speechSegment.start.toLong() + speechSegment.samples.size)
-                .coerceIn(startSample, rangeEnd)
-            if (endSample <= startSample) continue
-
-            output.add(
-                VadSegment(
-                    startTime = (startSample * 1000L) / SAMPLE_RATE,
-                    endTime = (endSample * 1000L) / SAMPLE_RATE,
-                    startSample = startSample.toInt(),
-                    sampleCount = (endSample - startSample).toInt()
-                )
-            )
         }
     }
 

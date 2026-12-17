@@ -1,0 +1,87 @@
+diff --git a/sherpa-onnx/jni/voice-activity-detector.cc b/sherpa-onnx/jni/voice-activity-detector.cc
+--- a/sherpa-onnx/jni/voice-activity-detector.cc
++++ b/sherpa-onnx/jni/voice-activity-detector.cc
+@@ -3,4 +3,8 @@
+ // Copyright (c)  2024  Xiaomi Corporation
+ #include "sherpa-onnx/csrc/voice-activity-detector.h"
++
++#include <algorithm>
++#include <cstdint>
++#include <stdexcept>
+
+ #include "sherpa-onnx/csrc/macros.h"
+@@ -283,2 +287,74 @@
+       -1.0f);
+ }
++
++// Process up to 16 consecutive 32 ms windows. Do not combine the windows
++// into one AcceptWaveform call: it would change the VAD state transitions.
++SHERPA_ONNX_EXTERN_C
++JNIEXPORT void JNICALL Java_com_k2fsa_sherpa_onnx_Vad_processPcm16(
++    JNIEnv *env, jobject, jlong ptr, jobject pcm, jint channels,
++    jint samples, jfloatArray scores, jint offset) {
++  SafeJNI(env, "Vad_processPcm16", [&] {
++    constexpr int kFrame = 512;
++    constexpr int kMaxFrames = 16;
++    if (!ValidatePointer(env, ptr, "Vad_processPcm16", "Vad is closed")) return;
++    if (!pcm || channels <= 0 || samples <= 0 || samples > kMaxFrames * kFrame ||
++        env->GetDirectBufferCapacity(pcm) < 2LL * channels * samples) {
++      throw std::invalid_argument("Invalid PCM16 block");
++    }
++    const auto *p = static_cast<const uint8_t *>(env->GetDirectBufferAddress(pcm));
++    if (!p) throw std::invalid_argument("Expected direct PCM16 buffer");
++    const int count = samples / kFrame;
++    if (scores && (offset < 0 || offset > env->GetArrayLength(scores) - count)) {
++      throw std::invalid_argument("Invalid VAD output range");
++    }
++    auto *vad = reinterpret_cast<sherpa_onnx::VoiceActivityDetector *>(ptr);
++    float frame[kFrame];
++    float probabilities[kMaxFrames];
++    // Fixed cuts ignore an incomplete tail. Streaming VAD must receive it.
++    const int limit = scores ? count * kFrame : samples;
++    for (int start = 0; start < limit; start += kFrame) {
++      int n = std::min(kFrame, limit - start);
++      for (int i = 0; i < n; ++i) {
++        float mixed = 0;
++        for (int c = 0; c < channels; ++c, p += 2) {
++          auto value = static_cast<int16_t>(p[0] | (p[1] << 8));
++          mixed += value / 32768.0f;
++        }
++        frame[i] = mixed / channels;
++      }
++      if (scores) {
++        probabilities[start / kFrame] = vad->Compute(frame, n);
++      } else {
++        vad->AcceptWaveform(frame, n);
++      }
++    }
++    if (scores && count > 0) {
++      env->SetFloatArrayRegion(scores, offset, count, probabilities);
++    }
++  });
++}
++
++// Callers doing segmentation only need the start and length, not the waveform.
++SHERPA_ONNX_EXTERN_C
++JNIEXPORT jboolean JNICALL Java_com_k2fsa_sherpa_onnx_Vad_popBounds(
++    JNIEnv *env, jobject, jlong ptr, jlongArray bounds) {
++  return SafeJNI(
++      env, "Vad_popBounds",
++      [&]() -> jboolean {
++        if (!ValidatePointer(env, ptr, "Vad_popBounds", "Vad is closed")) {
++          return JNI_FALSE;
++        }
++        if (!bounds || env->GetArrayLength(bounds) < 2) {
++          throw std::invalid_argument("Expected two VAD bounds");
++        }
++        auto *vad = reinterpret_cast<sherpa_onnx::VoiceActivityDetector *>(ptr);
++        if (vad->Empty()) return JNI_FALSE;
++        const auto &s = vad->Front();
++        jlong pair[2] = {s.start, static_cast<jlong>(s.samples.size())};
++        env->SetLongArrayRegion(bounds, 0, 2, pair);
++        if (env->ExceptionCheck()) return JNI_FALSE;
++        vad->Pop();
++        return JNI_TRUE;
++      },
++      static_cast<jboolean>(JNI_FALSE));
++}

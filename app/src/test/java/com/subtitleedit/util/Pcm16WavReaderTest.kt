@@ -3,9 +3,12 @@ package com.subtitleedit.util
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -164,6 +167,51 @@ class Pcm16WavReaderTest {
         reader.use {
             assertEquals(0, it.readRange(0, 0).size)
             assertEquals(0, it.readRange(0, -3).size)
+        }
+    }
+
+    @Test
+    fun largeRangesCrossScratchBoundaryAndKeepPreviousResults() {
+        for (channels in listOf(1, 2, 3)) {
+            val samples = IntArray(70_003 * channels) { ((it * 197) and 0xffff) - 32768 }
+            open(wav(channels = channels, samples = shortsOf(*samples))).use { reader ->
+                val first = reader.readRange(3, 70_000)
+                val second = reader.readRange(1, 110)
+                fun expected(index: Int): Float {
+                    var sum = 0f
+                    repeat(channels) { sum += samples[index * channels + it] / 32768f }
+                    return sum / channels
+                }
+                assertArrayEquals(FloatArray(70_000) { expected(it + 3) }, first, 0f)
+                assertArrayEquals(FloatArray(110) { expected(it + 1) }, second, 0f)
+            }
+        }
+    }
+
+    @Test
+    fun directBlocksReuseStorageAndRespectRangeAndShortTail() {
+        val samples = IntArray(20_000 * 2) { it - 20_000 }
+        open(wav(channels = 2, samples = shortsOf(*samples))).use { reader ->
+            var previous: ByteBuffer? = null
+            val counts = mutableListOf<Int>()
+            var index = 17 * 2
+            reader.forEachPcm16Block(17, 17 + 8192 * 2 + 3) { block, count ->
+                assertTrue(block.isDirect)
+                previous?.let { assertSame(it, block) }
+                previous = block
+                counts += count
+                assertEquals(count * 4, block.remaining())
+                block.order(ByteOrder.LITTLE_ENDIAN)
+                while (block.hasRemaining()) assertEquals(samples[index++], block.short.toInt())
+            }
+            assertEquals(listOf(8192, 8192, 3), counts)
+            reader.forEachPcm16Block(3, 3) { _, _ -> error("Empty range") }
+            assertEquals(100, reader.readRange(500, 100).size)
+            reader.forEachPcm16Block(0, 1) { block, count ->
+                assertSame(previous, block)
+                assertEquals(1, count)
+                assertEquals(samples[0], block.short.toInt())
+            }
         }
     }
 

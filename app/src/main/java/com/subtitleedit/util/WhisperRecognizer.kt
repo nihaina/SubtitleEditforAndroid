@@ -37,7 +37,7 @@ class WhisperRecognizer(
 ) {
 
     companion object {
-        private const val FIXED_CUT_VAD_FRAME_SAMPLES = 512
+        private const val FIXED_CUT_VAD_FRAME_SAMPLES = VadFrameReader.FRAME_SAMPLES
         private const val VAD_CONTEXT_PADDING_MS = 500L
     }
 
@@ -276,25 +276,7 @@ class WhisperRecognizer(
             ),
         )
         return try {
-            val frameCount = reader.totalSamples / FIXED_CUT_VAD_FRAME_SAMPLES
-            require(frameCount <= Int.MAX_VALUE) { "音频过长，无法计算 VAD 切点" }
-            val probabilities = FloatArray(frameCount.toInt())
-            var frameIndex = 0
-            reader.forEachChunk(chunkSamples = FIXED_CUT_VAD_FRAME_SAMPLES * 16) { chunk, _ ->
-                if (isCancelled()) throw CancellationException("用户取消")
-                for (offset in 0..chunk.size - FIXED_CUT_VAD_FRAME_SAMPLES
-                    step FIXED_CUT_VAD_FRAME_SAMPLES) {
-                    val probability = fixedVad.compute(
-                        chunk.copyOfRange(offset, offset + FIXED_CUT_VAD_FRAME_SAMPLES)
-                    )
-                    require(probability.isFinite() && probability in 0f..1f) {
-                        "VAD 返回无效语音概率"
-                    }
-                    probabilities[frameIndex++] = probability
-                }
-            }
-            check(frameIndex == probabilities.size) { "VAD 语音概率计算不完整" }
-            probabilities
+            VadFrameReader.probabilities(reader, fixedVad, isCancelled)
         } finally {
             fixedVad.release()
         }
@@ -936,16 +918,23 @@ class WhisperRecognizer(
         val segments = mutableListOf<VadSegment>()
         return try {
             vadInstance.reset()
-            var cursor = rangeStart
-            while (cursor < rangeEnd) {
-                val chunkSize = minOf(512L, rangeEnd - cursor).toInt()
-                vadInstance.acceptWaveform(reader.readRange(cursor, chunkSize))
-                cursor += chunkSize
-                drainSecondaryVadSegments(vadInstance, rangeStart, rangeEnd, segments)
-            }
+            VadFrameReader.forEachSpeechSegment(reader, vadInstance, rangeStart, rangeEnd) { relativeStart, sampleCount ->
+                val startSample = (rangeStart + relativeStart)
+                    .coerceIn(rangeStart, rangeEnd)
+                val endSample = (rangeStart + relativeStart + sampleCount)
+                    .coerceIn(startSample, rangeEnd)
+                if (endSample <= startSample || startSample > Int.MAX_VALUE) return@forEachSpeechSegment
 
-            vadInstance.flush()
-            drainSecondaryVadSegments(vadInstance, rangeStart, rangeEnd, segments)
+                val clippedCount = (endSample - startSample).toInt()
+                segments.add(
+                    VadSegment(
+                        startSample = startSample.toInt(),
+                        sampleCount = clippedCount,
+                        startTime = (startSample * 1000L) / SAMPLE_RATE,
+                        endTime = (endSample * 1000L) / SAMPLE_RATE
+                    )
+                )
+            }
             segments
         } catch (e: Exception) {
             Log.e(
@@ -956,34 +945,6 @@ class WhisperRecognizer(
             emptyList()
         } finally {
             runCatching { vadInstance.reset() }
-        }
-    }
-
-    private fun drainSecondaryVadSegments(
-        vadInstance: Vad,
-        rangeStart: Long,
-        rangeEnd: Long,
-        output: MutableList<VadSegment>
-    ) {
-        while (!vadInstance.empty()) {
-            val speechSegment = vadInstance.front()
-            vadInstance.pop()
-
-            val startSample = (rangeStart + speechSegment.start.toLong())
-                .coerceIn(rangeStart, rangeEnd)
-            val endSample = (rangeStart + speechSegment.start.toLong() + speechSegment.samples.size)
-                .coerceIn(startSample, rangeEnd)
-            if (endSample <= startSample || startSample > Int.MAX_VALUE) continue
-
-            val sampleCount = (endSample - startSample).toInt()
-            output.add(
-                VadSegment(
-                    startSample = startSample.toInt(),
-                    sampleCount = sampleCount,
-                    startTime = (startSample * 1000L) / SAMPLE_RATE,
-                    endTime = (endSample * 1000L) / SAMPLE_RATE
-                )
-            )
         }
     }
 
@@ -1000,63 +961,15 @@ class WhisperRecognizer(
         val vadInstance = vadOverride ?: vad ?: return segments
 
         try {
-            var totalProcessed = 0
-
             Log.d(TAG, "开始流式输入音频到 VAD，总长度: ${reader.totalSamples} 采样点")
-
-            reader.forEachChunk(chunkSamples = 512) { chunk, _ ->
-                if (isCancelled()) throw CancellationException("用户取消")
-                // 输入音频块
-                vadInstance.acceptWaveform(chunk)
-                totalProcessed += chunk.size
-
-                // 立即检查是否有语音段产生
-                while (!vadInstance.empty()) {
-                    val speechSegment = vadInstance.front()
-                    vadInstance.pop()
-
-                    // 计算时间（毫秒）
-                    val startSample = speechSegment.start
-                    val endSample = startSample + speechSegment.samples.size
-                    val startTime = (startSample * 1000L) / SAMPLE_RATE
-                    val endTime = (endSample * 1000L) / SAMPLE_RATE
-
-                    segments.add(VadSegment(
-                        startSample = startSample.toInt(),
-                        sampleCount = speechSegment.samples.size,
-                        startTime = startTime,
-                        endTime = endTime
-                    ))
-
-                    Log.d(TAG, "VAD 检测到语音段: ${startTime}ms - ${endTime}ms (${speechSegment.samples.size} 采样点)")
-                }
-            }
-
-            // 刷新 VAD 缓冲区，获取剩余的语音段
-            if (isCancelled()) throw CancellationException("用户取消")
-            vadInstance.flush()
-            Log.d(TAG, "VAD flush 完成，已处理 $totalProcessed 采样点")
-
-            // 提取 flush 后产生的语音段
-            while (!vadInstance.empty()) {
-                val speechSegment = vadInstance.front()
-                vadInstance.pop()
-
-                val startSample = speechSegment.start
-                val endSample = startSample + speechSegment.samples.size
-                val startTime = (startSample * 1000L) / SAMPLE_RATE
-                val endTime = (endSample * 1000L) / SAMPLE_RATE
-
+            VadFrameReader.forEachSpeechSegment(reader, vadInstance, isCancelled = isCancelled) { start, count ->
                 segments.add(VadSegment(
-                    startSample = startSample.toInt(),
-                    sampleCount = speechSegment.samples.size,
-                    startTime = startTime,
-                    endTime = endTime
+                    startSample = start.toInt(),
+                    sampleCount = count,
+                    startTime = start * 1000L / SAMPLE_RATE,
+                    endTime = (start + count) * 1000L / SAMPLE_RATE,
                 ))
-
-                Log.d(TAG, "VAD flush 后检测到语音段: ${startTime}ms - ${endTime}ms (${speechSegment.samples.size} 采样点)")
             }
-
             vadInstance.reset()
             Log.d(TAG, "VAD 检测完成，共 ${segments.size} 个语音段")
         } catch (e: Exception) {

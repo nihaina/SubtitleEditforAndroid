@@ -2,6 +2,7 @@
 package com.k2fsa.sherpa.onnx
 
 import android.content.res.AssetManager
+import java.nio.ByteBuffer
 
 data class SileroVadModelConfig(
     var model: String = "",
@@ -60,6 +61,17 @@ class Vad(
 
     fun compute(samples: FloatArray): Float = compute(ptr, samples)
 
+    /** Consecutive 512-sample Silero frames. A null output selects streaming detection. */
+    internal fun processPcm16(
+        pcm: ByteBuffer,
+        channels: Int,
+        samples: Int,
+        scores: FloatArray? = null,
+        offset: Int = 0,
+    ) = processPcm16(ptr, pcm, channels, samples, scores, offset)
+
+    /** Removes the next segment and writes its start and sample count without copying audio. */
+    internal fun popBounds(bounds: LongArray): Boolean = popBounds(ptr, bounds)
 
     fun acceptWaveform(samples: FloatArray) = acceptWaveform(ptr, samples)
 
@@ -91,6 +103,10 @@ class Vad(
 
     private external fun acceptWaveform(ptr: Long, samples: FloatArray)
     private external fun compute(ptr: Long, samples: FloatArray): Float
+    private external fun processPcm16(
+        ptr: Long, pcm: ByteBuffer, channels: Int, samples: Int, scores: FloatArray?, offset: Int,
+    )
+    private external fun popBounds(ptr: Long, bounds: LongArray): Boolean
 
     private external fun empty(ptr: Long): Boolean
     private external fun pop(ptr: Long)

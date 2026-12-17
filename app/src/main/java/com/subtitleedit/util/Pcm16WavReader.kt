@@ -4,6 +4,7 @@ import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
 import kotlin.math.min
 
 /**
@@ -19,6 +20,8 @@ class Pcm16WavReader(file: File) : Closeable {
     private val dataOffset: Long
     private val dataSize: Long
     private val blockAlign: Int
+    private var rangeBuffer = ByteArray(0)
+    private var pcmBlock: ByteBuffer? = null
 
     init {
         val header = parseHeader()
@@ -53,11 +56,47 @@ class Pcm16WavReader(file: File) : Closeable {
         val safeCount = min(sampleCount.toLong(), totalSamples - safeStart).toInt()
         if (safeCount <= 0) return FloatArray(0)
 
-        val bytesToRead = safeCount * blockAlign
-        val buffer = ByteArray(bytesToRead)
+        // Only scratch space is shared. Two recognition lanes may still own earlier results.
+        val capacity = min(safeCount, (SCRATCH_BYTES / blockAlign).coerceAtLeast(1))
+        val bytes = capacity * blockAlign
+        if (rangeBuffer.size < bytes) rangeBuffer = ByteArray(bytes)
+        val result = FloatArray(safeCount)
         raf.seek(dataOffset + safeStart * blockAlign)
-        raf.readFully(buffer)
-        return convertBytesToFloats(buffer, bytesToRead)
+        var offset = 0
+        while (offset < safeCount) {
+            val count = min(safeCount - offset, capacity)
+            raf.readFully(rangeBuffer, 0, count * blockAlign)
+            decodePcm16(rangeBuffer, count, result, offset)
+            offset += count
+        }
+        return result
+    }
+
+    /** The direct buffer belongs to the reader and is valid only during the callback. */
+    internal fun forEachPcm16Block(
+        startSample: Long,
+        endSample: Long,
+        onBlock: (ByteBuffer, Int) -> Unit,
+    ) {
+        require(startSample in 0..endSample && endSample <= totalSamples)
+        if (startSample == endSample) return
+        val blockSamples = min(DEFAULT_CHUNK_SAMPLES, SCRATCH_BYTES / blockAlign)
+            .coerceAtLeast(512) / 512 * 512
+        val buffer = pcmBlock ?: ByteBuffer.allocateDirect(blockSamples * blockAlign).also { pcmBlock = it }
+        val channel = raf.channel
+        channel.position(dataOffset + startSample * blockAlign)
+        var remaining = endSample - startSample
+        while (remaining > 0) {
+            val count = min(remaining, blockSamples.toLong()).toInt()
+            buffer.clear()
+            buffer.limit(count * blockAlign)
+            while (buffer.hasRemaining()) {
+                if (channel.read(buffer) < 0) throw java.io.EOFException("Unexpected EOF")
+            }
+            buffer.flip()
+            onBlock(buffer, count)
+            remaining -= count
+        }
     }
 
     override fun close() {
@@ -124,8 +163,18 @@ class Pcm16WavReader(file: File) : Closeable {
 
     private fun convertBytesToFloats(buffer: ByteArray, byteCount: Int): FloatArray {
         val sampleCount = byteCount / blockAlign
-        val samples = FloatArray(sampleCount)
+        return FloatArray(sampleCount).also { decodePcm16(buffer, sampleCount, it, 0) }
+    }
 
+    private fun decodePcm16(buffer: ByteArray, sampleCount: Int, samples: FloatArray, offset: Int) {
+        if (channels == 1) {
+            for (i in 0 until sampleCount) {
+                val lo = buffer[i * 2].toInt() and 0xff
+                val hi = buffer[i * 2 + 1].toInt()
+                samples[offset + i] = ((hi shl 8) or lo) / 32768f
+            }
+            return
+        }
         var byteIndex = 0
         for (i in 0 until sampleCount) {
             var mixed = 0f
@@ -136,10 +185,8 @@ class Pcm16WavReader(file: File) : Closeable {
                 mixed += sample / 32768.0f
                 byteIndex += BYTES_PER_SAMPLE
             }
-            samples[i] = mixed / channels
+            samples[offset + i] = mixed / channels
         }
-
-        return samples
     }
 
     private fun RandomAccessFile.readAscii(length: Int): String {
@@ -178,5 +225,6 @@ class Pcm16WavReader(file: File) : Closeable {
         private const val PCM_FORMAT = 1
         private const val BYTES_PER_SAMPLE = 2
         private const val DEFAULT_CHUNK_SAMPLES = 8192
+        private const val SCRATCH_BYTES = 64 * 1024
     }
 }
