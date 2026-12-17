@@ -91,8 +91,8 @@ class SenseVoiceNpuModelImporter(
         if (!QnnRuntimeAvailability.isAvailable(context)) {
             throw IllegalStateException("当前安装包不包含 QNN 运行库，请安装 arm64 QNN 版")
         }
-        require(durationSeconds == 5 || durationSeconds == 10) {
-            "SenseVoice NPU 模型时长必须为 5 秒或 10 秒"
+        require(durationSeconds in ModelDownloader.SENSEVOICE_NPU_DURATIONS) {
+            "SenseVoice NPU 模型时长必须为 5 秒、8 秒或 10 秒"
         }
 
         val importRoot = File(context.codeCacheDir, IMPORT_DIRECTORY)

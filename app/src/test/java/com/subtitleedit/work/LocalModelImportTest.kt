@@ -37,13 +37,20 @@ class LocalModelImportTest {
     }
 
     @Test fun privateNpuModelUsesTheRequestedDuration() {
-        val option = ModelDownloader.SENSEVOICE_NPU_MODELS.first()
-        val duration = checkNotNull(option.durationSeconds)
-        assertFalse(canImportModelLocally(root, DownloadAsrModelUseCase.KIND_SENSEVOICE, option.id))
-        assertTrue(canImportModelLocally(root, DownloadAsrModelUseCase.KIND_SENSEVOICE, option.id) {
-            assertEquals(duration, it)
-            true
-        })
+        val kind = DownloadAsrModelUseCase.KIND_SENSEVOICE
+        val options = ModelDownloader.SENSEVOICE_NPU_MODELS
+        assertEquals(listOf(5, 8, 10), options.map { it.durationSeconds })
+        for (option in options) {
+            val duration = checkNotNull(option.durationSeconds)
+            assertFalse(canImportModelLocally(root, kind, option.id))
+            assertTrue(canImportModelLocally(root, kind, option.id) { it == duration })
+        }
+        val eight = options.single { it.id == "npu-8s" }
+        assertEquals("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models-qnn/sherpa-onnx-qnn-8-seconds-sense-voice-zh-en-ja-ko-yue-2024-07-17-int8-android-aarch64.tar.bz2", eight.url)
+        assertTrue(eight.url.endsWith("/${eight.directoryName}.tar.bz2"))
+        File(root, "${eight.directoryName}.tar.bz2").writeText("cached archive")
+        assertTrue(canImportModelLocally(root, kind, eight.id))
+        assertFalse(canImportModelLocally(root, kind, "npu-10s"))
     }
 
     @Test fun haasAcceptsOnlyItsOwnCompleteTransducerBundle() {

@@ -199,6 +199,18 @@ object ModelDownloader {
         durationSeconds = 5
     )
 
+    val SENSEVOICE_NPU_8S_MODEL = SenseVoiceModelOption(
+        id = "npu-8s",
+        displayName = "sense-voice-2024-07-17-int8 8 秒（推荐）",
+        architecture = SenseVoiceArchitecture.QNN,
+        directoryName =
+            "sherpa-onnx-qnn-8-seconds-sense-voice-zh-en-ja-ko-yue-2024-07-17-int8-android-aarch64",
+        url =
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models-qnn/sherpa-onnx-qnn-8-seconds-sense-voice-zh-en-ja-ko-yue-2024-07-17-int8-android-aarch64.tar.bz2",
+        sizeLabel = "约 154 MB",
+        durationSeconds = 8
+    )
+
     val SENSEVOICE_NPU_10S_MODEL = SenseVoiceModelOption(
         id = "npu-10s",
         displayName = "sense-voice-2024-07-17-int8 10 秒",
@@ -211,7 +223,8 @@ object ModelDownloader {
         durationSeconds = 10
     )
 
-    val SENSEVOICE_NPU_MODELS = listOf(SENSEVOICE_NPU_5S_MODEL, SENSEVOICE_NPU_10S_MODEL)
+    val SENSEVOICE_NPU_MODELS = listOf(SENSEVOICE_NPU_5S_MODEL, SENSEVOICE_NPU_8S_MODEL, SENSEVOICE_NPU_10S_MODEL)
+    internal val SENSEVOICE_NPU_DURATIONS = SENSEVOICE_NPU_MODELS.map { requireNotNull(it.durationSeconds) }
 
     val WHISPER_MODELS = listOf(
         WhisperModelOption(

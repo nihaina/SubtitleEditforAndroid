@@ -3,6 +3,11 @@ package com.subtitleedit.util
 import java.io.File
 
 internal object SenseVoiceNpuModelPathPolicy {
+    private val durationPattern = Regex("""(?<![0-9])([0-9]+)(?:-|_| |%20)seconds""", RegexOption.IGNORE_CASE)
+
+    fun detectDuration(identity: String): Int? =
+        durationPattern.findAll(identity).mapNotNull { it.groupValues[1].toIntOrNull() }
+            .firstOrNull { it in ModelDownloader.SENSEVOICE_NPU_DURATIONS }
 
     fun isContextBinarySelection(path: String): Boolean {
         val normalized = path.substringBefore('?').substringBefore('#').replace('\\', '/')
@@ -14,7 +19,7 @@ internal object SenseVoiceNpuModelPathPolicy {
     }.getOrDefault(false)
 
     fun findLatestCompleteModel(root: File, durationSeconds: Int): Pair<File, File>? {
-        if (durationSeconds != 5 && durationSeconds != 10) return null
+        if (durationSeconds !in ModelDownloader.SENSEVOICE_NPU_DURATIONS) return null
         return root.listFiles()
             ?.asSequence()
             ?.filter { it.isDirectory && it.name.startsWith("${durationSeconds}s-") }

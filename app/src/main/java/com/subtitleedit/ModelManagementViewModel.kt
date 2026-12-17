@@ -269,6 +269,7 @@ internal class ModelManagementViewModel(
             root.listFiles().orEmpty()
                 .filterNot { it.name.startsWith(".") || it.name.contains(".part.") || it.name.endsWith(".backup") }
                 .forEach { file ->
+                    val exportedNpu = InternalModelExport.Kind.entries.firstOrNull { it.directoryName == file.name }
                     when {
                         file.isDirectory && file.name.startsWith("sherpa-onnx-sense-voice-") -> {
                             items += ModelItem(senseVoice, "SenseVoice", file, calculateSize(file))
@@ -338,13 +339,9 @@ internal class ModelManagementViewModel(
                                 file, calculateSize(file)
                             )
                         }
-                        file.isDirectory && file.name in listOf(
-                            InternalModelExport.Kind.SENSEVOICE_NPU_5.directoryName,
-                            InternalModelExport.Kind.SENSEVOICE_NPU_10.directoryName
-                        ) -> {
-                            val seconds = if (file.name == InternalModelExport.Kind.SENSEVOICE_NPU_5.directoryName) 5 else 10
+                        file.isDirectory && exportedNpu != null -> {
                             items += ModelItem(
-                                senseVoice, string(R.string.model_mgmt_item_npu_exported, seconds),
+                                senseVoice, string(R.string.model_mgmt_item_npu_exported, exportedNpu.durationSeconds),
                                 file, calculateSize(file)
                             )
                         }
@@ -384,15 +381,15 @@ internal class ModelManagementViewModel(
             )
         }
         val npuImporter = SenseVoiceNpuModelImporter(app, app.contentResolver)
-        listOf(5, 10).mapNotNull(npuImporter::findInstalledModel).forEach { model ->
+        InternalModelExport.Kind.entries.forEach { kind ->
+            val model = npuImporter.findInstalledModel(kind.durationSeconds) ?: return@forEach
             val directory = requireNotNull(model.contextBinary.parentFile)
             items += ModelItem(
                 senseVoice,
                 string(R.string.model_mgmt_item_npu_internal, model.durationSeconds),
                 directory,
                 calculateSize(directory),
-                if (model.durationSeconds == 5) InternalModelExport.Kind.SENSEVOICE_NPU_5
-                else InternalModelExport.Kind.SENSEVOICE_NPU_10
+                kind
             )
         }
         val categoryOrder = mapOf(

@@ -14,9 +14,12 @@ import kotlinx.coroutines.withContext
 internal object InternalModelExport {
     private val exportMutex = Mutex()
 
-    enum class Kind(val directoryName: String) {
-        SENSEVOICE_NPU_5("sensevoice-npu-5s-bin-${SenseVoiceNpuModelImporter.QNN_RUNTIME_VERSION}"),
-        SENSEVOICE_NPU_10("sensevoice-npu-10s-bin-${SenseVoiceNpuModelImporter.QNN_RUNTIME_VERSION}")
+    enum class Kind(val durationSeconds: Int) {
+        SENSEVOICE_NPU_5(5),
+        SENSEVOICE_NPU_8(8),
+        SENSEVOICE_NPU_10(10);
+
+        val directoryName = "sensevoice-npu-${durationSeconds}s-bin-${SenseVoiceNpuModelImporter.QNN_RUNTIME_VERSION}"
     }
 
     fun directory(modelsRoot: File, kind: Kind): File = File(modelsRoot, kind.directoryName)

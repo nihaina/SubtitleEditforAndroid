@@ -35,7 +35,10 @@ class DownloadAsrModelUseCaseTest {
                 modelFile.name
             )
         }
-        assertEquals(3, selected.size)
+        assertEquals(
+            listOf("cpu", "npu-5s", "npu-8s", "npu-10s"),
+            selected.map { (it as DownloadedAsrModel.SenseVoice).option.id }
+        )
     }
 
     @Test

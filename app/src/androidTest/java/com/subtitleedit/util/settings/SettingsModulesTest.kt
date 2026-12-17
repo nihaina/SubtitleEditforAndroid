@@ -43,6 +43,20 @@ class SettingsModulesTest {
     }
 
     @Test
+    fun eightSecondNpuSelectionSurvivesBackupAndRejectsInvalidDurations() {
+        val key = "sensevoice_npu_duration_seconds"
+        assertEquals(5, asr.getSenseVoiceNpuDurationSeconds())
+        asr.setSenseVoiceNpuDurationSeconds(8)
+        val duration = snapshots.exportSettingsSnapshot().getValue(key)
+        assertEquals(8, duration)
+        asr.setSenseVoiceNpuDurationSeconds(10)
+        assertEquals(0, snapshots.restoreSettingsSnapshot(mapOf(key to duration)))
+        assertEquals(8, asr.getSenseVoiceNpuDurationSeconds())
+        assertEquals(1, snapshots.restoreSettingsSnapshot(mapOf(key to 9)))
+        assertEquals(8, asr.getSenseVoiceNpuDurationSeconds())
+    }
+
+    @Test
     fun resetRetainsResourcePathsAndHistoryButResetsTheirActiveOptions() {
         files.setOutputDirectoryPersistenceEnabled(true)
         files.setPersistedOutputDirectory("batch_convert", "content://sample/output")

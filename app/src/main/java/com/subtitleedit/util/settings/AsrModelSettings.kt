@@ -179,10 +179,12 @@ internal class AsrModelSettings(private val prefs: SharedPreferences) {
     }
 
     fun getSenseVoiceNpuDurationSeconds(): Int =
-        prefs.getInt(KEY_SENSEVOICE_NPU_DURATION_SECONDS, 5).takeIf { it == 10 } ?: 5
+        prefs.getInt(KEY_SENSEVOICE_NPU_DURATION_SECONDS, 5)
+            .takeIf { it in ModelDownloader.SENSEVOICE_NPU_DURATIONS } ?: 5
 
     fun setSenseVoiceNpuDurationSeconds(seconds: Int) {
-        prefs.edit().putInt(KEY_SENSEVOICE_NPU_DURATION_SECONDS, if (seconds == 10) 10 else 5).apply()
+        val duration = seconds.takeIf { it in ModelDownloader.SENSEVOICE_NPU_DURATIONS } ?: 5
+        prefs.edit().putInt(KEY_SENSEVOICE_NPU_DURATION_SECONDS, duration).apply()
     }
 
     fun clearSenseVoiceModelPaths(provider: String) {
@@ -478,7 +480,9 @@ internal class AsrModelSettings(private val prefs: SharedPreferences) {
         field(KEY_SENSEVOICE_PROVIDER, ::getSenseVoiceProvider) { it == SENSEVOICE_PROVIDER_CPU || it == SENSEVOICE_PROVIDER_NPU }
         field(KEY_SENSEVOICE_PARALLEL_RECOGNITION, ::isSenseVoiceParallelRecognitionEnabled)
         field(KEY_FUNASR_NANO_PARALLEL_RECOGNITION, ::isFunAsrNanoParallelRecognitionEnabled)
-        field(KEY_SENSEVOICE_NPU_DURATION_SECONDS, ::getSenseVoiceNpuDurationSeconds) { it == 5 || it == 10 }
+        field(KEY_SENSEVOICE_NPU_DURATION_SECONDS, ::getSenseVoiceNpuDurationSeconds) {
+            it in ModelDownloader.SENSEVOICE_NPU_DURATIONS
+        }
         field(KEY_QWEN3_ASR_MODEL_VARIANT, ::getQwen3AsrModelVariant) { id ->
             ModelDownloader.QWEN3_ASR_MODELS.any { it.id == id }
         }

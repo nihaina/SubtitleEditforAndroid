@@ -666,7 +666,7 @@ internal class AsrModelImportController(
             }
 
             if (senseVoiceNpu) {
-                val detectedDuration = detectSenseVoiceNpuDuration(uri, fileName)
+                val detectedDuration = SenseVoiceNpuModelPathPolicy.detectDuration("$uri $fileName")
                 if (detectedDuration != null) {
                     startSenseVoiceNpuImport(uri, detectedDuration)
                 } else {
@@ -697,19 +697,8 @@ internal class AsrModelImportController(
         updateAsrModelUi()
     }
 
-    private fun detectSenseVoiceNpuDuration(uri: Uri, fileName: String): Int? {
-        val identity = "${uri} $fileName".lowercase(Locale.ROOT)
-        return when {
-            identity.contains("10-seconds") || identity.contains("10_seconds") ||
-                identity.contains("10 seconds") || identity.contains("10%20seconds") -> 10
-            identity.contains("5-seconds") || identity.contains("5_seconds") ||
-                identity.contains("5 seconds") || identity.contains("5%20seconds") -> 5
-            else -> null
-        }
-    }
-
     private fun showSenseVoiceNpuDurationPicker(uri: Uri) {
-        val durations = intArrayOf(5, 10)
+        val durations = ModelDownloader.SENSEVOICE_NPU_DURATIONS
         showOptionsDialog(
             host.text(R.string.model_mgmt_asr_npu_duration_title),
             durations.map { host.text(R.string.model_mgmt_asr_npu_duration_option, it) }
@@ -1493,16 +1482,14 @@ internal class AsrModelImportController(
                 currentTokens?.isFile != true || currentTokens.length() == 0L
             ) {
                 val selectedDuration = settingsManager.getSenseVoiceNpuDurationSeconds()
-                val durations = listOf(selectedDuration, if (selectedDuration == 5) 10 else 5)
+                val kinds = InternalModelExport.Kind.entries.sortedBy { it.durationSeconds != selectedDuration }
                 val importer = SenseVoiceNpuModelImporter(context, context.contentResolver)
-                val internalModel = durations.firstNotNullOfOrNull { seconds ->
-                    importer.findInstalledModel(seconds)?.let { seconds to (it.contextBinary to it.tokens) }
+                val internalModel = kinds.firstNotNullOfOrNull { kind ->
+                    importer.findInstalledModel(kind.durationSeconds)?.let { it.durationSeconds to (it.contextBinary to it.tokens) }
                 }
-                val exportedModel = if (internalModel == null) durations.firstNotNullOfOrNull { seconds ->
-                    val kind = if (seconds == 5) InternalModelExport.Kind.SENSEVOICE_NPU_5
-                    else InternalModelExport.Kind.SENSEVOICE_NPU_10
+                val exportedModel = if (internalModel == null) kinds.firstNotNullOfOrNull { kind ->
                     InternalModelExport.completeSenseVoiceFiles(InternalModelExport.directory(modelsRoot, kind))
-                        ?.let { seconds to it }
+                        ?.let { kind.durationSeconds to it }
                 } else null
                 (internalModel ?: exportedModel)?.let { (seconds, files) ->
                     settingsManager.setSenseVoiceNpuDurationSeconds(seconds)

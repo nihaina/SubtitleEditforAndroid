@@ -6,6 +6,16 @@ import org.junit.Test
 import java.nio.file.Files
 
 class SenseVoiceNpuModelPathPolicyTest {
+    @Test
+    fun detectsSupportedDurationsWithoutMatchingLongerNumbers() {
+        for (seconds in listOf(5, 8, 10)) {
+            for (separator in listOf("-", "_", " ", "%20")) {
+                val path = "content://models/qnn-$seconds${separator}seconds-sense-voice/libmodel.so"
+                assertTrue(SenseVoiceNpuModelPathPolicy.detectDuration(path) == seconds)
+            }
+        }
+        assertTrue(SenseVoiceNpuModelPathPolicy.detectDuration("qnn-18-seconds/libmodel.so") == null)
+    }
 
     @Test
     fun contextBinarySelectionRecognizesFileAndContentPaths() {
@@ -67,6 +77,11 @@ class SenseVoiceNpuModelPathPolicyTest {
             assertTrue(selected?.first?.canonicalFile == fiveSecondBin.canonicalFile)
             assertTrue(SenseVoiceNpuModelPathPolicy.findLatestCompleteModel(root, 10) != null)
             assertTrue(SenseVoiceNpuModelPathPolicy.findLatestCompleteModel(root, 8) == null)
+            val eightSecond = root.resolve("8s-current").apply { mkdirs() }
+            val binary = eightSecond.resolve("model.bin").apply { writeText("bin") }
+            val tokens = eightSecond.resolve("tokens.txt").apply { writeText("tokens") }
+            assertTrue(SenseVoiceNpuModelPathPolicy.findLatestCompleteModel(root, 8) == (binary to tokens))
+            assertTrue(SenseVoiceNpuModelPathPolicy.findLatestCompleteModel(root, 9) == null)
         } finally {
             root.deleteRecursively()
         }

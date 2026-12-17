@@ -11,6 +11,16 @@ import org.junit.rules.TemporaryFolder
 class InternalModelExportTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    @Test fun everyDownloadDurationHasItsOwnExportDirectory() {
+        val kinds = InternalModelExport.Kind.entries
+        assertEquals(ModelDownloader.SENSEVOICE_NPU_DURATIONS, kinds.map { it.durationSeconds })
+        assertEquals(kinds.size, kinds.map { it.directoryName }.distinct().size)
+        assertEquals(
+            "sensevoice-npu-8s-bin-${SenseVoiceNpuModelImporter.QNN_RUNTIME_VERSION}",
+            InternalModelExport.Kind.SENSEVOICE_NPU_8.directoryName
+        )
+    }
+
     @Test fun exportsSenseVoiceBinaryTogetherWithTokens() = runBlocking {
         val source = temporary.newFolder("sensevoice")
         source.resolve("model.bin").writeText("binary")

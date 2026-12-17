@@ -124,7 +124,7 @@
     <string name="model_mgmt_asr_guide_open_hugging_face">打开 Hugging Face</string>
     <string name="model_mgmt_asr_guide_open_github">打开 GitHub</string>
     <string name="model_mgmt_asr_guide_aligner_project">%1$s\n\n强制对齐模型项目地址：%2$s</string>
-    <string name="model_mgmt_asr_guide_sensevoice_npu">SenseVoice NPU 模型下载指引：\n\n1. 点击蓝色下载按钮选择 5 秒或 10 秒模型，应用会自动下载、解压、生成 model.bin 并选择。5秒的模型一次最长只能识别5秒钟,也就是说单句话超过时间会被强制分段,请根据需要自行选择合适的模型。\n\n2. 手动导入时请先选择 tokens.txt，再选择 libmodel.so；应用会立即生成并索引 model.bin，不会保留对 libmodel.so 的授权。\n\n3. NPU 模型使用 Qualcomm QNN HTP，仅支持兼容的 arm64 骁龙设备,首次使用需要一段时间进行初始化。\n\n4. 请注意,NPU模型的识别的速度不一定比CPU模型快,甚至可能会更慢,但是一定程度上可以减少转录时的设备负载。\n\n5. SenseVoice 支持中文、英语、日语、韩语和粤语，并能识别部分声音事件与情绪。</string>
+    <string name="model_mgmt_asr_guide_sensevoice_npu">SenseVoice NPU 模型下载指引：\n\n1. 点击蓝色下载按钮，选择 5 秒、8 秒或 10 秒模型。应用会自动下载、解压、生成 model.bin 并选用该模型。单次识别时长上限与所选模型一致，超过上限的音频会分段识别。\n\n2. 手动导入时请先选择 tokens.txt，再选择 libmodel.so；应用会立即生成并索引 model.bin，不会保留对 libmodel.so 的授权。\n\n3. NPU 模型使用 Qualcomm QNN HTP，仅支持兼容的 arm64 骁龙设备,首次使用需要一段时间进行初始化。\n\n4. 请注意,NPU模型的识别的速度不一定比CPU模型快,甚至可能会更慢,但是一定程度上可以减少转录时的设备负载。\n\n5. SenseVoice 支持中文、英语、日语、韩语和粤语，并能识别部分声音事件与情绪。</string>
     <string name="model_mgmt_asr_guide_sensevoice_cpu">SenseVoice CPU 模型下载指引：\n\n1. 推荐点击“选择模型”右侧的蓝色下载按钮，应用会自动下载、解压并选择模型。\n\n2. SenseVoice 支持中文、英语、日语、韩语和粤语，并能识别部分声音事件与情绪。\n\n3. 手动导入需要选择 model.int8.onnx（或 model.onnx）和 tokens.txt。</string>
     <string name="model_mgmt_asr_guide_haas">Haas-ja-v1.0 是日语离线语音识别模型，支持 token 时间戳。\n\n点击下载按钮安装 INT8 版本。手动导入时，选择同一模型包内的 encoder.int8.onnx、decoder.int8.onnx、joiner.int8.onnx 和 tokens.txt。</string>
     <string name="model_mgmt_asr_haas">Haas-ja</string>
