@@ -19,27 +19,27 @@
 
 | 目录浏览 | 字幕与波形编辑（波形图） |
 | :------: | :----------------------: |
-| <img src="docs/assets/screenshots/screen_01_current.png" alt="目录浏览" width="220"> | <img src="docs/assets/screenshots/screen_11_editor.png" alt="字幕与波形编辑（波形图）" width="220"> |
+|          |                          |
 
 | 字幕与波形编辑（频谱图） | 工具箱 |
 | :----------------------: | :----: |
-| <img src="docs/assets/screenshots/screen_12_spectrogram.png" alt="字幕与波形编辑（频谱图）" width="220"> | <img src="docs/assets/screenshots/screen_02_tools.png" alt="工具箱" width="220"> |
+|                          |        |
 
 ### AI 识别、翻译与音视频处理
 
 | 语音转字幕 | 人声分离 | AI 字幕处理 |
 | :--------: | :------: | :---------: |
-| <img src="docs/assets/screenshots/screen_03_asr.png" alt="语音转字幕" width="220"> | <img src="docs/assets/screenshots/screen_04_vocal_sep.png" alt="人声分离" width="220"> | <img src="docs/assets/screenshots/screen_05_ai_translate.png" alt="AI 字幕处理" width="220"> |
+|            |          |            |
 
 | 文稿匹配 | 音视频处理 | 设置中心 |
 | :------: | :--------: | :------: |
-| <img src="docs/assets/screenshots/screen_06_transcript_match.png" alt="文稿匹配" width="220"> | <img src="docs/assets/screenshots/screen_07_media_process.png" alt="音视频处理" width="220"> | <img src="docs/assets/screenshots/screen_08_settings.png" alt="设置中心" width="220"> |
+|          |            |          |
 
 ### 音声模式与听音统计
 
 | 媒体库 | 听音数据统计 |
 | :----: | :----------: |
-| <img src="docs/assets/screenshots/screen_09_media_library.png" alt="媒体库" width="220"> | <img src="docs/assets/screenshots/screen_10_stats.png" alt="听音数据统计" width="220"> |
+|        |              |
 
 ---
 
@@ -107,6 +107,8 @@
 
 ## 本地构建
 
+[项目文档索引](docs/README.md) 汇总了功能说明、原生库构建方法和历次性能记录。常规构建直接使用仓库中的[预编译依赖](app/libs/README.md)，无需另行下载旧版 AAR。可在 Git Bash、WSL 或 Linux 运行 `bash native/verify-prebuilt.sh` 核对文件清单和 SHA-256。
+
 ### 环境要求
 
 - **JDK**: 17
@@ -117,17 +119,19 @@
 
 ```bash
 # 1. 克隆仓库
-git clone https://github.com/nihaina/SubtitleEditforAndroid.git
+git clone --depth 1 https://github.com/nihaina/SubtitleEditforAndroid.git
 cd SubtitleEditforAndroid
 
 # 2. 构建 Debug APK
-./gradlew :app:assembleStandardDebug   # 普通版
-./gradlew :app:assembleQnnDebug        # arm64 QNN 版
+bash ./gradlew :app:assembleStandardDebug   # 普通版
+bash ./gradlew :app:assembleQnnDebug        # arm64 QNN 版
 
 # 3. 构建 Release APK
-./gradlew :app:assembleStandardRelease # 普通版
-./gradlew :app:assembleQnnRelease      # arm64 QNN 版
+bash ./gradlew :app:assembleStandardRelease # 普通版
+bash ./gradlew :app:assembleQnnRelease      # arm64 QNN 版
 ```
+
+`--depth 1` 只下载当前版本。需要完整历史时可省略该参数，或在浅克隆中运行 `git fetch --unshallow`。在 Windows PowerShell 中请将 `bash ./gradlew` 换成 `.\gradlew.bat`。
 
 构建完成后，导出的 APK 位于 `app/build/outputs/apk/<flavor>/<buildType>/export/` 目录（命名格式如 `TsumugiSub-release-<version>-<abi>[-qnn].apk`）。
 
@@ -136,7 +140,7 @@ cd SubtitleEditforAndroid
 [Android CI](.github/workflows/android-ci.yml) 在推送到 `main`、向 `main` 提交 PR 或手动触发时并行执行三组检查。
 
 - 运行 Standard 单元测试，构建 Standard 和 QNN Debug APK。
-- 构建两个 Release 版本，检查 R8 映射、应用 ID、启动入口、调试标志和原生 ABI。CI 无需正式签名密钥，也不发布 Release APK。
+- 校验本地原生依赖和 Maven 元数据，构建两个 Release 版本，检查 R8 映射、应用 ID、启动入口、调试标志和原生 ABI。CI 无需正式签名密钥，也不发布 Release APK。
 - 在 API 35 x86_64 模拟器上运行 [关键设备测试](tools/ci_device_tests.py)，覆盖文件操作、重建恢复、编辑器增量同步、波形、媒体转换和设置。失败、跳过或缺少预期测试都会使检查失败。模拟器日志与测试记录保留 7 天。QNN 硬件推理仍需在兼容的高通设备上验证。
 
 本地复测使用独立的 `com.TusmugiSub.ci` 和 `com.TusmugiSub.ci.test`。以下命令适用于 ARM64 设备，x86_64 模拟器请将两处 `arm64-v8a` 改成 `x86_64`。将 `SERIAL` 换成 `adb devices` 显示的序列号。安装后请在系统设置中为测试应用授予文件管理权限，再运行最后一条命令。
@@ -158,24 +162,6 @@ python3 tools/ci_device_tests.py --serial SERIAL
 
 Windows 包与 Android 包内的 libtheora 版本不同。已准备好 FFmpegKit 源码的机器可在 WSL 中运行 `bash native/ffmpeg/test-reference.sh`，用 Android 所用版本的源码对照检查 Theora 解码和 AAC 7.0 声道布局。详见 [FFmpeg 测试环境说明](native/ffmpeg/README.md#windows-host-tests)。
 
-### Release 自动签名
-
-普通版和 QNN 版共用用户目录下的 `~/.android/TsumugiSub/signing.properties`。配置后直接运行上面的 Release 构建命令即可自动签名。缺少该文件时，Release 产物保持未签名。Debug 构建不受影响。
-
-正式发布使用独立的 PKCS12 密钥库。将密钥库放在配置文件旁，在 `signing.properties` 中填写以下三项。
-
-```properties
-storeFile=TsumugiSub-release.p12
-keyAlias=tsumugisub
-storePassword=<本机密钥库口令>
-```
-
-`storeFile` 可填写相对于配置文件的路径，也可填写使用正斜杠的绝对路径。使用 PKCS12 密钥库，私钥和密钥库共用口令。配置文件含明文口令，请限制本地访问权限，并将其与私钥一同排除在版本控制之外。
-
-**升级兼容性**：新签名的 APK 无法直接覆盖使用旧调试密钥签名的版本。切换前请先备份应用数据。后续发布请沿用同一把正式密钥，并用 `apksigner verify --print-certs <APK>` 核对证书的 SHA-256 指纹。
-
-`useDebugSigning=true` 优先于上述 PKCS12 配置。覆盖升级要求应用 ID 和签名均兼容，仅沿用原调试密钥无法覆盖旧包 `com.subtitleedit`。
-
 ## 快速使用指南
 
 1. **编辑字幕与波形打轴**：在「目录」页点击字幕或音视频文件进入编辑器。点击条目可修改时间轴与文本；长按条目可唤出更多菜单；勾选多条后点击「对勾选字幕操作」可进行批量处理。打开关联音频后，可在上方波形图拖动字幕边界或长按快速打轴按钮进行打轴，建议随时使用「草稿箱」保存进度。
@@ -185,7 +171,7 @@ storePassword=<本机密钥库口令>
 
 ## 开源协议与鸣谢
 
-本项目采用 **GPL-3.0 License** 开源协议授权。项目中使用的第三方开源组件版权与许可信息请参阅 `THIRD_PARTY_NOTICES.md 。`
+本项目采用 [GPL-3.0](LICENSE) 开源协议授权。第三方组件的版权与许可信息请参阅[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 ## 鸣谢
 

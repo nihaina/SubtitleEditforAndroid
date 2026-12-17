@@ -64,7 +64,8 @@ internal data class VocalSeparationUiState(
         get() = files.isNotEmpty()
 
     val canStart: Boolean
-        get() = !isRunning && hasSelectedFiles && selectedStems.isNotEmpty()
+        get() = !isRunning && hasSelectedFiles && selectedStems.isNotEmpty() &&
+            enabledStems.containsAll(selectedStems)
 }
 
 internal enum class VocalSeparationDialog { NONE, CANCEL, BACK, OUTPUT_CONFLICT, ERROR }
@@ -121,6 +122,10 @@ internal fun VocalSeparationScreen(
             }
         }
     ) {
+        if (state.enabledStems.isEmpty()) {
+            ToolModelWarning(stringResource(R.string.vocal_separation_model_required))
+        }
+
         SettingsTileGroup {
             SettingsTileRow(
                 title = stringResource(R.string.activity_speech_to_subtitle_text_01),

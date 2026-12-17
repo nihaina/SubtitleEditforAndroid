@@ -51,16 +51,16 @@
 **检查与产物**
 
 - `:app:assembleStandardDebug` 和 `:app:assembleStandardDebugAndroidTest` 成功；最终构建日志为 `tmp/recompose-row-delivery-build.log`。
-- 30 项针对本轮范围的设备测试通过，最终构建重新安装后的日志为 [`recompose-row-delivery-tests.log`](../../tmp/recompose-row-delivery-tests.log)：真实重组跟踪、两种设置页外观与状态恢复、分组像素对照、主页过渡、模式切换、目录列表/网格首帧恢复、多级目录与五个分类返回。
+- 30 项针对本轮范围的设备测试通过，最终构建重新安装后的日志为 `tmp/recompose-row-delivery-tests.log`：真实重组跟踪、两种设置页外观与状态恢复、分组像素对照、主页过渡、模式切换、目录列表/网格首帧恢复、多级目录与五个分类返回。
 - `git diff --check` 通过。
 
 额外运行的播放定位集成测试 `MainMediaLocationTest` 在收尾恢复真实媒体库时触发重新索引，卡在系统媒体元数据读取；最终终止这项额外运行，不计为通过。已从测试保存的状态恢复全部七个播放器偏好，核对原媒体目录配置，并删除该测试自己生成的缓存目录。恢复记录在 `tmp/recompose-row-perf-20261117/cleanup/recovery.json`。目录定位脉冲本身的独立 Compose 回归已通过，但完整“播放中定位”集成流程此次没有取得整项通过结果。
 
-性能原始数据在 [`tmp/recompose-row-perf-20261117`](../../tmp/recompose-row-perf-20261117/)：
+性能原始数据在 `tmp/recompose-row-perf-20261117`：
 
-- [`apk-comparison.json`](../../tmp/recompose-row-perf-20261117/apk-comparison.json)：APK 哈希及构建对应关系。性能采集使用 `after.sha256` 所指构建；随后仅清理无用 import，最终交付哈希单列为 `delivery_sha256`。
-- [`frame-comparison.json`](../../tmp/recompose-row-perf-20261117/frame-comparison.json)：本表各轮结构化结果，原始 `gfxinfo` 文件位于 `before/` 和 `after/`。
-- `after/rapid-settled.perfetto-trace` 与 [`after/settled-sql.json`](../../tmp/recompose-row-perf-20261117/after/settled-sql.json)：预热切页轨迹及查询结果。
+- `tmp/recompose-row-perf-20261117/apk-comparison.json`：APK 哈希及构建对应关系。性能采集使用 `after.sha256` 所指构建；随后仅清理无用 import，最终交付哈希单列为 `delivery_sha256`。
+- `tmp/recompose-row-perf-20261117/frame-comparison.json`：本表各轮结构化结果，原始 `gfxinfo` 文件位于 `before/` 和 `after/`。
+- `after/rapid-settled.perfetto-trace` 与 `tmp/recompose-row-perf-20261117/after/settled-sql.json`：预热切页轨迹及查询结果。
 - `before/capture.py` 与 `after/capture.py`：同一坐标、顺序和等待间隔的采集脚本。
 - `settings-row-material.png`：逐行布局后的设备设置页画面。
 

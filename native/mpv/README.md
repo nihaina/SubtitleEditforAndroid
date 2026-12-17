@@ -15,15 +15,17 @@ than its suffix, and the WAVE reader handles RIFF/RF64/BW64 size tables.
 The client header is pinned to mpv v0.41.0 at
 `app/src/main/cpp/third_party/mpv/client.h` and retains its ISC notice.
 
-The runtime is built against the exact FFmpeg shared libraries produced by
-FFmpegKit Next. From this repository's root, set the FFmpegKit checkout path and
-run the build in its Android Nix shell:
+The runtime links against the four Android FFmpeg prefixes produced by
+FFmpegKit Next. For a fresh native build, first follow the
+[codec build instructions](../ffmpeg/README.md) to populate those prefixes.
+Keep the FFmpegKit AAR and POM in the local Maven repository. From the project
+root, run the mpv build in the same checkout's Android Nix shell.
 
 ```bash
 export FFMPEG_KIT_DIR="${HOME}/src/subtitleedit-ffmpeg-kit-next"
 subtitleedit_root="$(pwd)"
 cd "${FFMPEG_KIT_DIR}"
-nix develop .#android-r27d -c \
+nix develop .#android-r27d -c bash \
   "${subtitleedit_root}/native/mpv/build-runtime.sh"
 ```
 
@@ -40,22 +42,10 @@ Pinned inputs:
 - libusb 1.0.29, linked statically from the upstream Android source files. The
   source archive is checked against the SHA-256 in `build-runtime.sh`.
 
-The FFmpegKit prefix used by this runtime is built with the media-conversion
-codecs `libmp3lame`, `libx264`, `libvpx`, `libvorbis` and `libopus` enabled,
-plus Android zlib and MediaCodec support. Rebuild that prefix with the same
-options before regenerating this runtime.
-
-The generated mpv AAR intentionally excludes all `libav*.so` files. The original
-runtime used the shared libraries from `ffmpeg-kit-next:8.1.0-mpv1`.
-
-Media conversion now uses `ffmpeg-kit-next:8.1.0-mpv5`, built from the same
-FFmpeg version with additional software encoders and subtitle rendering. See `../ffmpeg/README.md`.
-Its packager checks that all old exported symbols remain available before
-publishing, so the existing mpv runtime can keep using those shared libraries.
-The commands below describe rebuilding the original mpv/FFmpeg baseline;
-run `../ffmpeg/rebuild-codecs.sh` afterwards to produce the current codec AAR.
-
-The patched runtime is published locally as `0.41.0-ffmpeg8.1.2-9`.
+The script publishes `mpv-android-runtime:0.41.0-ffmpeg8.1.2-9` locally.
+Its POM depends on `ffmpeg-kit-next:8.1.0-mpv5`, matching the app's direct
+dependency. Only the FFmpegKit AAR supplies `libav*.so` and `libsw*.so`.
+Rebuilding mpv leaves the FFmpegKit package untouched.
 
 The runtime build applies `patches/mpv-0.41.0-audiotrack-pause.patch`. This
 adds a real pause callback to mpv's Android `audiotrack` output: user pause and
@@ -89,6 +79,6 @@ sources, or the libusb source digest changes.
 Build both standard APK variants, then verify the AARs and APKs with `readelf`:
 
 ```bash
-./gradlew :app:assembleStandardDebug :app:assembleStandardRelease
-./native/mpv/verify-runtime.sh
+bash ./gradlew :app:assembleStandardDebug :app:assembleStandardRelease
+bash native/mpv/verify-runtime.sh
 ```

@@ -51,7 +51,7 @@ Perfetto 给出了独立佐证：第二轮快速切页后的第 12–18 秒，�
 
 **扫描结束以后，页面组合与测量仍然超出帧预算**
 
-[`MainTopLevelPageTransition`](../../app/src/main/java/com/subtitleedit/feature/ui/MainTopLevelPageTransition.kt#L25) 使用整个页面的 Crossfade 与位移过渡；旧页面在动画完成前仍留在组合中。250 毫秒动画尚未完成时连续选择其他页面，会增加同时存活的页面与相关布局工作。保存页面数据和滚动位置本身不能避免页面重新进入组合时的构建、测量成本。
+[`MainTopLevelPageTransition`](https://github.com/nihaina/SubtitleEditforAndroid/blob/8fc89276b1440281761edfb53346e677cb949c14/app/src/main/java/com/subtitleedit/feature/ui/MainTopLevelPageTransition.kt#L25) 使用整个页面的 Crossfade 与位移过渡；旧页面在动画完成前仍留在组合中。250 毫秒动画尚未完成时连续选择其他页面，会增加同时存活的页面与相关布局工作。保存页面数据和滚动位置本身不能避免页面重新进入组合时的构建、测量成本。
 
 第二轮切页中，`AndroidOwner:measureAndLayout` 单次最长 104.90 ms；扫描结束后的对照中仍有 97.11 ms。后者最长 `doFrame` 为 144.11 ms。扫描期间的一个 164.50 ms 慢帧里，主线程实际运行了 158.27 ms，等待 CPU 仅约 1.02 ms；这更符合主线程工作量过大，而非长时间等磁盘或被其他线程抢占。
 
@@ -88,19 +88,19 @@ Perfetto 给出了独立佐证：第二轮快速切页后的第 12–18 秒，�
 
 **原始证据与复现**
 
-原始文件目录：[`tmp/startup-page-perf-20261117`](../../tmp/startup-page-perf-20261117/)。该目录是本地诊断产物，不作为大体积文件加入 Git。
+原始文件目录：`tmp/startup-page-perf-20261117`。该目录是本地诊断产物，不作为大体积文件加入 Git。
 
-- [`environment.json`](../../tmp/startup-page-perf-20261117/environment.json)：设备、APK 哈希、编译状态与源码版本。
-- [`cold-baseline.json`](../../tmp/startup-page-perf-20261117/cold-baseline.json) 和 `cold-baseline-*-gfx.txt`：未跟踪的三次冷启动。
-- [`cold-trace.perfetto-trace`](../../tmp/startup-page-perf-20261117/cold-trace.perfetto-trace) 与 [`cold-sql.json`](../../tmp/startup-page-perf-20261117/cold-sql.json)：启动系统轨迹与查询结果。
+- `tmp/startup-page-perf-20261117/environment.json`：设备、APK 哈希、编译状态与源码版本。
+- `tmp/startup-page-perf-20261117/cold-baseline.json` 和 `cold-baseline-*-gfx.txt`：未跟踪的三次冷启动。
+- `tmp/startup-page-perf-20261117/cold-trace.perfetto-trace` 与 `tmp/startup-page-perf-20261117/cold-sql.json`：启动系统轨迹与查询结果。
 - `rapid-traced-first.perfetto-trace`、`rapid-traced-repeat.perfetto-trace`、`rapid-settled.perfetto-trace` 及各自的 gfx / SQL JSON：扫描中与扫描后的切页对照。
-- [`busy-background-summary.json`](../../tmp/startup-page-perf-20261117/busy-background-summary.json)、[`busy-sampled-summary.json`](../../tmp/startup-page-perf-20261117/busy-sampled-summary.json)、`busy-main-samples.json`：第一次繁忙窗口采样导出的热点与主线程调用栈。
-- [`rapid-settled-sampled.data`](../../tmp/startup-page-perf-20261117/rapid-settled-sampled.data)、[`settled-sampled-summary.json`](../../tmp/startup-page-perf-20261117/settled-sampled-summary.json)：扫描结束后的原始 simpleperf 记录与统计。
-- [`process-logcat.txt`](../../tmp/startup-page-perf-20261117/process-logcat.txt)、`inotify-137.txt`、`pair-*-gfx.txt`、[`frame-summary.json`](../../tmp/startup-page-perf-20261117/frame-summary.json)：进程日志、目录监听数量和分页面对照。
+- `tmp/startup-page-perf-20261117/busy-background-summary.json`、`tmp/startup-page-perf-20261117/busy-sampled-summary.json`、`busy-main-samples.json`：第一次繁忙窗口采样导出的热点与主线程调用栈。
+- `tmp/startup-page-perf-20261117/rapid-settled-sampled.data`、`tmp/startup-page-perf-20261117/settled-sampled-summary.json`：扫描结束后的原始 simpleperf 记录与统计。
+- `tmp/startup-page-perf-20261117/process-logcat.txt`、`inotify-137.txt`、`pair-*-gfx.txt`、`tmp/startup-page-perf-20261117/frame-summary.json`：进程日志、目录监听数量和分页面对照。
 
 `gfxinfo framestats` 的原始明细最多保留最近约 120 帧，所以原始明细算出的 P95 不代表整轮全部帧；表中采用系统累计的卡顿数和直方图 P95。该设备的明细输出还把 FrameInterval 和 FrameStartTime 的值放在相反的列中，帧间隔单独检查时作了对应修正，帧完成时间和卡顿统计不受此问题影响。Perfetto 的错误统计仅见少量负时间戳排序丢弃（5–26 项），未见 ftrace buffer overrun 或 simpleperf 样本丢失；各轨迹的检查结果保存在 `trace-quality.json`。
 
-采集脚本为 [`capture.py`](../../tmp/startup-page-perf-20261117/capture.py)，配置为 `trace-config.pbtxt`。坐标来自本机 `initial-ui.xml`，仅适用于本次 1080×2376 分辨率和五个底部导航项。更换设备或布局后应先更新坐标。复测会重启应用进程并操作页面，不清除应用数据：
+采集脚本为 `tmp/startup-page-perf-20261117/capture.py`，配置为 `trace-config.pbtxt`。坐标来自本机 `initial-ui.xml`，仅适用于本次 1080×2376 分辨率和五个底部导航项。更换设备或布局后应先更新坐标。复测会重启应用进程并操作页面，不清除应用数据：
 
 ```powershell
 python tmp/startup-page-perf-20261117/capture.py baseline

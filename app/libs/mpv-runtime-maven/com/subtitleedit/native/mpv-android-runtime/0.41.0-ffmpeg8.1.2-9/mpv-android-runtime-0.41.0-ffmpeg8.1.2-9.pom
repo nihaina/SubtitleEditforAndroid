@@ -9,7 +9,7 @@
     <dependency>
       <groupId>com.arthenica</groupId>
       <artifactId>ffmpeg-kit-next</artifactId>
-      <version>8.1.0-mpv1</version>
+      <version>8.1.0-mpv5</version>
       <scope>runtime</scope>
     </dependency>
   </dependencies>

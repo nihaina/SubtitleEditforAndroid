@@ -121,7 +121,7 @@ for variant in debug release; do
         }
     done
 
-    for abi in armeabi-v7a arm64-v8a x86_64; do
+    for abi in "${abis[@]}"; do
         [[ -f "${apk_root}/lib/${abi}/libmpv.so" ]]
         [[ -f "${apk_root}/lib/${abi}/libsubtitleedit_mpv.so" ]]
         LC_ALL=C grep -aFq 'Android direct USB PCM output' "${apk_root}/lib/${abi}/libmpv.so"

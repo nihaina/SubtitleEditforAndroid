@@ -62,8 +62,8 @@ crates.io index. Install Rust, `cargo-ndk`, and the Android targets in WSL, then
 run the repository helper from WSL:
 
 ```bash
-export ANDROID_NDK_HOME="/path/to/android-ndk-r28b"
-tools/build_qwen_tokenizer_android.sh
+export ANDROID_NDK_HOME="/path/to/android-ndk-r28c"
+bash tools/build_qwen_tokenizer_android.sh
 ```
 
 The helper builds `arm64-v8a`, `armeabi-v7a`, `x86`, and `x86_64` and copies the

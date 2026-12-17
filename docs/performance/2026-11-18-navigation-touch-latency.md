@@ -44,5 +44,5 @@
 
 - 测试 APK 编译成功，未开启跟踪与开启跟踪的实际输入诊断各一项通过。
 - 没有更改主包、用户设置或媒体数据；临时 USB 保持亮屏设置结束后恢复。
-- 原始数据：[`tmp/navigation-touch-20261118`](../../tmp/navigation-touch-20261118/)，`latency.json` 是未跟踪结果，`latency-traced.json`、`navigation-touch.perfetto-trace`、`trace-click-analysis.json` 是对齐轨迹。
+- 原始数据：`tmp/navigation-touch-20261118`，`latency.json` 是未跟踪结果，`latency-traced.json`、`navigation-touch.perfetto-trace`、`trace-click-analysis.json` 是对齐轨迹。
 - 测试首次尝试依赖 Accessibility root，设备暂时未提供该 root，之后改为根据当前窗口与系统 Insets、已知五项导航布局注入触点；最终测试确认目标选择及提交正常。失败运行不计入表格。

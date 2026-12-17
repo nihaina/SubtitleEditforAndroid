@@ -1,4 +1,4 @@
-"""Package the rebuilt JNI libraries without replacing the previous Maven artifact."""
+"""Validate rebuilt JNI libraries against the checked-in AAR before replacing it."""
 import hashlib
 import json
 import pathlib
@@ -12,7 +12,7 @@ PROJECT = pathlib.Path(__file__).resolve().parents[2]
 KIT = pathlib.Path(sys.argv[1]).resolve()
 VERSION = "8.1.0-mpv5"
 ROOT = PROJECT / "app/libs/ffmpeg-kit-next-maven/com/arthenica/ffmpeg-kit-next"
-BASE = ROOT / "8.1.0-mpv4/ffmpeg-kit-next-8.1.0-mpv4.aar"
+BASE = ROOT / VERSION / f"ffmpeg-kit-next-{VERSION}.aar"
 ABIS = ("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
 FLAGS = ("--enable-libx264", "--enable-libx265", "--enable-libxvid", "--enable-libaom", "--enable-libtheora", "--enable-libopus", "--enable-libvpx", "--enable-libvorbis", "--enable-libspeex", "--enable-libopencore-amrnb", "--enable-libvo-amrwbenc", "--enable-libgsm", "--enable-libass", "--enable-libfontconfig", "--enable-libfreetype", "--enable-libfribidi", "--enable-libharfbuzz")
 LICENSES = {
@@ -42,7 +42,7 @@ def exports(path):
             and fields[4] in ("GLOBAL", "WEAK") and fields[6] != "UND"}
 
 
-with zipfile.ZipFile(BASE) as base, tempfile.TemporaryDirectory(prefix="subtitleedit-codecs-") as work:
+def package(base, staged, work):
     # Fail before publishing when an ABI is missing an encoder or the public API changed.
     configs = {}
     for abi in ABIS:
@@ -69,10 +69,6 @@ with zipfile.ZipFile(BASE) as base, tempfile.TemporaryDirectory(prefix="subtitle
                 assert all(int(line.split()[-1], 16) >= 0x4000 for line in headers.splitlines()
                            if line.strip().startswith("LOAD")), f"16 KB alignment failed: {replacement}"
 
-    destination = ROOT / VERSION
-    destination.mkdir(exist_ok=True)
-    output = destination / f"ffmpeg-kit-next-{VERSION}.aar"
-    staged = pathlib.Path(work) / output.name
     with zipfile.ZipFile(staged, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as archive:
         for name in base.namelist():
             if name.endswith("/") or name.startswith("jni/") or name in ("R.txt", "META-INF/subtitleedit-codecs.json") or name in {f"res/raw/{key}.txt" for key in LICENSES}:
@@ -101,8 +97,16 @@ with zipfile.ZipFile(BASE) as base, tempfile.TemporaryDirectory(prefix="subtitle
         archive.writestr("META-INF/subtitleedit-codecs.json", json.dumps({"ffmpeg": "n8.1.2", "configurations": configs}, indent=2))
     with zipfile.ZipFile(staged) as archive:
         assert len(archive.namelist()) == len(set(archive.namelist())), "Duplicate AAR entries"
-    output.write_bytes(staged.read_bytes())
-    pom = (ROOT / "8.1.0-mpv4/ffmpeg-kit-next-8.1.0-mpv4.pom").read_text()
-    (destination / f"ffmpeg-kit-next-{VERSION}.pom").write_text(pom.replace("8.1.0-mpv4", VERSION))
-    digest = hashlib.sha256(output.read_bytes()).hexdigest()
-    print(f"Verified all four ABIs, public symbols and 16 KB alignment.\n{output}\nSHA-256: {digest}")
+
+
+# Stage on the destination filesystem and close the template before swapping files.
+# The Java wrapper, Maven coordinate and runtime dependencies are unchanged.
+if not BASE.with_suffix(".pom").is_file():
+    sys.exit(f"Missing Maven POM for {BASE}")
+with tempfile.TemporaryDirectory(dir=BASE.parent) as stage:
+    staged = pathlib.Path(stage) / BASE.name
+    with zipfile.ZipFile(BASE) as base, tempfile.TemporaryDirectory() as work:
+        package(base, staged, work)
+    staged.replace(BASE)
+digest = hashlib.sha256(BASE.read_bytes()).hexdigest()
+print(f"Verified all four ABIs, public symbols and 16 KB alignment.\n{BASE}\nSHA-256: {digest}")

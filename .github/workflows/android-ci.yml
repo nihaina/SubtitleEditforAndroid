@@ -36,6 +36,10 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check local native dependencies and Maven metadata
+        if: matrix.check == 'release'
+        run: bash native/verify-prebuilt.sh
+
       # Match KLEIDIAI_COMMIT_TAG in llama.cpp/ggml/src/ggml-cpu/CMakeLists.txt.
       - name: Check out KleidiAI v1.24.0 for the native build
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

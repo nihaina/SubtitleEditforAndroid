@@ -5,12 +5,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -138,6 +136,10 @@ fun SpeechToSubtitleScreen(
             }
         },
     ) {
+        if (!state.asrModelReady) {
+            ToolModelWarning(stringResource(R.string.speech_to_subtitle_asr_model_required))
+        }
+
         // ── File selection & source language ──
         SettingsTileGroup {
             SettingsTileRow(
@@ -236,29 +238,6 @@ fun SpeechToSubtitleScreen(
                 enabled = !state.isConverting && state.dialog != SpeechToSubtitleDialogUi.OutputConflict,
                 onCheckedChange = onSaveToSourceDirectoryChange
             )
-        }
-
-        // ── ASR model warning ──
-        if (!state.asrModelReady) {
-            SettingsTileSection {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.Inner)
-                ) {
-                    Icon(
-                        painterResource(R.drawable.ic_info),
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                    Text(
-                        stringResource(R.string.speech_to_subtitle_asr_model_required),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-            }
         }
 
         // ── Processing panel ──

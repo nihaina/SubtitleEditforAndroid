@@ -2,5 +2,8 @@
 /.github/workflows/*.yml text eol=lf
 /.github/scripts/*.sh text eol=lf
 /native/ffmpeg/*.sh text eol=lf
-/native/mpv/build-runtime.sh text eol=lf
-/native/mpv/verify-runtime.sh text eol=lf
+/native/mpv/*.sh text eol=lf
+/native/verify-prebuilt.sh text eol=lf
+/native/prebuilt.sha256 text eol=lf
+/app/libs/**/*.pom text eol=lf
+/tools/build_qwen_tokenizer_android.sh text eol=lf

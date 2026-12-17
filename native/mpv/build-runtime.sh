@@ -9,7 +9,15 @@ WORK_DIR="${SUBTITLEEDIT_MPV_WORK_DIR:-${HOME}/subtitleedit-mpv-build}"
 MPV_ANDROID_COMMIT="20a3fa526fac6d3fe267aee0d4c349893fee65a3"
 MPV_VERSION="0.41.0"
 RUNTIME_VERSION="0.41.0-ffmpeg8.1.2-9"
-FFMPEG_ARTIFACT_VERSION="8.1.0-mpv1"
+FFMPEG_ARTIFACT_VERSION="8.1.0-mpv5"
+FFMPEG_DIR="${PROJECT_ROOT}/app/libs/ffmpeg-kit-next-maven/com/arthenica/ffmpeg-kit-next/${FFMPEG_ARTIFACT_VERSION}"
+for suffix in aar pom; do
+    artifact="${FFMPEG_DIR}/ffmpeg-kit-next-${FFMPEG_ARTIFACT_VERSION}.${suffix}"
+    if [[ ! -s "${artifact}" ]]; then
+        echo "error: missing ${artifact}. Restore the tracked FFmpegKit package first." >&2
+        exit 1
+    fi
+done
 LIBUSB_VERSION="1.0.29"
 LIBUSB_SHA256="7c2dd39c0b2589236e48c93247c986ae272e27570942b4163cb00a060fcf1b74"
 
@@ -20,7 +28,7 @@ require_tool() {
     }
 }
 
-for tool in curl tar sed patch sha256sum meson ninja pkg-config zip unzip jar; do
+for tool in curl tar sed patch sha256sum meson ninja pkg-config zip jar; do
     require_tool "$tool"
 done
 
@@ -311,7 +319,6 @@ PREFIX_X86_64="${BUILD_ROOT}/buildscripts/prefix/x86_64" \
 
 MAVEN_ROOT="${PROJECT_ROOT}/app/libs/mpv-runtime-maven"
 RUNTIME_DIR="${MAVEN_ROOT}/com/subtitleedit/native/mpv-android-runtime/${RUNTIME_VERSION}"
-FFMPEG_DIR="${PROJECT_ROOT}/app/libs/ffmpeg-kit-next-maven/com/arthenica/ffmpeg-kit-next/${FFMPEG_ARTIFACT_VERSION}"
 PACKAGE_ROOT="${WORK_DIR}/aar-root"
 rm -rf "${PACKAGE_ROOT}"
 mkdir -p "${PACKAGE_ROOT}/jni" "${PACKAGE_ROOT}/META-INF/com/android/build/gradle" \
@@ -365,46 +372,4 @@ cat >"${RUNTIME_DIR}/mpv-android-runtime-${RUNTIME_VERSION}.pom" <<POM
 </project>
 POM
 
-if [[ -f "${FFMPEG_DIR}/ffmpeg-kit-next-${FFMPEG_ARTIFACT_VERSION}.aar" &&
-    -f "${FFMPEG_DIR}/ffmpeg-kit-next-${FFMPEG_ARTIFACT_VERSION}.pom" ]]; then
-    echo "Published mpv runtime ${RUNTIME_VERSION}; reused FFmpegKit ${FFMPEG_ARTIFACT_VERSION}"
-    exit 0
-fi
-
-BASE_FFMPEG_AAR="${PROJECT_ROOT}/app/libs/ffmpeg-kit-next-maven/com/arthenica/ffmpeg-kit-next/8.1.0/ffmpeg-kit-next-8.1.0.aar"
-if [[ ! -f "${BASE_FFMPEG_AAR}" ]]; then
-    echo "error: base FFmpegKit AAR not found: ${BASE_FFMPEG_AAR}" >&2
-    exit 1
-fi
-mkdir -p "${FFMPEG_DIR}"
-FFMPEG_AAR_ROOT="${WORK_DIR}/ffmpeg-aar-root"
-rm -rf "${FFMPEG_AAR_ROOT}"
-mkdir -p "${FFMPEG_AAR_ROOT}"
-unzip -q "${BASE_FFMPEG_AAR}" -d "${FFMPEG_AAR_ROOT}"
-rm -rf "${FFMPEG_AAR_ROOT}/jni"
-for abi in armeabi-v7a arm64-v8a x86 x86_64; do
-    mkdir -p "${FFMPEG_AAR_ROOT}/jni/${abi}"
-    cp "${FFMPEG_KIT_DIR}/android/libs/${abi}/"*.so "${FFMPEG_AAR_ROOT}/jni/${abi}/"
-done
-(cd "${FFMPEG_AAR_ROOT}" && zip -qr \
-    "${FFMPEG_DIR}/ffmpeg-kit-next-${FFMPEG_ARTIFACT_VERSION}.aar" .)
-cat >"${FFMPEG_DIR}/ffmpeg-kit-next-${FFMPEG_ARTIFACT_VERSION}.pom" <<POM
-<?xml version="1.0" encoding="UTF-8"?>
-<project xmlns="http://maven.apache.org/POM/4.0.0">
-  <modelVersion>4.0.0</modelVersion>
-  <groupId>com.arthenica</groupId>
-  <artifactId>ffmpeg-kit-next</artifactId>
-  <version>${FFMPEG_ARTIFACT_VERSION}</version>
-  <packaging>aar</packaging>
-  <dependencies>
-    <dependency>
-      <groupId>com.arthenica</groupId>
-      <artifactId>smart-exception-java</artifactId>
-      <version>0.2.1</version>
-      <scope>runtime</scope>
-    </dependency>
-  </dependencies>
-</project>
-POM
-
-echo "Published FFmpegKit ${FFMPEG_ARTIFACT_VERSION} and mpv runtime ${RUNTIME_VERSION}"
+echo "Published mpv runtime ${RUNTIME_VERSION} with FFmpegKit ${FFMPEG_ARTIFACT_VERSION}"

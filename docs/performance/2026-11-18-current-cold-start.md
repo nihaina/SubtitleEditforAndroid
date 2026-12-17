@@ -23,4 +23,4 @@ JIT 线程在整个 8 秒轨迹窗口累计运行约 1.23 CPU 秒，主线程约
 
 原有目录监听重复覆盖发布已修复。结合此前扫描结束后仍有慢帧，以及本次主线程布局实际运行时间，下一步应优先减少首屏关键路径的构建、文字排版、子组合和再次布局工作。已有证据不足以将某个单独业务控件确定为所有启动长帧的唯一原因；进一步定位需要对首次 composition/measure 内部调用做更细采样。
 
-原始轨迹及查询：[`tmp/startup-current-20261118`](../../tmp/startup-current-20261118/)，包括 `cold-trace.perfetto-trace`、`analysis.json`、`apk.json`、`cold-trace-launch.txt` 和 gfxinfo。测量与组合数字有嵌套，表中不得简单求和。本次仅一次采样，不与历史不同 APK、ART 状态和负载下的首屏时间计算收益。
+原始轨迹及查询：`tmp/startup-current-20261118`，包括 `cold-trace.perfetto-trace`、`analysis.json`、`apk.json`、`cold-trace-launch.txt` 和 gfxinfo。测量与组合数字有嵌套，表中不得简单求和。本次仅一次采样，不与历史不同 APK、ART 状态和负载下的首屏时间计算收益。

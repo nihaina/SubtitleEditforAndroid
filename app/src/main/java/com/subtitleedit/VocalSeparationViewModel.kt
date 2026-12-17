@@ -147,16 +147,17 @@ internal class VocalSeparationViewModel(
     fun start() {
         val output = outputDirUri
         val stems = selectedStems()
-        val hasGeneral = isModelConfigured("general")
-        val useFtModels = settings.getDemixModelType() == SettingsManager.DEMIX_MODEL_FT
-        val modelsAvailable = when {
-            stems.size > 1 -> hasGeneral
-            stems.size == 1 -> hasGeneral || useFtModels && isModelConfigured(stems.first())
-            else -> false
+        if (currentState.enabledStems.isEmpty()) {
+            return toast(R.string.vocal_separation_model_required)
         }
-        if (selectedFiles.isEmpty() || output == null || !modelsAvailable) {
-            toast(R.string.vocal_separation_missing_inputs)
-            return
+        if (selectedFiles.isEmpty() || output == null || stems.isEmpty()) {
+            return toast(R.string.vocal_separation_missing_inputs)
+        }
+        if (!isModelConfigured("general")) {
+            if (stems.size > 1) return toast(R.string.vocal_separation_multi_stem_requires_general)
+            if (settings.getDemixModelType() != SettingsManager.DEMIX_MODEL_FT || !isModelConfigured(stems.single())) {
+                return toast(R.string.vocal_separation_model_required)
+            }
         }
         val expected = runCatching {
             selectedFiles.flatMap { file ->

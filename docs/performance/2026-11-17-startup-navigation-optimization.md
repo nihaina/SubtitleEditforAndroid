@@ -22,7 +22,7 @@
 
 第一轮卡顿比例改善了约 6.9 个百分点；第二轮卡顿比例略有上升，但长帧 P95 缩短；第三轮两项均改善。整体收益主要体现在长帧缩短，不能据此宣称所有切页均已流畅。该对照为同一操作序列的单组顺序测试，并非随机交叉的多设备基准，JIT 和系统调度仍会影响数值。
 
-原始数据：`tmp/startup-page-perf-ab-baseline-20261117/untraced-*-gfx.txt` 与 `tmp/startup-page-perf-retained-20261117/untraced-*-gfx.txt`。结构化结果为 [`comparison.json`](../../tmp/startup-page-perf-retained-20261117/comparison.json)。两个版本安装后均为 1.2.6 调试版，最终安装 APK 的哈希核对见 [`installed-apk.json`](../../tmp/startup-page-perf-retained-20261117/installed-apk.json)。
+原始数据：`tmp/startup-page-perf-ab-baseline-20261117/untraced-*-gfx.txt` 与 `tmp/startup-page-perf-retained-20261117/untraced-*-gfx.txt`。结构化结果为 `tmp/startup-page-perf-retained-20261117/comparison.json`。两个版本安装后均为 1.2.6 调试版，最终安装 APK 的哈希核对见 `tmp/startup-page-perf-retained-20261117/installed-apk.json`。
 
 **进程与系统轨迹对照**
 
@@ -36,7 +36,7 @@
 | 最长主线程 doFrame | 164.50 ms | 126.77 ms |
 | 最长 Compose measureAndLayout | 104.90 ms | 89.23 ms |
 
-后台 CPU 合计下降约 81%；并发 GC 总持续时间不能等同于 UI 暂停时间。轨迹对照包含目录扫描进度、预热和缓存变化，不能把全部收益归因到单个改动。数据来源为 [`process-comparison.json`](../../tmp/startup-page-perf-retained-20261117/process-comparison.json)，对应原始轨迹为优化前 `tmp/startup-page-perf-20261117/rapid-traced-repeat.perfetto-trace` 和优化后 `tmp/startup-page-perf-retained-20261117/rapid-traced-repeat.perfetto-trace`。
+后台 CPU 合计下降约 81%；并发 GC 总持续时间不能等同于 UI 暂停时间。轨迹对照包含目录扫描进度、预热和缓存变化，不能把全部收益归因到单个改动。数据来源为 `tmp/startup-page-perf-retained-20261117/process-comparison.json`，对应原始轨迹为优化前 `tmp/startup-page-perf-20261117/rapid-traced-repeat.perfetto-trace` 和优化后 `tmp/startup-page-perf-retained-20261117/rapid-traced-repeat.perfetto-trace`。
 
 中间版本的 simpleperf 进一步确认：原来占后台 CPU 样本 86% 的 `publishCoverage` 已不再是主要热点，热点转为实际目录读取与文件属性读取。保留同一批量发布实现的最终版也具有上述 CPU 和 GC 改善。
 
@@ -45,7 +45,7 @@
 **验证**
 
 - `:app:assembleStandardDebug` 与 `:app:assembleStandardDebugAndroidTest` 成功。
-- 最终测试 APK 已重新安装，37 项真机测试通过，日志为 [`navigation-perf-verified-device-tests.log`](../../tmp/navigation-perf-verified-device-tests.log)。覆盖递归文件事件、根目录变化、扫描取消、索引状态、主页过渡、设置页布局与状态恢复、媒体库返回位置、主目录返回位置。
+- 最终测试 APK 已重新安装，37 项真机测试通过，日志为 `tmp/navigation-perf-verified-device-tests.log`。覆盖递归文件事件、根目录变化、扫描取消、索引状态、主页过渡、设置页布局与状态恢复、媒体库返回位置、主目录返回位置。
 - 新增 257 个目录的覆盖发布次数测试：整轮初始注册只发布一次完整集合；嵌套新增文件仍被正确索引；删除后旧快照保持不变。
 - 新增删除并重建目录的回归：canonicalPath 索引与原生监听能恢复，后续文件写入仍会更新索引。
 - 设置页两种外观的底部备份/恢复回调、滚动位置恢复测试通过；另检查了设备上的设置页画面。

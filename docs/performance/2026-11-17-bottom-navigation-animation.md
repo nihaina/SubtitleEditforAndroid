@@ -26,7 +26,7 @@
 最终安装包上共 38 项设备验证通过：37 项回归和 1 项真实主页诊断。范围包括动画像素对照、导航回调和选中项重复点击、主页重组隔离、快速反向过渡、真实音频封面、专辑布局与排序、分类滚动条、多级目录和五类分类返回位置。
 
 - 构建：`:app:assembleStandardDebug`、`:app:assembleStandardDebugAndroidTest` 成功。
-- 最终测试日志：[`navigation-next-final-tests.log`](../../tmp/navigation-next-final-tests.log)，`OK (38 tests)`。
+- 最终测试日志：`tmp/navigation-next-final-tests.log`，`OK (38 tests)`。
 - `git diff --check` 通过。
 
 ## 整体性能结果与限制
@@ -75,7 +75,7 @@
 
 原包与最终包 ZIP 条目内容仅 `classes3.dex`、`classes14.dex` 不同，资源及 native 库未变化。
 
-原始数据位于 [`tmp/navigation-next-20261117`](../../tmp/navigation-next-20261117/)：
+原始数据位于 `tmp/navigation-next-20261117`：
 
 - `before/`：初始原包、原组合采样和最早性能记录；其中冷启动数据因息屏排除。
 - `after/`：包含已撤回封面试验的中间候选，不代表最终结果。

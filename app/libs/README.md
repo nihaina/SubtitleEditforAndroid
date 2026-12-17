@@ -1,125 +1,58 @@
-## Foxlet Translate 0.5.0
+# Android 预编译依赖
 
-`foxlet-v0.5.0.aar` 保留[上游发行版](https://github.com/yinvoke/foxlet-translate/releases/tag/v0.5.0)的 JVM SDK，
-原生库以 Android 8.0（API 26）、ARM64 为目标重新编译。构建和打包步骤见 `native/foxlet/README.md`。
-当前 AAR 的 SHA-256 为 `f0a5afe611f54251ae177a74074ae2179d810b6839d686274e6f2b9d754cabba`。
-JVM SDK 使用 Kotlin 2.4 元数据。AAR 不另带 `libc++_shared.so`，复用应用已有的 C++ 运行库。
-模型不随 AAR 分发，运行时由 WorkManager 调度 SDK 的应用内下载。
+[返回文档索引](../../docs/README.md) · [Gradle 依赖](../build.gradle.kts) · [本地 Maven 仓库](../../settings.gradle.kts) · [SHA-256 清单](../../native/prebuilt.sha256)
 
-## FFmpegKitNext
+常规构建直接使用下表中的文件。应用最低支持 Android 8.0（API 26）。Standard 提供 `arm64-v8a`、`armeabi-v7a`、`x86`、`x86_64` 和通用 APK。QNN 仅发布 `arm64-v8a` APK。
 
-当前应用使用 `ffmpeg-kit-next:8.1.0-mpv5`，在下述构建配置上新增 x265 4.2、
-Xvid 1.3.7、libaom 3.12.1 和 Theora 1.1.1，分别提供 HEVC、Xvid、AV1 和
-Theora 软件编码，并增加 Speex 1.2.1、OpenCORE AMR 0.1.6、VisualOn AMR-WB 0.1.3 和 GSM 1.0.16。
-字幕烧录使用新增的 libass 0.17.4，以及 FreeType、FriBidi、HarfBuzz、Fontconfig 字体依赖。
-构建、打包及兼容性检查步骤见 `native/ffmpeg/README.md`。
-原有 `8.1.0` 和 `8.1.0-mpv1` 产物保留，以下校验值属于原始 `8.1.0` 产物。
+| 依赖 | 仓库中的位置和用途 | 来源与重建 |
+| --- | --- | --- |
+| FFmpegKit Next `8.1.0-mpv5` | `app/libs/ffmpeg-kit-next-maven/` 中的 AAR 和 POM，包含 FFmpeg n8.1.2、编解码器与字幕渲染 | [构建、打包和测试](../../native/ffmpeg/README.md) |
+| mpv `0.41.0-ffmpeg8.1.2-9` | `app/libs/mpv-runtime-maven/` 中的 AAR 和 POM，播放与媒体探测复用上述 FFmpeg 库 | [构建、USB 输出与验证](../../native/mpv/README.md) |
+| Foxlet Translate `0.5.0` | [foxlet-v0.5.0.aar](foxlet-v0.5.0.aar) 包含上游 JVM SDK 和重新编译的四架构 `libfoxlet.so`，翻译模型按需下载 | [API 26 多架构构建](../../native/foxlet/README.md) |
+| ONNX Runtime `1.28.2` | `app/libs/onnxruntime-java-1.28.2.jar`、`libonnxruntime4j_jni.so` 和 `libonnxruntime.so`，供人声分离、对齐与识别使用 | [上游 Android 包](https://github.com/csukuangfj/onnxruntime-libs/releases/download/v1.28.2/onnxruntime-android-1.28.2.zip) |
+| sherpa-onnx `v2.0.3` | `libsherpa-onnx-jni.so` 和 [Kotlin API](../src/main/java/com/k2fsa/sherpa/onnx/) | [源码与补丁](#sherpa-onnx) |
+| Qwen 分词器 | `libqwen_tokenizer.so` 用于文本编码和时间戳定位 | [Rust 源码与构建](../../native/qwen-tokenizer/README.md) |
+| Qualcomm QNN `2.40.0.251030` | [QNN 专用目录](../src/qnn/jniLibs/arm64-v8a/) 中的 `libQnnSystem.so`、HTP、Prepare 和六组 Stub/Skel | [sherpa-onnx 的 asr-models-qnn 发行包](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models-qnn) |
 
-FFmpegKitNext 8.1.0 的本地 Maven 产物位于：
+通用 JNI 库按架构放在 [app/src/main/jniLibs](../src/main/jniLibs/)。每个 ABI 只保留 ONNX Runtime 的两个库、sherpa JNI 和 Qwen 分词器。应用通过 JNI 调用 sherpa，四个架构均不依赖独立的 C 或 C++ API 库。QNN 专用库支持 V68、V69、V73、V75、V79 和 V81，Standard 不打包这些库。
 
-```text
-app/libs/ffmpeg-kit-next-maven/com/arthenica/ffmpeg-kit-next/8.1.0/
-```
+ONNX Runtime 的上游 ZIP 的 SHA-256 为 `01518867f78241138b6aa25925802e843a4fa9085af8d303d49e35bbb52aff4d`。仓库中各文件的摘要单独记录在清单中。7-Zip、TagLib、llama.cpp 和 mpv 探测模块由 [CMake](../src/main/cpp/CMakeLists.txt) 构建。组件许可见[第三方声明](../../THIRD_PARTY_NOTICES.md)。
 
-该 AAR 使用上游 `android-r27d` profile 在 API 24 上构建，包含
-`armeabi-v7a`、`arm64-v8a`、`x86` 和 `x86_64`。重新生成时使用：
+## 检查和升级
+
+在项目根目录用 Git Bash、WSL 或 Linux 运行以下命令。第一条检查文件增减和摘要差异，Release CI 也会执行。第二条需要 Linux 或 WSL 的 `readelf` 和 `unzip`，检查 mpv 与 FFmpeg 的依赖、USB 输出、许可和 ELF 对齐。
 
 ```bash
-./nix-android.sh \
-  -p android-r27d \
-  --enable-android-zlib \
-  --enable-android-media-codec \
-  --enable-gpl \
-  --enable-lame \
-  --enable-libvpx \
-  --enable-libvorbis \
-  --enable-opus \
-  --enable-x264 \
-  --disable-arm-v7a-neon
+bash native/verify-prebuilt.sh
+VERIFY_APKS=0 bash native/mpv/verify-runtime.sh
 ```
 
-当前本地产物按上述配置构建，启用 Android zlib 与 MediaCodec，并额外包含 `libmp3lame`、`libx264`、`libvpx`、
-`libvorbis` 和 `libopus` 编码器。启用 `x264` 后，FFmpegKit 产物按 GPLv3
-分发；不要将它与未启用 GPL 的旧 AAR 混用。
+1. 更新二进制时先核对来源和对应 ABI。FFmpegKit 与 mpv 各保留一套 AAR 和 POM。升级坐标时同步修改 Gradle、mpv 的传递依赖及相关重建和验证脚本。
+2. 重建 FFmpegKit 时，打包脚本以仓库中的现用 AAR 为模板，先验证再替换。保留模板和 POM，直到新产物验证完成。mpv 只生成自己的 AAR 和 POM。
+3. 构建 Standard 与 QNN 的 Debug 和 Release 版本，再运行 `bash native/mpv/verify-runtime.sh` 检查 Standard 通用 APK。涉及编解码、ASR 或 NPU 的改动还需在目标设备上验证。
+4. 确认变更符合预期后执行 `bash native/verify-prebuilt.sh --update`，检查 `git diff -- native/prebuilt.sha256`，把清单和依赖一起提交。遇到未预期的差异时先查明原因。
 
-AAR SHA-256：
+## 查找旧版本
 
-```text
-CA186ABB26A43B45D1DBC526A10787544D5BF150F23C192532DF4E46D8F2733A
-```
+清理前的提交 `cce791f7` 保存了 FFmpegKit `8.1.0`、`8.1.0-mpv1` 至 `mpv4`、mpv 运行库修订号 1 至 8，以及 sherpa 独立 C/C++ 库。需要对照时，可将指定目录导出到当前构建目录之外。以下命令从项目根目录执行，浅克隆需先获取相应历史。
 
-## ONNX Runtime Java
-
-ONNX Runtime 1.28.2 的 Java API 位于：
-
-```text
-app/libs/onnxruntime-java-1.28.2.jar
-```
-
-四个 ABI 对应的 `libonnxruntime4j_jni.so` 位于 `app/src/main/jniLibs/`。
-这些文件提取自 sherpa-onnx Android 构建使用的上游包：
-
-```text
-https://github.com/csukuangfj/onnxruntime-libs/releases/download/v1.28.2/onnxruntime-android-1.28.2.zip
-```
-
-原始包 SHA-256：
-
-```text
-01518867F78241138B6AA25925802E843A4FA9085AF8D303D49E35BBB52AFF4D
+```bash
+git archive --format=zip -o ../ffmpeg-mpv4.zip cce791f7 -- app/libs/ffmpeg-kit-next-maven/com/arthenica/ffmpeg-kit-next/8.1.0-mpv4
 ```
 
 ## sherpa-onnx
 
-## ✅ 集成已完成
-
-sherpa-onnx v2.0.3 集成了 CTC duration 等项目补丁。Qwen3-ASR 热词使用 sherpa-onnx 自带的每流 `hotwords` 选项。
-
-### 集成内容
-
-1. **Kotlin API 源码**
-
-   - 位置：`app/src/main/java/com/k2fsa/sherpa/onnx/`
-   - 包含所有必需的 API 类（OfflineRecognizer、OfflineStream 等）
-2. **Native 库文件**
-
-   - 位置：`app/src/main/jniLibs/`
-   - 四个 ABI 的 `libsherpa-onnx-jni.so`、`libsherpa-onnx-c-api.so` 和 `libsherpa-onnx-cxx-api.so` 均由 v2.0.3 应用项目补丁后重新构建，并移除调试符号
-   - 使用 Android NDK `28.2.13676358`，链接项目内的 ONNX Runtime `1.28.2`
-   - arm64-v8a 额外启用 `SHERPA_ONNX_ENABLE_QNN=ON`
-   - 支持架构：
-     - arm64-v8a (主流 64 位设备)
-     - armeabi-v7a (32 位设备)
-     - x86 (模拟器)
-     - x86_64 (64 位模拟器)
-
-### 使用方法
-
-直接在代码中导入使用：
-
-```kotlin
-import com.k2fsa.sherpa.onnx.*
-
-val recognizer = OfflineRecognizer(config)
-```
-
-### 源文件
-
-- 发布页：https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.3
-- 源码提交：`38016c6e0622e90bf417c35e8b47e0eb805af417`
-- CTC 补丁：`app/libs/sherpa-onnx-v2.0.3-sensevoice-ctc-durations.patch`
-- Qwen3 语言补丁：`app/libs/sherpa-onnx-v2.0.3-qwen3-asr-detected-language.patch`
-- Qwen3 热词计数和缓存补丁：`app/libs/sherpa-onnx-v2.0.3-qwen3-asr-hotword-cache.patch`
-- Haas TDT 兼容补丁：`app/libs/sherpa-onnx-v2.0.3-haas-tdt.patch`（上游 #4310）
-
-在 sherpa-onnx v2.0.3 源码根目录应用补丁：
+使用 [sherpa-onnx v2.0.3](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.3)，源码提交 `38016c6e0622e90bf417c35e8b47e0eb805af417`。在上游源码根目录按以下顺序应用补丁。
 
 ```bash
-git apply /path/to/SubtitleEditforAndroid/app/libs/sherpa-onnx-v2.0.3-sensevoice-ctc-durations.patch
-git apply /path/to/SubtitleEditforAndroid/app/libs/sherpa-onnx-v2.0.3-qwen3-asr-detected-language.patch
-git apply /path/to/SubtitleEditforAndroid/app/libs/sherpa-onnx-v2.0.3-qwen3-asr-hotword-cache.patch
-git apply /path/to/SubtitleEditforAndroid/app/libs/sherpa-onnx-v2.0.3-haas-tdt.patch
+patches=/path/to/SubtitleEditforAndroid/app/libs
+git apply "$patches/sherpa-onnx-v2.0.3-sensevoice-ctc-durations.patch"
+git apply "$patches/sherpa-onnx-v2.0.3-qwen3-asr-detected-language.patch"
+git apply "$patches/sherpa-onnx-v2.0.3-qwen3-asr-hotword-cache.patch"
+git apply "$patches/sherpa-onnx-v2.0.3-haas-tdt.patch"
 ```
+
+构建使用 Android API 26、NDK `28.2.13676358`、静态 libc++ 和共享 ONNX Runtime 1.28.2，启用 JNI、TTS 和说话人分离。仅 arm64-v8a 启用 `SHERPA_ONNX_ENABLE_QNN=ON`，使用 QAIRT 2.40.0.251030 的头文件。Haas TDT 兼容补丁对应上游 #4310。每个 ABI 只复制去除调试符号后的 `libsherpa-onnx-jni.so`。
 
 补丁统计 CTC greedy search 中连续相同非 blank token 的帧数，并由通用 CTC 结果转换器输出秒单位的
 `durations`；SenseVoice、QNN/Ascend CTC 路径也复用这套转换。它不是基于指定文本的强制对齐，
@@ -132,10 +65,6 @@ Qwen3-ASR 使用 sherpa-onnx 的 `hotwords` 流选项。原生层将英文逗号
 `Qwen3HotwordTokenizer.measureNative` 使用同一分词器计算相对空提示的增量，返回可用的连续完整词条数和实际 Token 数。
 识别时按解码器 KV 长度保留音频和文本生成空间，热词最多占用 128 Token。超长旧词表只取能放下的前缀，保留原设置。
 每个识别器缓存空提示和最近一次非空热词的提示头。各段仍独立处理语言、音频和 KV 状态。
-
-热词补丁只需重建四个 ABI 的 `libsherpa-onnx-jni.so`，无需替换独立的 C 和 C++ API 库。
-使用 Android API 26、NDK r28c、静态 libc++、共享 ONNX Runtime，启用 JNI、TTS 和说话人分离。
-arm64-v8a 启用 QNN，使用 QAIRT 2.40.0.251030 的头文件。其余 ABI 关闭 QNN。
 
 ### Qwen3-ForcedAligner 实验接口
 
@@ -157,7 +86,7 @@ Qwen3-ASR 的生成式解码不会返回 token 时间。项目现在包含一个
 现有 Qwen3-ASR 仍按语音段生成字幕。
 
 仓库中的 `tools/export_qwen3_forced_aligner_onnx.py` 使用官方 `qwen-asr` 和 PyTorch
-导出动态音频/文本长度模型，桌面参考校验见 `tools/README_qwen3_forced_aligner.md`。
+导出动态音频/文本长度模型，桌面参考校验见 [ForcedAligner 导出和验证说明](../../tools/README_qwen3_forced_aligner.md)。
 FP32 产物为 `.onnx` 与同名 `.onnx.data` 两个文件，需在模型管理的 Qwen3-ASR 区域
 同时多选导入，保留原文件名。应用会在同一暂存目录中校验后整组安装，并显示导入进度。
 
@@ -168,9 +97,3 @@ timestamp positions，并用新序列长度构造 attention mask。模型和外�
 Qwen 官方当前仓库通常提供 `vocab.json`、`merges.txt`、`tokenizer_config.json` 等六个
 tokenizer 配置文件而不提供 `tokenizer.json`。Android JNI 会从这些官方文件重建 ByteLevel
 BPE；如果用户提供了转换得到的 `tokenizer.json`，也会优先使用它。
-
-### 注意事项
-
-- 无需额外的 AAR 依赖
-- Native 库会根据设备架构自动加载
-- 确保 minSdk >= 24 (Android 7.0)

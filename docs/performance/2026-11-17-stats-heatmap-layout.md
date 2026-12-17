@@ -13,8 +13,8 @@
 - 冻结原网格作为对照，在密度 1、1.25、1.5、2.75、3 和左右两个布局方向下比较像素；包含选择变更、可见范围跳转和数据替换。允许通道差异 0.02、不同像素少于 0.3%，均通过。
 - 通过真实 `CompositionTracer` 断言，点击另一日期只执行两个 `StatsHeatmapCell`，点击结果正确。
 - 新增反复正反滑动、同时改变页面宽度、替换年份的整页回归，确认日期位置和节点正常。
-- 最终生产包上 29 项设备验证通过，覆盖热力图、首次加载和快照返回、统计列表惰性加载、真实封面、主页面过渡、底栏动画像素以及媒体浏览返回位置。日志：[`stats-layout-delivery-tests.log`](../../tmp/stats-layout-delivery-tests.log)。
-- 最后补齐原网格对照中的同等测试标签后，4 项网格测试再次通过：[`stats-layout-oracle-tests.log`](../../tmp/stats-layout-oracle-tests.log)。
+- 最终生产包上 29 项设备验证通过，覆盖热力图、首次加载和快照返回、统计列表惰性加载、真实封面、主页面过渡、底栏动画像素以及媒体浏览返回位置。日志：`tmp/stats-layout-delivery-tests.log`。
+- 最后补齐原网格对照中的同等测试标签后，4 项网格测试再次通过：`tmp/stats-layout-oracle-tests.log`。
 - `ListeningStatsCalculatorTest` 9 项单元测试通过；Standard Debug 主包和测试包构建成功，`git diff --check` 通过。
 
 ## 局部交替采样
@@ -60,9 +60,9 @@
 
 `905a3c7dd37507c17d443b6b9ab25693b61a092036316c8e555e4e7d2c7946cd`
 
-与底栏优化原包相比，APK ZIP 内容只有 `classes14.dex` 改变。构建日志为 [`stats-layout-final-build.log`](../../tmp/stats-layout-final-build.log)；含单元测试的日志为 [`stats-layout-delivery-build.log`](../../tmp/stats-layout-delivery-build.log)。
+与底栏优化原包相比，APK ZIP 内容只有 `classes14.dex` 改变。构建日志为 `tmp/stats-layout-final-build.log`；含单元测试的日志为 `tmp/stats-layout-delivery-build.log`。
 
-原始数据在 [`tmp/stats-layout-20261117`](../../tmp/stats-layout-20261117/)：
+原始数据在 `tmp/stats-layout-20261117`：
 
 - `final-before/`、`final-after/`：最终实现的整页对照、Perfetto 及 CPU/调度分析、安装时负载快照。
 - `grid-profile-delivery.json`、`grid-profile-summary.json`：同等测试标签的最终局部交替采样和汇总。

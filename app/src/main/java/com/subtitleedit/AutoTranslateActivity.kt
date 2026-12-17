@@ -73,6 +73,11 @@ class AutoTranslateActivity : AppComposeActivity() {
         })
     }
 
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshModelState()
+    }
+
     @Suppress("DEPRECATION")
     private fun initialFileUris(): List<Uri> = if (Build.VERSION.SDK_INT >= 33) {
         intent.getParcelableArrayListExtra(EXTRA_INITIAL_FILE_URIS, Uri::class.java).orEmpty()

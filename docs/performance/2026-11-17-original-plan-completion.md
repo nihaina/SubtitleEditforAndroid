@@ -67,9 +67,9 @@
 
 ## 验证与产物
 
-- `:app:assembleStandardDebug`、`:app:assembleStandardDebugAndroidTest` 成功，最终日志为 [`original-plan-final-build.log`](../../tmp/original-plan-final-build.log)。
-- 分类计算单元测试 27 项通过：MediaAlbumCatalogTest 13、MediaSingerCatalogTest 8、MediaCreditCatalogTest 6。日志为 [`original-plan-unit-tests.log`](../../tmp/original-plan-unit-tests.log)。
-- 最终包 60 项设备验证通过，覆盖目录元数据、真实封面、专辑/歌手/艺术家/作曲家页面、分类滚动和返回位置、目录真实返回、主页重组及动画，包含 1 项局部性能诊断；日志为 [`original-plan-final-device-tests.log`](../../tmp/original-plan-final-device-tests.log)，`OK (60 tests)`。
+- `:app:assembleStandardDebug`、`:app:assembleStandardDebugAndroidTest` 成功，最终日志为 `tmp/original-plan-final-build.log`。
+- 分类计算单元测试 27 项通过：MediaAlbumCatalogTest 13、MediaSingerCatalogTest 8、MediaCreditCatalogTest 6。日志为 `tmp/original-plan-unit-tests.log`。
+- 最终包 60 项设备验证通过，覆盖目录元数据、真实封面、专辑/歌手/艺术家/作曲家页面、分类滚动和返回位置、目录真实返回、主页重组及动画，包含 1 项局部性能诊断；日志为 `tmp/original-plan-final-device-tests.log`，`OK (60 tests)`。
 - `git diff --check` 通过。
 - 未运行会触发真实库重建的 MainMediaLocationTest，也未卸载应用或清空数据。测试结束恢复 USB 保持亮屏设置。
 
@@ -77,4 +77,4 @@
 
 SHA-256：`9666cb21a618dd79a1896a383c622e31c87667553a87a73629c02fd13b0bda81`
 
-原始数据在 [`tmp/original-plan-20261117`](../../tmp/original-plan-20261117/)：`apk-comparison.json`、`frame-comparison.json`、`artwork-sizing-profile.json`、`artwork-profile-summary.json`；`final-before/`、`final-after/` 保存最终整页对照和轨迹。另保留 Simpleperf 显式 PID 采样与主线程热点摘要，确认测量/子组合为主要应用工作之一。
+原始数据在 `tmp/original-plan-20261117`：`apk-comparison.json`、`frame-comparison.json`、`artwork-sizing-profile.json`、`artwork-profile-summary.json`；`final-before/`、`final-after/` 保存最终整页对照和轨迹。另保留 Simpleperf 显式 PID 采样与主线程热点摘要，确认测量/子组合为主要应用工作之一。

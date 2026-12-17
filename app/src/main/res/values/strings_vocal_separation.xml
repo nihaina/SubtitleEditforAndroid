@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="vocal_separation_multi_stem_requires_general">选择两个及以上音轨必须先选择通用四轨模型</string>
-    <string name="vocal_separation_missing_inputs">请先选择音视频、模型和输出音轨</string>
+    <string name="vocal_separation_model_required">请先在模型管理中导入或选择人声分离模型</string>
+    <string name="vocal_separation_missing_inputs">请先选择音视频和输出音轨</string>
     <string name="vocal_separation_model_access_lost">模型访问权限已失效，请重新选择模型文件</string>
     <string name="vocal_separation_failed_default">人声分离失败</string>
     <string name="vocal_separation_log_start">开始人声分离</string>

@@ -37,18 +37,19 @@ To package an already completed build:
 python3 native/ffmpeg/package-codecs.py "$FFMPEG_KIT_DIR"
 ```
 
-The script publishes `ffmpeg-kit-next:8.1.0-mpv5`, keeping previous artifacts
-available for recovery. The packager compares exported symbols
-against the previous `8.1.0-mpv4` artifact. Before publishing, every ABI must contain all added
-libraries, preserve every old exported symbol, and pass 16 KB ELF alignment
-checks for 64-bit libraries. The existing mpv runtime uses the same FFmpeg
-version and SONAMEs; it does not ship a second FFmpeg copy.
+The packager uses the checked-in `ffmpeg-kit-next:8.1.0-mpv5` AAR as the
+Java and resource template and the baseline for exported symbols. Keep its
+POM and AAR in place. The build must supply the configured codecs and subtitle
+renderer on all four ABIs, retain the exported symbols and pass 16 KB ELF
+alignment checks on the 64-bit ABIs. The packager stages the replacement
+beside the AAR, validates it and replaces the file in one rename. It leaves
+the POM unchanged. The mpv runtime shares these FFmpeg libraries.
+
+After an intentional update, run [the mpv checks](../mpv/README.md) and
+review the [prebuilt inventory](../../app/libs/README.md) before committing.
 
 The AAR includes the additional upstream licenses and libaom patent notice
 as Android raw resources. The combined application remains GPLv3.
-
-Previous `8.1.0-mpv2` AAR SHA-256:
-`c7243d77d75c5c41d0abe439adf8eee9e1baf9a74fd0dc7c677af070a6f322f8`.
 
 ## Windows host tests
 
@@ -137,14 +138,7 @@ USLT/SYLT pair per selected LRC document without changing the AAC audio frames.
 The source probe also reads these frames directly for the existing-lyrics list.
 Playback display depends on the player's support for ID3 tags in ADTS files.
 
-Previous `8.1.0-mpv3` AAR SHA-256:
-`a794376104fccd13279d64044b81c4423303e39159ae384949f09f43d3175fb2`.
-
-Previous `8.1.0-mpv4` AAR SHA-256:
-`3a1c19af4ddbb000c66240f108e4cc46f4b018930a9cae93b9301eae2fb7f5c9`.
-
-Current `8.1.0-mpv5` AAR SHA-256:
-`9a2de413e4201ad6385aabd2d0e1de49e7c51ddbcfe716f7af5ade90a7bcab93`.
+## Subtitles and probing
 
 Subtitle conversion uses libass for burn-in and the built-in `mov_text`, `ass`,
 `srt` and `webvtt` encoders for switchable tracks. `MediaConvertSubtitles`

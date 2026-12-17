@@ -99,6 +99,7 @@ data class AutoTranslateUiState(
     val saveToSourceDirectory: Boolean = false,
     val punctuationPredictionEnabled: Boolean = false,
     val translationEnabled: Boolean = true,
+    val localModelMissing: Boolean = false,
     val queueRunning: Boolean = false,
     val hasWaitingFiles: Boolean = false,
     val canStartQueue: Boolean = true,
@@ -151,7 +152,8 @@ fun AutoTranslateScreen(
                 Box(Modifier.background(pageBackground)) {
                     Button(
                         onClick = onStart,
-                        enabled = state.canStartQueue && (state.hasWaitingFiles || state.files.isEmpty()),
+                        enabled = state.canStartQueue && !state.localModelMissing &&
+                            (state.hasWaitingFiles || state.files.isEmpty()),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = AppSpacing.Page, vertical = AppSpacing.Inner)
@@ -166,6 +168,10 @@ fun AutoTranslateScreen(
                 }
             }
         ) {
+            if (state.localModelMissing) {
+                ToolModelWarning(stringResource(R.string.ai_local_model_required))
+            }
+
             SettingsTileGroup {
                 SettingsTileRow(
                     title = stringResource(R.string.batch_convert_select_subtitle_files),

@@ -54,15 +54,29 @@ class VocalSeparationScreenTest {
 
     @Test
     fun startIsDisabledUntilFilesAreSelected() {
-        show(VocalSeparationUiState())
+        show(VocalSeparationUiState(enabledStems = setOf(Stem.VOCALS)))
 
         compose.onNodeWithText(text(R.string.activity_vocal_separation_text_08)).assertIsNotEnabled()
         compose.onAllNodesWithText(text(R.string.vocal_separation_no_files)).onFirst().assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.vocal_separation_model_required)).assertDoesNotExist()
+    }
+
+    @Test
+    fun missingModelExplainsDisabledStartEvenWithAFile() {
+        show(VocalSeparationUiState(files = listOf(VocalSeparationFileUi("a", "a.mp3", "1 KB"))))
+
+        compose.onNodeWithText(text(R.string.vocal_separation_model_required)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.activity_vocal_separation_text_08)).assertIsNotEnabled()
     }
 
     @Test
     fun startIsEnabledWithFilesAndStems() {
-        show(VocalSeparationUiState(files = listOf(VocalSeparationFileUi("a", "a.mp3", "1 KB"))))
+        show(
+            VocalSeparationUiState(
+                files = listOf(VocalSeparationFileUi("a", "a.mp3", "1 KB")),
+                enabledStems = setOf(Stem.VOCALS)
+            )
+        )
 
         compose.onNodeWithText(text(R.string.activity_vocal_separation_text_08))
             .assertIsEnabled()

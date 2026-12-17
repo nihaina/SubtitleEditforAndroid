@@ -267,11 +267,22 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
     fun setPunctuationPrediction(enabled: Boolean) {
         queueController.setOptions(punctuationEnabled = enabled)
         setState { copy(punctuationPredictionEnabled = enabled) }
+        refreshModelState()
     }
 
     fun setTranslation(enabled: Boolean) {
         queueController.setOptions(translationEnabled = enabled)
         setState { copy(translationEnabled = enabled) }
+        refreshModelState()
+    }
+
+    private fun needsLocalModel(): Boolean =
+        (currentState.translationEnabled && settingsManager.isLocalAiProvider(settingsManager.getAiTranslationProvider())) ||
+            (currentState.punctuationPredictionEnabled && settingsManager.isLocalAiProvider(settingsManager.getAiPunctuationProvider()))
+
+    fun refreshModelState() {
+        val missing = settingsManager.getLlmModelPath().isBlank() && needsLocalModel()
+        setState { copy(localModelMissing = missing) }
     }
 
     fun selectOutputDirectory(uri: Uri) {
@@ -402,11 +413,9 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
         if (files.isEmpty()) return toast(R.string.auto_translate_no_files)
         val runnable = files.filter { it.status == FileStatus.WAITING }
         if (runnable.isEmpty()) return
-        val needsLocalModel =
-            (currentState.translationEnabled && settingsManager.isLocalAiProvider(settingsManager.getAiTranslationProvider())) ||
-                (currentState.punctuationPredictionEnabled && settingsManager.isLocalAiProvider(settingsManager.getAiPunctuationProvider()))
-        if (needsLocalModel) {
+        if (needsLocalModel()) {
             val modelPath = settingsManager.getLlmModelPath()
+            if (modelPath.isBlank()) return toast(R.string.ai_local_model_required)
             val repackEnabled = settingsManager.isLlmRepackEnabled()
             viewModelScope.launch(Dispatchers.IO) {
                 val loaded = LocalLlmEngine.isModelLoaded(app, modelPath, repackEnabled)
@@ -615,7 +624,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
         val apiKey = settingsManager.getAiApiKey(provider); val model = settingsManager.getAiPunctuationModel(provider); val baseUrl = settingsManager.getAiBaseUrl(provider)
         if (file.punctuationConversation == null && settingsManager.isLocalAiProvider(provider)) {
             if (settingsManager.getLlmModelPath().isBlank()) {
-                throw IllegalArgumentException(string(R.string.ai_processing_configuration_required))
+                throw IllegalArgumentException(string(R.string.ai_local_model_required))
             }
         } else if (file.punctuationConversation == null && (apiKey.isBlank() || model.isBlank() || baseUrl.isBlank())) {
             throw IllegalArgumentException(string(R.string.ai_processing_configuration_required))
@@ -705,7 +714,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
         val baseUrl = settingsManager.getAiBaseUrl(provider)
         if (file.punctuationConversation == null && settingsManager.isLocalAiProvider(provider)) {
             if (settingsManager.getLlmModelPath().isBlank()) {
-                throw IllegalArgumentException(string(R.string.ai_processing_configuration_required))
+                throw IllegalArgumentException(string(R.string.ai_local_model_required))
             }
         } else if (file.punctuationConversation == null && (apiKey.isBlank() || model.isBlank() || baseUrl.isBlank())) {
             throw IllegalArgumentException(string(R.string.ai_processing_configuration_required))
@@ -986,6 +995,10 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
     private fun validateSelectedFeatures(config: TranslationConfig?): Boolean {
         val punctuation = currentState.punctuationPredictionEnabled; val translation = currentState.translationEnabled
         if (!punctuation && !translation) { toast(R.string.auto_translate_select_feature); return false }
+        if (currentState.localModelMissing) {
+            toast(R.string.ai_local_model_required)
+            return false
+        }
         if ((punctuation && !isPunctuationAiConfigured()) || (translation && config == null)) { toast(R.string.ai_processing_configuration_required, duration = android.widget.Toast.LENGTH_LONG); return false }
         return true
     }
