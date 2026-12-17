@@ -16,6 +16,37 @@ import org.junit.runner.RunWith
 class SettingsBackupManagerTest {
 
     @Test
+    fun funAsrParallelDefaultAndBackupAreIndependentOfSenseVoice() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = SettingsManager.getInstance(context)
+        val prefs = context.getSharedPreferences("subtitle_edit_settings", Context.MODE_PRIVATE)
+        val key = "funasr_nano_parallel_recognition"
+        val original = mapOf(key to prefs.all[key])
+        val senseVoice = settings.isSenseVoiceParallelRecognitionEnabled()
+        fun export() = JSONObject(SettingsBackupManager.export(context)).getJSONObject("settings").getJSONObject(key)
+        fun restore(fields: JSONObject) {
+            val backup = JSONObject().put("schemaVersion", 1).put("settings", fields)
+            assertEquals(0, SettingsBackupManager.restore(context, backup.toString()).skippedCount)
+        }
+        try {
+            prefs.edit().remove(key).commit()
+            assertFalse(settings.isFunAsrNanoParallelRecognitionEnabled())
+            val defaults = export()
+            settings.setFunAsrNanoParallelRecognitionEnabled(true)
+            val enabled = export()
+            restore(JSONObject())
+            assertTrue(settings.isFunAsrNanoParallelRecognitionEnabled())
+            restore(JSONObject().put(key, defaults))
+            assertFalse(settings.isFunAsrNanoParallelRecognitionEnabled())
+            restore(JSONObject().put(key, enabled))
+            assertTrue(settings.isFunAsrNanoParallelRecognitionEnabled())
+            assertEquals(senseVoice, settings.isSenseVoiceParallelRecognitionEnabled())
+        } finally {
+            settings.restoreSettingsSnapshot(original)
+        }
+    }
+
+    @Test
     fun untouchedTimelineAndEditorDefaultsReplaceDifferentPreferences() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = SettingsManager.getInstance(context)

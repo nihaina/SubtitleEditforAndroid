@@ -382,7 +382,12 @@ internal class SpeechToSubtitleRunner(
             )
         }
         if (modelType != SettingsManager.ASR_MODEL_SENSEVOICE) {
-            appendConfigLog(string(R.string.speech_to_subtitle_config_threads, settings.getSpeechWhisperThreads()))
+            val threads = if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
+                settings.getFunAsrNanoThreads()
+            } else {
+                settings.getSpeechWhisperThreads()
+            }
+            appendConfigLog(string(R.string.speech_to_subtitle_config_threads, threads))
         }
         if (senseVoiceTimeline != null) {
             appendConfigLog(

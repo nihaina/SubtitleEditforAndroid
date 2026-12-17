@@ -21,6 +21,17 @@ endif()
 
 project(subtitleedit_archive LANGUAGES C CXX)
 
+# Resolve OrtGetApiBase from the same packaged shared library as the Java bindings.
+add_library(subtitleedit_funasr SHARED funasr_jni.cpp)
+target_include_directories(subtitleedit_funasr SYSTEM PRIVATE third_party/onnxruntime)
+target_compile_features(subtitleedit_funasr PRIVATE cxx_std_17)
+target_compile_options(subtitleedit_funasr PRIVATE -fexceptions -fvisibility=hidden -ffp-contract=off)
+target_link_libraries(subtitleedit_funasr PRIVATE dl log)
+target_link_options(subtitleedit_funasr PRIVATE "-Wl,-z,max-page-size=16384")
+if (SEVENZIP_LLD AND EXISTS "${SEVENZIP_LLD}")
+    target_link_options(subtitleedit_funasr PRIVATE "-fuse-ld=${SEVENZIP_LLD}")
+endif()
+
 # A separate headless handle reads subtitle tracks through the packaged libmpv
 # client API without changing the editor's global playback instance.
 add_library(subtitleedit_mpv_probe SHARED mpv_subtitle_probe.cpp)

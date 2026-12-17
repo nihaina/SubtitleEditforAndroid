@@ -297,6 +297,12 @@ class SettingsManager private constructor(context: Context) {
     fun isSenseVoiceParallelRecognitionEnabled() = asr.isSenseVoiceParallelRecognitionEnabled()
     fun setSenseVoiceParallelRecognitionEnabled(enabled: Boolean) =
         asr.setSenseVoiceParallelRecognitionEnabled(enabled)
+    fun isFunAsrNanoParallelRecognitionEnabled() = asr.isFunAsrNanoParallelRecognitionEnabled()
+    internal fun getFunAsrNanoThreads(parallel: Boolean = isFunAsrNanoParallelRecognitionEnabled()) =
+        if (parallel) 3 else getSpeechWhisperThreads()
+
+    fun setFunAsrNanoParallelRecognitionEnabled(enabled: Boolean) =
+        asr.setFunAsrNanoParallelRecognitionEnabled(enabled)
     fun getSenseVoiceModelPath(provider: String = getSenseVoiceProvider()) = asr.getSenseVoiceModelPath(provider)
     fun setSenseVoiceModelPath(path: String) = asr.setSenseVoiceModelPath(path)
     fun getSenseVoiceTokensPath(provider: String = getSenseVoiceProvider()) = asr.getSenseVoiceTokensPath(provider)

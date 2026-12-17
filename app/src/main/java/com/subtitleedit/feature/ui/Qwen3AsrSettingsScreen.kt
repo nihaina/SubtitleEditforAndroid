@@ -103,6 +103,25 @@ fun Qwen3AsrSettingsScreen(
                     refreshKey = refreshKey,
                     onOpenVadSettings = onOpenVadSettings,
                 )
+                if (isFunAsrNano) {
+                    var parallel by remember(refreshKey, modelType) {
+                        mutableStateOf(settingsManager.isFunAsrNanoParallelRecognitionEnabled())
+                    }
+                    ModelSettingsGroup(
+                        title = stringResource(R.string.activity_speech_to_subtitle_settings_text_41),
+                        description = stringResource(R.string.activity_speech_to_subtitle_settings_text_55),
+                    ) {
+                        SettingsTileSwitchRow(
+                            title = stringResource(R.string.sensevoice_parallel_recognition_title),
+                            description = stringResource(R.string.funasr_nano_parallel_recognition_hint),
+                            checked = parallel,
+                            onCheckedChange = {
+                                parallel = it
+                                settingsManager.setFunAsrNanoParallelRecognitionEnabled(it)
+                            },
+                        )
+                    }
+                }
             }
         }
     }

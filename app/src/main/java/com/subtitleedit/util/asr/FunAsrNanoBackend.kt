@@ -19,6 +19,7 @@ internal class FunAsrNanoBackend(
     override val useSegmentBounds = !tokenTimestamps
     override val maxSamples = 30 * ASR_SAMPLE_RATE
     private var funAsrNanoRecognizer: FunAsrNanoRecognizer? = null
+    private var parallel = false
 
     override fun open(files: AsrModelFiles, onHotwordsPrepared: HotwordsPrepared?, initializeVad: () -> Unit) {
         val directory = PickedUriAccess.file(Uri.parse(files.encoderPath))
@@ -26,16 +27,44 @@ internal class FunAsrNanoBackend(
         require(FunAsrNanoModel.isComplete(directory)) {
             "请重新导入 Fun-ASR-Nano 完整 INT8 组件包"
         }
-        val local = FunAsrNanoRecognizer(
-            directory, files.settings.getSpeechWhisperThreads(), language, hotwords
-        )
+        val settings = files.settings
+        val useParallel = settings.isFunAsrNanoParallelRecognitionEnabled()
+        val threads = settings.getFunAsrNanoThreads(useParallel)
+        val local = FunAsrNanoRecognizer(directory, threads, language, hotwords)
         funAsrNanoRecognizer = local
+        parallel = useParallel && local.nativeEngine != null
         onHotwordsPrepared?.invoke(local.hotwordUsage, null)
-        Log.i(ASR_TAG, "Fun-ASR-Nano 热词 ${local.hotwordUsage}")
+        Log.i(ASR_TAG, "Fun-ASR-Nano 线程数=$threads 双路并行=$parallel 热词 ${local.hotwordUsage}")
         initializeVad()
     }
 
+    override fun processInputs(
+        count: Int,
+        isCancelled: () -> Boolean,
+        onStart: (Int) -> Unit,
+        readInput: (Int) -> RecognitionInput?,
+        onResult: (Int, List<SubtitleSegment>) -> Unit,
+        retry: ((LongRange) -> String)?,
+    ) {
+        // retry == null identifies the nested, text-only quick pass.
+        if (parallel && retry != null && !isCancelled()) {
+            parallel = funAsrNanoRecognizer?.nativeEngine?.prepareSecondLane() == true
+            if (parallel) {
+                return FunAsrParallel(maxSamples, isCancelled, retry, ::decodeLane)
+                    .process(count, onStart, readInput, onResult)
+            }
+        }
+        super.processInputs(count, isCancelled, onStart, readInput, onResult, retry)
+    }
+
     override fun decode(
+        input: RecognitionInput,
+        isCancelled: () -> Boolean,
+        retry: ((LongRange) -> String)?,
+    ) = decodeLane(0, input, isCancelled, retry)
+
+    private fun decodeLane(
+        lane: Int,
         input: RecognitionInput,
         isCancelled: () -> Boolean,
         retry: ((LongRange) -> String)?,
@@ -59,7 +88,8 @@ internal class FunAsrNanoBackend(
         }
 
         val local = checkNotNull(funAsrNanoRecognizer) { "Fun-ASR-Nano 识别器未初始化" }
-        val result = local.recognize(
+        val result = local.recognizeLane(
+            lane = lane,
             audio = audio,
             alignTokens = align,
             recoverText = ::recover,

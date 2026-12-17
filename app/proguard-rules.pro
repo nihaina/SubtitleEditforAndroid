@@ -16,6 +16,8 @@
 # Native inference code looks up configuration fields, constructors and result types by name.
 -keep class com.k2fsa.sherpa.onnx.** { *; }
 -keep class ai.onnxruntime.** { *; }
+-keep class com.subtitleedit.util.FunAsrNative { *; }
+-keep class com.subtitleedit.util.FunAsrCancellation { *; }
 
 # libmpv calls back into static methods on MPVLib.
 -keep class com.subtitleedit.mpv.MPVLib { *; }

@@ -40,6 +40,12 @@ VERIFY_APKS=0 bash native/mpv/verify-runtime.sh
 git archive --format=zip -o ../ffmpeg-mpv4.zip cce791f7 -- app/libs/ffmpeg-kit-next-maven/com/arthenica/ffmpeg-kit-next/8.1.0-mpv4
 ```
 
+## Fun-ASR-Nano
+
+`subtitleedit_funasr` 通过 CMake 从源码构建。它使用 [ONNX Runtime API 26 头文件](../src/main/cpp/third_party/onnxruntime/)
+和上表中随 APK 打包的 `libonnxruntime.so`。升级时一并核对 `OrtGetApiBase`、四种 ABI 和
+内存加载模型时外部参数文件的路径。详见[计算图补丁与验证](../../native/funasr/)。
+
 ## sherpa-onnx
 
 使用 [sherpa-onnx v2.0.3](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.3)，源码提交 `38016c6e0622e90bf417c35e8b47e0eb805af417`。在上游源码根目录按以下顺序应用补丁。

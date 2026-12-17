@@ -21,13 +21,14 @@
 | [Foxlet](../native/foxlet/README.md) | 离线翻译 SDK 的四架构打包 |
 | [Qwen 分词器](../native/qwen-tokenizer/README.md) | Rust JNI、分词资源和对齐输入测试 |
 | [sherpa-onnx 与 ONNX Runtime](../app/libs/README.md#sherpa-onnx) | 识别器补丁、模型推理和 QNN 运行库 |
-| [CMake 构建入口](../app/src/main/cpp/CMakeLists.txt) | 7-Zip、TagLib、llama.cpp 与 mpv 探测模块 |
+| [CMake 构建入口](../app/src/main/cpp/CMakeLists.txt) | 7-Zip、TagLib、llama.cpp、Fun-ASR-Nano 与 mpv 探测模块 |
 | [第三方声明](../THIRD_PARTY_NOTICES.md) | 许可证和上游来源 |
 
 ## 历史性能记录
 
 [性能报告目录](performance/) 按测量日期保存当时的设备、构建和结果。报告中 `tmp/` 下的日志、轨迹和实验脚本来自测量机器，未随 Git 分发。复测当前版本时请记录所用提交、构建类型、设备和测试数据规模。
 
+- [Fun-ASR-Nano 原生推理与双路并行](performance/2026-12-17-funasr.md)
 - [SenseVoice 的 VAD 分帧与 PCM 读取](performance/2026-12-17-vad-pcm.md)
 - [启动与切页实测](performance/2026-11-17-startup-navigation.md)、[优化结果](performance/2026-11-17-startup-navigation-optimization.md)和[冷启动复核](performance/2026-11-18-current-cold-start.md)
 - [主页分页与页面保留](performance/2026-11-18-retained-home-pager.md)和[点击延迟定位](performance/2026-11-18-navigation-touch-latency.md)

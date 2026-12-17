@@ -120,6 +120,15 @@ internal class FunAsrNanoCtcTokenizer(file: File) {
         return result
     }
 
+    fun decodeIds(ids: IntArray): String {
+        val bytes = ByteArrayOutputStream()
+        for (id in ids) {
+            val token = tokens[id] ?: error("CTC tokenizer 缺少 token: $id")
+            bytes.write(token.toByteArray(StandardCharsets.ISO_8859_1))
+        }
+        return bytes.toString(StandardCharsets.UTF_8.name())
+    }
+
     fun greedyDecode(
         logits: FloatBuffer,
         frameCount: Int,

@@ -10,11 +10,12 @@ import java.nio.LongBuffer
 import java.util.concurrent.CancellationException
 
 /** Runs the complete Fun-ASR-Nano INT8 ONNX component package. */
-internal class FunAsrNanoRecognizer(
+internal class FunAsrNanoRecognizer @JvmOverloads constructor(
     private val modelDirectory: File,
     private val threads: Int,
     language: String? = null,
     hotwords: String = "",
+    mode: FunAsrMode = FunAsrMode.FULL,
 ) : Closeable {
     data class TokenSpan(val text: String, val startTimeMs: Long, val endTimeMs: Long)
     data class Result(val text: String, val tokens: List<TokenSpan>)
@@ -43,12 +44,24 @@ internal class FunAsrNanoRecognizer(
         }
     }
 
+    val nativeEngine = FunAsrEngine.create(models, threads, mode)
+
     fun recognize(
         audio: FloatArray,
         alignTokens: Boolean = true,
         recoverText: (String) -> String = { it },
         onAlignmentFailure: (Exception) -> Unit = { throw it },
         isCancelled: () -> Boolean = { false },
+    ): Result = recognizeLane(0, audio, alignTokens, recoverText, onAlignmentFailure, isCancelled)
+
+    fun recognizeLane(
+        lane: Int,
+        audio: FloatArray,
+        alignTokens: Boolean,
+        recoverText: (String) -> String,
+        onAlignmentFailure: (Exception) -> Unit,
+        isCancelled: () -> Boolean,
+        trace: FunAsrTrace? = null,
     ): Result {
         checkCancelled(isCancelled)
         if (audio.isEmpty()) return Result("", emptyList())
@@ -56,6 +69,37 @@ internal class FunAsrNanoRecognizer(
         val features = FunAsrNanoFeatures.extract(modelAudio, isCancelled)
         val featureData = FloatArray(features.size * 560)
         features.forEachIndexed { index, row -> row.copyInto(featureData, index * 560) }
+        val start = if (trace != null) System.nanoTime() else 0L
+        val audioTokenCount = (features.size + 7) / 8
+        nativeEngine?.let { engine ->
+            val cancel = FunAsrCancellation(isCancelled)
+            return engine.withSegment(lane, featureData, cancel) { segment ->
+                if (trace != null) trace.encoderNs += System.nanoTime() - start
+                fun generateNative(p: FunAsrNanoPrompt): String {
+                    cancel.check()
+                    val times = if (trace != null) LongArray(2) else null
+                    val ids = FunAsrNative.generate(segment, p.ids(audioTokenCount), p.audioOffset, cancel, times)
+                    if (trace != null && times != null) {
+                        trace.prefillNs += times[0]
+                        trace.decodeNs += times[1]
+                        trace.generated.add(ids)
+                    }
+                    return tokenizer.decode(ids.asList()).replace("/sil", " ").trim()
+                }
+                val text = recoverText(generateNative(prompt))
+                finish(text, alignTokens, audio.size, isCancelled, onAlignmentFailure, trace,
+                    retry = { generateNative(numberPrompt) },
+                ) { align ->
+                    val frames = FunAsrNative.ctc(segment)
+                    if (engine.mode == FunAsrMode.FULL) {
+                        align(null, frames, segment, cancel)
+                    } else {
+                        align(FloatBuffer.wrap(FunAsrNative.copyCtc(segment)), frames, 0L, cancel)
+                    }
+                }
+            }
+        }
+        check(lane == 0)
         val encoderResult = sessions["audio_encoder.int8.onnx"].let { encoder ->
             floatTensor(featureData, 1, features.size.toLong(), 560).use { input ->
                 encoder.run(mapOf("fbank" to input))
@@ -69,48 +113,72 @@ internal class FunAsrNanoRecognizer(
                     (output[0] as OnnxTensor).floatBuffer.toArray()
                 }
             }
-            val audioTokenCount = (features.size + 7) / 8
-            require(embeddings.size >= audioTokenCount * HIDDEN_SIZE) { "Fun-ASR-Nano 音频向量长度无效" }
-            val text = recoverText(generate(prompt, embeddings, audioTokenCount, isCancelled))
-            if (text.isEmpty() || !alignTokens) return Result(text, emptyList())
-            return FunAsrNanoRecovery.attempt(onAlignmentFailure) {
-                val targets = ctcTokenizer.encode(text)
-                if (targets.isEmpty()) return@attempt Result(text, emptyList())
-                checkCancelled(isCancelled)
-                sessions["ctc_decoder.int8.onnx"].let { ctc ->
-                    ctc.run(mapOf("encoder_out" to encoderTensor)).use { output ->
-                        val tensor = output[0] as OnnxTensor
-                        val shape = tensor.info.shape
-                        require(shape.size == 3 && shape[0] == 1L && shape[2] == CTC_CLASSES.toLong()) {
-                            "Fun-ASR-Nano CTC 输出维度无效"
-                        }
-                        val logits = tensor.floatBuffer
-                        val frames = shape[1].toInt()
-                        fun align(value: String): Result {
-                            val spans = FunAsrNanoCtcAlignment.align(
-                                text = value,
-                                targets = if (value == text) targets else ctcTokenizer.encode(value),
-                                logits = logits,
-                                frameCount = frames,
-                                sampleCount = audio.size,
-                                isCancelled = isCancelled,
-                            )
-                            return Result(value, spans)
-                        }
-                        if (!restoreNumbers) return@use align(text)
-                        FunAsrNanoNumbers.align(
-                            text,
-                            greedy = { ctcTokenizer.greedyDecode(logits, frames, isCancelled) },
-                            retry = {
-                                checkCancelled(isCancelled)
-                                generate(numberPrompt, embeddings, audioTokenCount, isCancelled)
-                            },
-                            align = ::align,
-                        )
+            if (trace != null) trace.encoderNs += System.nanoTime() - start
+            fun generateKotlin(p: FunAsrNanoPrompt) = generate(p, embeddings, audioTokenCount, isCancelled, trace)
+            val text = recoverText(generateKotlin(prompt))
+            return finish(text, alignTokens, audio.size, isCancelled, onAlignmentFailure, trace,
+                retry = { generateKotlin(numberPrompt) },
+            ) { align ->
+                sessions["ctc_decoder.int8.onnx"].run(mapOf("encoder_out" to encoderTensor)).use { output ->
+                    val tensor = output[0] as OnnxTensor
+                    val shape = tensor.info.shape
+                    require(shape.size == 3 && shape[0] == 1L && shape[2] == CTC_CLASSES.toLong()) {
+                        "Fun-ASR-Nano CTC 输出维度无效"
                     }
+                    align(tensor.floatBuffer, shape[1].toInt(), 0L, FunAsrCancellation(isCancelled))
                 }
-            } ?: Result(text, emptyList())
+            }
         }
+    }
+
+    private fun finish(
+        text: String,
+        alignTokens: Boolean,
+        samples: Int,
+        isCancelled: () -> Boolean,
+        onFailure: (Exception) -> Unit,
+        trace: FunAsrTrace?,
+        retry: () -> String,
+        withCtc: ((FloatBuffer?, Int, Long, FunAsrCancellation) -> Result) -> Result,
+    ): Result {
+        if (text.isEmpty() || !alignTokens) return Result(text, emptyList())
+        val start = if (trace != null) System.nanoTime() else 0L
+        var retryNs = 0L
+        val result = FunAsrNanoRecovery.attempt(onFailure) {
+            val targets = ctcTokenizer.encode(text)
+            if (targets.isEmpty()) return@attempt Result(text, emptyList())
+            checkCancelled(isCancelled)
+            withCtc { logits, frames, segment, cancel ->
+                fun align(value: String): Result {
+                    val tokens = if (value == text) targets else ctcTokenizer.encode(value)
+                    val spans = when {
+                        tokens.isEmpty() -> emptyList()
+                        logits != null -> FunAsrNanoCtcAlignment.align(value, tokens, logits, frames, samples, isCancelled)
+                        else -> {
+                            val bounds = FunAsrNative.align(segment, IntArray(tokens.size) { tokens[it].id }, cancel)
+                            funAsrNanoBuildTokenSpans(value, tokens, IntArray(tokens.size) { bounds[2*it] },
+                                IntArray(tokens.size) { bounds[2*it+1] }, samples)
+                        }
+                    }
+                    return Result(value, spans)
+                }
+                if (!restoreNumbers) align(text) else FunAsrNanoNumbers.align(
+                    text,
+                    greedy = {
+                        if (logits != null) ctcTokenizer.greedyDecode(logits, frames, isCancelled)
+                        else ctcTokenizer.decodeIds(FunAsrNative.greedy(segment, cancel))
+                    },
+                    retry = {
+                        checkCancelled(isCancelled)
+                        val before = if (trace != null) System.nanoTime() else 0L
+                        retry().also { if (trace != null) retryNs += System.nanoTime() - before }
+                    },
+                    align = ::align,
+                )
+            }
+        } ?: Result(text, emptyList())
+        if (trace != null) trace.ctcNs += System.nanoTime() - start - retryNs
+        return result
     }
 
     private fun generate(
@@ -118,7 +186,9 @@ internal class FunAsrNanoRecognizer(
         audioEmbeddings: FloatArray,
         audioTokenCount: Int,
         isCancelled: () -> Boolean,
+        trace: FunAsrTrace?,
     ): String {
+        val start = if (trace != null) System.nanoTime() else 0L
         val ids = prompt.ids(audioTokenCount)
         val generated = mutableListOf<Int>()
         sessions["qwen3_embed_tokens.int8.onnx"].let { embedding ->
@@ -138,6 +208,8 @@ internal class FunAsrNanoRecognizer(
                     }
                 }
             }
+            val split = if (trace != null) System.nanoTime() else 0L
+            if (trace != null) trace.prefillNs += split - start
             var past = prefillResult
             try {
                 sessions["qwen3_decode.int8.onnx"].let { decode ->
@@ -170,6 +242,10 @@ internal class FunAsrNanoRecognizer(
                 }
             } finally {
                 past.close()
+            }
+            if (trace != null) {
+                trace.decodeNs += System.nanoTime() - split
+                trace.generated.add(generated.toIntArray())
             }
         }
         return tokenizer.decode(generated).replace("/sil", " ").trim()
@@ -204,7 +280,10 @@ internal class FunAsrNanoRecognizer(
         return result
     }
 
-    override fun close() = sessions.close()
+    override fun close() {
+        nativeEngine?.close()
+        sessions.close()
+    }
 
     companion object {
         private const val HIDDEN_SIZE = 1024

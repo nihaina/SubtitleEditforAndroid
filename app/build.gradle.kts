@@ -63,6 +63,10 @@ registerApkExport("qnnRelease", "qnn/release", artifactSuffix = "qnn", arm64Only
 
 val archiveLicenseAssetsDir = layout.buildDirectory.dir("generated/archiveLicenseAssets")
 val generateArchiveLicenseAssets by tasks.registering(Sync::class) {
+    from("src/main/cpp/third_party/onnxruntime/LICENSE") {
+        into("licenses")
+        rename { "onnxruntime-LICENSE.txt" }
+    }
     from("src/main/cpp/third_party/7zip/7zip-LICENSE.txt") {
         into("licenses")
     }
@@ -122,7 +126,7 @@ android {
 
         externalNativeBuild {
             cmake {
-                targets("subtitleedit_7zip", "subtitleedit_llama", "subtitleedit_mpv_probe", "subtitleedit_tags")
+                targets("subtitleedit_7zip", "subtitleedit_llama", "subtitleedit_mpv_probe", "subtitleedit_tags", "subtitleedit_funasr")
                 // Keep native inference optimized even when the Android
                 // debug variant is used for UI iteration. LMPlayground uses
                 // the same policy; an unoptimized ggml build can be an order

@@ -132,6 +132,43 @@ class AsrSettingsPresentationTest {
         parallel.assertDoesNotExist()
     }
 
+    @Test fun funAsrParallelSwitchIsIndependentOfTimelineAndSenseVoice() {
+        val settings = SettingsManager.getInstance(compose.activity)
+        val model = SettingsManager.ASR_MODEL_FUNASR_NANO
+        val prefs = compose.activity.getSharedPreferences("subtitle_edit_settings", 0)
+        val original = listOf("asr_timeline_funasr_nano_vad_enabled", "funasr_nano_parallel_recognition")
+            .associateWith(prefs.all::get)
+        val senseVoice = settings.isSenseVoiceParallelRecognitionEnabled()
+        val selected = mutableStateOf(model)
+        val refresh = mutableStateOf(0)
+        try {
+            settings.setAsrVadTimestampEnabled(model, true)
+            settings.setFunAsrNanoParallelRecognitionEnabled(false)
+            compose.setContent {
+                SubtitleEditComposeTheme {
+                    Qwen3AsrSettingsScreen(
+                        settingsManager = settings, forcedAlignmentAvailable = true,
+                        refreshKey = refresh.value, onNavigateBack = {}, onOpenVadSettings = {},
+                        modelType = selected.value,
+                    )
+                }
+            }
+            val toggle = compose.onNodeWithText(label(R.string.sensevoice_parallel_recognition_title))
+            toggle.performScrollTo().assertIsOff().performClick().assertIsOn()
+            compose.onNodeWithText(label(R.string.qwen3_asr_vad_switch)).performScrollTo().performClick()
+            compose.runOnIdle {
+                assertTrue(settings.isFunAsrNanoParallelRecognitionEnabled())
+                assertEquals(senseVoice, settings.isSenseVoiceParallelRecognitionEnabled())
+                refresh.value++
+            }
+            toggle.performScrollTo().assertIsOn()
+            compose.runOnIdle { selected.value = SettingsManager.ASR_MODEL_QWEN3_ASR }
+            toggle.assertDoesNotExist()
+        } finally {
+            settings.restoreSettingsSnapshot(original)
+        }
+    }
+
     @Test fun whisperHotwordsRemainEditableAndRequireExplicitSave() {
         val state = mutableStateOf(WhisperSettingsState())
         var saved: String? = null

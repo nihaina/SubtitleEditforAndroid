@@ -4,6 +4,12 @@ SubtitleEdit for Android includes the following third-party components.
 Their licenses apply to those components independently of the project's
 GPL-3.0 license.
 
+## ONNX Runtime
+
+The Fun-ASR-Nano JNI module uses [ONNX Runtime](https://github.com/microsoft/onnxruntime)
+with the [MIT-licensed C and C++ headers](app/src/main/cpp/third_party/onnxruntime/LICENSE)
+from Microsoft. The APK includes the license in `assets/licenses/onnxruntime-LICENSE.txt`.
+
 ## Foxlet Translate 0.5.0
 
 On-device directory-name translation uses [Foxlet Translate](https://github.com/yinvoke/foxlet-translate/tree/v0.5.0),

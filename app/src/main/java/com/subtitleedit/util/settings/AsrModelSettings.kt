@@ -23,6 +23,7 @@ private const val KEY_SENSEVOICE_MODEL_PATH = "sensevoice_model_path"
 private const val KEY_SENSEVOICE_TOKENS_PATH = "sensevoice_tokens_path"
 private const val KEY_SENSEVOICE_PROVIDER = "sensevoice_provider"
 private const val KEY_SENSEVOICE_PARALLEL_RECOGNITION = "sensevoice_parallel_recognition"
+private const val KEY_FUNASR_NANO_PARALLEL_RECOGNITION = "funasr_nano_parallel_recognition"
 private const val KEY_SENSEVOICE_NPU_MODEL_PATH = "sensevoice_npu_model_path"
 private const val KEY_SENSEVOICE_NPU_TOKENS_PATH = "sensevoice_npu_tokens_path"
 private const val KEY_SENSEVOICE_NPU_DURATION_SECONDS =
@@ -132,6 +133,13 @@ internal class AsrModelSettings(private val prefs: SharedPreferences) {
 
     fun setSenseVoiceParallelRecognitionEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_SENSEVOICE_PARALLEL_RECOGNITION, enabled).apply()
+    }
+
+    fun isFunAsrNanoParallelRecognitionEnabled(): Boolean =
+        prefs.getBoolean(KEY_FUNASR_NANO_PARALLEL_RECOGNITION, false)
+
+    fun setFunAsrNanoParallelRecognitionEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_FUNASR_NANO_PARALLEL_RECOGNITION, enabled).apply()
     }
 
     fun getSenseVoiceModelPath(provider: String): String {
@@ -469,6 +477,7 @@ internal class AsrModelSettings(private val prefs: SharedPreferences) {
         field(KEY_ASR_MODEL_TYPE, ::getAsrModelType) { it in ASR_MODEL_TYPES }
         field(KEY_SENSEVOICE_PROVIDER, ::getSenseVoiceProvider) { it == SENSEVOICE_PROVIDER_CPU || it == SENSEVOICE_PROVIDER_NPU }
         field(KEY_SENSEVOICE_PARALLEL_RECOGNITION, ::isSenseVoiceParallelRecognitionEnabled)
+        field(KEY_FUNASR_NANO_PARALLEL_RECOGNITION, ::isFunAsrNanoParallelRecognitionEnabled)
         field(KEY_SENSEVOICE_NPU_DURATION_SECONDS, ::getSenseVoiceNpuDurationSeconds) { it == 5 || it == 10 }
         field(KEY_QWEN3_ASR_MODEL_VARIANT, ::getQwen3AsrModelVariant) { id ->
             ModelDownloader.QWEN3_ASR_MODELS.any { it.id == id }
