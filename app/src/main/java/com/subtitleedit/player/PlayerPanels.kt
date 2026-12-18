@@ -618,6 +618,12 @@ private fun PlayerSettingsPanel(
             checked = state.showAudioQualityInfo,
             onCheckedChange = viewModel::setShowAudioQualityInfo
         )
+        PlayerSettingsSwitch(
+            title = stringResource(R.string.player_settings_adaptive_volume),
+            checked = state.adaptiveVolume,
+            onCheckedChange = viewModel::setAdaptiveVolume,
+            switchModifier = Modifier.testTag("player-settings-adaptive-volume")
+        )
     }
     Spacer(Modifier.height(8.dp))
     PlayerSettingsSwitch(

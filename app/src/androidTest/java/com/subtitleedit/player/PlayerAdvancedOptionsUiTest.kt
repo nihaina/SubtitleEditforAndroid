@@ -128,6 +128,26 @@ class PlayerAdvancedOptionsUiTest {
         compose.onNodeWithTag("player-quick-end-behavior").assertIsDisplayed()
     }
 
+    @Test fun adaptiveVolumeDefaultsOffBelowAudioQualityAndSurvivesSettingsRestore() {
+        val fixture = showPlayer()
+        compose.runOnIdle { fixture.model.openPanel(PlayerPanel.SETTINGS) }
+        val adaptive = compose.onNodeWithTag("player-settings-adaptive-volume")
+        adaptive.performScrollTo().assertIsOff()
+        val quality = compose.onNodeWithText(compose.activity.getString(R.string.player_settings_audio_quality))
+        assertTrue(quality.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.bottom <=
+            adaptive.fetchSemanticsNode().boundsInRoot.top)
+        adaptive.performClick().assertIsOn()
+        compose.runOnIdle {
+            val prefs = PlayerPreferences(fixture.preferences)
+            assertTrue(prefs.adaptiveVolume)
+            val snapshot = prefs.exportSettingsSnapshot()
+            prefs.adaptiveVolume = false
+            prefs.restoreSettingsSnapshot(snapshot.filterKeys { it == "adaptive_volume" })
+            assertTrue(prefs.adaptiveVolume)
+        }
+        adaptive.performClick().assertIsOff()
+    }
+
     @Test fun pauseAtZeroVolumeIsSharedByAudioAndVideoSettings() {
         val fixture = showPlayer()
         compose.runOnIdle { fixture.model.openPanel(PlayerPanel.SETTINGS) }
@@ -205,7 +225,7 @@ class PlayerAdvancedOptionsUiTest {
         private val changedKeys = listOf(
             "default_play_mode", "end_behavior_enabled", "track_end_action", "queue_end_action",
             "queue_end_wrap", "queue_end_reshuffle", "resume_playback", "show_loudness_waveform", "eq_enabled",
-            "pause_at_zero_volume"
+            "pause_at_zero_volume", "adaptive_volume"
         )
         val savedPreferences = changedKeys.associateWith { preferences.all[it] }
 

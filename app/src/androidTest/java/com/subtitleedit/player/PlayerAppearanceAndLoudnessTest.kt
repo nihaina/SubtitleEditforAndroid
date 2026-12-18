@@ -39,6 +39,55 @@ class PlayerAppearanceAndLoudnessTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val app get() = instrumentation.targetContext
 
+    @Test fun adaptiveGainNormalizesPcmOncePerLoadWithoutChangingPlayerVolume() {
+        val root = File(app.cacheDir, "adaptive-${System.nanoTime()}").apply { mkdirs() }
+        val engine = mainValue { PlayerEngine(PlayerMpvView(app), app.resources) {} }
+        try {
+            val quiet = File(root, "quiet.wav").apply { writeBytes(pcmWav(9.0) { 3_000 }) }
+            val loud = File(root, "loud.wav").apply { writeBytes(pcmWav(9.0) { 13_500 }) }
+            fun load(file: File, id: Long, enabled: Boolean) {
+                engine.start(root, root, file, loadId = id, muted = true, audioOnly = true,
+                    adaptiveVolume = enabled, volume = PlayerVolumeSnapshot(50, 100, false, SystemMediaVolume(5, 0, 10)),
+                    pauseAtZeroVolume = false)
+                engine.setLoudnessEnabled(true)
+            }
+            fun measuredRms(id: Long): Double {
+                await("load $id plays with PCM measurements") {
+                    val state = engine.state.value
+                    assertNull(state.error)
+                    state.loadId == id && state.playing && state.positionMs > 300L &&
+                        MPVLib.getPropertyString(PlayerLoudness.RMS_PROPERTY)?.toDoubleOrNull()?.isFinite() == true
+                }
+                assertEquals(100.0, MPVLib.getPropertyDouble("volume")!!, 0.01)
+                return MPVLib.getPropertyString(PlayerLoudness.RMS_PROPERTY)!!.toDouble()
+            }
+            load(quiet, 1, true)
+            val boosted = measuredRms(1)
+            assertTrue("quiet PCM after gain: $boosted, ${nativeFilters()}", boosted in -16.5..-14.5)
+            val originalFilters = nativeFilters()
+            engine.pause()
+            engine.seekTo(3_000L)
+            engine.setLoudnessEnabled(false)
+            await("gain survives without meter") {
+                nativeFilters().let { "adaptive-volume" in it && PlayerLoudness.FILTER_LABEL !in it }
+            }
+            engine.setLoudnessEnabled(true)
+            engine.play()
+            await("resume at new position") { engine.state.value.let { it.playing && it.positionMs > 3_200L } }
+            assertEquals(originalFilters, nativeFilters())
+            load(loud, 2, true)
+            val attenuated = measuredRms(2)
+            assertEquals("two different source levels should converge", boosted, attenuated, 0.5)
+            load(quiet, 3, true)
+            load(loud, 4, false)
+            assertTrue("rapid switch to unprocessed PCM", measuredRms(4) > attenuated + 3.0)
+            assertFalse(nativeFilters().contains("adaptive-volume"))
+        } finally {
+            onMain { engine.release() }
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun realLoudnessFollowsSilenceAmplitudeMuteAndTheWaveformSwitch() {
         Fixture("levels", seconds = 16.0) { seconds ->
             when {

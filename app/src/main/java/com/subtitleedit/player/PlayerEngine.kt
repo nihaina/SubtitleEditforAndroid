@@ -11,9 +11,15 @@ import android.widget.Toast
 import com.subtitleedit.R
 import com.subtitleedit.mpv.MPVLib
 import com.subtitleedit.mpv.MpvVideoDecoding
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -96,6 +102,10 @@ internal class PlayerEngine(
     private var mirrorFilter = ""
     private var audioOnly = false
     private var audioFilter = ""
+    private val analysisScope = CoroutineScope(Dispatchers.IO)
+    private var gainAnalysis: Job? = null
+    private var adaptiveVolume = false
+    private var trackGainDb = 0.0
     private var subtitleFontSize = PlayerPreferences.DEFAULT_SUBTITLE_FONT_SIZE
     private var loudnessEnabled = false
     private var loudnessSampleId = 0L
@@ -125,6 +135,7 @@ internal class PlayerEngine(
         muted: Boolean = false,
         mirrored: Boolean = false,
         audioOnly: Boolean = false,
+        adaptiveVolume: Boolean = false,
         usbExclusive: Boolean = false,
         usbVolumeMode: PlayerUsbVolumeMode = PlayerPreferences.DEFAULT_USB_VOLUME_MODE,
         usbSampleRate: PlayerUsbSampleRate = PlayerUsbSampleRate.AUTO,
@@ -138,6 +149,9 @@ internal class PlayerEngine(
         publish(request) { PlayerEngineState(loadId = loadId) }
         post(request) {
             mediaGeneration = request
+            cancelGainAnalysis()
+            this.adaptiveVolume = adaptiveVolume
+            trackGainDb = 0.0
             handledPlayRequest = playRequest
             usbHardwareVolume.clearRequest()
             resetUsbProgress()
@@ -212,6 +226,7 @@ internal class PlayerEngine(
     }
 
     fun stop() = post {
+        cancelGainAnalysis()
         playRequested = false
         ready = false
         completed = false
@@ -252,7 +267,7 @@ internal class PlayerEngine(
     }
 
     private fun applyAudioFilter() {
-        val filters = PlayerLoudness.audioFilters(audioFilter, loudnessEnabled)
+        val filters = PlayerLoudness.audioFilters(audioFilter, loudnessEnabled, trackGainDb)
         MPVLib.setPropertyString("af", filters)
         check(filters.isEmpty() || !MPVLib.getPropertyString("af").isNullOrBlank()) {
             "无法应用均衡器"
@@ -612,6 +627,7 @@ internal class PlayerEngine(
 
     fun release() {
         if (!released.compareAndSet(false, true)) return
+        analysisScope.cancel()
         generation.incrementAndGet()
         accessHandler.removeCallbacksAndMessages(null)
         // Complete teardown before a replacement Activity/view can create the global mpv
@@ -756,46 +772,14 @@ internal class PlayerEngine(
         when (eventId) {
             MPVLib.MpvEvent.FILE_LOADED -> {
                 if (!initialized || MPVLib.getPropertyString("path") != mediaPath) return@post
-                ready = true
-                completed = false
-                durationMs = secondsToMs(MPVLib.getPropertyDouble("duration/full"))
-                MPVLib.setPropertyDouble("speed", speed.toDouble())
-                applyVolume()
-                applyVideoMode()
-                applyAudioFilter()
-                applySubtitleFontSize()
-                val resumePosition = clampPosition(pendingSeekMs ?: 0L)
-                pendingSeekMs = null
-                if (resumePosition > 0L) seek(resumePosition)
-                loadEmbeddedSubtitles()
-                if (mediaGeneration != generation.get()) return@post
-                val internalTracks = refreshSubtitleTracks()
-                // A recreated surface has a fresh private cache. Restore the logical lyric
-                // choice using its stable ID rather than the previous cache file's path.
-                val explicit = pendingSubtitle?.let { requested ->
-                    if (requested.id.startsWith("embedded:")) embeddedSubtitles.firstOrNull { it.id == requested.id }
-                        ?: PlayerSubtitleOption("none", "", PlayerSubtitleKind.NONE)
-                    else requested
-                }
-                applySubtitle(PlayerSubtitleSelection.initial(explicit, internalTracks,
-                    embeddedSubtitles.firstOrNull() ?: fallbackSubtitle))
-                pendingSubtitle = null
-                val playing = shouldPlay()
-                MPVLib.setPropertyBoolean("pause", !playing)
-                if (usesDirectUsb) resetUsbProgress()
-                val duration = durationMs
-                publish {
-                    copy(ready = true, playing = playing, durationMs = duration,
-                        positionMs = resumePosition, ended = false, error = null)
-                }
-                refreshSubtitleTracks()
-                resetLoudnessPolling()
+                if (adaptiveVolume) analyzeBeforePlayback() else finishLoading()
             }
             MPVLib.MpvEvent.PLAYBACK_RESTART -> if (ready) {
                 refreshPlaybackState()
                 queueSubtitleRefresh()
             }
             MPVLib.MpvEvent.SHUTDOWN -> {
+                cancelGainAnalysis()
                 ready = false
                 playRequested = false
                 accessHandler.removeCallbacks(loudnessPoll)
@@ -803,6 +787,72 @@ internal class PlayerEngine(
                     subtitleCueTiming = null, error = "播放器已停止") }
             }
         }
+    }
+
+    private fun cancelGainAnalysis() {
+        gainAnalysis?.cancel()
+        gainAnalysis = null
+    }
+
+    // Keep mpv paused and ready=false. Play, pause, seek and subtitle requests remain pending.
+    private fun analyzeBeforePlayback() {
+        if (gainAnalysis != null || ready) return
+        val request = mediaGeneration
+        val path = mediaPath
+        val stream = MPVLib.getPropertyInt("current-tracks/audio/ff-index")
+        gainAnalysis = analysisScope.launch {
+            val gain = try {
+                PlayerAdaptiveVolume.analyze(path, stream)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w(TAG, "Loudness analysis failed", error)
+                0.0
+            }
+            post(request) {
+                if (gainAnalysis == null) return@post
+                gainAnalysis = null
+                trackGainDb = gain
+                finishLoading()
+            }
+        }
+    }
+
+    private fun finishLoading() {
+        ready = true
+        completed = false
+        durationMs = secondsToMs(MPVLib.getPropertyDouble("duration/full"))
+        MPVLib.setPropertyDouble("speed", speed.toDouble())
+        applyVolume()
+        applyVideoMode()
+        applyAudioFilter()
+        applySubtitleFontSize()
+        val resumePosition = clampPosition(pendingSeekMs ?: 0L)
+        pendingSeekMs = null
+        if (resumePosition > 0L) seek(resumePosition)
+        loadEmbeddedSubtitles()
+        if (mediaGeneration != generation.get()) return
+        val internalTracks = refreshSubtitleTracks()
+        // A recreated surface has a fresh private cache. Restore the logical lyric
+        // choice using its stable ID rather than the previous cache file's path.
+        val explicit = pendingSubtitle?.let { requested ->
+            if (requested.id.startsWith("embedded:")) embeddedSubtitles.firstOrNull { it.id == requested.id }
+                ?: PlayerSubtitleOption("none", "", PlayerSubtitleKind.NONE)
+            else requested
+        }
+        applySubtitle(PlayerSubtitleSelection.initial(explicit, internalTracks,
+            embeddedSubtitles.firstOrNull() ?: fallbackSubtitle))
+        pendingSubtitle = null
+        val playing = shouldPlay()
+        MPVLib.setPropertyBoolean("pause", !playing)
+        if (usesDirectUsb) resetUsbProgress()
+        val duration = durationMs
+        publish {
+            copy(ready = true, playing = playing, durationMs = duration,
+                positionMs = resumePosition, ended = false, error = null)
+        }
+        refreshSubtitleTracks()
+        resetLoudnessPolling()
     }
 
     private fun refreshPlaybackState() {
@@ -816,6 +866,7 @@ internal class PlayerEngine(
         MPVLib.getPropertyBoolean("paused-for-cache") != true && MPVLib.getPropertyBoolean("seeking") != true
 
     override fun endFileError(error: Int, message: String) = post {
+        cancelGainAnalysis()
         ready = false
         playRequested = false
         accessHandler.removeCallbacks(loudnessPoll)

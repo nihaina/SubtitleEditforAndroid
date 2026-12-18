@@ -58,6 +58,7 @@ internal data class PlayerUiState(
     val equalizer: PlayerEqualizerState = PlayerEqualizerState(),
     val showLoudnessWaveform: Boolean = true,
     val showAudioQualityInfo: Boolean = false,
+    val adaptiveVolume: Boolean = false,
     val audioQualitySummary: String = "",
     val loudness: Float = 0f,
     val loudnessSampleId: Long = 0L,
@@ -135,6 +136,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         equalizer = preferences.equalizer,
         showLoudnessWaveform = preferences.showLoudnessWaveform,
         showAudioQualityInfo = preferences.showAudioQualityInfo,
+        adaptiveVolume = preferences.adaptiveVolume,
         resumePlayback = preferences.resumePlayback,
         pauseAtZeroVolume = preferences.pauseAtZeroVolume,
         subtitleFontSize = preferences.subtitleFontSize,
@@ -993,6 +995,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         session.start(File(app.filesDir, "player/config"), app.cacheDir, track.file, shouldPlay, loadId,
             fallbackSubtitle = externalSubtitles.firstOrNull(),
             audioOnly = !track.isVideo || current.audioMode, mirrored = track.isVideo && current.mirrored,
+            adaptiveVolume = current.adaptiveVolume && !track.isVideo,
             muted = track.isVideo && current.muted,
             usbExclusive = preferences.playerModeEnabled && preferences.usbExclusiveEnabled,
             usbVolumeMode = preferences.usbVolumeMode,
@@ -1290,6 +1293,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
             equalizer = preferences.equalizer,
             showLoudnessWaveform = preferences.showLoudnessWaveform,
             showAudioQualityInfo = preferences.showAudioQualityInfo,
+            adaptiveVolume = preferences.adaptiveVolume,
             resumePlayback = preferences.resumePlayback,
             resumeOffer = current.resumeOffer.takeUnless { preferences.resumePlayback },
             subtitleFontSize = preferences.subtitleFontSize,
@@ -1543,6 +1547,12 @@ internal class PlayerViewModel @JvmOverloads constructor(
             audioQualitySummary = if (enabled) _state.value.audioQualitySummary else ""
         )
         if (enabled) refreshAudioQualityInfo() else audioQualityJob?.cancel()
+    }
+
+    // Snapshot the switch on the next load so a playing track never jumps in level.
+    fun setAdaptiveVolume(enabled: Boolean) {
+        preferences.adaptiveVolume = enabled
+        _state.value = _state.value.copy(adaptiveVolume = enabled)
     }
 
     private fun refreshAudioQualityInfo() {

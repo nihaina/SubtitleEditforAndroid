@@ -155,6 +155,7 @@
     <string name="player_resume_offer_dismiss">关闭续播提示</string>
     <string name="player_settings_loudness_waveform">显示响度波形</string>
     <string name="player_settings_audio_quality">显示音质信息</string>
+    <string name="player_settings_adaptive_volume">自适应音量</string>
     <string name="player_swipe_controls_title">滑动控制</string>
     <string name="player_swipe_group_zones">手势区域</string>
     <string name="player_swipe_video_only_hint">仅作用于视频播放界面，不影响音频模式</string>

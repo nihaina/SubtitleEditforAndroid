@@ -11,12 +11,15 @@ internal object PlayerLoudness {
     private const val ANALYSIS_FILTER =
         "@$FILTER_LABEL:lavfi=[astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level]"
 
-    /** The labeled analysis filter follows EQ and passes audio through unchanged. */
-    fun audioFilters(equalizerFilter: String, enabled: Boolean): String = when {
-        !enabled -> equalizerFilter
-        equalizerFilter.isBlank() -> ANALYSIS_FILTER
-        else -> "$equalizerFilter,$ANALYSIS_FILTER"
-    }
+    /** Apply the track gain to PCM before EQ and meter the resulting signal. */
+    fun audioFilters(equalizerFilter: String, enabled: Boolean, gainDb: Double = 0.0): String =
+        buildList {
+            if (gainDb.isFinite() && gainDb != 0.0) {
+                add("@adaptive-volume:lavfi=[volume=${gainDb}dB:precision=float]")
+            }
+            if (equalizerFilter.isNotBlank()) add(equalizerFilter)
+            if (enabled) add(ANALYSIS_FILTER)
+        }.joinToString(",")
 
     /** The engine converts this linear software gain to mpv's cubic volume property. */
     fun level(rmsDbText: String?, volumePercent: Int): Float {
