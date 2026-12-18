@@ -1,5 +1,7 @@
 package com.subtitleedit.chat
 
+import com.subtitleedit.util.AiModelClient
+import com.subtitleedit.util.AiProviderConfig
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -26,6 +28,61 @@ class ChatBackendTest {
             modelSupportsReasoning = modelSupportsReasoning
         )
     )
+
+    @Test
+    fun googleModelListAndToolContinuationUseGeminiCompatibilityProtocol() = runBlocking {
+        val google = AiProviderConfig.getProvider(AiProviderConfig.GOOGLE)
+        assertTrue(google.supportsModelFetch)
+        assertFalse(google.customEndpoint)
+        assertEquals("https://generativelanguage.googleapis.com/v1beta/openai", google.baseUrl)
+        MockWebServer().use { server ->
+            val baseUrl = server.url(google.baseUrl.removePrefix("https://generativelanguage.googleapis.com")).toString()
+            server.enqueue(MockResponse().setBody("""{"data":[{"id":"models/gemini-3.8-flash"}]}"""))
+            val model = AiModelClient.fetchModels(baseUrl, "test-key").single()
+            val list = server.takeRequest()
+            assertEquals("/v1beta/openai/models", list.path)
+            assertEquals("Bearer test-key", list.getHeader("Authorization"))
+
+            val call = """{"index":0,"id":"call-1","function":{"name":"lookup","arguments":"{}"},"extra_content":{"google":{"thought_signature":"sig"}}}"""
+            server.enqueue(MockResponse().setBody(
+                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[$call]}}]}\n\ndata: [DONE]\n\n"
+            ))
+            server.enqueue(MockResponse().setBody(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"译文\"}}]}\n\ndata: [DONE]\n\n"
+            ))
+            val backend = ChatBackend(ChatBackendConfig(google.id, "test-key", model, baseUrl))
+            val result = backend.send(
+                emptyList(), "翻译",
+                listOf(ChatBackend.ChatTool("lookup", "查询", JSONObject().put("type", "object")) { "词条" })
+            )
+
+            assertEquals("译文", result.text)
+            val request = server.takeRequest()
+            assertEquals("/v1beta/openai/chat/completions", request.path)
+            assertEquals("Bearer test-key", request.getHeader("Authorization"))
+            val body = JSONObject(request.body.readUtf8())
+            assertEquals(google.defaultModel, body.getString("model"))
+            assertFalse(body.has("reasoning_effort"))
+            val continued = JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("messages")
+            val signature = continued.getJSONObject(1).getJSONArray("tool_calls").getJSONObject(0)
+                .getJSONObject("extra_content").getJSONObject("google").getString("thought_signature")
+            assertEquals("sig", signature)
+        }
+    }
+
+    @Test
+    fun googleReasoningUsesTheModelsSupportedRange() {
+        val google = AiProviderConfig.getProvider(AiProviderConfig.GOOGLE)
+        fun effort(model: String, level: ChatReasoningLevel) = ChatBackend(
+            ChatBackendConfig(google.id, "test-key", model, google.baseUrl, level)
+        ).buildRequestBody(emptyList()).getString("reasoning_effort")
+
+        assertEquals("low", effort(google.defaultModel, ChatReasoningLevel.OFF))
+        assertEquals("high", effort(google.defaultModel, ChatReasoningLevel.XHIGH))
+        assertEquals("high", effort(google.defaultModel, ChatReasoningLevel.MAX))
+        assertEquals("none", effort("gemini-2.5-flash", ChatReasoningLevel.OFF))
+        assertEquals("xhigh", effort("gemini-4-hydrogen", ChatReasoningLevel.MAX))
+    }
 
     @Test
     fun deepSeekReasoningParameters_useSupportedEffortValues() {

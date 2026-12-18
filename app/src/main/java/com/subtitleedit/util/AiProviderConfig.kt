@@ -4,6 +4,7 @@ object AiProviderConfig {
     const val SILICONFLOW = "siliconflow"
     const val DEEPSEEK = "deepseek"
     const val OPENAI = "openai"
+    const val GOOGLE = "google"
     const val CUSTOM = "custom"
     const val LOCAL = "local"
 
@@ -36,6 +37,7 @@ object AiProviderConfig {
     ) {
         val isUserAdded: Boolean get() = id != templateId
         val isLocal: Boolean get() = templateId == LOCAL
+        val supportsModelFetch: Boolean get() = customEndpoint || templateId == GOOGLE
     }
 
     val providers = listOf(
@@ -60,6 +62,13 @@ object AiProviderConfig {
             baseUrl = "https://api.openai.com/v1",
             websiteUrl = "https://platform.openai.com/",
             defaultModel = "gpt-5.4-mini"
+        ),
+        Provider(
+            id = GOOGLE,
+            displayName = "Google",
+            baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
+            websiteUrl = "https://aistudio.google.com/apikey",
+            defaultModel = "gemini-3.8-flash"
         ),
         Provider(
             id = CUSTOM,
@@ -118,7 +127,7 @@ object AiProviderConfig {
         val reasoning = listOf(
             "deepseek", "reasoner", "r1", "qwen3", "qwen2.5-thinking", "kimi-k2",
             "glm-4.5", "glm-4.6", "glm-4.7", "glm-5", "o1", "o3", "o4", "gpt-5",
-            "gemini-2.5", "gemini-3", "claude-3-7", "claude-4", "magistral", "mimo", "minimax"
+            "gemini-2.5", "gemini-3", "gemini-4", "claude-3-7", "claude-4", "magistral", "mimo", "minimax"
         ).any(id::contains)
         val tools = listOf(
             "gpt", "claude", "gemini", "qwen", "deepseek", "glm", "kimi", "moonshot",

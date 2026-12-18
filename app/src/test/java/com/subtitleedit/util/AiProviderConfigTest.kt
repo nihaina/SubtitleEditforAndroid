@@ -14,6 +14,7 @@ class AiProviderConfigTest {
                 AiProviderConfig.SILICONFLOW,
                 AiProviderConfig.DEEPSEEK,
                 AiProviderConfig.OPENAI,
+                AiProviderConfig.GOOGLE,
                 AiProviderConfig.CUSTOM,
                 AiProviderConfig.LOCAL
             ),

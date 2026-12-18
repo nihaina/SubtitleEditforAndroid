@@ -36,9 +36,13 @@ internal object CustomAiProviders {
 
     fun decode(json: String): List<AiProviderConfig.Provider> {
         val array = runCatching { JSONArray(json) }.getOrNull() ?: return emptyList()
+        if (array.length() == 0) return emptyList()
         val ids = AiProviderConfig.providers.mapTo(mutableSetOf()) { it.id }
         val names = AiProviderConfig.providers.mapTo(mutableSetOf()) { it.displayName.lowercase() }
-        return buildList {
+        // Google was a valid custom name before it became a built-in platform.
+        val googleName = AiProviderConfig.getProvider(AiProviderConfig.GOOGLE).displayName.lowercase()
+        names.remove(googleName)
+        val decoded = buildList {
             for (index in 0 until array.length()) {
                 val entry = array.optJSONObject(index) ?: continue
                 val id = entry.opt("id") as? String ?: continue
@@ -53,6 +57,14 @@ internal object CustomAiProviders {
                 names += name.lowercase()
                 add(template.copy(id = id, displayName = name, templateId = template.id))
             }
+        }
+        if (googleName !in names) return decoded
+        return decoded.map { provider ->
+            if (!provider.displayName.equals(googleName, ignoreCase = true)) return@map provider
+            var name = "${provider.displayName}（自定义）"
+            var suffix = 2
+            while (name.lowercase() in names) name = "${provider.displayName}（自定义 ${suffix++}）"
+            provider.copy(displayName = name)
         }
     }
 }

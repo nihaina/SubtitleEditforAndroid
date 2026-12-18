@@ -39,6 +39,18 @@ class CustomAiProvidersTest {
     }
 
     @Test
+    fun legacyGoogleProfileKeepsItsIdentityAndTemplateWhenGoogleBecomesBuiltIn() {
+        val legacy = CustomAiProviders.create("Google", AiProviderConfig.CUSTOM)
+        val other = CustomAiProviders.create("Google（自定义）", AiProviderConfig.OPENAI)
+        val backup = CustomAiProviders.encode(listOf(legacy, other))
+
+        val restored = requireNotNull(CustomAiProviders.decodeBackup(backup))
+        assertEquals(legacy.copy(displayName = "Google（自定义 2）"), restored.first())
+        assertEquals(other, restored.last())
+        assertEquals(restored, CustomAiProviders.decode(CustomAiProviders.encode(restored)))
+    }
+
+    @Test
     fun invalidOrDuplicateBackupEntriesCannotReplaceExistingPlatforms() {
         fun entry(id: String, name: String, template: String = AiProviderConfig.CUSTOM) = JSONObject()
             .put("id", id).put("name", name).put("template", template)

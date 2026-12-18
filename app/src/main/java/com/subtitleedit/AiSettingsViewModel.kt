@@ -347,7 +347,7 @@ internal class AiSettingsViewModel(
             AiModelTarget.TRANSLATION -> state.translationProvider
             AiModelTarget.PUNCTUATION -> state.punctuationProvider
         }
-        if (!settingsManager.getAiProviderConfig(provider).customEndpoint) return
+        if (!settingsManager.getAiProviderConfig(provider).supportsModelFetch) return
 
         val baseUrl = settingsManager.getAiBaseUrl(provider)
         if (baseUrl.isBlank()) {

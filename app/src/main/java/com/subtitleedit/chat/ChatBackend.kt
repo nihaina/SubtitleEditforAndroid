@@ -41,7 +41,8 @@ class ChatBackend(
     data class ToolCall(
         val id: String,
         val name: String,
-        val arguments: String
+        val arguments: String,
+        val googleThoughtSignature: String? = null
     )
 
     data class ChatTool(
@@ -86,15 +87,17 @@ class ChatBackend(
         val index: Int,
         val id: String = "",
         val name: String = "",
-        val arguments: String = ""
+        val arguments: String = "",
+        val googleThoughtSignature: String? = null
     )
 
     private data class MutableToolCall(
         var id: String,
         var name: String,
-        val arguments: StringBuilder = StringBuilder()
+        val arguments: StringBuilder = StringBuilder(),
+        var googleThoughtSignature: String? = null
     ) {
-        fun toToolCall() = ToolCall(id, name, arguments.toString())
+        fun toToolCall() = ToolCall(id, name, arguments.toString(), googleThoughtSignature)
     }
 
     /**
@@ -139,6 +142,9 @@ class ChatBackend(
         .retryOnConnectionFailure(true)
         .build()
     private val sendMutex = Mutex()
+    private val requestModel = if (config.providerId == AiProviderConfig.GOOGLE) {
+        config.model.removePrefix("models/")
+    } else config.model
     private val apiUrl = if (config.providerId == AiProviderConfig.LOCAL) {
         ""
     } else {
@@ -222,7 +228,7 @@ class ChatBackend(
         messages: List<ChatMessage>,
         tools: List<ChatTool> = emptyList()
     ): JSONObject = JSONObject().apply {
-        put("model", config.model)
+        put("model", requestModel)
         put("messages", JSONArray().apply {
             messages.forEach { message -> put(message.toJson()) }
         })
@@ -358,6 +364,7 @@ class ChatBackend(
                 }
                 if (deltaCall.id.isNotBlank()) call.id = deltaCall.id
                 if (deltaCall.name.isNotBlank()) call.name = deltaCall.name
+                deltaCall.googleThoughtSignature?.let { call.googleThoughtSignature = it }
                 call.arguments.append(deltaCall.arguments)
             }
         }
@@ -421,7 +428,8 @@ class ChatBackend(
                     add(ToolCall(
                         id = item.optString("id").ifBlank { "response-tool-$index" },
                         name = function?.optString("name").orEmpty(),
-                        arguments = function?.optString("arguments").orEmpty()
+                        arguments = function?.optString("arguments").orEmpty(),
+                        googleThoughtSignature = item.googleThoughtSignature()
                     ))
                 }
             }
@@ -437,6 +445,12 @@ class ChatBackend(
         )
     }
 
+    // Gemini requires the original signature on tool calls continued within the current turn.
+    private fun JSONObject.googleThoughtSignature(): String? {
+        if (config.providerId != AiProviderConfig.GOOGLE) return null
+        return optJSONObject("extra_content")?.optJSONObject("google")?.opt("thought_signature") as? String
+    }
+
     private fun ChatMessage.toJson(): JSONObject = JSONObject().apply {
         put("role", role)
         when (role) {
@@ -449,6 +463,12 @@ class ChatBackend(
                             put(JSONObject()
                                 .put("id", call.id)
                                 .put("type", "function")
+                                .apply {
+                                    if (config.providerId == AiProviderConfig.GOOGLE && call.googleThoughtSignature != null) {
+                                        val google = JSONObject().put("thought_signature", call.googleThoughtSignature)
+                                        put("extra_content", JSONObject().put("google", google))
+                                    }
+                                }
                                 .put("function", JSONObject()
                                     .put("name", call.name)
                                     .put("arguments", normalizeToolArguments(call.arguments))
@@ -475,6 +495,18 @@ class ChatBackend(
             return
         }
         val level = config.reasoningLevel
+        if (config.providerId == AiProviderConfig.GOOGLE) {
+            val effort = when (level) {
+                ChatReasoningLevel.AUTO -> return
+                // Gemini 3 and 4 cannot disable thinking. Flash 3.8 starts at low.
+                ChatReasoningLevel.OFF -> if (requestModel.startsWith("gemini-2.5-flash")) "none" else "low"
+                ChatReasoningLevel.XHIGH, ChatReasoningLevel.MAX ->
+                    if (requestModel == "gemini-4-neon" || requestModel == "gemini-4-hydrogen") "xhigh" else "high"
+                else -> level.effort
+            }
+            body.put("reasoning_effort", effort)
+            return
+        }
         if (level == ChatReasoningLevel.AUTO && !config.modelSupportsReasoning) return
         when (apiUrl.toHttpUrlOrNull()?.host.orEmpty().lowercase()) {
             "openrouter.ai" -> body.put("reasoning", JSONObject().apply {
@@ -535,7 +567,8 @@ class ChatBackend(
                         index = call.optInt("index", index),
                         id = call.optString("id"),
                         name = function?.optString("name").orEmpty(),
-                        arguments = function?.optString("arguments").orEmpty()
+                        arguments = function?.optString("arguments").orEmpty(),
+                        googleThoughtSignature = call.googleThoughtSignature()
                     )
                 }
             }

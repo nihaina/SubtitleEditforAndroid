@@ -605,7 +605,7 @@ private fun TranslationSettingsCard(
                 onModelChange = onModelChange
             )
             FetchModelsButton(
-                visible = provider.customEndpoint,
+                visible = provider.supportsModelFetch,
                 loading = state.fetchingTranslationModels,
                 onClick = onFetchModels
             )
@@ -672,7 +672,7 @@ private fun PunctuationSettingsCard(
                 onModelChange = onModelChange
             )
             FetchModelsButton(
-                visible = provider.customEndpoint,
+                visible = provider.supportsModelFetch,
                 loading = state.fetchingPunctuationModels,
                 onClick = onFetchModels
             )
