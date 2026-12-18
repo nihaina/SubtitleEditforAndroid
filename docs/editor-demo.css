@@ -13,7 +13,6 @@
   --editor-clip-height: 2.3rem;
   position: relative;
   isolation: isolate;
-  margin-block-start: clamp(2rem, 5vw, 3.5rem);
   border: 1px solid var(--editor-outline);
   border-radius: 1rem;
   background: var(--editor-surface);
@@ -114,7 +113,7 @@
 
 .editor-demo .editor-wave-tools button {
   min-width: 1.85rem;
-  min-height: 1.8rem;
+  min-height: 2.15rem;
   padding: 0.16rem 0.28rem;
   border: 1px solid #484848;
   border-radius: 0.3rem;
@@ -256,7 +255,17 @@
   cursor: pointer;
 }
 
-.editor-demo .editor-transport-line .editor-icon { color: var(--editor-primary); }
+.editor-demo .editor-transport-line .editor-icon {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  background: var(--editor-primary);
+  color: var(--editor-on-primary);
+}
+.editor-demo .editor-transport-line .editor-icon:hover:enabled {
+  background: var(--editor-primary);
+  filter: brightness(1.12);
+}
 
 .editor-demo .editor-speed {
   min-height: 1.45rem;
@@ -279,8 +288,13 @@
 .editor-demo [data-demo-total] { margin-inline-start: auto; }
 
 .editor-demo [data-demo-cues] {
+  position: relative;
   display: grid;
   gap: 0.45rem;
+  max-height: 10.8rem;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--editor-outline) transparent;
   margin: 0;
   padding: clamp(0.8rem, 2vw, 1.15rem) clamp(0.55rem, 1.8vw, 1.05rem);
   list-style: none;
@@ -437,6 +451,6 @@
   .editor-demo .editor-wave-tools { gap: 0.1rem; }
   .editor-demo .editor-wave-tools button { min-width: 1.52rem; padding-inline: 0.18rem; }
   .editor-demo .editor-transport-line { flex-wrap: wrap; }
-  .editor-demo .editor-transport-line .editor-icon { min-width: 1.45rem; padding-inline: 0.1rem; }
+  .editor-demo .editor-transport-line .editor-icon { width: 2rem; height: 2rem; padding-inline: 0.1rem; }
   .editor-demo :is([data-demo-now], [data-demo-total]) { font-size: 0.64rem; }
 }

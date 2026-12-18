@@ -70,6 +70,7 @@
   let dialogCleanup;
   let spectrumTask;
   let rendered = [];
+  let activeRow = null;
 
   function notify(text) {
     const status = find("status");
@@ -94,11 +95,22 @@
     wave.setAttribute("aria-valuenow", cursor.toFixed(3));
     wave.setAttribute("aria-valuetext", timecode(cursor));
     playhead.style.left = cursor / duration * 100 + "%";
+    let current = null;
     for (const { cue, row, clip } of rendered) {
       const active = cursor >= cue.start && cursor < cue.end;
       row.classList.toggle("is-playing", active);
       clip.classList.toggle("is-playing", active);
+      if (active && !current) current = row;
     }
+    // 只移动字幕列表，避免播放时把整个页面带回演示区。
+    if (current && current !== activeRow && list.scrollHeight > list.clientHeight) {
+      const top = current.offsetTop;
+      const bottom = top + current.offsetHeight;
+      if (top < list.scrollTop || bottom > list.scrollTop + list.clientHeight) {
+        list.scrollTop = top - 10;
+      }
+    }
+    activeRow = current;
   }
 
   function updateSelection() {
@@ -562,9 +574,17 @@
     audio.pause();
     stopReading();
     selected.clear();
+    gain = 1;
+    speed.value = "1";
+    audio.playbackRate = 1;
+    if (wave.hidden) actions.collapse();
+    if (showSpectrum) toggleSpectrum();
     cues = data.cues.map((cue) => ({ ...cue, originalText: cue.text }));
     seek(0);
     renderCues();
+    list.scrollTop = 0;
+    notify("");
+    draw();
   }
 
   function pointerTime(event) {
@@ -722,6 +742,25 @@
     action(name)?.addEventListener("click", () => { if (duration) callback(); });
   }
 
+  const trial = editor.closest(".trial");
+  const resetButton = trial.querySelector("[data-trial-reset]");
+  resetButton.addEventListener("click", reset);
+  const fullscreen = trial.querySelector("[data-trial-fullscreen]");
+  if (document.fullscreenEnabled && trial.requestFullscreen) {
+    fullscreen.hidden = false;
+    fullscreen.addEventListener("click", async () => {
+      try {
+        if (document.fullscreenElement === trial) await document.exitFullscreen();
+        else await trial.requestFullscreen();
+      } catch {
+        notify("当前浏览器无法切换全屏。");
+      }
+    });
+    document.addEventListener("fullscreenchange", () => {
+      fullscreen.textContent = document.fullscreenElement === trial ? "退出全屏" : "全屏";
+    });
+  }
+
   async function load() {
     try {
       const response = await fetch(source);
@@ -740,9 +779,9 @@
       if (title && data.title) title.textContent = data.title;
       reset();
       updatePlayButton();
-      draw();
-      notify("");
-      new ResizeObserver(draw).observe(wave);
+      resetButton.hidden = false;
+      if (window.ResizeObserver) new ResizeObserver(draw).observe(wave);
+      else window.addEventListener("resize", draw);
     } catch {
       notify("演示素材暂时无法加载。");
     }

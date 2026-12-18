@@ -25,25 +25,74 @@ async function showRelease() {
     }
   }
   notes.hidden = notes.childElementCount === 0;
-  release.hidden = false;
+  release.hidden = notes.hidden;
 
   const heroVersion = document.getElementById("hero-ver");
   if (heroVersion) {
-    heroVersion.textContent = "当前版本 " + version;
+    heroVersion.textContent = "v" + version;
     heroVersion.hidden = false;
+  }
+  showDownloads(version);
+}
+
+// 只链接已发布且版本匹配的安装包。接口不可用时，保留 HTML 中的 Releases 入口。
+async function showDownloads(expectedVersion) {
+  try {
+    const response = await fetch("https://api.github.com/repos/nihaina/SubtitleEditforAndroid/releases/latest", {
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return;
+    const release = await response.json();
+    const version = release.tag_name.replace(/^v/i, "");
+    if (version !== expectedVersion || !Array.isArray(release.assets)) return;
+    const prefix = "https://github.com/nihaina/SubtitleEditforAndroid/releases/download/" + release.tag_name + "/";
+    for (const [id, suffix, label] of [
+      ["standard-apk", "", "下载普通版"],
+      ["qnn-apk", "-qnn", "下载 QNN 版"],
+    ]) {
+      const name = "TsumugiSub-release-" + version + "-arm64-v8a" + suffix + ".apk";
+      const file = release.assets.find(asset => asset.name === name && asset.browser_download_url === prefix + name);
+      if (!file) continue;
+      const link = document.getElementById(id);
+      link.href = file.browser_download_url;
+      const size = file.size > 0 ? " · " + (file.size / 1048576).toFixed(1) + " MiB" : "";
+      link.textContent = label + size;
+    }
+    const date = new Date(release.published_at);
+    if (release.published_at && Number.isFinite(date.getTime())) {
+      document.getElementById("published").textContent = "v" + version + " 发布于 " + date.toLocaleDateString("zh-CN");
+    }
+  } catch {
+    // 离线、请求超时或 GitHub 限流时仍可手动选择安装包。
   }
 }
 
-// 滚动进入动效：内容滚到视口时才触发一次。
-// 每类内容用不同的方式出现（截图擦出、分隔线画出、步骤编号弹出），
-// 同一时刻进入视口的元素依次错开。
+function setupGallery() {
+  const shots = document.querySelector(".feature-shots");
+  const nav = document.querySelector(".gallery-nav");
+  const [prev, next] = nav.querySelectorAll("button");
+  const update = () => {
+    prev.disabled = shots.scrollLeft <= 1;
+    next.disabled = shots.scrollLeft + shots.clientWidth >= shots.scrollWidth - 1;
+  };
+  function move(direction) {
+    const width = shots.children[1].offsetLeft - shots.children[0].offsetLeft;
+    shots.scrollBy({ left: direction * width, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  }
+  prev.addEventListener("click", () => move(-1));
+  next.addEventListener("click", () => move(1));
+  shots.addEventListener("scroll", update);
+  window.addEventListener("resize", update);
+  nav.hidden = false;
+  update();
+}
+
 function setupReveal() {
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   if (!("IntersectionObserver" in window)) return;
 
   const groups = [
     [".shots .phone", "wipe"],
-    [".feature", "line"],
     [".option", "fade"],
     [".guide", "steps"],
   ];
@@ -108,6 +157,16 @@ function setupLightbox() {
   });
 }
 
+function openMigration() {
+  if (location.hash === "#migration") document.getElementById("migration").open = true;
+}
+
+document.querySelector('a[href="#migration"]').addEventListener("click", () => {
+  document.getElementById("migration").open = true;
+});
+window.addEventListener("hashchange", openMigration);
+openMigration();
+setupGallery();
 setupReveal();
 setupLightbox();
 showRelease();
