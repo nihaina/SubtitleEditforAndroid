@@ -7,16 +7,23 @@ import androidx.core.content.pm.PackageInfoCompat
 import com.subtitleedit.ComposeDialogHost
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 object UpdateChecker {
 
     private const val VERSION_URL =
         "https://nihaina.github.io/SubtitleEditforAndroid/version.json"
+    private const val API_VERSION_URL =
+        "https://api.github.com/repositories/1169511048/contents/docs/version.json"
+    private const val ORIGINAL_RELEASES_URL =
+        "https://github.com/nihaina/SubtitleEditforAndroid/releases/latest"
 
     // First used inside checkResult's IO block, keeping TLS setup off the startup thread.
     private val client by lazy {
@@ -49,38 +56,66 @@ object UpdateChecker {
 
     suspend fun checkResult(activity: Activity): CheckResult = withContext(Dispatchers.IO) {
         try {
-            val request = Request.Builder()
-                .url(VERSION_URL)
-                .header("Accept", "application/json")
-                .header("User-Agent", "SubtitleEdit-Android")
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext CheckResult.Failure
-                val body = response.body?.string().orEmpty()
-                val json = JSONObject(body)
-                val remoteVersionCode = json.getLong("versionCode")
-                val packageInfo = activity.packageManager.getPackageInfo(activity.packageName, 0)
-                val currentVersionCode = PackageInfoCompat.getLongVersionCode(packageInfo)
-                if (remoteVersionCode <= currentVersionCode) {
-                    return@withContext CheckResult.UpToDate
-                }
-
-                CheckResult.UpdateAvailable(
-                    UpdateInfo(
-                        versionCode = remoteVersionCode,
-                        versionName = json.getString("versionName"),
-                        downloadUrl = json.getString("downloadUrl"),
-                        releaseNotes = json.optString("releaseNotes", "发现新版本"),
-                        forceUpdate = json.optBoolean("forceUpdate", false)
-                    )
-                )
-            }
+            val packageInfo = activity.packageManager.getPackageInfo(activity.packageName, 0)
+            checkResult(PackageInfoCompat.getLongVersionCode(packageInfo), client)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             CheckResult.Failure
         }
+    }
+
+    internal suspend fun checkResult(currentVersionCode: Long, client: OkHttpClient): CheckResult {
+        val primary = checkSource(currentVersionCode, client, useApi = false)
+        if (primary != CheckResult.Failure) return primary
+        currentCoroutineContext().ensureActive()
+        return checkSource(currentVersionCode, client, useApi = true)
+    }
+
+    private fun checkSource(currentVersionCode: Long, client: OkHttpClient, useApi: Boolean): CheckResult {
+        return try {
+            val request = Request.Builder()
+                .url(if (useApi) API_VERSION_URL else VERSION_URL)
+                .header("Accept", if (useApi) "application/vnd.github+json" else "application/json")
+                .header("User-Agent", "SubtitleEdit-Android")
+                .build()
+
+            val document = client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return CheckResult.Failure
+                JSONObject(response.body?.string().orEmpty())
+            }
+            val json = if (useApi) decodeVersionFile(document) else document
+            val remoteVersionCode = json.getLong("versionCode")
+            if (remoteVersionCode <= currentVersionCode) return CheckResult.UpToDate
+
+            CheckResult.UpdateAvailable(
+                UpdateInfo(
+                    versionCode = remoteVersionCode,
+                    versionName = json.getString("versionName"),
+                    downloadUrl = json.getString("downloadUrl"),
+                    releaseNotes = json.optString("releaseNotes", "发现新版本"),
+                    forceUpdate = json.optBoolean("forceUpdate", false)
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            CheckResult.Failure
+        }
+    }
+
+    private fun decodeVersionFile(document: JSONObject): JSONObject {
+        require(document.getString("encoding") == "base64")
+        val bytes = Base64.getMimeDecoder().decode(document.getString("content"))
+        val json = JSONObject(bytes.toString(Charsets.UTF_8))
+        // Follow a repository rename only for the original default release link.
+        if (json.optString("downloadUrl") == ORIGINAL_RELEASES_URL) {
+            val repoUrl = document.optString("html_url").substringBeforeLast("/blob/", "")
+            if (repoUrl.startsWith("https://github.com/")) {
+                json.put("downloadUrl", "$repoUrl/releases/latest")
+            }
+        }
+        return json
     }
 
     fun showUpdateDialog(activity: Activity, update: UpdateInfo) {
