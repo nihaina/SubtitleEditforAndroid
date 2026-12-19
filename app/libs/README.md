@@ -12,6 +12,7 @@
 | ONNX Runtime `1.28.2` | `app/libs/onnxruntime-java-1.28.2.jar`、`libonnxruntime4j_jni.so` 和 `libonnxruntime.so`，供人声分离、对齐与识别使用 | [上游 Android 包](https://github.com/csukuangfj/onnxruntime-libs/releases/download/v1.28.2/onnxruntime-android-1.28.2.zip) |
 | sherpa-onnx `v2.0.3` | `libsherpa-onnx-jni.so` 和 [Kotlin API](../src/main/java/com/k2fsa/sherpa/onnx/) | [源码与补丁](#sherpa-onnx) |
 | Qwen 分词器 | `libqwen_tokenizer.so` 用于文本编码和时间戳定位 | [Rust 源码与构建](../../native/qwen-tokenizer/README.md) |
+| Fun-ASR-Nano QNN 适配器 | arm64 QNN 版的 libsubtitleedit_funasr_qnn.so | [源码及构建方法](../../native/funasr/README.md) |
 | Qualcomm QNN `2.40.0.251030` | [QNN 专用目录](../src/qnn/jniLibs/arm64-v8a/) 中的 `libQnnSystem.so`、HTP、Prepare 和六组 Stub/Skel | [sherpa-onnx 的 asr-models-qnn 发行包](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models-qnn) |
 
 通用 JNI 库按架构放在 [app/src/main/jniLibs](../src/main/jniLibs/)。每个 ABI 只保留 ONNX Runtime 的两个库、sherpa JNI 和 Qwen 分词器。应用通过 JNI 调用 sherpa，四个架构均不依赖独立的 C 或 C++ API 库。QNN 专用库支持 V68、V69、V73、V75、V79 和 V81，Standard 不打包这些库。

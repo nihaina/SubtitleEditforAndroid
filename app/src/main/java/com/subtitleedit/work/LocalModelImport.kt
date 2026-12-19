@@ -3,6 +3,7 @@ package com.subtitleedit.work
 import com.subtitleedit.usecase.DownloadAsrModelUseCase
 import com.subtitleedit.util.ModelDownloader
 import com.subtitleedit.util.FunAsrNanoModel
+import com.subtitleedit.util.FunAsrNpu
 import com.subtitleedit.util.Qwen3ForcedAlignerModelFiles
 import java.io.File
 
@@ -11,6 +12,7 @@ internal fun canImportModelLocally(
     kind: String,
     optionId: String?,
     selectedForcedAligner: File? = null,
+    selectedFunAsr: File? = null,
     hasInstalledSenseVoiceNpuModel: (Int) -> Boolean = { false },
 ): Boolean = when (kind) {
     DownloadAsrModelUseCase.KIND_SENSEVOICE ->
@@ -31,7 +33,11 @@ internal fun canImportModelLocally(
         ModelDownloader.QWEN3_ASR_MODELS.firstOrNull { it.id == optionId }
             ?.let { ModelDownloader.canImportQwen3AsrLocally(root, it) } ?: false
     DownloadAsrModelUseCase.KIND_FUNASR_NANO ->
-        optionId == FunAsrNanoModel.OPTION_ID && FunAsrNanoModel.canImportLocally(root)
+        if (optionId == FunAsrNanoModel.OPTION_ID) FunAsrNanoModel.canImportLocally(root)
+        else FunAsrNpu.fromId(optionId)?.let { option ->
+            option.present(option.file(root)) &&
+                (selectedFunAsr?.let(FunAsrNanoModel::isComplete) == true || FunAsrNanoModel.canImportLocally(root))
+        } == true
     ModelDownloadWorker.KIND_LLM -> optionId != null && ModelDownloader.canImportLlmLocally(root, optionId)
     ModelDownloadWorker.KIND_DEMIX_GENERAL -> ModelDownloader.canImportDemixLocally(root)
     ModelDownloadWorker.KIND_QWEN3_FORCED_ALIGNER ->

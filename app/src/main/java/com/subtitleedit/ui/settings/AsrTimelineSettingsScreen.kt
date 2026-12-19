@@ -159,6 +159,7 @@ internal fun AsrFixedSegmentationSettings(
     onFixedVadSegmentationChanged: (Boolean) -> Unit,
     onFixedSegmentSecondsChanged: (Float) -> Unit,
     onFixedSegmentSecondsTextChanged: (String) -> Unit,
+    fixedByNpu: Boolean = false,
 ) {
     SettingsTileSwitchRow(
         title = stringResource(R.string.asr_timeline_fixed_vad_title),
@@ -166,6 +167,10 @@ internal fun AsrFixedSegmentationSettings(
         checked = fixedVadSegmentation,
         onCheckedChange = onFixedVadSegmentationChanged,
     )
+    if (fixedByNpu) {
+        androidx.compose.material3.Text(stringResource(R.string.funasr_npu_fixed_hint))
+        return
+    }
     val fixedSegmentRange = SettingsManager.FIXED_SEGMENT_SECONDS_RANGE
     ModelSettingsSliderTile(
         title = stringResource(R.string.activity_speech_to_subtitle_settings_text_02),

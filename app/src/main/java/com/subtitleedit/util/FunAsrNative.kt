@@ -3,6 +3,7 @@ package com.subtitleedit.util
 import android.util.Log
 import java.io.Closeable
 import java.io.File
+import java.nio.ByteBuffer
 import java.util.concurrent.CancellationException
 
 /** Intermediate variants are for paired measurements against the Kotlin implementation. */
@@ -27,7 +28,7 @@ internal object FunAsrNative {
         System.loadLibrary("onnxruntime")
         System.loadLibrary("subtitleedit_funasr")
     }
-    external fun open(directory: ByteArray, threads: Int, graph: ByteArray?): Long
+    external fun open(directory: ByteArray, threads: Int, graph: ByteArray?, binary: ByteBuffer?, pad: Float): Long
     external fun patched(engine: Long): Boolean
     external fun lane(engine: Long, reuse: Boolean): Long
     external fun reusing(lane: Long): Boolean
@@ -59,6 +60,9 @@ internal class FunAsrEngine private constructor(private var engine: Long, val mo
         }
     }
 
+    fun encodeAhead(features: FloatArray, cancel: FunAsrCancellation) =
+        FunAsrNative.encode(lanes[0], features, cancel)
+
     fun <T> withSegment(index: Int, features: FloatArray, cancel: FunAsrCancellation, block: (Long) -> T): T {
         val segment = FunAsrNative.encode(lanes[index], features, cancel)
         return try {
@@ -78,7 +82,9 @@ internal class FunAsrEngine private constructor(private var engine: Long, val mo
 
     companion object {
         private const val TAG = "FunASR"
-        fun create(directory: File, threads: Int, mode: FunAsrMode): FunAsrEngine? {
+        fun create(
+            directory: File, threads: Int, mode: FunAsrMode, npu: FunAsrNpuContext? = null,
+        ): FunAsrEngine? {
             if (mode == FunAsrMode.KOTLIN) return null
             val graph = if (mode >= FunAsrMode.PREFILL) {
                 try {
@@ -89,7 +95,9 @@ internal class FunAsrEngine private constructor(private var engine: Long, val mo
                 }
             } else null
             return try {
-                val engine = FunAsrNative.open(directory.absolutePath.encodeToByteArray(), threads, graph)
+                val engine = FunAsrNative.open(
+                    directory.absolutePath.encodeToByteArray(), threads, graph, npu?.bytes, npu?.option?.paddingBias ?: 0f
+                )
                 val owner = FunAsrEngine(engine, mode)
                 try {
                     owner.lanes[0] = FunAsrNative.lane(engine, mode >= FunAsrMode.CACHE)
@@ -99,9 +107,11 @@ internal class FunAsrEngine private constructor(private var engine: Long, val mo
                     throw failure
                 }
             } catch (e: LinkageError) {
+                if (npu != null) throw e
                 Log.w(TAG, "原生库不可用，使用 Kotlin 解码", e)
                 null
             } catch (e: Exception) {
+                if (npu != null) throw e
                 Log.w(TAG, "原生解码初始化失败，使用 Kotlin 解码", e)
                 null
             }

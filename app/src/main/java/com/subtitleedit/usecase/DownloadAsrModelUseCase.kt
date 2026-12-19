@@ -3,6 +3,7 @@ package com.subtitleedit.usecase
 import com.subtitleedit.repository.ModelRepository
 import com.subtitleedit.util.ModelDownloader
 import com.subtitleedit.util.FunAsrNanoModel
+import com.subtitleedit.util.FunAsrNpu
 import java.io.File
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -60,9 +61,9 @@ internal sealed class DownloadedAsrModel {
         )
     }
 
-    data class FunAsrNano(val directory: File) : DownloadedAsrModel() {
+    data class FunAsrNano(val directory: File, val npu: File? = null) : DownloadedAsrModel() {
         override val modelFile get() = File(directory, "models/audio_encoder.int8.onnx")
-        override val requiredFiles get() = listOf(modelFile)
+        override val requiredFiles get() = listOfNotNull(modelFile, npu)
     }
 }
 
@@ -71,6 +72,7 @@ internal class DownloadAsrModelUseCase(
     private val prepareSenseVoice: suspend (
         ModelDownloader.SenseVoiceModelOption, (ModelDownloader.Progress) -> Unit
     ) -> DownloadedAsrModel.SenseVoice,
+    private val selectedFunAsrDirectory: () -> File? = { null },
     private val selectModel: (DownloadedAsrModel) -> Unit
 ) {
     suspend operator fun invoke(
@@ -106,10 +108,15 @@ internal class DownloadAsrModelUseCase(
                 DownloadedAsrModel.Qwen3Asr(option, repository.downloadQwen3Asr(option, onProgress))
             }
             KIND_FUNASR_NANO -> {
-                require(optionId == FunAsrNanoModel.OPTION_ID) { "不支持的 Fun-ASR-Nano 模型：$optionId" }
-                val directory = repository.downloadFunAsrNano(onProgress)
+                val npu = FunAsrNpu.fromId(optionId)
+                require(npu != null || optionId == FunAsrNanoModel.OPTION_ID) { "不支持的 Fun-ASR-Nano 模型：$optionId" }
+                val selected = if (npu != null) selectedFunAsrDirectory() else null
+                val directory = selected?.takeIf { FunAsrNanoModel.validateDirectory(it) }
+                    ?: repository.downloadFunAsrNano(onProgress)
                 check(FunAsrNanoModel.isComplete(directory)) { "Fun-ASR-Nano 完整 INT8 模型文件不完整" }
-                DownloadedAsrModel.FunAsrNano(directory)
+                val binary = npu?.let { repository.downloadFunAsrNpu(it, onProgress) }
+                check(npu == null || (binary != null && npu.present(binary))) { "NPU 编码器文件不完整" }
+                DownloadedAsrModel.FunAsrNano(directory, binary)
             }
             else -> throw IllegalArgumentException("不支持的模型任务：$kind")
         }

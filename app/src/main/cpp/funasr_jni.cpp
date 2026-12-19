@@ -10,6 +10,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <cstdint>
 #include <mutex>
 #include <numeric>
 #include <stdexcept>
@@ -97,7 +98,37 @@ Tensor runOne(Ort::Session& session, const char* input, const Tensor& tensor, co
     return result;
 }
 
+// The small ABI adapter is packaged only in the arm64 QNN flavor.
+class HtpEncoder {
+    using Open = void* (*)(void*, size_t, char*, size_t);
+    using Run = bool (*)(void*, const float*, int, float, float*);
+    using Close = void (*)(void*);
+    Run run_ = nullptr;
+    Close close_ = nullptr;
+    void* state_ = nullptr;
+    const float pad_;
+public:
+    HtpEncoder(void* buffer, size_t length, float pad) : pad_(pad) {
+        static void* library = dlopen("libsubtitleedit_funasr_qnn.so", RTLD_NOW | RTLD_LOCAL);
+        require(library, "Missing FunASR QNN runtime");
+        auto create = reinterpret_cast<Open>(dlsym(library, "funasr_qnn_open"));
+        run_ = reinterpret_cast<Run>(dlsym(library, "funasr_qnn_run"));
+        close_ = reinterpret_cast<Close>(dlsym(library, "funasr_qnn_close"));
+        require(create && run_ && close_, "Invalid FunASR QNN runtime");
+        char error[256]{};
+        state_ = create(buffer, length, error, sizeof(error));
+        require(state_, error);
+    }
+    ~HtpEncoder() { if (state_) close_(state_); }
+    bool run(const float* input, int rows, float* output) {
+        return run_(state_, input, rows, pad_, output);
+    }
+};
+
 struct Engine {
+    std::unique_ptr<HtpEncoder> htp;
+    std::mutex htpMutex;
+    const bool htpSerial;
     Ort::Env env{ORT_LOGGING_LEVEL_WARNING, "FunASR"};
     std::string dir;
     Ort::SessionOptions options;
@@ -113,9 +144,11 @@ struct Engine {
         return Ort::Session(env, (dir + "/" + name + ".int8.onnx").c_str(), options);
     }
 
-    Engine(std::string directory, int threads, const std::vector<jbyte>& graph) : dir(std::move(directory)) {
+    Engine(std::string directory, int threads, const std::vector<jbyte>& graph,
+           void* binary, size_t length, float pad) : htpSerial(binary != nullptr), dir(std::move(directory)) {
         options.SetIntraOpNumThreads(threads).SetInterOpNumThreads(1);
-        encoder = open("audio_encoder");
+        if (binary) htp = std::make_unique<HtpEncoder>(binary, length, pad);
+        else encoder = open("audio_encoder");
         adaptor = open("audio_adaptor");
         embedding = open("qwen3_embed_tokens");
         if (!graph.empty()) {
@@ -211,12 +244,25 @@ struct Lane {
 // No lane-local tensor view is held across a return to Kotlin.
 struct Segment {
     Lane& lane;
+    std::vector<float> htpOutput;
     Tensor encoder{nullptr}, audio{nullptr}, ctc{nullptr};
     int audioTokens, frames = 0;
 
     Segment(Lane& l, int rows, const Cancel& cancel) : lane(l), audioTokens((rows + 7) / 8) {
         auto fbank = view(lane.features.data(), lane.features.size(), {1, rows, 560});
-        encoder = runOne(lane.engine.encoder, "fbank", fbank, "encoder_out");
+        auto& engine = lane.engine;
+        if (engine.htp) {
+            require(rows <= 133, "FunASR QNN segment exceeds 8 seconds");
+            htpOutput.resize(133 * 512);
+            if (engine.htp->run(lane.features.data(), rows, htpOutput.data())) {
+                encoder = view(htpOutput.data(), rows * 512, {1, rows, 512});
+            } else {
+                __android_log_print(ANDROID_LOG_WARN, "FunASR", "HTP execution failed, switching to CPU");
+                engine.encoder = engine.open("audio_encoder");
+                engine.htp.reset();
+            }
+        }
+        if (!encoder) encoder = runOne(engine.encoder, "fbank", fbank, "encoder_out");
         cancel();
         audio = runOne(lane.engine.adaptor, "encoder_out", encoder, "audio_embeddings");
     }
@@ -356,7 +402,7 @@ std::vector<jint> align(Lane& lane, const float* logits, int frames,
 
 #define FUN_JNI(type, name) extern "C" JNIEXPORT type JNICALL Java_com_subtitleedit_util_FunAsrNative_##name
 
-FUN_JNI(jlong, open)(JNIEnv* env, jobject, jbyteArray path, jint threads, jbyteArray patch) {
+FUN_JNI(jlong, open)(JNIEnv* env, jobject, jbyteArray path, jint threads, jbyteArray patch, jobject binary, jfloat pad) {
     return guard<jlong>(env, [&] {
         initOrt();
         std::string directory(env->GetArrayLength(path), '\0');
@@ -364,7 +410,10 @@ FUN_JNI(jlong, open)(JNIEnv* env, jobject, jbyteArray path, jint threads, jbyteA
         std::vector<jbyte> graph(patch ? env->GetArrayLength(patch) : 0);
         if (patch) env->GetByteArrayRegion(patch, 0, graph.size(), graph.data());
         require(!env->ExceptionCheck(), "Invalid model path");
-        return reinterpret_cast<jlong>(new Engine(std::move(directory), threads, graph));
+        auto* data = binary ? env->GetDirectBufferAddress(binary) : nullptr;
+        const auto size = binary ? env->GetDirectBufferCapacity(binary) : 0;
+        require(!binary || (data && size > 0), "Invalid QNN model buffer");
+        return reinterpret_cast<jlong>(new Engine(std::move(directory), threads, graph, data, size, pad));
     });
 }
 
@@ -380,6 +429,10 @@ FUN_JNI(jboolean, reusing)(JNIEnv* env, jobject, jlong lane) {
 FUN_JNI(jlong, encode)(JNIEnv* env, jobject, jlong address, jfloatArray features, jobject callback) {
     return guard<jlong>(env, [&] {
         auto& lane = handle<Lane>(address);
+        // A nested retry may use lane 0 while the next window is being prepared.
+        // Only the feature scratch space and HTP context need serialization.
+        std::unique_lock<std::mutex> lock(lane.engine.htpMutex, std::defer_lock);
+        if (lane.engine.htpSerial) lock.lock();
         int size = env->GetArrayLength(features);
         require(size > 0 && size % 560 == 0, "Invalid fbank size");
         lane.features.resize(size);

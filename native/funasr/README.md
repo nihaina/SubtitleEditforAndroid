@@ -4,6 +4,18 @@
 
 每个任务持有一组只读模型会话。每路各有两组交替使用的 KV 缓冲区，按 16 个位置扩容。每段通过独立的句柄持有编码结果和音频向量，重试期间保留原段数据。模型有 56 个 KV 输出，每个位置每组占 224 KiB。启用双路后，内存需求会随热词长度和实际输出增长。
 
+## 可选的 QNN 编码器
+
+arm64 QNN 版在 SM8650 上可选择 [8 秒 FP16 或 W8A16 模型](https://github.com/nihaina/funasr-nano-with-ctc/releases/tag/qnn-sm8650-v1.0.0)。应用复用 v1.1.0 INT8 目录。只替换音频编码器，按实际帧数传入注意力和卷积掩码，裁掉填充行后交给适配器和 CTC。固定分段使用 8 秒上限，VAD 和打轴模式下过长的输入也会切分。单个 HTP 上下文预取下一段，CPU 顺序生成。CPU 双路设置单独保留。
+
+[适配器源码](qnn_encoder.cpp) 使用 QAIRT 2.40.0.251030 头文件。常规 Gradle 构建直接使用 QNN 目录的预编译库。需要更新适配器时，设置 ANDROID_NDK_HOME 和 QNN_SDK_ROOT，运行以下命令并检查校验清单差异。
+
+```sh
+bash native/funasr/build-qnn.sh
+bash native/verify-prebuilt.sh --update
+bash native/verify-prebuilt.sh
+```
+
 ## Prefill 补丁
 
 在安装了 `onnx` 的 Python 环境中运行以下命令即可重新生成 [FunAsrPrefill.kt](../../app/src/main/java/com/subtitleedit/util/FunAsrPrefill.kt) 的差异数据。脚本只读取原始图并在终端输出摘要及 Base64。

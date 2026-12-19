@@ -75,8 +75,9 @@ data class AsrModelImportUiState(
     val forcedAlignerDataName: String? = null,
     val showModelDownload: Boolean = true,
     val showModelReset: Boolean = false,
-    val showSenseVoiceProvider: Boolean = false,
-    val useSenseVoiceNpu: Boolean = false,
+    val showAsrProvider: Boolean = false,
+    val useAsrNpu: Boolean = false,
+    val funAsrBase: String? = null,
     val npuAvailable: Boolean = true,
     val showParakeetVariant: Boolean = false,
     val parakeetCtcSelected: Boolean = false,
@@ -139,8 +140,9 @@ enum class AsrModelImportAction {
     ResetForcedAligner,
     ConfigureVad,
     SelectVad,
-    SelectSenseVoiceCpu,
-    SelectSenseVoiceNpu,
+    SelectAsrCpu,
+    SelectAsrNpu,
+    SelectFunAsrBase,
     SelectParakeetTdt,
     SelectParakeetCtc,
     ShowGuide
@@ -265,14 +267,15 @@ private fun AsrModelImportCard(
                             softWrap = false
                         )
                     }
-                    if (state.showSenseVoiceProvider) {
+                    if (state.showAsrProvider) {
                         ChoiceOptions(
                             options = listOf(
-                                ModelChoiceOption(AsrModelImportAction.SelectSenseVoiceCpu, "CPU", !state.useSenseVoiceNpu),
-                                ModelChoiceOption(AsrModelImportAction.SelectSenseVoiceNpu, "NPU", state.useSenseVoiceNpu)
+                                ModelChoiceOption(AsrModelImportAction.SelectAsrCpu, "CPU", !state.useAsrNpu),
+                                ModelChoiceOption(AsrModelImportAction.SelectAsrNpu, "NPU", state.useAsrNpu)
                             ),
                             enabled = state.actionsEnabled,
                             secondOptionAvailable = state.npuAvailable,
+                            funAsr = state.modelTitleRes == R.string.model_import_funasr_model,
                             onSelected = onAction,
                             modifier = Modifier.padding(top = 12.dp)
                         )
@@ -291,6 +294,16 @@ private fun AsrModelImportCard(
                 }
             }
 
+            state.funAsrBase?.let { name ->
+                ModelFileControl(
+                    label = stringResource(R.string.model_import_funasr_base),
+                    value = name.ifBlank { stringResource(R.string.model_import_not_selected) },
+                    selectLabel = stringResource(R.string.model_import_funasr_select_directory),
+                    onSelect = { onAction(AsrModelImportAction.SelectFunAsrBase) },
+                    enabled = state.actionsEnabled,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
+            }
             if (state.showDecoder) {
                 ModelFileControl(
                     label = stringResource(R.string.model_import_decoder_model),
@@ -712,11 +725,14 @@ private fun ChoiceOptions(
     options: List<ModelChoiceOption>,
     enabled: Boolean,
     secondOptionAvailable: Boolean = true,
+    funAsr: Boolean = false,
     onSelected: (AsrModelImportAction) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val npuContentDescription = stringResource(
-        if (secondOptionAvailable) {
+        if (funAsr) {
+            R.string.model_import_funasr_npu_description
+        } else if (secondOptionAvailable) {
             R.string.model_import_sensevoice_npu_content_description
         } else {
             R.string.model_import_sensevoice_npu_unavailable
@@ -740,7 +756,7 @@ private fun ChoiceOptions(
                     .clickable(enabled = enabled) { onSelected(option.id) }
                     .alpha(if (index == 1 && !secondOptionAvailable) 0.55f else 1f)
                     .then(
-                        if (option.id == AsrModelImportAction.SelectSenseVoiceNpu) Modifier.semantics {
+                        if (option.id == AsrModelImportAction.SelectAsrNpu) Modifier.semantics {
                             contentDescription = npuContentDescription
                         } else Modifier
                     )

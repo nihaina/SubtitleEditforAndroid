@@ -3,6 +3,8 @@ package com.subtitleedit.util.asr
 import android.net.Uri
 import android.util.Log
 import com.subtitleedit.util.FunAsrNanoModel
+import com.subtitleedit.util.FunAsrNpu
+import com.subtitleedit.util.FunAsrNpuContext
 import com.subtitleedit.util.FunAsrNanoRecognizer
 import com.subtitleedit.util.FunAsrNanoRecovery
 import com.subtitleedit.util.PickedUriAccess
@@ -17,7 +19,9 @@ internal class FunAsrNanoBackend(
 ) : AsrBackend("Fun-ASR-Nano", tokenTimestamps) {
     override val require16kHz = true
     override val useSegmentBounds = !tokenTimestamps
-    override val maxSamples = 30 * ASR_SAMPLE_RATE
+    override var fixedSeconds: Int? = null
+        private set
+    override val maxSamples get() = (fixedSeconds ?: 30) * ASR_SAMPLE_RATE
     private var funAsrNanoRecognizer: FunAsrNanoRecognizer? = null
     private var parallel = false
 
@@ -28,13 +32,30 @@ internal class FunAsrNanoBackend(
             "请重新导入 Fun-ASR-Nano 完整 INT8 组件包"
         }
         val settings = files.settings
-        val useParallel = settings.isFunAsrNanoParallelRecognitionEnabled()
+        val npu = if (settings.isFunAsrNpuEnabled()) {
+            try {
+                val file = checkNotNull(PickedUriAccess.file(Uri.parse(settings.getFunAsrNpuPath())))
+                val option = checkNotNull(FunAsrNpu.fromFile(file)) { "未找到 NPU 编码器" }
+                val context = FunAsrNpuContext(option, option.map(files.context, file))
+                FunAsrNanoRecognizer(directory, settings.getSpeechWhisperThreads(), language, hotwords, npu = context)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(ASR_TAG, "Fun-ASR-Nano NPU 初始化失败，使用 CPU", e)
+                null
+            } catch (e: LinkageError) {
+                Log.w(ASR_TAG, "Fun-ASR-Nano QNN 运行库不可用，使用 CPU", e)
+                null
+            }
+        } else null
+        fixedSeconds = if (npu != null) FunAsrNpu.SECONDS else null
+        val useParallel = npu == null && settings.isFunAsrNanoParallelRecognitionEnabled()
         val threads = settings.getFunAsrNanoThreads(useParallel)
-        val local = FunAsrNanoRecognizer(directory, threads, language, hotwords)
+        val local = npu ?: FunAsrNanoRecognizer(directory, threads, language, hotwords)
         funAsrNanoRecognizer = local
         parallel = useParallel && local.nativeEngine != null
         onHotwordsPrepared?.invoke(local.hotwordUsage, null)
-        Log.i(ASR_TAG, "Fun-ASR-Nano 线程数=$threads 双路并行=$parallel 热词 ${local.hotwordUsage}")
+        Log.i(ASR_TAG, "Fun-ASR-Nano NPU=${npu != null} 线程数=$threads 双路并行=$parallel 热词 ${local.hotwordUsage}")
         initializeVad()
     }
 
@@ -47,11 +68,20 @@ internal class FunAsrNanoBackend(
         retry: ((LongRange) -> String)?,
     ) {
         // retry == null identifies the nested, text-only quick pass.
+        if (fixedSeconds != null && retry != null) {
+            val local = checkNotNull(funAsrNanoRecognizer)
+            return processFunAsrPipeline(
+                count, maxSamples, isCancelled, onStart, readInput, onResult,
+                prepare = { input, cancelled -> local.prepare(input.audioData, cancelled) },
+                decode = { input, prepared -> decodeLane(0, input, isCancelled, retry, prepared) },
+            )
+        }
         if (parallel && retry != null && !isCancelled()) {
             parallel = funAsrNanoRecognizer?.nativeEngine?.prepareSecondLane() == true
             if (parallel) {
-                return FunAsrParallel(maxSamples, isCancelled, retry, ::decodeLane)
-                    .process(count, onStart, readInput, onResult)
+                return FunAsrParallel(maxSamples, isCancelled, retry) { lane, input, cancelled, recover ->
+                    decodeLane(lane, input, cancelled, recover)
+                }.process(count, onStart, readInput, onResult)
             }
         }
         super.processInputs(count, isCancelled, onStart, readInput, onResult, retry)
@@ -68,6 +98,7 @@ internal class FunAsrNanoBackend(
         input: RecognitionInput,
         isCancelled: () -> Boolean,
         retry: ((LongRange) -> String)?,
+        prepared: FunAsrNanoRecognizer.Prepared? = null,
     ): List<SubtitleSegment> {
         val audio = input.audioData
         val range = input.bounds
@@ -90,6 +121,7 @@ internal class FunAsrNanoBackend(
         val local = checkNotNull(funAsrNanoRecognizer) { "Fun-ASR-Nano 识别器未初始化" }
         val result = local.recognizeLane(
             lane = lane,
+            prepared = prepared,
             audio = audio,
             alignTokens = align,
             recoverText = ::recover,

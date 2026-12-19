@@ -88,6 +88,7 @@ object ModelDirectoryMigration {
         if (entry.name == haas.directoryName && ModelDownloader.hasParakeetModel(entry, haas.architecture)) return true
         if (ModelDownloader.QWEN3_ASR_MODELS.any { it.directoryName == entry.name &&
                 ModelDownloader.hasQwen3AsrModel(entry) }) return true
+        if (FunAsrNpu.entries.any { it.directoryName == entry.name && it.present(File(entry, it.filename)) }) return true
         if (entry.name == FunAsrNanoModel.DIRECTORY_NAME && FunAsrNanoModel.isComplete(entry)) return true
         if (entry.name == Qwen3ForcedAlignerModelFiles.DIRECTORY_NAME &&
             Qwen3ForcedAlignerModelFiles.findCompleteGraph(entry) != null) return true

@@ -42,6 +42,14 @@
     <string name="model_mgmt_funasr_download_message">下载 Fun-ASR-Nano 完整 INT8 组件包，包含语音识别和内置 CTC 对齐组件。\n\n文件存放至：\n%1$s\n\n下载约 802 MiB，解压后约 1.06 GB。</string>
     <string name="model_mgmt_funasr_guide">一键下载导入 Fun-ASR-Nano 完整 INT8 组件包。手动导入时，请选择包含 assets、models 和 SHA256SUMS.txt 的解压目录。</string>
     <string name="model_import_funasr_model">Fun-ASR-Nano 模型</string>
+    <string name="model_import_funasr_base">共享 INT8 组件包</string>
+    <string name="model_import_funasr_npu">NPU 音频编码器</string>
+    <string name="model_import_funasr_npu_description">Fun-ASR-Nano NPU，需要 QNN 版和骁龙 8 Gen 3（SM8650）</string>
+    <string name="model_mgmt_funasr_npu_device">当前 8 秒模型仅适用于骁龙 8 Gen 3（SM8650）和 arm64 QNN 版。</string>
+    <string name="model_mgmt_funasr_npu_guide">一键导入会下载 FP16 8 秒编码器，并复用已有的完整 INT8 组件包。识别结果可能与 CPU 不同。\n\n手动导入时请选择下载的 .bin 编码器和已解压的 INT8 组件目录。\n\n仅支持骁龙 8 Gen 3（SM8650）的 arm64 QNN 版。</string>
+    <string name="model_mgmt_funasr_npu_download">下载 %1$s 的 SM8650 音频编码器，每段最长 8 秒。已有完整 INT8 组件包可直接复用，缺少时会另外下载约 802 MiB。\n\n编码器保存至\n%2$s</string>
+    <string name="funasr_npu_pipeline_hint">NPU 提前编码下一段，CPU 按顺序解码。切回 CPU 模式可设置双路并行。</string>
+    <string name="funasr_npu_fixed_hint">NPU 模型每段最长 8 秒，超长音频会自动分段。</string>
     <string name="model_import_funasr_directory">模型目录</string>
     <string name="model_import_funasr_select_directory">选择目录</string>
     <string name="model_mgmt_funasr_import_title">正在导入 Fun-ASR-Nano 模型</string>
@@ -136,7 +144,7 @@
     <string name="model_mgmt_asr_type_funasr_nano_recommended">Fun-ASR-Nano（推荐）</string>
     <string name="model_mgmt_asr_select_type_title">选择识别模型</string>
     <string name="model_mgmt_asr_qnn_required_title">需要安装 QNN 版</string>
-    <string name="model_mgmt_asr_qnn_required_message">当前安装包不包含 Qualcomm QNN 运行库，无法使用 SenseVoice NPU 模型。\n\n请前往项目发布页下载相同版本或更新版本的 arm64 QNN 安装包，并直接覆盖安装。已有模型和软件数据不会被清除。</string>
+    <string name="model_mgmt_asr_qnn_required_message">当前安装包不包含 Qualcomm QNN 运行库，无法使用 NPU 模型。\n\n请前往项目发布页下载相同版本或更新版本的 arm64 QNN 安装包，并直接覆盖安装。已有模型和软件数据不会被清除。</string>
     <string name="model_mgmt_asr_open_download_page">打开下载页</string>
     <string name="model_mgmt_asr_name_parakeet_ctc_ja">Parakeet CTC 0.6B 日语</string>
 

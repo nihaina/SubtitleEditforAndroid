@@ -19,6 +19,7 @@ import com.subtitleedit.task.TaskStatus
 import com.subtitleedit.usecase.DownloadAsrModelUseCase
 import com.subtitleedit.util.InternalModelExport
 import com.subtitleedit.util.FunAsrNanoModel
+import com.subtitleedit.util.FunAsrNpu
 import com.subtitleedit.util.ModelDownloader
 import com.subtitleedit.util.ModelDirectoryManager
 import com.subtitleedit.util.QnnRuntimeAvailability
@@ -103,6 +104,7 @@ internal class AsrModelImportController(
     fun onDocumentPicked(target: ModelPickTarget, uri: Uri) {
         when (target) {
             ModelPickTarget.ASR_ENCODER -> handleSelectedEncoder(uri)
+            ModelPickTarget.ASR_FUNASR_NPU -> importFunAsrNpu(uri)
             ModelPickTarget.ASR_DECODER -> handleSelectedDecoder(uri)
             ModelPickTarget.ASR_JOINER -> handleSelectedJoiner(uri)
             ModelPickTarget.ASR_TOKENS -> handleSelectedTokens(uri)
@@ -112,6 +114,32 @@ internal class AsrModelImportController(
     }
 
     fun onTokenizerFolderPicked(uri: Uri) = handleSelectedQwen3Tokenizer(uri)
+
+    private fun importFunAsrNpu(uri: Uri) {
+        if (!isFunAsrNpu() || modelDownloadJob?.isActive == true || !ensureFunAsrNpu()) return
+        val token = showProgressDialog(host.text(R.string.model_mgmt_funasr_import_title)) {
+            modelDownloadJob?.cancel()
+        }
+        setAsrModelActionsEnabled(false)
+        modelDownloadJob = host.scope.launch {
+            try {
+                val file = FunAsrNpu.importFile(context, uri, modelRepository.modelsDirectory())
+                settingsManager.setFunAsrNpuPath(Uri.fromFile(file).toString())
+                loadModelPaths()
+                updateAsrModelUi()
+                onModelsChanged()
+                host.showToast(R.string.model_mgmt_asr_model_downloaded)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                host.showToast(R.string.model_mgmt_funasr_import_failed, error.message.toString(), duration = Toast.LENGTH_LONG)
+            } finally {
+                dismissProgressDialog(token)
+                modelDownloadJob = null
+                setAsrModelActionsEnabled(true)
+            }
+        }
+    }
 
     fun onFunAsrNanoFolderPicked(uri: Uri) {
         if (modelDownloadJob?.isActive == true) return
@@ -176,7 +204,14 @@ internal class AsrModelImportController(
     fun onAction(action: AsrModelImportAction) {
         when (action) {
             AsrModelImportAction.SelectModelType -> showAsrModelPicker()
+            AsrModelImportAction.SelectFunAsrBase -> runWithModelStorageAccess {
+                host.sendEvent(ModelManagementEvent.PickFunAsrNanoDirectory)
+            }
             AsrModelImportAction.SelectEncoder -> {
+                if (isFunAsrNpu()) {
+                    if (ensureFunAsrNpu()) runWithModelStorageAccess { launchPicker(ModelPickTarget.ASR_FUNASR_NPU) }
+                    return
+                }
                 if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
                     runWithModelStorageAccess { host.sendEvent(ModelManagementEvent.PickFunAsrNanoDirectory) }
                     return
@@ -214,12 +249,8 @@ internal class AsrModelImportController(
                 ModelManagementEvent.OpenScreen(VadModelSettingsActivity::class.java)
             )
             AsrModelImportAction.SelectVad -> launchPicker(ModelPickTarget.ASR_VAD)
-            AsrModelImportAction.SelectSenseVoiceCpu -> selectSenseVoiceProvider(
-                SettingsManager.SENSEVOICE_PROVIDER_CPU
-            )
-            AsrModelImportAction.SelectSenseVoiceNpu -> selectSenseVoiceProvider(
-                SettingsManager.SENSEVOICE_PROVIDER_NPU
-            )
+            AsrModelImportAction.SelectAsrCpu -> selectAsrProvider(false)
+            AsrModelImportAction.SelectAsrNpu -> selectAsrProvider(true)
             AsrModelImportAction.SelectParakeetTdt -> selectParakeetVariant(
                 SettingsManager.ASR_MODEL_PARAKEET_TDT
             )
@@ -276,6 +307,22 @@ internal class AsrModelImportController(
     }
 
     private fun confirmFunAsrNanoDownload() {
+        if (isFunAsrNpu()) {
+            if (!ensureFunAsrNpu()) return
+            val option = FunAsrNpu.FP16
+            showMessageDialog(
+                title = "Fun-ASR-Nano NPU ${option.displayName}",
+                message = host.text(R.string.model_mgmt_funasr_npu_download, option.sizeLabel, downloadLocation(option.directoryName)),
+                confirmLabel = host.text(R.string.model_mgmt_download_and_import),
+                dismissLabel = host.text(R.string.cancel),
+                onConfirm = {
+                    runWithModelStorageAccess {
+                        startAsrModelDownload(DownloadAsrModelUseCase.KIND_FUNASR_NANO, option.id)
+                    }
+                }
+            )
+            return
+        }
         showMessageDialog(
             title = host.text(R.string.model_mgmt_funasr_download_title),
             message = host.text(R.string.model_mgmt_funasr_download_message, downloadLocation(FunAsrNanoModel.DIRECTORY_NAME)),
@@ -577,7 +624,9 @@ internal class AsrModelImportController(
             SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.clearParakeetTdtModelPaths()
             SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> settingsManager.clearParakeetCtcModelPaths()
             SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.clearQwen3AsrModelPaths()
-            SettingsManager.ASR_MODEL_FUNASR_NANO -> settingsManager.clearFunAsrNanoModelPath()
+            SettingsManager.ASR_MODEL_FUNASR_NANO -> if (isFunAsrNpu()) {
+                settingsManager.setFunAsrNpuPath("")
+            } else settingsManager.clearFunAsrNanoModelPath()
             else -> settingsManager.clearWhisperModelPaths()
         }
         loadModelPaths()
@@ -1066,7 +1115,9 @@ internal class AsrModelImportController(
             SettingsManager.ASR_MODEL_PARAKEET_TDT -> host.text(R.string.model_mgmt_asr_guide_parakeet_tdt)
             SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> host.text(R.string.model_mgmt_asr_guide_parakeet_ctc)
             SettingsManager.ASR_MODEL_QWEN3_ASR -> host.text(R.string.model_mgmt_asr_guide_qwen3)
-            SettingsManager.ASR_MODEL_FUNASR_NANO -> host.text(R.string.model_mgmt_funasr_guide)
+            SettingsManager.ASR_MODEL_FUNASR_NANO -> host.text(
+                if (isFunAsrNpu()) R.string.model_mgmt_funasr_npu_guide else R.string.model_mgmt_funasr_guide
+            )
             else -> host.text(R.string.model_mgmt_asr_guide_whisper)
         }
 
@@ -1093,7 +1144,7 @@ internal class AsrModelImportController(
                 } else if (isHaasGuide) {
                     "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-haas-ja-v1.0-int8"
                 } else if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
-                    FunAsrNanoModel.RELEASE_URL
+                    if (isFunAsrNpu()) FunAsrNpu.RELEASE_URL else FunAsrNanoModel.RELEASE_URL
                 } else if (
                     modelType == SettingsManager.ASR_MODEL_SENSEVOICE &&
                     settingsManager.getSenseVoiceProvider() == SettingsManager.SENSEVOICE_PROVIDER_NPU
@@ -1144,7 +1195,25 @@ internal class AsrModelImportController(
         updateAsrModelUi()
     }
 
-    private fun selectSenseVoiceProvider(provider: String) {
+    private fun isFunAsrNpu() =
+        modelType == SettingsManager.ASR_MODEL_FUNASR_NANO && settingsManager.isFunAsrNpuEnabled()
+
+    private fun ensureFunAsrNpu(): Boolean {
+        if (!ensureQnnRuntimeAvailable()) return false
+        if (FunAsrNpu.supportedDevice()) return true
+        host.showToast(R.string.model_mgmt_funasr_npu_device, duration = Toast.LENGTH_LONG)
+        return false
+    }
+
+    private fun selectAsrProvider(npu: Boolean) {
+        if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
+            if (npu && !ensureFunAsrNpu()) return
+            settingsManager.setFunAsrNpuEnabled(npu)
+            loadModelPaths()
+            updateAsrModelUi()
+            return
+        }
+        val provider = if (npu) SettingsManager.SENSEVOICE_PROVIDER_NPU else SettingsManager.SENSEVOICE_PROVIDER_CPU
         if (provider == SettingsManager.SENSEVOICE_PROVIDER_NPU &&
             !ensureQnnRuntimeAvailable()
         ) {
@@ -1327,10 +1396,12 @@ internal class AsrModelImportController(
         val parakeet = parakeetTdt || parakeetCtc
         val qwen3Asr = isQwen3Asr()
         val funAsrNano = modelType == SettingsManager.ASR_MODEL_FUNASR_NANO
+        val funAsrNpu = isFunAsrNpu()
+        val selectedNpu = if (funAsrNpu) localFile(settingsManager.getFunAsrNpuPath())?.let(FunAsrNpu::fromFile) else null
         val hasSelectedTokenizer = tokensPath.isNotBlank() &&
             (!qwen3Asr || tokensPath == settingsManager.getSelectedQwen3AsrTokenizerPath())
-        val hasSelectedModel = encoderPath.isNotBlank() || decoderPath.isNotBlank() ||
-            joinerPath.isNotBlank() || hasSelectedTokenizer
+        val hasSelectedModel = if (funAsrNpu) selectedNpu != null && encoderPath.isNotBlank()
+            else encoderPath.isNotBlank() || decoderPath.isNotBlank() || joinerPath.isNotBlank() || hasSelectedTokenizer
         val alignerUi = if (qwen3Asr) {
             val alignerPath = settingsManager.getQwen3ForcedAlignerPath()
             val alignerFile = localFile(alignerPath)
@@ -1375,6 +1446,7 @@ internal class AsrModelImportController(
             else -> R.string.model_import_whisper_model
         }
         val encoderLabelRes = when {
+            funAsrNpu -> R.string.model_import_funasr_npu
             senseVoiceNpu -> R.string.model_import_sensevoice_npu_model
             senseVoice -> R.string.model_import_sensevoice_cpu_model
             parakeetCtc -> R.string.model_import_ctc_model
@@ -1382,6 +1454,7 @@ internal class AsrModelImportController(
             else -> R.string.model_import_encoder_model
         }
         val encoderButtonLabelRes = when {
+            funAsrNpu -> R.string.model_import_select_model
             funAsrNano -> R.string.model_import_funasr_select_directory
             senseVoice || parakeetCtc -> R.string.model_import_select_model
             else -> R.string.activity_model_settings_text_06
@@ -1405,7 +1478,8 @@ internal class AsrModelImportController(
         uiState = uiState.copy(
             modelTitleRes = modelTitleRes,
             encoderLabelRes = encoderLabelRes,
-            encoderValue = encoderPath.takeIf(String::isNotEmpty)?.let {
+            funAsrBase = if (funAsrNpu) localFile(encoderPath)?.name.orEmpty() else null,
+            encoderValue = if (funAsrNpu) selectedNpu?.displayName.orEmpty() else encoderPath.takeIf(String::isNotEmpty)?.let {
                 getFileNameFromUri(Uri.parse(it))
             } ?: "",
             encoderDurationSeconds = if (isSenseVoiceNpu() && encoderPath.isNotBlank()) {
@@ -1438,9 +1512,9 @@ internal class AsrModelImportController(
             forcedAlignerDataName = alignerUi.dataName,
             showModelDownload = !hasSelectedModel,
             showModelReset = hasSelectedModel,
-            showSenseVoiceProvider = senseVoice,
-            useSenseVoiceNpu = senseVoiceNpu,
-            npuAvailable = qnnRuntimeAvailable,
+            showAsrProvider = senseVoice || funAsrNano,
+            useAsrNpu = senseVoiceNpu || funAsrNpu,
+            npuAvailable = qnnRuntimeAvailable && (!funAsrNano || FunAsrNpu.supportedDevice()),
             showParakeetVariant = parakeet,
             parakeetCtcSelected = parakeetCtc
         )
@@ -1463,6 +1537,15 @@ internal class AsrModelImportController(
         val modelsRoot = modelRepository.modelsDirectory()
         var restored = false
         if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
+            val binary = localFile(settingsManager.getFunAsrNpuPath())
+            if (binary != null && FunAsrNpu.fromFile(binary) == null) {
+                val option = FunAsrNpu.entries.firstOrNull { it.filename == binary.name }
+                val moved = option?.file(modelsRoot)
+                if (moved != null && option.present(moved)) {
+                    settingsManager.setFunAsrNpuPath(Uri.fromFile(moved).toString())
+                    restored = true
+                }
+            }
             val selected = localFile(settingsManager.getFunAsrNanoModelPath())
             val managed = File(modelsRoot, FunAsrNanoModel.DIRECTORY_NAME)
             if (selected != null && !FunAsrNanoModel.isComplete(selected) && FunAsrNanoModel.isComplete(managed)) {

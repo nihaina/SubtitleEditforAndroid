@@ -2,6 +2,7 @@ package com.subtitleedit.repository
 
 import com.subtitleedit.util.ModelDownloader
 import com.subtitleedit.util.FunAsrNanoModel
+import com.subtitleedit.util.FunAsrNpu
 import java.io.File
 
 internal interface ModelRepository {
@@ -39,6 +40,9 @@ internal interface ModelRepository {
 
     suspend fun downloadFunAsrNano(onProgress: (ModelDownloader.Progress) -> Unit): File =
         FunAsrNanoModel.downloadAndInstall(modelsDirectory(), onProgress)
+
+    suspend fun downloadFunAsrNpu(option: FunAsrNpu, onProgress: (ModelDownloader.Progress) -> Unit): File =
+        option.install(modelsDirectory(), onProgress)
 
     suspend fun downloadDemixGeneralModel(
         onProgress: (ModelDownloader.Progress) -> Unit

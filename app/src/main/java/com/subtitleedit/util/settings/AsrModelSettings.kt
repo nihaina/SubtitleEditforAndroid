@@ -38,6 +38,8 @@ private const val KEY_PARAKEET_TDT_JOINER_PATH = "parakeet_tdt_joiner_path"
 private const val KEY_PARAKEET_TDT_TOKENS_PATH = "parakeet_tdt_tokens_path"
 private const val KEY_PARAKEET_CTC_MODEL_PATH = "parakeet_ctc_model_path"
 private const val KEY_PARAKEET_CTC_TOKENS_PATH = "parakeet_ctc_tokens_path"
+private const val KEY_FUNASR_NANO_NPU_ENABLED = "funasr_nano_npu_enabled"
+private const val KEY_FUNASR_NANO_NPU_PATH = "funasr_nano_npu_path"
 private const val KEY_FUNASR_NANO_MODEL_PATH = "funasr_nano_model_path"
 private const val KEY_QWEN3_ASR_ENCODER_PATH = "qwen3_asr_encoder_path"
 private const val KEY_QWEN3_ASR_DECODER_PATH = "qwen3_asr_decoder_path"
@@ -286,6 +288,11 @@ internal class AsrModelSettings(private val prefs: SharedPreferences) {
             .apply()
     }
 
+    fun isFunAsrNpuEnabled() = prefs.getBoolean(KEY_FUNASR_NANO_NPU_ENABLED, false)
+    fun setFunAsrNpuEnabled(enabled: Boolean) = prefs.edit().putBoolean(KEY_FUNASR_NANO_NPU_ENABLED, enabled).apply()
+    fun getFunAsrNpuPath() = prefs.getString(KEY_FUNASR_NANO_NPU_PATH, "").orEmpty()
+    fun setFunAsrNpuPath(path: String) = prefs.edit().putString(KEY_FUNASR_NANO_NPU_PATH, path).apply()
+
     fun getFunAsrNanoModelPath(): String = prefs.getString(KEY_FUNASR_NANO_MODEL_PATH, "").orEmpty()
 
     fun setFunAsrNanoModelPath(path: String) {
@@ -467,6 +474,7 @@ internal class AsrModelSettings(private val prefs: SharedPreferences) {
             KEY_PARAKEET_TDT_JOINER_PATH, KEY_PARAKEET_TDT_TOKENS_PATH))
         add(listOf(KEY_PARAKEET_CTC_MODEL_PATH, KEY_PARAKEET_CTC_TOKENS_PATH))
         add(listOf(KEY_FUNASR_NANO_MODEL_PATH))
+        add(listOf(KEY_FUNASR_NANO_NPU_PATH))
         ModelDownloader.QWEN3_ASR_MODELS.forEach { model ->
             add(listOf(KEY_QWEN3_ASR_ENCODER_PATH, KEY_QWEN3_ASR_DECODER_PATH,
                 KEY_QWEN3_ASR_CONV_FRONTEND_PATH, KEY_QWEN3_ASR_TOKENIZER_PATH)
@@ -479,6 +487,7 @@ internal class AsrModelSettings(private val prefs: SharedPreferences) {
         field(KEY_ASR_MODEL_TYPE, ::getAsrModelType) { it in ASR_MODEL_TYPES }
         field(KEY_SENSEVOICE_PROVIDER, ::getSenseVoiceProvider) { it == SENSEVOICE_PROVIDER_CPU || it == SENSEVOICE_PROVIDER_NPU }
         field(KEY_SENSEVOICE_PARALLEL_RECOGNITION, ::isSenseVoiceParallelRecognitionEnabled)
+        field(KEY_FUNASR_NANO_NPU_ENABLED, ::isFunAsrNpuEnabled)
         field(KEY_FUNASR_NANO_PARALLEL_RECOGNITION, ::isFunAsrNanoParallelRecognitionEnabled)
         field(KEY_SENSEVOICE_NPU_DURATION_SECONDS, ::getSenseVoiceNpuDurationSeconds) {
             it in ModelDownloader.SENSEVOICE_NPU_DURATIONS

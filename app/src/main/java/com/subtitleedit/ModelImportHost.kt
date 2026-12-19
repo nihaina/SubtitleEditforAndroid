@@ -41,6 +41,7 @@ internal enum class StorageAccessRequester { MODEL_LIST, ASR_IMPORT, LLM_IMPORT,
 /** Single-document pickers; each has its own launcher in the Activity. */
 internal enum class ModelPickTarget(val mimeTypes: Array<String>) {
     ASR_ENCODER(arrayOf("*/*")),
+    ASR_FUNASR_NPU(arrayOf("*/*")),
     ASR_DECODER(arrayOf("*/*")),
     ASR_JOINER(arrayOf("*/*")),
     ASR_TOKENS(arrayOf("*/*")),

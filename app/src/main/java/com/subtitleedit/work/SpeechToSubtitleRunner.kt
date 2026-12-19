@@ -360,6 +360,8 @@ internal class SpeechToSubtitleRunner(
     private fun logModelConfiguration() {
         onLog(string(R.string.speech_to_subtitle_config_header))
         appendConfigLog(string(R.string.speech_to_subtitle_config_type, currentAsrModelDisplayName()))
+        val funAsrNpu = modelType == SettingsManager.ASR_MODEL_FUNASR_NANO && settings.isFunAsrNpuEnabled()
+        if (funAsrNpu) appendConfigLog("NPU", displayModelPath(settings.getFunAsrNpuPath()))
         val singleFileModel = modelType == SettingsManager.ASR_MODEL_FUNASR_NANO ||
             modelType == SettingsManager.ASR_MODEL_SENSEVOICE ||
             modelType == SettingsManager.ASR_MODEL_PARAKEET_CTC_JA
@@ -383,7 +385,7 @@ internal class SpeechToSubtitleRunner(
         }
         if (modelType != SettingsManager.ASR_MODEL_SENSEVOICE) {
             val threads = if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
-                settings.getFunAsrNanoThreads()
+                if (funAsrNpu) settings.getSpeechWhisperThreads() else settings.getFunAsrNanoThreads()
             } else {
                 settings.getSpeechWhisperThreads()
             }
@@ -402,7 +404,9 @@ internal class SpeechToSubtitleRunner(
         }
         if (request.useTokenTimeline) {
             if (modelType == SettingsManager.ASR_MODEL_QWEN3_ASR || modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
-                appendConfigLog(string(R.string.speech_to_subtitle_config_fixed_segment, settings.getSpeechFixedSegmentSeconds(modelType)))
+                appendConfigLog(if (funAsrNpu) {
+                    string(R.string.speech_to_subtitle_config_fixed_segment_npu, com.subtitleedit.util.FunAsrNpu.SECONDS)
+                } else string(R.string.speech_to_subtitle_config_fixed_segment, settings.getSpeechFixedSegmentSeconds(modelType)))
             }
             if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
                 if (settings.isSpeechFixedVadSegmentationEnabled(modelType)) {
@@ -459,7 +463,9 @@ internal class SpeechToSubtitleRunner(
             return
         }
         val useVad = request.useVad
-        val fixedSegmentText = if (
+        val fixedSegmentText = if (funAsrNpu) {
+            string(R.string.speech_to_subtitle_config_fixed_segment_npu, com.subtitleedit.util.FunAsrNpu.SECONDS)
+        } else if (
             modelType == SettingsManager.ASR_MODEL_SENSEVOICE &&
             settings.getSenseVoiceProvider() == SettingsManager.SENSEVOICE_PROVIDER_NPU
         ) {

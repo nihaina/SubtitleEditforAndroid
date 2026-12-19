@@ -29,7 +29,7 @@ internal object FunAsrNanoModel {
     private const val ARCHIVE_HASH = "39ff883b08cb194b03b418c27c941e2315e4bfe3fc9de321bf02f6f540416a91"
     private const val MANIFEST_HASH = "bda5a4d695e429ecbdbd5d87ea002592a77819db183304f6f3f38a1ab011b070"
     private val mutex = Mutex()
-    private val downloader = ResumableModelDownload(
+    internal val downloader = ResumableModelDownload(
         OkHttpClient.Builder().connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(5, TimeUnit.MINUTES).followRedirects(true).followSslRedirects(true).build()
     )
@@ -208,7 +208,7 @@ internal object FunAsrNanoModel {
             }
         }
 
-    private suspend fun sha256(file: File): String {
+    internal suspend fun sha256(file: File): String {
         if (!file.isFile) return ""
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().buffered().use { input ->

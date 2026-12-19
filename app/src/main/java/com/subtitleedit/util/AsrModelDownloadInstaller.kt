@@ -91,6 +91,8 @@ internal class AsrModelDownloadInstaller(
                 settings.setAsrModelType(SettingsManager.ASR_MODEL_QWEN3_ASR)
             }
             is DownloadedAsrModel.FunAsrNano -> {
+                downloaded.npu?.let { settings.setFunAsrNpuPath(Uri.fromFile(it).toString()) }
+                settings.setFunAsrNpuEnabled(downloaded.npu != null)
                 settings.setFunAsrNanoModelPath(Uri.fromFile(downloaded.directory).toString())
                 settings.setAsrModelType(SettingsManager.ASR_MODEL_FUNASR_NANO)
             }

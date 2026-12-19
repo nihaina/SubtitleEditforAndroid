@@ -13,6 +13,7 @@ import com.subtitleedit.util.InternalModelExport
 import com.subtitleedit.util.ModelDownloader
 import com.subtitleedit.util.Qwen3ForcedAlignerModelFiles
 import com.subtitleedit.util.SenseVoiceNpuModelImporter
+import com.subtitleedit.util.FunAsrNpu
 import com.subtitleedit.util.SettingsManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -327,6 +328,10 @@ internal class ModelManagementViewModel(
                                 calculateSize(file)
                             )
                         }
+                        file.isDirectory && FunAsrNpu.entries.any { it.directoryName == file.name } -> {
+                            val option = FunAsrNpu.entries.first { it.directoryName == file.name }
+                            items += ModelItem(funAsrNano, "Fun-ASR-Nano NPU ${option.displayName}", file, calculateSize(file))
+                        }
                         file.isDirectory && file.name == com.subtitleedit.util.FunAsrNanoModel.DIRECTORY_NAME -> {
                             items += ModelItem(funAsrNano, "Fun-ASR-Nano 完整 INT8", file, calculateSize(file))
                         }
@@ -540,6 +545,10 @@ internal class ModelManagementViewModel(
             if (qwen3Paths.any { pointsInsideTarget(it, target) }) {
                 settingsManager.clearQwen3AsrModelPaths(option.id)
             }
+        }
+        if (pointsInsideTarget(settingsManager.getFunAsrNpuPath(), target)) {
+            settingsManager.setFunAsrNpuPath("")
+            settingsManager.setFunAsrNpuEnabled(false)
         }
         if (pointsInsideTarget(settingsManager.getFunAsrNanoModelPath(), target)) {
             settingsManager.clearFunAsrNanoModelPath()

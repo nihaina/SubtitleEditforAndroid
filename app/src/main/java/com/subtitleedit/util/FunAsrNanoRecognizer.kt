@@ -16,6 +16,7 @@ internal class FunAsrNanoRecognizer @JvmOverloads constructor(
     language: String? = null,
     hotwords: String = "",
     mode: FunAsrMode = FunAsrMode.FULL,
+    npu: FunAsrNpuContext? = null,
 ) : Closeable {
     data class TokenSpan(val text: String, val startTimeMs: Long, val endTimeMs: Long)
     data class Result(val text: String, val tokens: List<TokenSpan>)
@@ -44,7 +45,7 @@ internal class FunAsrNanoRecognizer @JvmOverloads constructor(
         }
     }
 
-    val nativeEngine = FunAsrEngine.create(models, threads, mode)
+    val nativeEngine = FunAsrEngine.create(models, threads, mode, npu)
 
     fun recognize(
         audio: FloatArray,
@@ -54,6 +55,25 @@ internal class FunAsrNanoRecognizer @JvmOverloads constructor(
         isCancelled: () -> Boolean = { false },
     ): Result = recognizeLane(0, audio, alignTokens, recoverText, onAlignmentFailure, isCancelled)
 
+    class Prepared(val handle: Long, val rows: Int) : Closeable {
+        override fun close() = FunAsrNative.end(handle)
+    }
+
+    private fun features(audio: FloatArray, isCancelled: () -> Boolean): FloatArray {
+        val modelAudio = if (audio.size < 1040) audio.copyOf(1040) else audio
+        val frames = FunAsrNanoFeatures.extract(modelAudio, isCancelled)
+        val data = FloatArray(frames.size * 560)
+        frames.forEachIndexed { index, row -> row.copyInto(data, index * 560) }
+        return data
+    }
+
+    fun prepare(audio: FloatArray, isCancelled: () -> Boolean): Prepared {
+        checkCancelled(isCancelled)
+        val data = features(audio, isCancelled)
+        val handle = checkNotNull(nativeEngine).encodeAhead(data, FunAsrCancellation(isCancelled))
+        return Prepared(handle, data.size / 560)
+    }
+
     fun recognizeLane(
         lane: Int,
         audio: FloatArray,
@@ -62,18 +82,17 @@ internal class FunAsrNanoRecognizer @JvmOverloads constructor(
         onAlignmentFailure: (Exception) -> Unit,
         isCancelled: () -> Boolean,
         trace: FunAsrTrace? = null,
+        prepared: Prepared? = null,
     ): Result {
         checkCancelled(isCancelled)
         if (audio.isEmpty()) return Result("", emptyList())
-        val modelAudio = if (audio.size < 1040) audio.copyOf(1040) else audio
-        val features = FunAsrNanoFeatures.extract(modelAudio, isCancelled)
-        val featureData = FloatArray(features.size * 560)
-        features.forEachIndexed { index, row -> row.copyInto(featureData, index * 560) }
+        val featureData = if (prepared == null) features(audio, isCancelled) else null
         val start = if (trace != null) System.nanoTime() else 0L
-        val audioTokenCount = (features.size + 7) / 8
+        val rows = prepared?.rows ?: (checkNotNull(featureData).size / 560)
+        val audioTokenCount = (rows + 7) / 8
         nativeEngine?.let { engine ->
             val cancel = FunAsrCancellation(isCancelled)
-            return engine.withSegment(lane, featureData, cancel) { segment ->
+            fun consume(segment: Long): Result {
                 if (trace != null) trace.encoderNs += System.nanoTime() - start
                 fun generateNative(p: FunAsrNanoPrompt): String {
                     cancel.check()
@@ -87,7 +106,7 @@ internal class FunAsrNanoRecognizer @JvmOverloads constructor(
                     return tokenizer.decode(ids.asList()).replace("/sil", " ").trim()
                 }
                 val text = recoverText(generateNative(prompt))
-                finish(text, alignTokens, audio.size, isCancelled, onAlignmentFailure, trace,
+                return finish(text, alignTokens, audio.size, isCancelled, onAlignmentFailure, trace,
                     retry = { generateNative(numberPrompt) },
                 ) { align ->
                     val frames = FunAsrNative.ctc(segment)
@@ -98,10 +117,13 @@ internal class FunAsrNanoRecognizer @JvmOverloads constructor(
                     }
                 }
             }
+            if (prepared != null) return consume(prepared.handle)
+            return engine.withSegment(lane, checkNotNull(featureData), cancel, ::consume)
         }
+        checkNotNull(featureData)
         check(lane == 0)
         val encoderResult = sessions["audio_encoder.int8.onnx"].let { encoder ->
-            floatTensor(featureData, 1, features.size.toLong(), 560).use { input ->
+            floatTensor(featureData, 1, rows.toLong(), 560).use { input ->
                 encoder.run(mapOf("fbank" to input))
             }
         }

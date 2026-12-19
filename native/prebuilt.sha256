@@ -35,3 +35,4 @@ ea0a4eb083789edf0cbc7ea515553cb5d4d63efabc93edb8854edd14e9629450 *app/src/qnn/jn
 2dff3367e70920742e8122cdbebfe4d5f9aa1d88d863a200b663842551d2b6f0 *app/src/qnn/jniLibs/arm64-v8a/libQnnHtpV81Skel.so
 0fccba2bd6b66d3e5ac32381cfbf5b10b80088055ff6dab712ce99633e3bc8c9 *app/src/qnn/jniLibs/arm64-v8a/libQnnHtpV81Stub.so
 2d42b6bb2710155fa963ee623ce3c320f8a9896b9cfd8dcc25506affb41ab8ab *app/src/qnn/jniLibs/arm64-v8a/libQnnSystem.so
+9160327c6dbd375b555d86d364a12f8a47afa8f79d54a99a57bd9f95209b1de3 *app/src/qnn/jniLibs/arm64-v8a/libsubtitleedit_funasr_qnn.so

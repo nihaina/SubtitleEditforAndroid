@@ -233,7 +233,7 @@ object SettingsBackupManager {
     private fun modelReference(context: Context, key: String, value: String): String? = runCatching {
         val local = localFile(value)
         val tokenizer = key.startsWith("qwen3_asr_tokenizer_path.")
-        val needsLocal = tokenizer || key == "funasr_nano_model_path" || key == "qwen3_forced_aligner_path"
+        val needsLocal = tokenizer || key == "funasr_nano_npu_path" || key == "funasr_nano_model_path" || key == "qwen3_forced_aligner_path"
         if (local == null && !needsLocal && value.startsWith("content://")) {
             // Some document providers expose a readable stream without reliable metadata.
             val readable = runCatching {
@@ -243,6 +243,7 @@ object SettingsBackupManager {
         }
         val file = local ?: resolveLocalDocumentReference(value) ?: return null
         val valid = when {
+            key == "funasr_nano_npu_path" -> FunAsrNpu.fromFile(file) != null
             key == "funasr_nano_model_path" -> FunAsrNanoModel.isComplete(file)
             tokenizer -> QwenHuggingFaceTokenizer.hasRequiredFiles(file)
             key == "qwen3_forced_aligner_path" -> Qwen3ForcedAlignerModelFiles.isConfigured(file, context.filesDir)

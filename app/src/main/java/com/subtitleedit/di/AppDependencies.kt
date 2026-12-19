@@ -62,6 +62,12 @@ internal class AppDependencies(application: Application) {
     )
 
     val subtitleRepository: SubtitleRepository by lazy { DefaultSubtitleRepository() }
+    private fun selectedFunAsrDirectory(): File? {
+        val path = SettingsManager.getInstance(appContext).getFunAsrNanoModelPath()
+        if (path.isBlank()) return null
+        return com.subtitleedit.util.PickedUriAccess.file(android.net.Uri.parse(path))
+    }
+
     val modelRepository: ModelRepository by lazy { DefaultModelRepository() }
     val archiveRepository: ArchiveRepository by lazy { DefaultArchiveRepository() }
     val aiTranslationService: AiTranslationService by lazy { DefaultAiTranslationService() }
@@ -75,7 +81,11 @@ internal class AppDependencies(application: Application) {
     }
     val downloadAsrModel: DownloadAsrModelUseCase by lazy {
         val installer = AsrModelDownloadInstaller(appContext, modelRepository)
-        DownloadAsrModelUseCase(modelRepository, installer::prepareSenseVoice, installer::selectModel)
+        DownloadAsrModelUseCase(
+            modelRepository, installer::prepareSenseVoice,
+            selectedFunAsrDirectory = { selectedFunAsrDirectory() },
+            selectModel = installer::selectModel,
+        )
     }
     val downloadGeneralModel: DownloadGeneralModelUseCase by lazy {
         DownloadGeneralModelUseCase(modelRepository) { file ->
@@ -111,7 +121,10 @@ internal class AppDependencies(application: Application) {
             val selectedGraph = if (kind == ModelDownloadWorker.KIND_QWEN3_FORCED_ALIGNER) {
                 configuredForcedAlignerGraph(SettingsManager.getInstance(appContext))
             } else null
-            canImportModelLocally(modelRepository.modelsDirectory(), kind, optionId, selectedForcedAligner = selectedGraph) { duration ->
+            canImportModelLocally(
+                modelRepository.modelsDirectory(), kind, optionId, selectedForcedAligner = selectedGraph,
+                selectedFunAsr = if (kind == DownloadAsrModelUseCase.KIND_FUNASR_NANO) selectedFunAsrDirectory() else null,
+            ) { duration ->
                 SenseVoiceNpuModelImporter(appContext, appContext.contentResolver).findInstalledModel(duration) != null
             }
         }

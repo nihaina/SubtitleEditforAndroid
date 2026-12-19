@@ -16,6 +16,31 @@ import org.junit.runner.RunWith
 class SettingsBackupManagerTest {
 
     @Test
+    fun funAsrNpuSelectionSurvivesRestoreIndependentlyOfSenseVoice() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = SettingsManager.getInstance(context)
+        val prefs = context.getSharedPreferences("subtitle_edit_settings", Context.MODE_PRIVATE)
+        val key = "funasr_nano_npu_enabled"
+        val original = mapOf(key to prefs.all[key])
+        val senseVoice = settings.getSenseVoiceProvider()
+        val parallel = settings.isFunAsrNanoParallelRecognitionEnabled()
+        try {
+            prefs.edit().remove(key).commit()
+            assertFalse(settings.isFunAsrNpuEnabled())
+            settings.setFunAsrNpuEnabled(true)
+            val field = JSONObject(SettingsBackupManager.export(context)).getJSONObject("settings").getJSONObject(key)
+            settings.setFunAsrNpuEnabled(false)
+            val backup = JSONObject().put("schemaVersion", 1).put("settings", JSONObject().put(key, field))
+            assertEquals(0, SettingsBackupManager.restore(context, backup.toString()).skippedCount)
+            assertTrue(settings.isFunAsrNpuEnabled())
+            assertEquals(senseVoice, settings.getSenseVoiceProvider())
+            assertEquals(parallel, settings.isFunAsrNanoParallelRecognitionEnabled())
+        } finally {
+            settings.restoreSettingsSnapshot(original)
+        }
+    }
+
+    @Test
     fun funAsrParallelDefaultAndBackupAreIndependentOfSenseVoice() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = SettingsManager.getInstance(context)
