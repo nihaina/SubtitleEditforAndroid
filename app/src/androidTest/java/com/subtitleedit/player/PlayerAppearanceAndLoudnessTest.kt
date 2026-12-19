@@ -1,6 +1,7 @@
 package com.subtitleedit.player
 
 import android.app.Activity
+import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -11,10 +12,13 @@ import android.media.AudioManager
 import android.os.SystemClock
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import com.arthenica.ffmpegkit.FFmpegKit
+import com.arthenica.ffmpegkit.ReturnCode
 import com.subtitleedit.MediaConvertMetadataSelection
 import com.subtitleedit.MediaConvertMetadataField
 import com.subtitleedit.MediaTagEditorActivity
@@ -84,6 +88,50 @@ class PlayerAppearanceAndLoudnessTest {
             assertFalse(nativeFilters().contains("adaptive-volume"))
         } finally {
             onMain { engine.release() }
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun videoUsesSelectedAudioForAdaptiveGainAndSkipsVideoWithoutAudio() {
+        val root = File(app.cacheDir, "adaptive-video-${System.nanoTime()}").apply { mkdirs() }
+        val video = File(root, "two-tracks.mkv")
+        val silent = File(root, "no-audio.mkv")
+        val prefs = PlayerPreferences.getInstance(app)
+        val saved = prefs.adaptiveVolume
+        val store = ViewModelStore()
+        try {
+            // The first track is silent. Only the second (default) track can produce a gain.
+            val generated = FFmpegKit.executeWithArguments(arrayOf(
+                "-f", "lavfi", "-i", "color=s=160x90:r=10:d=12",
+                "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono:d=12",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=12",
+                "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "mpeg4", "-c:a", "pcm_s16le",
+                "-disposition:a:0", "0", "-disposition:a:1", "default", video.path,
+                "-map", "0:v", "-c:v", "mpeg4", silent.path
+            ))
+            assertTrue(generated.getAllLogsAsString().takeLast(1500), ReturnCode.isSuccess(generated.getReturnCode()))
+            val model = mainValue {
+                val factory = ViewModelProvider.AndroidViewModelFactory(app.applicationContext as Application)
+                ViewModelProvider(store, factory)[PlayerViewModel::class.java].apply {
+                    configure(listOf(video, silent).map { PlayerTrack(it.path, it.name, true) }, 0)
+                    setAdaptiveVolume(true)
+                    toggleMute()
+                    attach(PlayerMpvView(app))
+                }
+            }
+            awaitState(model, "video playback") { it.showsVideo && it.ready && it.positionMs > 250L }
+            assertEquals(2, MPVLib.getPropertyInt("current-tracks/audio/ff-index"))
+            val filters = nativeFilters()
+            assertTrue("Expected gain for the selected tone, af=$filters", "adaptive-volume" in filters)
+            onMain { model.toggleAudioMode(); model.seekTo(3_000L) }
+            awaitState(model, "audio mode") { it.audioMode && it.positionMs > 3_200L }
+            assertEquals(filters, nativeFilters())
+            onMain { model.toggleAudioMode(); model.playIndex(1) }
+            awaitState(model, "video without audio") { it.currentIndex == 1 && it.ready && it.positionMs > 250L }
+            assertFalse(nativeFilters().contains("adaptive-volume"))
+        } finally {
+            onMain { store.clear() }
+            prefs.adaptiveVolume = saved
             root.deleteRecursively()
         }
     }

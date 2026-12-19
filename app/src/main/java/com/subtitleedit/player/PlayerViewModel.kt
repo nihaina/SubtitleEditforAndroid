@@ -995,7 +995,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         session.start(File(app.filesDir, "player/config"), app.cacheDir, track.file, shouldPlay, loadId,
             fallbackSubtitle = externalSubtitles.firstOrNull(),
             audioOnly = !track.isVideo || current.audioMode, mirrored = track.isVideo && current.mirrored,
-            adaptiveVolume = current.adaptiveVolume && !track.isVideo,
+            adaptiveVolume = current.adaptiveVolume,
             muted = track.isVideo && current.muted,
             usbExclusive = preferences.playerModeEnabled && preferences.usbExclusiveEnabled,
             usbVolumeMode = preferences.usbVolumeMode,

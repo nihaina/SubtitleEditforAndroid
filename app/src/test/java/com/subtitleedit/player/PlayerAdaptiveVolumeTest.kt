@@ -5,29 +5,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlayerAdaptiveVolumeTest {
-    private fun summary(lufs: String, peak: String) = """
-        [Parsed_ebur128_0 @ abc] Summary:
-          Integrated loudness:
-            I:         $lufs LUFS
-            Threshold: -32.0 LUFS
-          True peak:
-            Peak:      $peak dBFS
+    private fun frame(lufs: String, peak: String) = """
+        frame:10    pts:44100   pts_time:1
+        lavfi.r128.I=$lufs
+        lavfi.r128.true_peaks_ch0=0.001
+        lavfi.r128.true_peak=$peak
     """.trimIndent()
 
     @Test fun normalizesBothDirectionsWithHeadroomAndABoostLimit() {
-        assertEquals(5.8, PlayerAdaptiveVolume.gainFromSummary(summary("-21.8", "-18.1")), 0.001)
-        assertEquals(-7.0, PlayerAdaptiveVolume.gainFromSummary(summary("-9.0", "-0.2")), 0.001)
-        assertEquals(1.5, PlayerAdaptiveVolume.gainFromSummary(summary("-24.0", "-2.5")), 0.001)
-        assertEquals(12.0, PlayerAdaptiveVolume.gainFromSummary(summary("-46.0", "-37.0")), 0.001)
+        assertEquals(5.8, PlayerAdaptiveVolume.gainFromMetadata(frame("-21.8", "0.125")), 0.001)
+        assertEquals(-7.0, PlayerAdaptiveVolume.gainFromMetadata(frame("-9.0", "0.980")), 0.001)
+        assertEquals(1.5, PlayerAdaptiveVolume.gainFromMetadata(frame("-24.0", "0.750")), 0.01)
+        assertEquals(12.0, PlayerAdaptiveVolume.gainFromMetadata(frame("-46.0", "0.014")), 0.001)
     }
 
-    @Test fun ignoresSilenceIncompleteReportsAndEarlierSummaries() {
-        for (log in listOf("", summary("-70.0", "-inf"), summary("-70.0", "-15.0"),
-            summary("NaN", "-10.0"), summary("-20.0", "-inf"), "I: -28.0 LUFS")) {
-            assertEquals(0.0, PlayerAdaptiveVolume.gainFromSummary(log), 0.0)
+    @Test fun usesOnlyTheFinalFrameAndIgnoresSilenceAndInvalidMeasurements() {
+        for (metadata in listOf("", frame("-70.0", "0"), frame("-70.0", "0.125"),
+            frame("NaN", "0.3"), frame("-20.0", "0"), frame("-20.0", "Infinity"),
+            frame("-23.0", "0.08") + "\nframe:11\nlavfi.r128.I=-24.0")) {
+            assertEquals(0.0, PlayerAdaptiveVolume.gainFromMetadata(metadata), 0.0)
         }
-        val log = (summary("-70.0", "-inf") + "\n" + summary("-25.0", "-12.0")).replace("\n", "\r\n")
-        assertEquals(9.0, PlayerAdaptiveVolume.gainFromSummary(log), 0.001)
+        val data = (frame("-70.0", "0") + "\n" + frame("-25.0", "0.251")).replace("\n", "\r\n")
+        assertEquals(9.0, PlayerAdaptiveVolume.gainFromMetadata(data), 0.001)
     }
 
     @Test fun gainDoesNotDependOnWaveformOrEqualizer() {

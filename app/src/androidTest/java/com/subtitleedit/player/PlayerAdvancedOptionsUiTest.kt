@@ -144,8 +144,13 @@ class PlayerAdvancedOptionsUiTest {
             prefs.adaptiveVolume = false
             prefs.restoreSettingsSnapshot(snapshot.filterKeys { it == "adaptive_volume" })
             assertTrue(prefs.adaptiveVolume)
+            val video = File(fixture.directory, "fixture.mp4").apply { writeBytes(byteArrayOf(0)) }
+            fixture.model.openQueue(listOf(PlayerTrack(video.path, video.name, true)), 0)
+            fixture.model.openPanel(PlayerPanel.SETTINGS)
         }
-        adaptive.performClick().assertIsOff()
+        quality.assertDoesNotExist()
+        adaptive.performScrollTo().assertIsOn().performClick().assertIsOff()
+        compose.runOnIdle { assertFalse(PlayerPreferences(fixture.preferences).adaptiveVolume) }
     }
 
     @Test fun pauseAtZeroVolumeIsSharedByAudioAndVideoSettings() {

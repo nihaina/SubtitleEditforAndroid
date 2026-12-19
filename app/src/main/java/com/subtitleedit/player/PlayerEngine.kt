@@ -772,7 +772,11 @@ internal class PlayerEngine(
         when (eventId) {
             MPVLib.MpvEvent.FILE_LOADED -> {
                 if (!initialized || MPVLib.getPropertyString("path") != mediaPath) return@post
-                if (adaptiveVolume) analyzeBeforePlayback() else finishLoading()
+                if (adaptiveVolume && MPVLib.getPropertyInt("current-tracks/audio/id") != null) {
+                    analyzeBeforePlayback()
+                } else {
+                    finishLoading()
+                }
             }
             MPVLib.MpvEvent.PLAYBACK_RESTART -> if (ready) {
                 refreshPlaybackState()
@@ -797,12 +801,13 @@ internal class PlayerEngine(
     // Keep mpv paused and ready=false. Play, pause, seek and subtitle requests remain pending.
     private fun analyzeBeforePlayback() {
         if (gainAnalysis != null || ready) return
+        val cacheDir = cacheDirectory ?: return finishLoading()
         val request = mediaGeneration
         val path = mediaPath
         val stream = MPVLib.getPropertyInt("current-tracks/audio/ff-index")
         gainAnalysis = analysisScope.launch {
             val gain = try {
-                PlayerAdaptiveVolume.analyze(path, stream)
+                PlayerAdaptiveVolume.analyze(path, stream, cacheDir)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
