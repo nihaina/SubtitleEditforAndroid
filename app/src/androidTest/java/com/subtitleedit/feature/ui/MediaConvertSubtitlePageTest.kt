@@ -92,7 +92,7 @@ class MediaConvertSubtitlePageTest {
                     MediaConvertSourceSubtitle(3, "hdmv_pgs_subtitle", "eng", "English")),
                 sourceSubtitleSupport = support.value)
         } }
-        compose.onNodeWithText("已有字幕轨").assertExists()
+        compose.onNodeWithText("字幕轨").assertExists()
         compose.onNodeWithTag("convert-source-subtitle-2").assertExists()
         compose.onNodeWithText("Chinese").assertExists()
         compose.onNodeWithText("zho · subrip · 默认").assertExists()
@@ -122,8 +122,8 @@ class MediaConvertSubtitlePageTest {
             }
         } }
 
-        compose.onNodeWithText("已有内嵌歌词").assertExists()
-        compose.onNodeWithText("已有字幕轨").assertDoesNotExist()
+        compose.onNodeWithText("内嵌歌词").assertExists()
+        compose.onNodeWithText("字幕轨").assertDoesNotExist()
         compose.onNodeWithText("Video captions").assertDoesNotExist()
         compose.onNodeWithText("Chinese lyrics").assertExists()
         compose.onNodeWithText("USLT · zho · 带时间轴").assertExists()
@@ -140,18 +140,18 @@ class MediaConvertSubtitlePageTest {
 
         // Output format changes must not change which existing-source section is shown.
         compose.runOnIdle { audioOutput.value = true }
-        compose.onNodeWithText("已有内嵌歌词").assertExists()
-        compose.onNodeWithText("已有字幕轨").assertDoesNotExist()
+        compose.onNodeWithText("内嵌歌词").assertExists()
+        compose.onNodeWithText("字幕轨").assertDoesNotExist()
         compose.runOnIdle { audioSource.value = false }
-        compose.onNodeWithText("已有字幕轨").assertExists()
+        compose.onNodeWithText("字幕轨").assertExists()
         compose.onNodeWithText("Video captions").assertExists()
-        compose.onNodeWithText("已有内嵌歌词").assertDoesNotExist()
+        compose.onNodeWithText("内嵌歌词").assertDoesNotExist()
         compose.onNodeWithTag("convert-source-lyric-0").assertDoesNotExist()
         compose.onAllNodesWithText("查看").assertCountEquals(0)
 
         compose.runOnIdle { audioSource.value = true; lyrics.value = emptyList() }
         compose.onNodeWithText("未检测到内嵌歌词。").assertExists()
-        compose.onNodeWithText("已有字幕轨").assertDoesNotExist()
+        compose.onNodeWithText("字幕轨").assertDoesNotExist()
         compose.onNodeWithTag("convert-source-lyric-0").assertDoesNotExist()
         compose.onNodeWithText("Chinese lyrics").assertDoesNotExist()
         compose.onNodeWithText("English lyrics").assertDoesNotExist()

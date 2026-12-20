@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="media_convert_source_lyrics">已有内嵌歌词</string>
+    <string name="media_convert_source_lyrics">内嵌歌词</string>
     <string name="media_convert_source_lyrics_reading">正在读取内嵌歌词…</string>
     <string name="media_convert_source_lyrics_failed">无法读取内嵌歌词，请重新选择文件后重试。</string>
     <string name="media_convert_source_lyrics_empty">未检测到内嵌歌词。</string>
