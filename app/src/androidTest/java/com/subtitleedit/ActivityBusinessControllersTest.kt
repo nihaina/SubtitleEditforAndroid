@@ -4,14 +4,18 @@ import android.net.Uri
 import android.view.View
 import android.widget.LinearLayout
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.arthenica.ffmpegkit.FFmpegKit
+import com.arthenica.ffmpegkit.ReturnCode
 import com.subtitleedit.adapter.SubtitleAdapter
 import com.subtitleedit.databinding.ActivityEditorBinding
 import com.subtitleedit.editor.EditorCoordinatePickerController
@@ -24,6 +28,8 @@ import com.subtitleedit.util.SubtitleFormatConverter
 import com.subtitleedit.util.SubtitleFormattingTagOps
 import com.subtitleedit.util.SubtitleParser.SubtitleFormat
 import java.io.File
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -177,6 +183,100 @@ class ActivityBusinessControllersTest {
             val failed = runCatching { files.prepareOpen(Uri.fromFile(missing)) }
             assertTrue(failed.isFailure)
             assertFalse(media.file.parentFile!!.listFiles().orEmpty().any { it.name.endsWith(missing.name) })
+        }
+    }
+
+    private fun withEditor(test: (ActivityScenario<EditorActivity>) -> Unit) {
+        ActivityScenario.launch(EditorActivity::class.java).use { scenario ->
+            try {
+                test(scenario)
+            } finally {
+                // Finish directly so teardown never needs to launch the test APK's helper activity.
+                scenario.onActivity { it.finish() }
+                compose.waitUntil(5_000) { scenario.state == Lifecycle.State.DESTROYED }
+            }
+        }
+    }
+
+    private fun chooseFileOption(name: String) {
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText(name, substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(name, substring = true).performClick()
+    }
+
+    @Test fun matchingFilesKeepTheExplicitSelectionInBothDirections() = withFiles { root ->
+        val captions = File(root, "episode.srt").apply { writeText(subtitle) }
+        val other = File(root, "episode.vtt").apply { createNewFile() }
+        val opened = LinkedBlockingQueue<Triple<File, EditorMediaType, File?>>()
+        withEditor { scenario ->
+            lateinit var controller: MediaOpenController
+            scenario.onActivity { host ->
+                controller = MediaOpenController(host) { file, type, sidecar ->
+                    opened.add(Triple(file, type, sidecar))
+                }
+            }
+            fun open(file: File) = scenario.onActivity { controller.open(file) }
+
+            open(captions)
+            assertEquals(Triple(captions, EditorMediaType.SUBTITLE_ONLY, null), opened.poll(5, TimeUnit.SECONDS))
+            val audio = File(root, "episode.MP3").apply { createNewFile() }
+            open(captions)
+            assertEquals(Triple(audio, EditorMediaType.AUDIO, captions), opened.poll(5, TimeUnit.SECONDS))
+            val video = File(root, "episode.mp4").apply { createNewFile() }
+            open(captions)
+            chooseFileOption("取消")
+            assertTrue(opened.isEmpty())
+            open(captions)
+            chooseFileOption(video.name)
+            assertEquals(Triple(video, EditorMediaType.VIDEO, captions), opened.poll(5, TimeUnit.SECONDS))
+            open(audio)
+            chooseFileOption(other.name)
+            assertEquals(Triple(audio, EditorMediaType.AUDIO, other), opened.poll(5, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test fun localSubtitleKeepsItsSaveUriWithAutomaticAudioOrSelectedVideo() = withFiles { root ->
+        val captions = File(root, "song.srt").apply { writeText(subtitle) }
+        val audio = File(root, "song.wav")
+        val video = File(root, "song.mp4")
+        fun generate(file: File, source: String, codec: String) {
+            val result = FFmpegKit.executeWithArguments(arrayOf(
+                "-f", "lavfi", "-i", source, "-t", "6", "-c", codec, file.path
+            ))
+            assertTrue(result.getAllLogsAsString().takeLast(1000), ReturnCode.isSuccess(result.getReturnCode()))
+        }
+        fun ActivityScenario<EditorActivity>.open(file: File) = onActivity { activity ->
+            EditorActivity::class.java.getDeclaredMethod("openFileFromUri", Uri::class.java)
+                .apply { isAccessible = true }.invoke(activity, Uri.fromFile(file))
+        }
+        fun ActivityScenario<EditorActivity>.checkDocument(file: File, media: File, type: EditorMediaType) {
+            val play = if (type == EditorMediaType.AUDIO) R.id.btnPlayPause else R.id.btnVideoPlayPause
+            compose.waitUntil(15_000) {
+                var ready = false
+                onActivity { activity ->
+                    val model = ViewModelProvider(activity)[EditorViewModel::class.java]
+                    ready = model.documentUri == Uri.fromFile(file).toString() &&
+                        model.subtitleEntries.size == 4 && model.mediaType == type &&
+                        model.currentFile == media && activity.findViewById<View>(play).isEnabled
+                }
+                ready
+            }
+        }
+        generate(audio, "sine=frequency=440", "pcm_s16le")
+        withEditor { scenario ->
+            scenario.open(captions)
+            scenario.checkDocument(captions, audio, EditorMediaType.AUDIO)
+            val replacement = File(root, "translation.srt").apply { writeText(subtitle) }
+            File(root, "translation.mp4").createNewFile()
+            scenario.open(replacement)
+            scenario.checkDocument(replacement, audio, EditorMediaType.AUDIO)
+        }
+        generate(video, "color=size=64x64:rate=10", "mpeg4")
+        withEditor { scenario ->
+            scenario.open(captions)
+            chooseFileOption(video.name)
+            scenario.checkDocument(captions, video, EditorMediaType.VIDEO)
         }
     }
 

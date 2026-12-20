@@ -75,6 +75,7 @@ import com.subtitleedit.editor.EditorNavigationCoordinator
 import com.subtitleedit.editor.EditorStateCoordinator
 import com.subtitleedit.util.DraftManager
 import com.subtitleedit.util.FileUtils
+import com.subtitleedit.util.PickedUriAccess
 import com.subtitleedit.util.CutPasteController
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.SubtitleEntryOps
@@ -1410,6 +1411,15 @@ class EditorActivity : AppCompatActivity() {
                         stateModel.hasUnsavedChanges = false
                         stateModel.documentLoaded = true
                         showShortToast("文件已打开：$fileName")
+
+                        // Opening a subtitle over existing media is an explicit track replacement.
+                        // For a standalone local subtitle, keep its URI as the save target.
+                        if (!stateModel.mediaType.hasPlayableMedia) {
+                            val subtitle = PickedUriAccess.file(uri) ?: return@launch
+                            val media = chooseMatchingFile(subtitle, EditorMediaType.SUBTITLE_ONLY) ?: return@launch
+                            if (!isActive || openGeneration != mediaOpenGeneration) return@launch
+                            attachMedia(media, EditorMediaType.fromFile(media))
+                        }
                     }
 
                     is EditorFileSessionController.Opened.Media -> {
@@ -1422,15 +1432,7 @@ class EditorActivity : AppCompatActivity() {
                                 stateModel.subtitleFile = subtitle
                             }
                         }
-                        stateModel.filePath = mediaFile.absolutePath
-                        stateModel.currentFile = mediaFile
-                        switchMediaType(openedType)
-                        // Keep the current subtitle document and entries while replacing/adding media.
-                        loadMediaFile(
-                            stateModel.subtitleFilePath,
-                            restoreDocument = true,
-                            inspectMp3 = inspectMp3
-                        )
+                        attachMedia(mediaFile, openedType, inspectMp3)
                         setDocumentTitle(fileName)
                         stateModel.documentLoaded = true
                         showShortToast("文件已打开：$fileName")
@@ -1449,6 +1451,13 @@ class EditorActivity : AppCompatActivity() {
                 if (openGeneration == mediaOpenGeneration) mediaOpenJob = null
             }
         }
+    }
+
+    private fun attachMedia(file: File, type: EditorMediaType, inspectMp3: Boolean? = null) {
+        stateModel.filePath = file.absolutePath
+        stateModel.currentFile = file
+        switchMediaType(type)
+        loadMediaFile(stateModel.subtitleFilePath, restoreDocument = true, inspectMp3 = inspectMp3)
     }
     
     /**

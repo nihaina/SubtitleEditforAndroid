@@ -1,39 +1,67 @@
 package com.subtitleedit
 
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
 import com.subtitleedit.editor.EditorMediaType
 import com.subtitleedit.util.FileUtils
 import java.io.File
+import kotlin.coroutines.resume
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 
-/** Coordinates same-directory subtitle selection when opening media. */
+/** Keep the explicitly opened file and ask only about its companion. */
 internal class MediaOpenController(
     private val activity: AppCompatActivity,
     private val openEditor: (File, EditorMediaType, File?) -> Unit
 ) {
-    fun open(mediaFile: File, mediaType: EditorMediaType) {
-        val subtitles = FileUtils.getPossibleSubtitleFiles(mediaFile)
-        if (subtitles.size > 1) showSubtitlePicker(mediaFile, mediaType, subtitles)
-        else openEditor(mediaFile, mediaType, subtitles.firstOrNull())
-    }
+    private var openJob: Job? = null
 
-    private fun showSubtitlePicker(
-        mediaFile: File,
-        mediaType: EditorMediaType,
-        subtitleFiles: List<File>
-    ) {
-        val fileNames = subtitleFiles.map { "${it.name}  (${FileUtils.formatFileSize(it.length())})" }
-        val typeLabel = if (mediaType == EditorMediaType.VIDEO) "视频" else "音频"
-        ComposeDialogHost.show(activity) { dialog ->
-            SubtitleFilePickerDialog(
-                mediaLabel = typeLabel,
-                mediaFileName = mediaFile.name,
+    fun open(file: File) {
+        openJob?.cancel()
+        openJob = activity.lifecycleScope.launch {
+            val type = EditorMediaType.fromFile(file)
+            val match = activity.chooseMatchingFile(file, type)
+            if (!type.hasPlayableMedia && match != null) {
+                openEditor(match, EditorMediaType.fromFile(match), file)
+            } else {
+                openEditor(file, type, match)
+            }
+        }
+    }
+}
+
+internal suspend fun AppCompatActivity.chooseMatchingFile(file: File, type: EditorMediaType): File? {
+    val matches = withContext(Dispatchers.IO) {
+        if (type.hasPlayableMedia) FileUtils.getPossibleSubtitleFiles(file)
+        else FileUtils.getPossibleMediaFiles(file)
+    }
+    if (matches.size <= 1) return matches.firstOrNull()
+
+    val fileNames = withContext(Dispatchers.IO) {
+        matches.map { "${it.name}  (${FileUtils.formatFileSize(it.length())})" }
+    }
+    val sourceLabel = when (type) {
+        EditorMediaType.AUDIO -> "音频"
+        EditorMediaType.VIDEO -> "视频"
+        EditorMediaType.SUBTITLE_ONLY -> "字幕"
+    }
+    return suspendCancellableCoroutine { continuation ->
+        val handle = ComposeDialogHost.show(this) { dialog ->
+            MatchingFilePickerDialog(
+                sourceLabel = sourceLabel,
+                sourceFileName = file.name,
+                targetLabel = if (type.hasPlayableMedia) "字幕" else "音视频",
                 fileNames = fileNames,
-                onDismiss = dialog::dismiss,
+                onDismiss = { continuation.cancel() },
                 onSelect = { which ->
                     dialog.dismiss()
-                    openEditor(mediaFile, mediaType, subtitleFiles[which])
+                    if (continuation.isActive) continuation.resume(matches[which])
                 }
             )
         }
+        continuation.invokeOnCancellation { handle.dismiss() }
     }
 }

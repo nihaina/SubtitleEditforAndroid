@@ -18,9 +18,10 @@ import com.subtitleedit.ui.components.AppCard
 import com.subtitleedit.ui.components.AppDialog
 
 @Composable
-internal fun SubtitleFilePickerDialog(
-    mediaLabel: String,
-    mediaFileName: String,
+internal fun MatchingFilePickerDialog(
+    sourceLabel: String,
+    sourceFileName: String,
+    targetLabel: String,
     fileNames: List<String>,
     onDismiss: () -> Unit,
     onSelect: (Int) -> Unit
@@ -29,14 +30,14 @@ internal fun SubtitleFilePickerDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                "选择字幕文件",
+                "选择${targetLabel}文件",
                 style = MaterialTheme.typography.titleLarge
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    "$mediaLabel「$mediaFileName」同目录下存在多个字幕文件，请选择要打开的文件：",
+                    "$sourceLabel「$sourceFileName」同目录下存在多个同名${targetLabel}文件，请选择要打开的文件。",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 LazyColumn(

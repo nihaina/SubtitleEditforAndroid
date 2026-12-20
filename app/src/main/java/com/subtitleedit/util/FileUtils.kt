@@ -336,6 +336,20 @@ object FileUtils {
         return possibleFiles
     }
 
+    /** Only exact stems qualify for automatic pairing. Keep the actual extension and its case. */
+    internal fun getPossibleMediaFiles(subtitleFile: File): List<File> {
+        if (!isSubtitleFile(subtitleFile)) return emptyList()
+        val directory = subtitleFile.parentFile ?: return emptyList()
+        val stem = subtitleFile.nameWithoutExtension
+        return directory.listDirectoryEntries().orEmpty()
+            .filter { file ->
+                file.nameWithoutExtension == stem &&
+                    (isAudioFile(file) || FileTypePolicy.isVideo(file)) &&
+                    directoryReadOrNull { file.isFile && file.canRead() } == true
+            }
+            .sortedBy { it.name.lowercase() }
+    }
+
     /** Finds same-directory subtitle files with at least 50% filename similarity. */
     internal fun findSimilarSubtitleFiles(mediaFile: File): List<File> {
         val directory = mediaFile.parentFile ?: return emptyList()

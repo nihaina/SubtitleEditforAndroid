@@ -248,7 +248,7 @@ class MainActivity : AppComposeActivity() {
         searchExpanded = stateModel.documentState.isFileSearchActive &&
             stateModel.documentState.searchQuery.isNotEmpty()
         filePropertiesDialogController = FilePropertiesDialogController(this, ::showShortToast)
-        mediaOpenController = MediaOpenController(this, ::openMediaWithSubtitle)
+        mediaOpenController = MediaOpenController(this, ::openEditor)
         val host = FileTaskHost(stateModel, application)
         transfers = MainFileTransferController(host)
         renames = MainRenameController(host)
@@ -1132,16 +1132,13 @@ class MainActivity : AppComposeActivity() {
                 showShortToast("当前库暂不支持 ${file.extension.uppercase()} 格式")
             }
         } else if (FileUtils.isSubtitleFile(file) || FileTypePolicy.isText(file)) {
-            // 打开字幕或文本文件进行编辑
-            openFileForEdit(file)
-        } else if (com.subtitleedit.player.PlayerPreferences.getInstance(this).playerModeEnabled &&
-            (FileUtils.isAudioFile(file) || FileTypePolicy.isVideo(file))
-        ) {
-            openPlayer(file)
-        } else if (FileUtils.isAudioFile(file)) {
-            openMediaFileForEdit(file, EditorMediaType.AUDIO)
-        } else if (FileTypePolicy.isVideo(file)) {
-            openMediaFileForEdit(file, EditorMediaType.VIDEO)
+            mediaOpenController.open(file)
+        } else if (FileUtils.isAudioFile(file) || FileTypePolicy.isVideo(file)) {
+            if (com.subtitleedit.player.PlayerPreferences.getInstance(this).playerModeEnabled) {
+                openPlayer(file)
+            } else {
+                mediaOpenController.open(file)
+            }
         } else if (FileTypePolicy.isImage(file)) {
             stateModel.imagePreviewFile = file
         } else {
@@ -1396,27 +1393,21 @@ class MainActivity : AppComposeActivity() {
         playerController.connect().openQueue(tracks, startIndex, mode, queueSource)
     }
 
-    private fun openMediaFileForEdit(
-        mediaFile: File,
-        mediaType: EditorMediaType
-    ) = mediaOpenController.open(mediaFile, mediaType)
-
-    /**
-     * 当存在多个同名字幕文件时，弹出选择对话框
-     */
-    private fun openMediaWithSubtitle(
-        mediaFile: File,
+    private fun openEditor(
+        file: File,
         mediaType: EditorMediaType,
         subtitleFile: File?
     ) {
         val intent = Intent(this, EditorActivity::class.java)
-        intent.putExtra(EditorActivity.EXTRA_FILE_PATH, mediaFile.absolutePath)
-        intent.putExtra(EditorActivity.EXTRA_MEDIA_TYPE, mediaType.name)
-        intent.putExtra(EditorActivity.EXTRA_IS_AUDIO_FILE, mediaType == EditorMediaType.AUDIO)
-        intent.putExtra(
-            EditorActivity.EXTRA_INSPECT_MP3,
-            mediaType == EditorMediaType.AUDIO && mediaFile.extension.equals("mp3", ignoreCase = true)
-        )
+        intent.putExtra(EditorActivity.EXTRA_FILE_PATH, file.absolutePath)
+        if (mediaType.hasPlayableMedia) {
+            intent.putExtra(EditorActivity.EXTRA_MEDIA_TYPE, mediaType.name)
+            intent.putExtra(EditorActivity.EXTRA_IS_AUDIO_FILE, mediaType == EditorMediaType.AUDIO)
+            intent.putExtra(
+                EditorActivity.EXTRA_INSPECT_MP3,
+                mediaType == EditorMediaType.AUDIO && file.extension.equals("mp3", ignoreCase = true)
+            )
+        }
         if (subtitleFile != null) {
             intent.putExtra(EditorActivity.EXTRA_SUBTITLE_FILE_PATH, subtitleFile.absolutePath)
         }
@@ -1478,12 +1469,6 @@ class MainActivity : AppComposeActivity() {
         if (currentPath == rootPath) return false
         val parent = current.parentFile ?: return false
         return parent.isReadableDirectory()
-    }
-    
-    private fun openFileForEdit(file: File) {
-        val intent = Intent(this, EditorActivity::class.java)
-        intent.putExtra(EditorActivity.EXTRA_FILE_PATH, file.absolutePath)
-        startActivity(intent)
     }
     
     private fun handleBackNavigation() {
