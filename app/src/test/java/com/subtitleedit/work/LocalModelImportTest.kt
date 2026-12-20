@@ -167,24 +167,13 @@ class LocalModelImportTest {
         RandomAccessFile(file, "rw").use { it.setLength(size) }
     }
 
-    @Test fun funAsrNpuNeedsBothExactEncoderAndBasePackage() {
-        val root = kotlin.io.path.createTempDirectory().toFile()
-        try {
-            val option = com.subtitleedit.util.FunAsrNpu.FP16
-            val kind = DownloadAsrModelUseCase.KIND_FUNASR_NANO
-            val binary = option.file(root)
-            binary.parentFile!!.mkdirs()
-            java.io.RandomAccessFile(binary, "rw").use { it.setLength(option.size) }
-            assertFalse(canImportModelLocally(root, kind, option.id))
-            val base = File(root, ".${FunAsrNanoModel.DIRECTORY_NAME}-download/funasr-nano-full-onnx-int8.7z")
-            base.parentFile!!.mkdirs()
-            java.io.RandomAccessFile(base, "rw").use { it.setLength(840_913_273L) }
-            assertTrue(canImportModelLocally(root, kind, option.id))
-            assertFalse(canImportModelLocally(root, kind, com.subtitleedit.util.FunAsrNpu.W8A16.id))
-            binary.writeText("truncated")
-            assertFalse(canImportModelLocally(root, kind, option.id))
-        } finally {
-            root.deleteRecursively()
-        }
+    @Test fun funAsrNpuNeedsLocalFp16AndBasePackage() {
+        val id = com.subtitleedit.util.FunAsrNpu.FP16.id
+        val kind = DownloadAsrModelUseCase.KIND_FUNASR_NANO
+        assertFalse(canImportModelLocally(root, kind, id, hasLocalFunAsrNpu = { true }))
+        sizedFile(".${FunAsrNanoModel.DIRECTORY_NAME}-download/funasr-nano-full-onnx-int8.7z", 840_913_273L)
+        assertTrue(canImportModelLocally(root, kind, id, hasLocalFunAsrNpu = { true }))
+        assertFalse(canImportModelLocally(root, kind, id))
+        assertFalse(canImportModelLocally(root, kind, "npu-8s-w8a16", hasLocalFunAsrNpu = { true }))
     }
 }

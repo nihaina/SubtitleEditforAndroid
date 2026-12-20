@@ -17,6 +17,7 @@
 -keep class com.k2fsa.sherpa.onnx.** { *; }
 -keep class ai.onnxruntime.** { *; }
 -keep class com.subtitleedit.util.FunAsrNative { *; }
+-keep class com.subtitleedit.util.FunAsrQnnCompiler { *; }
 -keep class com.subtitleedit.util.FunAsrCancellation { *; }
 
 # libmpv calls back into static methods on MPVLib.

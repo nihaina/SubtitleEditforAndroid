@@ -4,7 +4,6 @@ import android.net.Uri
 import android.util.Log
 import com.subtitleedit.util.FunAsrNanoModel
 import com.subtitleedit.util.FunAsrNpu
-import com.subtitleedit.util.FunAsrNpuContext
 import com.subtitleedit.util.FunAsrNanoRecognizer
 import com.subtitleedit.util.FunAsrNanoRecovery
 import com.subtitleedit.util.PickedUriAccess
@@ -35,8 +34,7 @@ internal class FunAsrNanoBackend(
         val npu = if (settings.isFunAsrNpuEnabled()) {
             try {
                 val file = checkNotNull(PickedUriAccess.file(Uri.parse(settings.getFunAsrNpuPath())))
-                val option = checkNotNull(FunAsrNpu.fromFile(file)) { "未找到 NPU 编码器" }
-                val context = FunAsrNpuContext(option, option.map(files.context, file))
+                val context = FunAsrNpu.open(files.context, file)
                 FunAsrNanoRecognizer(directory, settings.getSpeechWhisperThreads(), language, hotwords, npu = context)
             } catch (e: CancellationException) {
                 throw e

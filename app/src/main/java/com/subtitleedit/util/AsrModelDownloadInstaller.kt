@@ -17,6 +17,9 @@ internal class AsrModelDownloadInstaller(
     private val settings get() = SettingsManager.getInstance(context)
     private val npuImporter get() = SenseVoiceNpuModelImporter(context, context.contentResolver)
 
+    suspend fun prepareFunAsrNpu(onProgress: (ModelDownloader.Progress) -> Unit) =
+        FunAsrNpuImporter(context).install(onProgress)
+
     suspend fun prepareSenseVoice(
         option: ModelDownloader.SenseVoiceModelOption,
         onProgress: (ModelDownloader.Progress) -> Unit

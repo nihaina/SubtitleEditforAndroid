@@ -13,6 +13,7 @@ internal fun canImportModelLocally(
     optionId: String?,
     selectedForcedAligner: File? = null,
     selectedFunAsr: File? = null,
+    hasLocalFunAsrNpu: () -> Boolean = { false },
     hasInstalledSenseVoiceNpuModel: (Int) -> Boolean = { false },
 ): Boolean = when (kind) {
     DownloadAsrModelUseCase.KIND_SENSEVOICE ->
@@ -34,10 +35,8 @@ internal fun canImportModelLocally(
             ?.let { ModelDownloader.canImportQwen3AsrLocally(root, it) } ?: false
     DownloadAsrModelUseCase.KIND_FUNASR_NANO ->
         if (optionId == FunAsrNanoModel.OPTION_ID) FunAsrNanoModel.canImportLocally(root)
-        else FunAsrNpu.fromId(optionId)?.let { option ->
-            option.present(option.file(root)) &&
-                (selectedFunAsr?.let(FunAsrNanoModel::isComplete) == true || FunAsrNanoModel.canImportLocally(root))
-        } == true
+        else optionId == FunAsrNpu.FP16.id && hasLocalFunAsrNpu() &&
+            (selectedFunAsr?.let(FunAsrNanoModel::isComplete) == true || FunAsrNanoModel.canImportLocally(root))
     ModelDownloadWorker.KIND_LLM -> optionId != null && ModelDownloader.canImportLlmLocally(root, optionId)
     ModelDownloadWorker.KIND_DEMIX_GENERAL -> ModelDownloader.canImportDemixLocally(root)
     ModelDownloadWorker.KIND_QWEN3_FORCED_ALIGNER ->

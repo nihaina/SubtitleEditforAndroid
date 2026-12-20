@@ -29,7 +29,7 @@
     <!-- Model list page -->
     <string name="model_mgmt_empty">未发现模型</string>
     <string name="model_mgmt_storage_required_for_scan">需要存储权限才能扫描下载模型</string>
-    <string name="model_mgmt_directory_label">下载模型目录：%1$s\nSenseVoice NPU BIN 保存在应用内部目录</string>
+    <string name="model_mgmt_directory_label">下载模型目录：%1$s\nSenseVoice 和 Fun-ASR-Nano 在本机生成的 NPU BIN 保存在应用内部，可导出到上述目录。</string>
     <string name="model_mgmt_read_directory_failed">模型目录读取失败：%1$s</string>
     <string name="model_mgmt_export_requires_storage">导出模型需要下载目录存储权限</string>
     <string name="model_mgmt_category_sensevoice">SenseVoice 模型</string>
@@ -44,10 +44,10 @@
     <string name="model_import_funasr_model">Fun-ASR-Nano 模型</string>
     <string name="model_import_funasr_base">共享 INT8 组件包</string>
     <string name="model_import_funasr_npu">NPU 音频编码器</string>
-    <string name="model_import_funasr_npu_description">Fun-ASR-Nano NPU，需要 QNN 版和骁龙 8 Gen 3（SM8650）</string>
-    <string name="model_mgmt_funasr_npu_device">当前 8 秒模型仅适用于骁龙 8 Gen 3（SM8650）和 arm64 QNN 版。</string>
-    <string name="model_mgmt_funasr_npu_guide">一键导入会下载 FP16 8 秒编码器，并复用已有的完整 INT8 组件包。识别结果可能与 CPU 不同。\n\n手动导入时请选择下载的 .bin 编码器和已解压的 INT8 组件目录。\n\n仅支持骁龙 8 Gen 3（SM8650）的 arm64 QNN 版。</string>
-    <string name="model_mgmt_funasr_npu_download">下载 %1$s 的 SM8650 音频编码器，每段最长 8 秒。已有完整 INT8 组件包可直接复用，缺少时会另外下载约 802 MiB。\n\n编码器保存至\n%2$s</string>
+    <string name="model_import_funasr_npu_description">Fun-ASR-Nano NPU，需要 arm64 QNN 版和支持 HTP FP16 的骁龙设备</string>
+    <string name="model_mgmt_funasr_npu_device">请在支持 HTP FP16 的骁龙设备上使用 arm64 QNN 版。</string>
+    <string name="model_mgmt_funasr_npu_guide">需要 arm64 QNN 版和支持 HTP FP16 的骁龙设备。首次导入时会用模型库为本机生成 8 秒 FP16 编码器。识别结果可能与 CPU 不同。\n\n手动导入时请选择 libfunasr_encoder_fp16.so 或本机导出的 BIN，并选择已解压的完整 INT8 组件目录。导出的 BIN 请保留原文件名。换机或 QNN 版本变化后请重新导入 SO。旧版 BIN 仅适用于 SM8650。</string>
+    <string name="model_mgmt_funasr_npu_download">首次导入会下载约 840 MiB 的模型库，在本机生成并测试 8 秒 FP16 编码器。需要支持 HTP FP16 的骁龙设备，编译期间内存占用较高。\n\n生成后会清理临时模型库，编码器保存在应用内部，后续可直接复用。缺少完整 INT8 组件包时会另外下载约 802 MiB。</string>
     <string name="funasr_npu_pipeline_hint">NPU 提前编码下一段，CPU 按顺序解码。切回 CPU 模式可设置双路并行。</string>
     <string name="funasr_npu_fixed_hint">NPU 模型每段最长 8 秒，超长音频会自动分段。</string>
     <string name="model_import_funasr_directory">模型目录</string>
@@ -62,6 +62,9 @@
     <string name="model_mgmt_item_aligner_selected">Qwen3 ForcedAligner（已选择）</string>
     <string name="model_mgmt_item_npu_exported">SenseVoice NPU %1$d 秒 BIN（已导出）</string>
     <string name="model_mgmt_item_npu_internal">SenseVoice NPU %1$d 秒 BIN</string>
+    <string name="model_mgmt_funasr_npu_internal">Fun-ASR-Nano NPU FP16 8 秒（本机）</string>
+    <string name="model_mgmt_funasr_npu_exported">Fun-ASR-Nano NPU FP16 8 秒 BIN（已导出）</string>
+    <string name="model_mgmt_funasr_npu_invalid">Fun-ASR-Nano NPU FP16 8 秒（需要重新导入）</string>
     <string name="model_mgmt_export_title">导出 %1$s</string>
     <string name="model_mgmt_exporting">正在导出模型</string>
     <string name="model_mgmt_exported_to">已导出至 %1$s</string>

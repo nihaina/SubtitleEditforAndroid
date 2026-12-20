@@ -73,6 +73,7 @@ internal class DownloadAsrModelUseCase(
         ModelDownloader.SenseVoiceModelOption, (ModelDownloader.Progress) -> Unit
     ) -> DownloadedAsrModel.SenseVoice,
     private val selectedFunAsrDirectory: () -> File? = { null },
+    private val prepareFunAsrNpu: suspend ((ModelDownloader.Progress) -> Unit) -> File,
     private val selectModel: (DownloadedAsrModel) -> Unit
 ) {
     suspend operator fun invoke(
@@ -108,14 +109,13 @@ internal class DownloadAsrModelUseCase(
                 DownloadedAsrModel.Qwen3Asr(option, repository.downloadQwen3Asr(option, onProgress))
             }
             KIND_FUNASR_NANO -> {
-                val npu = FunAsrNpu.fromId(optionId)
-                require(npu != null || optionId == FunAsrNanoModel.OPTION_ID) { "不支持的 Fun-ASR-Nano 模型：$optionId" }
-                val selected = if (npu != null) selectedFunAsrDirectory() else null
+                val npu = optionId == FunAsrNpu.FP16.id
+                require(npu || optionId == FunAsrNanoModel.OPTION_ID) { "不支持的 Fun-ASR-Nano 模型：$optionId" }
+                val selected = if (npu) selectedFunAsrDirectory() else null
                 val directory = selected?.takeIf { FunAsrNanoModel.validateDirectory(it) }
                     ?: repository.downloadFunAsrNano(onProgress)
                 check(FunAsrNanoModel.isComplete(directory)) { "Fun-ASR-Nano 完整 INT8 模型文件不完整" }
-                val binary = npu?.let { repository.downloadFunAsrNpu(it, onProgress) }
-                check(npu == null || (binary != null && npu.present(binary))) { "NPU 编码器文件不完整" }
+                val binary = if (npu) prepareFunAsrNpu(onProgress) else null
                 DownloadedAsrModel.FunAsrNano(directory, binary)
             }
             else -> throw IllegalArgumentException("不支持的模型任务：$kind")

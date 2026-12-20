@@ -16,6 +16,30 @@ import org.junit.runner.RunWith
 class SettingsBackupManagerTest {
 
     @Test
+    fun missingFunAsrDeviceCacheDoesNotEnableNpuOnRestore() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = SettingsManager.getInstance(context)
+        val enabled = "funasr_nano_npu_enabled"
+        val path = "funasr_nano_npu_path"
+        val prefs = context.getSharedPreferences("subtitle_edit_settings", Context.MODE_PRIVATE)
+        val original = mapOf(enabled to prefs.all[enabled], path to prefs.all[path])
+        try {
+            settings.setFunAsrNpuEnabled(true)
+            settings.setFunAsrNpuPath("file:///missing/foreign-device/encoder8.bin")
+            val exported = JSONObject(SettingsBackupManager.export(context)).getJSONObject("settings")
+            val fields = JSONObject().put(enabled, exported.get(enabled)).put(path, exported.get(path))
+            settings.setFunAsrNpuEnabled(false)
+            settings.setFunAsrNpuPath("")
+            val backup = JSONObject().put("schemaVersion", 1).put("settings", fields)
+            assertEquals(2, SettingsBackupManager.restore(context, backup.toString()).skippedCount)
+            assertFalse(settings.isFunAsrNpuEnabled())
+            assertEquals("", settings.getFunAsrNpuPath())
+        } finally {
+            settings.restoreSettingsSnapshot(original)
+        }
+    }
+
+    @Test
     fun funAsrNpuSelectionSurvivesRestoreIndependentlyOfSenseVoice() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = SettingsManager.getInstance(context)

@@ -10,17 +10,20 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** Complete SenseVoice NPU BIN pairs exported from the app's private model storage to Downloads. */
+/** Publish a complete NPU export only after validating its staged files. */
 internal object InternalModelExport {
     private val exportMutex = Mutex()
 
-    enum class Kind(val durationSeconds: Int) {
+    enum class Kind(val durationSeconds: Int, private val prefix: String = "sensevoice-npu") {
         SENSEVOICE_NPU_5(5),
         SENSEVOICE_NPU_8(8),
-        SENSEVOICE_NPU_10(10);
+        SENSEVOICE_NPU_10(10),
+        FUNASR_NPU_8(FunAsrNpu.SECONDS, "funasr-nano-npu-fp16");
 
-        val directoryName = "sensevoice-npu-${durationSeconds}s-bin-${SenseVoiceNpuModelImporter.QNN_RUNTIME_VERSION}"
+        val directoryName = "$prefix-${durationSeconds}s-bin-${QnnRuntimeAvailability.VERSION}"
     }
+
+    val senseVoiceKinds = Kind.entries.filter { it != Kind.FUNASR_NPU_8 }
 
     fun directory(modelsRoot: File, kind: Kind): File = File(modelsRoot, kind.directoryName)
 
@@ -32,7 +35,7 @@ internal object InternalModelExport {
         } else null
     }
 
-    private fun sourceFiles(directory: File): List<File> {
+    private fun senseVoiceFiles(directory: File): List<File> {
         val (binary, tokens) = completeSenseVoiceFiles(directory)
             ?: error("SenseVoice NPU BIN 模型或 tokens 文件不完整")
         return listOf(binary, tokens)
@@ -42,9 +45,14 @@ internal object InternalModelExport {
         sourceDirectory: File,
         modelsRoot: File,
         kind: Kind,
+        funAsrCache: FunAsrNpuCache? = null,
         onProgress: suspend (copied: Long, total: Long) -> Unit
     ): File = exportMutex.withLock {
-        val files = sourceFiles(sourceDirectory)
+        val cache = if (kind == Kind.FUNASR_NPU_8) requireNotNull(funAsrCache) else null
+        val files = if (cache != null) {
+            require(sourceDirectory == cache.directory) { "只能导出本机的 Fun-ASR-Nano 编码器" }
+            listOf(checkNotNull(cache.installed()) { "本机 NPU 编码器不完整" })
+        } else senseVoiceFiles(sourceDirectory)
         val target = directory(modelsRoot, kind)
         require(sourceDirectory.canonicalFile != target.canonicalFile) { "导出目录与模型目录相同" }
         if (!modelsRoot.isDirectory && !modelsRoot.mkdirs()) throw IOException("无法创建下载模型目录")
@@ -69,7 +77,7 @@ internal object InternalModelExport {
             var copied = 0L
             var lastProgress = 0L
             for (source in files) {
-                val destination = File(staging, source.name)
+                val destination = File(staging, cache?.exportName(source) ?: source.name)
                 source.inputStream().buffered().use { input ->
                     destination.outputStream().buffered().use { output ->
                         val buffer = ByteArray(1024 * 1024)
@@ -89,7 +97,12 @@ internal object InternalModelExport {
                 }
                 if (destination.length() != source.length()) throw IOException("${source.name} 导出不完整")
             }
-            if (sourceFiles(staging).sumOf { it.length() } != total) {
+            if (cache != null) {
+                val binary = cache.exportedFile(staging) ?: throw IOException("导出的 BIN 文件不完整")
+                if (binary.length() != total || FunAsrNanoModel.sha256(binary) != cache.digest(files.single())) {
+                    throw IOException("Fun-ASR-Nano BIN 文件校验失败")
+                }
+            } else if (senseVoiceFiles(staging).sumOf { it.length() } != total) {
                 throw IOException("导出模型校验失败")
             }
             currentCoroutineContext().ensureActive()

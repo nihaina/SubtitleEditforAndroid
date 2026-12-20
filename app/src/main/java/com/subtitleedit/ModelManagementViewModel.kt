@@ -14,6 +14,7 @@ import com.subtitleedit.util.ModelDownloader
 import com.subtitleedit.util.Qwen3ForcedAlignerModelFiles
 import com.subtitleedit.util.SenseVoiceNpuModelImporter
 import com.subtitleedit.util.FunAsrNpu
+import com.subtitleedit.util.FunAsrNpuCache
 import com.subtitleedit.util.SettingsManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -58,6 +59,7 @@ internal class ModelManagementViewModel(
     )
 
     private val settingsManager = SettingsManager.getInstance(application)
+    private val funAsrCache = FunAsrNpuCache.forDevice(application)
     private val modelRepository: ModelRepository get() = dependencies.modelRepository
     private var requestedStorageAccess = false
     private val pendingStorageRequesters = linkedSetOf<StorageAccessRequester>()
@@ -344,6 +346,12 @@ internal class ModelManagementViewModel(
                                 file, calculateSize(file)
                             )
                         }
+                        file.isDirectory && exportedNpu == InternalModelExport.Kind.FUNASR_NPU_8 -> {
+                            val title = if (funAsrCache.exportedFile(file) != null) {
+                                R.string.model_mgmt_funasr_npu_exported
+                            } else R.string.model_mgmt_funasr_npu_invalid
+                            items += ModelItem(funAsrNano, string(title), file, calculateSize(file))
+                        }
                         file.isDirectory && exportedNpu != null -> {
                             items += ModelItem(
                                 senseVoice, string(R.string.model_mgmt_item_npu_exported, exportedNpu.durationSeconds),
@@ -385,8 +393,17 @@ internal class ModelManagementViewModel(
                 canDelete = false
             )
         }
+        funAsrCache.managedDirectories().forEach { directory ->
+            val current = directory == funAsrCache.directory && funAsrCache.installed() != null
+            items += ModelItem(
+                funAsrNano,
+                string(if (current) R.string.model_mgmt_funasr_npu_internal else R.string.model_mgmt_funasr_npu_invalid),
+                directory, calculateSize(directory),
+                exportKind = if (current) InternalModelExport.Kind.FUNASR_NPU_8 else null
+            )
+        }
         val npuImporter = SenseVoiceNpuModelImporter(app, app.contentResolver)
-        InternalModelExport.Kind.entries.forEach { kind ->
+        InternalModelExport.senseVoiceKinds.forEach { kind ->
             val model = npuImporter.findInstalledModel(kind.durationSeconds) ?: return@forEach
             val directory = requireNotNull(model.contextBinary.parentFile)
             items += ModelItem(
@@ -440,7 +457,9 @@ internal class ModelManagementViewModel(
         exportJob = viewModelScope.launch {
             try {
                 val destination = withContext(Dispatchers.IO) {
-                    InternalModelExport.export(item.file, modelRepository.modelsDirectory(), kind) { copied, total ->
+                    InternalModelExport.export(
+                        item.file, modelRepository.modelsDirectory(), kind, funAsrCache
+                    ) { copied, total ->
                         exportDialogs.updateProgressDialog(
                             progressToken,
                             ModelDownloader.Progress(string(R.string.model_mgmt_exporting), copied, total)

@@ -5,6 +5,7 @@ import java.io.File
 import java.util.zip.ZipFile
 
 object QnnRuntimeAvailability {
+    internal const val VERSION = "2.40.0.251030"
 
     const val QNN_EDITION_RELEASES_URL =
         "https://github.com/nihaina/SubtitleEditforAndroid/releases"

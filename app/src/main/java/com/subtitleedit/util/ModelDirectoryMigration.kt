@@ -92,7 +92,10 @@ object ModelDirectoryMigration {
         if (entry.name == FunAsrNanoModel.DIRECTORY_NAME && FunAsrNanoModel.isComplete(entry)) return true
         if (entry.name == Qwen3ForcedAlignerModelFiles.DIRECTORY_NAME &&
             Qwen3ForcedAlignerModelFiles.findCompleteGraph(entry) != null) return true
-        if (InternalModelExport.Kind.entries.any { it.directoryName == entry.name &&
+        if (entry.name == InternalModelExport.Kind.FUNASR_NPU_8.directoryName) {
+            return FunAsrNpuCache.findExport(entry) != null
+        }
+        if (InternalModelExport.senseVoiceKinds.any { it.directoryName == entry.name &&
                 InternalModelExport.completeSenseVoiceFiles(entry) != null }) return true
         if (entry.name == ModelDownloader.SEPARATION_DIRECTORY_NAME) {
             return entry.listFiles().orEmpty().any {

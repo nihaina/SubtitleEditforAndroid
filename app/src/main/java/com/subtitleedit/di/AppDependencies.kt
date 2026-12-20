@@ -24,6 +24,7 @@ import com.subtitleedit.task.TaskStateStore
 import com.subtitleedit.usecase.DownloadGeneralModelUseCase
 import com.subtitleedit.usecase.DownloadAsrModelUseCase
 import com.subtitleedit.util.AsrModelDownloadInstaller
+import com.subtitleedit.util.FunAsrNpuImporter
 import com.subtitleedit.util.ModelDownloader
 import com.subtitleedit.util.PickedUriAccess
 import com.subtitleedit.util.Qwen3ForcedAlignerOnnx
@@ -84,6 +85,7 @@ internal class AppDependencies(application: Application) {
         DownloadAsrModelUseCase(
             modelRepository, installer::prepareSenseVoice,
             selectedFunAsrDirectory = { selectedFunAsrDirectory() },
+            prepareFunAsrNpu = installer::prepareFunAsrNpu,
             selectModel = installer::selectModel,
         )
     }
@@ -124,6 +126,7 @@ internal class AppDependencies(application: Application) {
             canImportModelLocally(
                 modelRepository.modelsDirectory(), kind, optionId, selectedForcedAligner = selectedGraph,
                 selectedFunAsr = if (kind == DownloadAsrModelUseCase.KIND_FUNASR_NANO) selectedFunAsrDirectory() else null,
+                hasLocalFunAsrNpu = { FunAsrNpuImporter(appContext).canImportLocally() },
             ) { duration ->
                 SenseVoiceNpuModelImporter(appContext, appContext.contentResolver).findInstalledModel(duration) != null
             }

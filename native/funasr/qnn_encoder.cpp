@@ -2,7 +2,13 @@
 #include <QnnInterface.h>
 #include <System/QnnSystemInterface.h>
 #include <HTP/QnnHtpDevice.h>
+#include <HTP/QnnHtpGraph.h>
 #include <HTP/QnnHtpPerfInfrastructure.h>
+#include <QnnWrapperUtils.hpp>
+#include <jni.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -11,6 +17,7 @@
 #include <dlfcn.h>
 #include <memory>
 #include <stdexcept>
+#include <string>
 
 namespace {
 void check(bool ok, const char* reason) {
@@ -130,16 +137,22 @@ struct Encoder {
             default: throw std::runtime_error("Invalid QNN graph version");
         }
     }
-    void open(void* buffer, size_t length) {
+    void initialize() {
         const auto& htp = provider<QnnInterface_t, decltype(&QnnInterface_getProviders)>(
             "libQnnHtp.so", "QnnInterface_getProviders");
+        check(htp.apiVersion.coreApiVersion.major == QNN_API_VERSION_MAJOR &&
+              htp.apiVersion.coreApiVersion.minor >= QNN_API_VERSION_MINOR, "Incompatible HTP runtime");
+        api = htp.QNN_INTERFACE_VER_NAME;
+        check(api.backendCreate(nullptr,nullptr,&backend)==QNN_SUCCESS, "HTP backend");
+        check(api.deviceCreate(nullptr,nullptr,&device)==QNN_SUCCESS, "HTP device");
+    }
+
+    void open(void* buffer, size_t length) {
+        initialize();
         const auto& sys = provider<QnnSystemInterface_t, decltype(&QnnSystemInterface_getProviders)>(
             "libQnnSystem.so", "QnnSystemInterface_getProviders");
-        check(htp.apiVersion.coreApiVersion.major == QNN_API_VERSION_MAJOR &&
-              htp.apiVersion.coreApiVersion.minor >= QNN_API_VERSION_MINOR &&
-              sys.systemApiVersion.major == QNN_SYSTEM_API_VERSION_MAJOR &&
+        check(sys.systemApiVersion.major == QNN_SYSTEM_API_VERSION_MAJOR &&
               sys.systemApiVersion.minor >= QNN_SYSTEM_API_VERSION_MINOR, "Incompatible QAIRT runtime");
-        api = htp.QNN_INTERFACE_VER_NAME;
         const auto& system = sys.QNN_SYSTEM_INTERFACE_VER_NAME;
         QnnSystemContext_Handle_t handle = nullptr;
         check(system.systemContextCreate(&handle) == QNN_SUCCESS, "QNN system context");
@@ -154,8 +167,6 @@ struct Encoder {
             case QNN_SYSTEM_CONTEXT_BINARY_INFO_VERSION_3: describeBinary(info->contextBinaryInfoV3); break;
             default: throw std::runtime_error("Invalid QNN binary version");
         }
-        check(api.backendCreate(nullptr,nullptr,&backend)==QNN_SUCCESS, "HTP backend");
-        check(api.deviceCreate(nullptr,nullptr,&device)==QNN_SUCCESS, "HTP device");
         performanceMode();
         check(api.contextCreateFromBinary(backend,device,nullptr,buffer,length,&context,nullptr)==QNN_SUCCESS,
               "HTP context load");
@@ -176,6 +187,95 @@ struct Encoder {
         return status == QNN_SUCCESS && std::all_of(y,y+frames*512,[](float v){ return std::isfinite(v); });
     }
 };
+
+// Both a newly compiled context and an explicitly restored BIN must run on this HTP.
+void probeBinary(void* buffer, size_t size) {
+    auto probe = std::make_unique<Encoder>();
+    probe->open(buffer, size);
+    auto output = std::make_unique<float[]>(133*512);
+    float silence[560]{};
+    check(probe->run(silence, 1, -10000.f, output.get()), "HTP FP16 inference check");
+}
+
+// Only the digest-pinned model library in private app storage reaches this entry point.
+// Let the HTP device choose its architecture, SoC and VTCM size.
+void compileModel(const char* path, int fd) {
+    using namespace qnn_wrapper_api;
+    using Compose = ModelError_t (*)(Qnn_BackendHandle_t, QNN_INTERFACE_VER_TYPE,
+        Qnn_ContextHandle_t, const GraphConfigInfo_t**, uint32_t, GraphInfoPtr_t**,
+        uint32_t*, bool, QnnLog_Callback_t, QnnLog_Level_t);
+    using Release = ModelError_t (*)(GraphInfoPtr_t**, uint32_t);
+    std::unique_ptr<void,decltype(&dlclose)> lib(dlopen(path, RTLD_NOW | RTLD_LOCAL), dlclose);
+    if (!lib) throw std::runtime_error(dlerror());
+    auto compose = reinterpret_cast<Compose>(dlsym(lib.get(), "QnnModel_composeGraphs"));
+    auto release = reinterpret_cast<Release>(dlsym(lib.get(), "QnnModel_freeGraphsInfo"));
+    check(compose && release, "Missing QNN model symbols");
+    auto owner = std::make_unique<Encoder>();
+    owner->initialize();
+    auto& api = owner->api;
+    check(api.contextCreate(owner->backend, owner->device, nullptr, &owner->context) == QNN_SUCCESS,
+          "HTP context creation");
+    QnnHtpGraph_CustomConfig_t opt{};
+    opt.option = QNN_HTP_GRAPH_CONFIG_OPTION_OPTIMIZATION;
+    opt.optimizationOption = {QNN_HTP_GRAPH_OPTIMIZATION_TYPE_FINALIZE_OPTIMIZATION_FLAG, 3.f};
+    QnnGraph_Config_t config = QNN_GRAPH_CONFIG_INIT;
+    config.option = QNN_GRAPH_CONFIG_OPTION_CUSTOM;
+    config.customConfig = &opt;
+    const QnnGraph_Config_t* configs[] = {&config, nullptr};
+    char name[] = "funmask";
+    GraphConfigInfo_t settings{name, configs};
+    const GraphConfigInfo_t* graphs[] = {&settings};
+    GraphInfoPtr_t* info = nullptr;
+    uint32_t count = 0;
+    auto status = compose(owner->backend, api, owner->context, graphs, 1, &info, &count,
+                          false, nullptr, QNN_LOG_LEVEL_ERROR);
+    auto cleanup = [&](GraphInfoPtr_t* p) { release(&p, count); };
+    std::unique_ptr<GraphInfoPtr_t, decltype(cleanup)> guard(info, cleanup);
+    check(status == MODEL_NO_ERROR && count == 1 && info && info[0] && info[0]->graph &&
+          info[0]->graphName && !std::strcmp(info[0]->graphName, name), "HTP FP16 graph composition");
+    check(api.graphFinalize(info[0]->graph, nullptr, nullptr) == QNN_SUCCESS, "HTP FP16 graph finalize");
+
+    Qnn_ContextBinarySize_t size = 0, written = 0;
+    check(api.contextGetBinarySize(owner->context, &size) == QNN_SUCCESS &&
+          size > 0 && size <= INT32_MAX, "Invalid HTP context size");
+    // Reserve storage before touching the mapping so running out of space cannot cause SIGBUS.
+    check(posix_fallocate(fd, 0, size) == 0, "Cannot allocate HTP cache file");
+    void* buffer = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    check(buffer != MAP_FAILED, "Cannot map HTP cache file");
+    auto unmap = [size](void* p) { munmap(p, size); };
+    std::unique_ptr<void, decltype(unmap)> mapping(buffer, unmap);
+    check(api.contextGetBinary(owner->context, buffer, size, &written) == QNN_SUCCESS &&
+          written > 0 && written <= size, "HTP context export");
+    check(msync(buffer, written, MS_SYNC) == 0 && ftruncate(fd, written) == 0, "Cannot save HTP cache");
+    guard.reset();
+    owner.reset();
+    lib.reset();
+    probeBinary(buffer, written);
+}
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_subtitleedit_util_FunAsrQnnCompiler_validate(
+        JNIEnv* env, jobject, jobject bytes) {
+    try {
+        void* buffer = env->GetDirectBufferAddress(bytes);
+        const auto size = env->GetDirectBufferCapacity(bytes);
+        check(buffer && size > 0 && size <= INT32_MAX, "Invalid HTP context buffer");
+        probeBinary(buffer, static_cast<size_t>(size));
+    } catch (const std::exception& e) {
+        env->ThrowNew(env->FindClass("java/io/IOException"), e.what());
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_subtitleedit_util_FunAsrQnnCompiler_compile(
+        JNIEnv* env, jobject, jstring path, jint fd) {
+    const char* source = env->GetStringUTFChars(path, nullptr);
+    if (!source) return;
+    try {
+        compileModel(source, fd);
+    } catch (const std::exception& e) {
+        env->ThrowNew(env->FindClass("java/io/IOException"), e.what());
+    }
+    env->ReleaseStringUTFChars(path, source);
 }
 
 #define EXPORT extern "C" __attribute__((visibility("default")))

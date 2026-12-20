@@ -12,6 +12,7 @@ case "$(uname -s)" in
 esac
 "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$host/bin/clang++" \
     --target=aarch64-linux-android26 -std=c++17 -fPIC -O3 -shared -fvisibility=hidden \
-    -static-libstdc++ -I"$QNN_SDK_ROOT/include/QNN" native/funasr/qnn_encoder.cpp -ldl \
+    -static-libstdc++ -I"$QNN_SDK_ROOT/include/QNN" -I"$QNN_SDK_ROOT/share/QNN/converter/jni" \
+    native/funasr/qnn_encoder.cpp -ldl \
     -Wl,--gc-sections,-z,defs,-z,max-page-size=16384,--strip-all,-soname,libsubtitleedit_funasr_qnn.so \
     -o app/src/qnn/jniLibs/arm64-v8a/libsubtitleedit_funasr_qnn.so

@@ -1,7 +1,6 @@
 package com.subtitleedit.util
 
 import android.content.Context
-import android.net.Uri
 import android.os.Build
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import java.io.File
@@ -9,17 +8,11 @@ import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 
 internal class FunAsrNpuContext(val option: FunAsrNpu, val bytes: ByteBuffer)
 
+/** The two fixed BIN files are retained only for existing SM8650 selections and manual imports. */
 internal enum class FunAsrNpu(
     val id: String,
     val label: String,
@@ -33,93 +26,121 @@ internal enum class FunAsrNpu(
     W8A16("npu-8s-w8a16", "W8A16", "encoder8_wmask.bin", 242049024L,
         "546f605e8a76e8319e46d4bb276ad70bd44a4cbf0c315715c628665cd8e0147a", -120f);
 
-    val url get() = "$RELEASES/download/$TAG/$filename"
     val directoryName get() = "funasr-nano-$TAG-$id"
     val displayName get() = "$label 8 秒" + if (this == FP16) "（推荐）" else ""
-    val sizeLabel get() = "约 ${(size + 524288L) / 1048576L} MiB"
 
     fun file(root: File) = File(File(root, directoryName), filename)
     fun present(file: File) = file.isFile && file.canRead() && file.length() == size
-    private suspend fun verified(file: File) = present(file) && FunAsrNanoModel.sha256(file) == sha256
-
-    suspend fun install(root: File, progress: (ModelDownloader.Progress) -> Unit): File =
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                val target = file(root)
-                val dir = requireNotNull(target.parentFile)
-                check(dir.isDirectory || dir.mkdirs()) { "无法创建 NPU 模型目录" }
-                progress(ModelDownloader.Progress("正在校验 Fun-ASR-Nano NPU $label"))
-                if (!verified(target)) {
-                    FunAsrNanoModel.downloader.download(
-                        url, target, "正在下载 Fun-ASR-Nano NPU $label", progress, size, ::verified
-                    )
-                }
-                target
-            }
-        }
-
-    // Check the mapping consumed by QNN, including after a backup restore or external file change.
-    fun map(context: Context, file: File): ByteBuffer {
-        check(supportedDevice() && QnnRuntimeAvailability.isAvailable(context)) { "需要 SM8650 和 QNN 版" }
-        check(present(file)) { "Fun-ASR-Nano NPU 编码器文件不完整" }
-        val bytes = FileInputStream(file).channel.use { it.map(FileChannel.MapMode.READ_ONLY, 0L, size) }
-        val digest = MessageDigest.getInstance("SHA-256")
-        digest.update(bytes.duplicate())
-        check(digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) } == sha256) {
-            "Fun-ASR-Nano NPU 编码器校验失败"
-        }
-        val dir = QnnRuntimeAvailability.prepareAdspLibraryDir(context)
-        OfflineRecognizer.prependAdspLibraryPath(dir.absolutePath)
-        QnnRuntimeAvailability.keepHtpRuntimeLoaded()
-        return bytes
-    }
 
     companion object {
         const val SECONDS = 8
+        // Keep the original release URL. Its model library now targets Android arm64.
         private const val TAG = "qnn-sm8650-v1.0.0"
         private const val RELEASES = "https://github.com/nihaina/funasr-nano-with-ctc/releases"
         const val RELEASE_URL = "$RELEASES/tag/$TAG"
-        private val mutex = Mutex()
+        const val MODEL_NAME = "libfunasr_encoder_fp16.so"
+        const val MODEL_URL = "$RELEASES/download/$TAG/$MODEL_NAME"
+        const val MODEL_SIZE = 881097624L
+        const val MODEL_SHA256 = "7b36c7055d9d9fb34d936a48b26542b34a88e5702aa95d03472338b63cf831d1"
 
-        fun fromId(id: String?) = entries.firstOrNull { it.id == id }
-        fun fromFile(file: File) = entries.firstOrNull { it.filename == file.name && it.present(file) }
-        fun supportedDevice() = Build.VERSION.SDK_INT >= 31 && "arm64-v8a" in Build.SUPPORTED_ABIS &&
+        fun supportedDevice() = "arm64-v8a" in Build.SUPPORTED_ABIS
+        fun supportsLegacyBin() = Build.VERSION.SDK_INT >= 31 &&
             Build.SOC_MODEL.substringBefore('-').equals("SM8650", ignoreCase = true)
 
-        suspend fun importFile(context: Context, uri: Uri, root: File): File = withContext(Dispatchers.IO) {
-            mutex.withLock {
-                check(root.isDirectory || root.mkdirs()) { "无法创建模型目录" }
-                val staging = File.createTempFile(".funasr-npu-", ".part", root)
-                try {
-                    val stream = PickedUriAccess.file(uri)?.inputStream() ?: context.contentResolver.openInputStream(uri)
-                    checkNotNull(stream) { "无法读取 NPU 编码器" }.use { input ->
-                        staging.outputStream().use { out ->
-                            val buf = ByteArray(1024 * 1024)
-                            var total = 0L
-                            val limit = entries.maxOf { it.size }
-                            while (true) {
-                                currentCoroutineContext().ensureActive()
-                                val count = input.read(buf)
-                                if (count < 0) break
-                                total += count
-                                check(total <= limit) { "NPU 编码器文件过大" }
-                                out.write(buf, 0, count)
-                            }
-                            out.fd.sync()
-                        }
-                    }
-                    val option = entries.firstOrNull { it.verified(staging) }
-                        ?: error("请选择已发布的 SM8650 8 秒 FP16 或 W8A16 编码器，文件校验失败")
-                    val target = option.file(root)
-                    val directory = requireNotNull(target.parentFile)
-                    check(directory.isDirectory || directory.mkdirs()) { "无法创建 NPU 模型目录" }
-                    currentCoroutineContext().ensureActive()
-                    Files.move(staging.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                    target
-                } finally {
-                    staging.delete()
-                }
+        fun fromFile(context: Context, file: File): FunAsrNpu? {
+            if (FunAsrNpuCache.forDevice(context).digest(file) != null) return FP16
+            if (!supportsLegacyBin()) return null
+            return entries.firstOrNull { it.filename == file.name && it.present(file) }
+        }
+
+        fun prepareRuntime(context: Context) {
+            check(supportedDevice() && QnnRuntimeAvailability.isAvailable(context)) { "请安装 arm64 QNN 版" }
+            val dir = QnnRuntimeAvailability.prepareAdspLibraryDir(context)
+            OfflineRecognizer.prependAdspLibraryPath(dir.absolutePath)
+            QnnRuntimeAvailability.keepHtpRuntimeLoaded()
+        }
+
+        // Validate the exact mapping passed to QNN, even when the path came from a backup.
+        fun open(context: Context, file: File): FunAsrNpuContext {
+            val option = checkNotNull(fromFile(context, file)) { "请在本机重新导入 NPU 编码器" }
+            val expected = FunAsrNpuCache.forDevice(context).digest(file) ?: option.sha256
+            val bytes = verifiedMapping(file, expected)
+            prepareRuntime(context)
+            return FunAsrNpuContext(option, bytes)
+        }
+
+        fun verifiedMapping(file: File, expected: String): ByteBuffer {
+            val bytes = FileInputStream(file).channel.use {
+                it.map(FileChannel.MapMode.READ_ONLY, 0L, it.size())
             }
+            val digest = MessageDigest.getInstance("SHA-256")
+            digest.update(bytes.duplicate())
+            check(digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) } == expected) {
+                "Fun-ASR-Nano NPU 编码器校验失败"
+            }
+            return bytes
+        }
+    }
+}
+
+/** Local compiler output and explicitly restored exports share the same private cache. */
+internal class FunAsrNpuCache(filesDir: File, device: String) {
+    val root = File(filesDir, "models/funasr-qnn")
+    private val key = MessageDigest.getInstance("SHA-256").digest(device.encodeToByteArray())
+        .take(12).joinToString("") { "%02x".format(it.toInt() and 255) }
+    val directory = File(root, "$version-$key")
+    private val exportPrefix = "funasr-${directory.name}-"
+
+    fun target(size: Long, digest: String) = File(directory, "encoder8-$size-$digest.bin")
+
+    fun digest(file: File): String? {
+        val match = binaryName.matchEntire(file.name) ?: return null
+        if (file.parentFile != directory || !file.isFile || !file.canRead() ||
+            Files.isSymbolicLink(file.toPath()) || Files.isSymbolicLink(directory.toPath()) ||
+            Files.isSymbolicLink(root.toPath())) return null
+        val length = file.length()
+        if (length != match.groupValues[1].toLong() || length !in 1..Int.MAX_VALUE.toLong()) return null
+        return match.groupValues[2]
+    }
+
+    fun installed(): File? = directory.listFiles()?.firstOrNull { digest(it) != null }
+
+    // Keep the raw BIN usable on its own, including through a single-document picker.
+    fun exportName(file: File): String {
+        requireNotNull(digest(file)) { "本机 NPU 编码器不完整" }
+        return exportPrefix + file.name
+    }
+
+    fun restoreDigest(name: String, size: Long): String? {
+        if (!name.startsWith(exportPrefix) || size !in 1..Int.MAX_VALUE.toLong()) return null
+        val match = binaryName.matchEntire(name.removePrefix(exportPrefix)) ?: return null
+        return match.groupValues[2].takeIf { match.groupValues[1] == size.toString() }
+    }
+
+    fun exportedFile(folder: File): File? = findExport(folder)?.takeIf {
+        restoreDigest(it.name, it.length()) != null
+    }
+
+    fun managedDirectories(): List<File> = root.listFiles().orEmpty().filter { dir ->
+        dir.isDirectory && !Files.isSymbolicLink(dir.toPath()) &&
+            dir.listFiles().orEmpty().any { it.isFile && binaryName.matches(it.name) }
+    }
+
+    companion object {
+        private val version = "${QnnRuntimeAvailability.VERSION}-${FunAsrNpu.MODEL_SHA256.take(16)}"
+        private val binaryName = Regex("""encoder8-([0-9]{1,10})-([a-f0-9]{64})\.bin""")
+        private val exportName = Regex("""funasr-${Regex.escape(version)}-[a-f0-9]{24}-${binaryName.pattern}""")
+
+        // Directory migration can preserve exports even when this device cannot load them.
+        fun findExport(folder: File): File? = folder.listFiles().orEmpty().singleOrNull { file ->
+            val match = exportName.matchEntire(file.name) ?: return@singleOrNull false
+            file.isFile && !Files.isSymbolicLink(file.toPath()) &&
+                file.length() in 1..Int.MAX_VALUE.toLong() && file.length().toString() == match.groupValues[1]
+        }
+
+        fun forDevice(context: Context): FunAsrNpuCache {
+            val soc = if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else Build.BOARD
+            return FunAsrNpuCache(context.filesDir, "$soc/${Build.HARDWARE}/${Build.DEVICE}")
         }
     }
 }

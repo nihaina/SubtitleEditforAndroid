@@ -114,6 +114,10 @@ object SettingsBackupManager {
             if (invalid) {
                 // Don't mix a new encoder with old weights or tokens after a failed import.
                 group.forEach { if (restored.remove(it) != null) skippedPaths++ }
+                if ("funasr_nano_npu_path" in group && restored["funasr_nano_npu_enabled"] == true) {
+                    restored.remove("funasr_nano_npu_enabled")
+                    skippedSettings++
+                }
                 if ("vad_model_path" in group && restored["vad_use_built_in_model"] == false) {
                     restored.remove("vad_use_built_in_model")
                     skippedSettings++
@@ -243,7 +247,7 @@ object SettingsBackupManager {
         }
         val file = local ?: resolveLocalDocumentReference(value) ?: return null
         val valid = when {
-            key == "funasr_nano_npu_path" -> FunAsrNpu.fromFile(file) != null
+            key == "funasr_nano_npu_path" -> FunAsrNpu.fromFile(context, file) != null
             key == "funasr_nano_model_path" -> FunAsrNanoModel.isComplete(file)
             tokenizer -> QwenHuggingFaceTokenizer.hasRequiredFiles(file)
             key == "qwen3_forced_aligner_path" -> Qwen3ForcedAlignerModelFiles.isConfigured(file, context.filesDir)

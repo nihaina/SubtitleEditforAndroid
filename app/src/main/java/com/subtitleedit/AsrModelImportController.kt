@@ -20,6 +20,7 @@ import com.subtitleedit.usecase.DownloadAsrModelUseCase
 import com.subtitleedit.util.InternalModelExport
 import com.subtitleedit.util.FunAsrNanoModel
 import com.subtitleedit.util.FunAsrNpu
+import com.subtitleedit.util.FunAsrNpuImporter
 import com.subtitleedit.util.ModelDownloader
 import com.subtitleedit.util.ModelDirectoryManager
 import com.subtitleedit.util.QnnRuntimeAvailability
@@ -123,7 +124,9 @@ internal class AsrModelImportController(
         setAsrModelActionsEnabled(false)
         modelDownloadJob = host.scope.launch {
             try {
-                val file = FunAsrNpu.importFile(context, uri, modelRepository.modelsDirectory())
+                val file = FunAsrNpuImporter(context).importFile(uri, modelRepository.modelsDirectory()) {
+                    updateProgressDialog(token, it)
+                }
                 settingsManager.setFunAsrNpuPath(Uri.fromFile(file).toString())
                 loadModelPaths()
                 updateAsrModelUi()
@@ -312,7 +315,7 @@ internal class AsrModelImportController(
             val option = FunAsrNpu.FP16
             showMessageDialog(
                 title = "Fun-ASR-Nano NPU ${option.displayName}",
-                message = host.text(R.string.model_mgmt_funasr_npu_download, option.sizeLabel, downloadLocation(option.directoryName)),
+                message = host.text(R.string.model_mgmt_funasr_npu_download),
                 confirmLabel = host.text(R.string.model_mgmt_download_and_import),
                 dismissLabel = host.text(R.string.cancel),
                 onConfirm = {
@@ -1397,7 +1400,9 @@ internal class AsrModelImportController(
         val qwen3Asr = isQwen3Asr()
         val funAsrNano = modelType == SettingsManager.ASR_MODEL_FUNASR_NANO
         val funAsrNpu = isFunAsrNpu()
-        val selectedNpu = if (funAsrNpu) localFile(settingsManager.getFunAsrNpuPath())?.let(FunAsrNpu::fromFile) else null
+        val selectedNpu = if (funAsrNpu) localFile(settingsManager.getFunAsrNpuPath())?.let {
+            FunAsrNpu.fromFile(context, it)
+        } else null
         val hasSelectedTokenizer = tokensPath.isNotBlank() &&
             (!qwen3Asr || tokensPath == settingsManager.getSelectedQwen3AsrTokenizerPath())
         val hasSelectedModel = if (funAsrNpu) selectedNpu != null && encoderPath.isNotBlank()
@@ -1538,7 +1543,7 @@ internal class AsrModelImportController(
         var restored = false
         if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
             val binary = localFile(settingsManager.getFunAsrNpuPath())
-            if (binary != null && FunAsrNpu.fromFile(binary) == null) {
+            if (binary != null && FunAsrNpu.supportsLegacyBin() && FunAsrNpu.fromFile(context, binary) == null) {
                 val option = FunAsrNpu.entries.firstOrNull { it.filename == binary.name }
                 val moved = option?.file(modelsRoot)
                 if (moved != null && option.present(moved)) {
@@ -1565,7 +1570,7 @@ internal class AsrModelImportController(
                 currentTokens?.isFile != true || currentTokens.length() == 0L
             ) {
                 val selectedDuration = settingsManager.getSenseVoiceNpuDurationSeconds()
-                val kinds = InternalModelExport.Kind.entries.sortedBy { it.durationSeconds != selectedDuration }
+                val kinds = InternalModelExport.senseVoiceKinds.sortedBy { it.durationSeconds != selectedDuration }
                 val importer = SenseVoiceNpuModelImporter(context, context.contentResolver)
                 val internalModel = kinds.firstNotNullOfOrNull { kind ->
                     importer.findInstalledModel(kind.durationSeconds)?.let { it.durationSeconds to (it.contextBinary to it.tokens) }

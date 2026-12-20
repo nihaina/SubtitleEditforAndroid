@@ -172,6 +172,7 @@ class DownloadAsrModelUseCaseTest {
                     tokens = modelFile("tokens.txt")
                 ))
             },
+            prepareFunAsrNpu = { modelFile("encoder8.bin") },
             selectModel = { selected.add(it) }
         )
 

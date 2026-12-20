@@ -207,7 +207,7 @@ object ModelDownloader {
             "sherpa-onnx-qnn-8-seconds-sense-voice-zh-en-ja-ko-yue-2024-07-17-int8-android-aarch64",
         url =
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models-qnn/sherpa-onnx-qnn-8-seconds-sense-voice-zh-en-ja-ko-yue-2024-07-17-int8-android-aarch64.tar.bz2",
-        sizeLabel = "约 154 MB",
+        sizeLabel = "约 228 MB",
         durationSeconds = 8
     )
 

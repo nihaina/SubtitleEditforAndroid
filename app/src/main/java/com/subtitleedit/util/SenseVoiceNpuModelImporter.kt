@@ -258,7 +258,7 @@ class SenseVoiceNpuModelImporter(
         private const val MODEL_KEY_LENGTH = 16
         private const val IMPORT_DIRECTORY = "sensevoice-qnn-import"
         private const val MANAGED_MODELS_DIRECTORY = "models/sensevoice-qnn"
-        internal const val QNN_RUNTIME_VERSION = "2.40.0.251030"
+        internal const val QNN_RUNTIME_VERSION = QnnRuntimeAvailability.VERSION
         private const val MODEL_LIBRARY_NAME = "libmodel.so"
         private const val TOKENS_FILE_NAME = "tokens.txt"
         private const val CONTEXT_BINARY_NAME = "model.bin"
