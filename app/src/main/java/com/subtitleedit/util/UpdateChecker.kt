@@ -18,10 +18,13 @@ import java.util.concurrent.TimeUnit
 
 object UpdateChecker {
 
-    private const val VERSION_URL =
-        "https://nihaina.github.io/SubtitleEditforAndroid/version.json"
     private const val API_VERSION_URL =
         "https://api.github.com/repositories/1169511048/contents/docs/version.json"
+    private val versionUrls = listOf(
+        "https://nihaina.github.io/SubtitleEditforAndroid/version.json",
+        "https://nihaina.github.io/TsumugiSub/version.json",
+        API_VERSION_URL
+    )
     private const val ORIGINAL_RELEASES_URL =
         "https://github.com/nihaina/SubtitleEditforAndroid/releases/latest"
 
@@ -66,16 +69,19 @@ object UpdateChecker {
     }
 
     internal suspend fun checkResult(currentVersionCode: Long, client: OkHttpClient): CheckResult {
-        val primary = checkSource(currentVersionCode, client, useApi = false)
-        if (primary != CheckResult.Failure) return primary
-        currentCoroutineContext().ensureActive()
-        return checkSource(currentVersionCode, client, useApi = true)
+        for (url in versionUrls) {
+            currentCoroutineContext().ensureActive()
+            val result = checkSource(currentVersionCode, client, url)
+            if (result != CheckResult.Failure) return result
+        }
+        return CheckResult.Failure
     }
 
-    private fun checkSource(currentVersionCode: Long, client: OkHttpClient, useApi: Boolean): CheckResult {
+    private fun checkSource(currentVersionCode: Long, client: OkHttpClient, url: String): CheckResult {
         return try {
+            val useApi = url == API_VERSION_URL
             val request = Request.Builder()
-                .url(if (useApi) API_VERSION_URL else VERSION_URL)
+                .url(url)
                 .header("Accept", if (useApi) "application/vnd.github+json" else "application/json")
                 .header("User-Agent", "SubtitleEdit-Android")
                 .build()

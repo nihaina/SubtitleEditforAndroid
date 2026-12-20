@@ -17,6 +17,7 @@ import java.util.Base64
 
 class UpdateCheckerTest {
     private val pages = "https://nihaina.github.io/SubtitleEditforAndroid/version.json"
+    private val renamedPages = "https://nihaina.github.io/TsumugiSub/version.json"
     private val api = "https://api.github.com/repositories/1169511048/contents/docs/version.json"
     private val original = "https://github.com/nihaina/SubtitleEditforAndroid/releases/latest"
     private val requests = mutableListOf<Request>()
@@ -29,7 +30,7 @@ class UpdateCheckerTest {
     }
 
     @Test
-    fun sameOrOlderVersionDoesNotTriggerApi() {
+    fun sameOrOlderVersionDoesNotTriggerFallback() {
         for (code in listOf(19, 18)) {
             assertEquals(CheckResult.UpToDate, check { 200 to """{"versionCode":$code}""" })
         }
@@ -37,11 +38,32 @@ class UpdateCheckerTest {
     }
 
     @Test
+    fun missingOriginalPagesUsesRenamedPagesWithoutApi() {
+        val download = "https://github.com/nihaina/TsumugiSub/releases/latest"
+        val result = check { url ->
+            if (url == pages) 404 to "" else 200 to version(download)
+        }
+        assertEquals(listOf(pages, renamedPages), requests.map { it.url.toString() })
+        assertEquals("application/json", requests.last().header("Accept"))
+        assertEquals(download, (result as CheckResult.UpdateAvailable).update.downloadUrl)
+    }
+
+    @Test
+    fun originalTimeoutAndRenamedPagesUpToDateSkipApi() {
+        val result = check { url ->
+            if (url == pages) throw SocketTimeoutException()
+            200 to """{"versionCode":19}"""
+        }
+        assertEquals(CheckResult.UpToDate, result)
+        assertEquals(listOf(pages, renamedPages), requests.map { it.url.toString() })
+    }
+
+    @Test
     fun missingPagesUsesRepositoryIdAndRenamedReleaseLink() {
         val result = check { url ->
-            if (url == pages) 404 to "" else 200 to contents(version())
+            if (url == api) 200 to contents(version()) else 404 to ""
         }
-        assertEquals(listOf(pages, api), requests.map { it.url.toString() })
+        assertEquals(listOf(pages, renamedPages, api), requests.map { it.url.toString() })
         assertEquals("application/vnd.github+json", requests.last().header("Accept"))
         assertEquals(
             UpdateChecker.UpdateInfo(20, "1.3.0", "https://github.com/nihaina/NewName/releases/latest", "修复问题", true),
@@ -52,30 +74,30 @@ class UpdateCheckerTest {
     @Test
     fun timeoutCanFallBackToUpToDate() {
         val result = check { url ->
-            if (url == pages) throw SocketTimeoutException()
+            if (url != api) throw SocketTimeoutException()
             200 to contents("""{"versionCode":19}""")
         }
         assertEquals(CheckResult.UpToDate, result)
-        assertEquals(listOf(pages, api), requests.map { it.url.toString() })
+        assertEquals(listOf(pages, renamedPages, api), requests.map { it.url.toString() })
     }
 
     @Test
     fun invalidPagesResponseFallsBackAndKeepsCustomDownloadLink() {
         val custom = "https://example.org/app.apk"
         val result = check { url ->
-            if (url == pages) 200 to "<html>error</html>" else 200 to contents(version(custom))
+            if (url == api) 200 to contents(version(custom)) else 200 to "<html>error</html>"
         }
         assertEquals(custom, (result as CheckResult.UpdateAvailable).update.downloadUrl)
-        assertEquals(listOf(pages, api), requests.map { it.url.toString() })
+        assertEquals(listOf(pages, renamedPages, api), requests.map { it.url.toString() })
     }
 
     @Test
     fun incompleteUpdateAndRateLimitedApiReturnFailure() {
         val result = check { url ->
-            if (url == pages) 200 to """{"versionCode":20}""" else 403 to ""
+            if (url == api) 403 to "" else 200 to """{"versionCode":20}"""
         }
         assertEquals(CheckResult.Failure, result)
-        assertEquals(listOf(pages, api), requests.map { it.url.toString() })
+        assertEquals(listOf(pages, renamedPages, api), requests.map { it.url.toString() })
     }
 
     @Test
@@ -84,6 +106,16 @@ class UpdateCheckerTest {
             check { throw CancellationException() }
         }
         assertEquals(listOf(pages), requests.map { it.url.toString() })
+    }
+
+    @Test
+    fun cancellationOnRenamedPagesDoesNotStartApi() {
+        assertThrows(CancellationException::class.java) {
+            check { url ->
+                if (url == pages) 404 to "" else throw CancellationException()
+            }
+        }
+        assertEquals(listOf(pages, renamedPages), requests.map { it.url.toString() })
     }
 
     private fun version(url: String = original) = """
