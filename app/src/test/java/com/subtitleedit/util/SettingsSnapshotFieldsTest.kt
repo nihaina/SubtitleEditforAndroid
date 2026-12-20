@@ -1,8 +1,7 @@
 package com.subtitleedit.util
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SettingsSnapshotFieldsTest {
@@ -13,20 +12,20 @@ class SettingsSnapshotFieldsTest {
             field<String>("model_path", { null })
         }
         assertEquals(mapOf("enabled" to true, "threads" to 4), fields.export())
-        assertTrue(fields.accepts("model_path", "/test"))
-        assertTrue(fields.accepts("threads", 8))
-        assertFalse(fields.accepts("threads", 9))
-        assertFalse(fields.accepts("threads", 1.0f))
-        assertFalse(fields.accepts("enabled", "false"))
-        assertFalse(fields.accepts("ai_api_key", "example"))
+        assertNull(fields.rejection("model_path", "/test"))
+        assertNull(fields.rejection("threads", 8))
+        assertEquals(RestoreSkipReason.VALUE, fields.rejection("threads", 9))
+        assertEquals(RestoreSkipReason.TYPE, fields.rejection("threads", 1.0f))
+        assertEquals(RestoreSkipReason.TYPE, fields.rejection("enabled", "false"))
+        assertEquals(RestoreSkipReason.UNKNOWN, fields.rejection("ai_api_key", "example"))
     }
 
     @Test fun validatingAnImportDoesNotReadTheDestination() {
         val fields = SettingsSnapshotFields().apply {
             field<Float>("score", { error("Do not read the old preference during restore") })
         }
-        assertFalse(fields.accepts("score", Float.NaN))
-        assertFalse(fields.accepts("score", Float.POSITIVE_INFINITY))
-        assertTrue(fields.accepts("score", 1.2f))
+        assertEquals(RestoreSkipReason.VALUE, fields.rejection("score", Float.NaN))
+        assertEquals(RestoreSkipReason.VALUE, fields.rejection("score", Float.POSITIVE_INFINITY))
+        assertNull(fields.rejection("score", 1.2f))
     }
 }

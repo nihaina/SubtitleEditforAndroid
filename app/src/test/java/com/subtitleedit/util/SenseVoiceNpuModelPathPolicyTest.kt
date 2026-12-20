@@ -18,6 +18,39 @@ class SenseVoiceNpuModelPathPolicyTest {
     }
 
     @Test
+    fun relocatedCatalogPairsRequireTheRequestedDurationAndBothFiles() {
+        val root = Files.createTempDirectory("sensevoice-backup-spec").toFile()
+        try {
+            val managed = root.resolve("managed").apply { mkdirs() }
+            val models = root.resolve("models").apply { mkdirs() }
+            fun recover(source: java.io.File, file: String, duration: Int) =
+                SenseVoiceNpuModelPathPolicy.relocateBackupPair(source.resolve(file), source.resolve("tokens.txt"),
+                    duration, managed, models)
+            for (option in ModelDownloader.SENSEVOICE_NPU_MODELS) {
+                val seconds = requireNotNull(option.durationSeconds)
+                val source = root.resolve("old/${option.directoryName}")
+                val kind = InternalModelExport.senseVoiceKinds.single { it.durationSeconds == seconds }
+                val installed = managed.resolve("${seconds}s-0123456789abcdef").apply { mkdirs() }
+                val binary = installed.resolve("model.bin").apply { writeText("context") }
+                val tokens = installed.resolve("tokens.txt").apply { writeText("tokens") }
+                assertTrue(recover(source, "libmodel.so", seconds)?.model == binary)
+                val exportedName = root.resolve("old/${kind.directoryName}")
+                assertTrue(recover(exportedName, "model.bin", seconds)?.tokens == tokens)
+                assertTrue(recover(root.resolve("my-${seconds}s-model"), "model.bin", seconds) == null)
+                assertTrue(recover(source, "libmodel.so", if (seconds == 5) 8 else 5) == null)
+                val export = InternalModelExport.directory(models, kind).apply { mkdirs() }
+                val exportedBinary = export.resolve("model.bin").apply { writeText("export") }
+                export.resolve("tokens.txt").writeText("tokens")
+                assertTrue(recover(exportedName, "model.bin", seconds)?.model == exportedBinary)
+                require(export.resolve("tokens.txt").delete() && tokens.delete())
+                assertTrue(recover(exportedName, "model.bin", seconds) == null)
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun contextBinarySelectionRecognizesFileAndContentPaths() {
         assertTrue(
             SenseVoiceNpuModelPathPolicy.isContextBinarySelection(

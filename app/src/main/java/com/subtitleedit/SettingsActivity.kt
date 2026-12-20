@@ -36,6 +36,7 @@ class SettingsActivity : AppComposeActivity() {
         setContent {
             val state by viewModel.state.collectAsState()
             SubtitleEditComposeTheme {
+                com.subtitleedit.ui.settings.RestoreDetailsDialog(viewModel.restoreIssues, viewModel::dismissRestoreIssues)
                 SettingsScreen(
                     state = state,
                     encodings = FileUtils.SUPPORTED_ENCODINGS,

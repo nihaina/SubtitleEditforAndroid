@@ -3,6 +3,7 @@ package com.subtitleedit.player
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Color
+import com.subtitleedit.util.RestoreSkipReason
 import com.subtitleedit.util.SettingsSnapshotStore
 import com.subtitleedit.util.restoreSettingsSnapshot
 import kotlinx.coroutines.channels.awaitClose
@@ -486,7 +487,7 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
         ) + videoSwipeSettings.toSnapshot()
     }
 
-    override fun restoreSettingsSnapshot(values: Map<String, Any>): Int {
+    override fun restoreSettingsSnapshot(values: Map<String, Any>, onSkip: (String, RestoreSkipReason) -> Unit): Int {
         val normalized = values.toMutableMap()
         val legacyMargin = legacyLeftMargin(normalized.remove(KEY_FLOATING_SUB_ALIGNMENT) as? String)
         if (values[KEY_FLOATING_SUB_LEFT_MARGIN] !is Int && legacyMargin != null) {
@@ -503,12 +504,13 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
                 normalized.remove(key)
                 if (value == UNSET_FLOAT) remove += key else {
                     skipped++
+                    onSkip(key, RestoreSkipReason.VALUE)
                     continue
                 }
             }
             if (key == KEY_FLOATING_SUB_POSITION_Y) remove += KEY_FLOATING_SUB_POSITION_X
         }
-        return skipped + prefs.restoreSettingsSnapshot(normalized, exportSettingsSnapshot(), remove) { key, value ->
+        return skipped + prefs.restoreSettingsSnapshot(normalized, exportSettingsSnapshot(), remove, onSkip) { key, value ->
             when (key) {
                 KEY_MODE -> PlayerPlayMode.entries.any { it.name == value }
                 KEY_EQ_PRESETS -> value is String && EqualizerPresetJson.decode(value) != null

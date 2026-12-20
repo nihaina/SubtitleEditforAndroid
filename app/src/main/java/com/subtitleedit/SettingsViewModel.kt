@@ -1,5 +1,9 @@
 package com.subtitleedit
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.subtitleedit.util.RestoreIssue
 import android.app.Application
 import android.net.Uri
 import com.subtitleedit.player.PlayerPreferences
@@ -24,6 +28,11 @@ import java.util.Locale
 internal class SettingsViewModel(
     application: Application
 ) : AppViewModel<SettingsPageState, Nothing>(application, SettingsPageState()) {
+    var restoreIssues by mutableStateOf(emptyList<RestoreIssue>())
+        private set
+
+    fun dismissRestoreIssues() { restoreIssues = emptyList() }
+
     private val settingsManager = SettingsManager.getInstance(application)
     private val playerPreferences = PlayerPreferences.getInstance(application)
 
@@ -115,12 +124,9 @@ internal class SettingsViewModel(
     fun restoreBackup(uri: Uri) {
         viewModelScope.launch {
             runCatching { SettingsBackupManager.restoreFrom(app, uri) }.onSuccess { result ->
+                restoreIssues = result.issues
                 refreshAfterSettingsChange()
-                if (result.skippedCount > 0) {
-                    toast(R.string.settings_restore_success_skipped, result.skippedCount)
-                } else {
-                    toast(R.string.settings_restore_success)
-                }
+                if (result.issues.isEmpty()) toast(R.string.settings_restore_success)
             }.onFailure { toast(R.string.settings_backup_invalid) }
         }
     }

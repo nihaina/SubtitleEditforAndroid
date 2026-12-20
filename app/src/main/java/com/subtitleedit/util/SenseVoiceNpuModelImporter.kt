@@ -237,8 +237,7 @@ class SenseVoiceNpuModelImporter(
         }
     }
 
-    private fun managedModelsRoot(): File =
-        File(context.filesDir, "$MANAGED_MODELS_DIRECTORY/$QNN_RUNTIME_VERSION")
+    private fun managedModelsRoot(): File = managedModelsRoot(context)
 
     private fun fileFromUri(uriString: String): File? {
         if (uriString.isBlank()) return null
@@ -251,6 +250,9 @@ class SenseVoiceNpuModelImporter(
     }
 
     companion object {
+        internal fun managedModelsRoot(context: Context): File =
+            File(context.filesDir, "$MANAGED_MODELS_DIRECTORY/$QNN_RUNTIME_VERSION")
+
         private const val SAMPLE_RATE = 16000
         private const val FEATURE_DIM = 80
         private const val COPY_BUFFER_SIZE = 1024 * 1024

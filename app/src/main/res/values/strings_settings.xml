@@ -38,4 +38,24 @@
     <string name="settings_backup_warning_title">备份配置</string>
     <string name="settings_backup_warning_message">备份文件包含所有设置、AI 配置（包括 API Key）、模型和软件目录路径、常用目录及输出目录。API Key 将以明文写入 JSON，请妥善保管。是否继续备份？</string>
     <string name="settings_backup_continue">继续备份</string>
+    <string name="settings_restore_details_title">还原结果：已跳过 %1$d 项</string>
+    <string name="settings_restore_details_help">下面列出未还原的项目和原因，其他有效项目已按备份处理。</string>
+    <string name="restore_reason_unknown">当前版本不认识这个项目。</string>
+    <string name="restore_reason_bad_entry">备份条目格式不正确，缺少类型或内容。</string>
+    <string name="restore_reason_unsupported_type">当前版本无法读取该备份数据类型。</string>
+    <string name="restore_reason_type">数据类型不符合此项要求。</string>
+    <string name="restore_reason_value">该值不在此项支持的范围或选项内。</string>
+    <string name="restore_reason_custom_providers">自定义服务商列表格式无效。</string>
+    <string name="restore_reason_directory">本机无法定位这个目录，或目录不可读写。</string>
+    <string name="restore_reason_missing">本机找不到引用的文件或目录。</string>
+    <string name="restore_reason_permission">本应用没有操作此文件或目录所需的访问权限。</string>
+    <string name="restore_reason_file">需要可读取的非空模型文件。</string>
+    <string name="restore_reason_uri">文档引用无法读取或无法解析为本机路径。</string>
+    <string name="restore_reason_npu">模型不是本机可用的 FunASR NPU 缓存。</string>
+    <string name="restore_reason_components">模型缺少必需组件或组件格式不符合要求。</string>
+    <string name="restore_reason_group">同组有模型组件未能恢复；为避免混用新旧模型，整组保留原配置。</string>
+    <string name="restore_reason_dependency">依赖的模型未能恢复，因此保留原设置。</string>
+    <string name="restore_reason_favorite">收藏的目录在本机不存在、不是目录或不可读。</string>
+    <string name="restore_reason_provider">本机没有这个 AI 服务商，无法匹配其凭据。</string>
+    <string name="restore_reason_empty_key">密钥缺失、为空或不是文本。</string>
 </resources>

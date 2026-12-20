@@ -705,3 +705,31 @@ private fun <T> ChoiceDialog(
         },
     )
 }
+
+
+/** A single acknowledgement for the whole restore, even when many items were skipped. */
+@Composable
+internal fun RestoreDetailsDialog(issues: List<com.subtitleedit.util.RestoreIssue>, onDismiss: () -> Unit) {
+    if (issues.isEmpty()) return
+    AppDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.settings_restore_details_title, issues.size)) },
+        text = {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item { Text(stringResource(R.string.settings_restore_details_help)) }
+                items(issues) { issue ->
+                    Column {
+                        Text(issue.item, style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(issue.reason.message), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.ok)) }
+        }
+    )
+}

@@ -39,6 +39,10 @@ import com.subtitleedit.player.PlayerSubtitleSettingsActivity
 import com.subtitleedit.ui.ToolDestination
 import com.subtitleedit.ui.ToolsScreen
 import com.subtitleedit.ui.settings.SettingsCacheItem
+import androidx.compose.ui.platform.LocalView
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.findViewTreeViewModelStoreOwner
+import com.subtitleedit.ui.settings.RestoreDetailsDialog
 import com.subtitleedit.ui.settings.SettingsPageState
 import com.subtitleedit.ui.settings.SettingsScreen
 import com.subtitleedit.ui.settings.PlayerUsbSettingsActivity
@@ -63,6 +67,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** State retained by the main Compose navigation while a top-level page is hidden. */
+internal class MainRestoreReport : androidx.lifecycle.ViewModel() {
+    var issues by mutableStateOf(emptyList<com.subtitleedit.util.RestoreIssue>())
+}
+
 internal class MainTopLevelPagesState {
     var favoriteDirectories by mutableStateOf(emptyList<File>())
     var mediaLibraryDirectoryPaths by mutableStateOf(emptySet<String>())
@@ -96,6 +104,9 @@ internal fun MainTopLevelPages(
     onOpenSubtitle: (File) -> Unit = {}
 ) {
     val isActive = selectedPage == activePage
+    val owner = checkNotNull(LocalView.current.findViewTreeViewModelStoreOwner())
+    val restoreReport = remember(owner) { ViewModelProvider(owner)[MainRestoreReport::class.java] }
+    if (isActive) RestoreDetailsDialog(restoreReport.issues) { restoreReport.issues = emptyList() }
     val activeNow by rememberUpdatedState(isActive)
     val toolbarCallback by rememberUpdatedState(onToolbarChanged)
     val context = LocalContext.current
@@ -248,15 +259,9 @@ internal fun MainTopLevelPages(
     ) { uri ->
         if (uri != null) settingsScope.launch {
             runCatching { SettingsBackupManager.restoreFrom(context, uri) }.onSuccess { result ->
+                restoreReport.issues = result.issues
                 refreshAfterSettingsChange()
-                showTopLevelToast(
-                    context,
-                    if (result.skippedCount > 0) {
-                        context.getString(R.string.settings_restore_success_skipped, result.skippedCount)
-                    } else {
-                        context.getString(R.string.settings_restore_success)
-                    }
-                )
+                if (result.issues.isEmpty()) showTopLevelToast(context, context.getString(R.string.settings_restore_success))
             }.onFailure {
                 showTopLevelToast(context, context.getString(R.string.settings_backup_invalid))
             }

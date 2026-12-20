@@ -30,7 +30,8 @@ object SettingsBackupManager {
     data class RestoreResult(
         val skippedPaths: Int = 0,
         val skippedFavorites: Int = 0,
-        val skippedSettings: Int = 0
+        val skippedSettings: Int = 0,
+        val issues: List<RestoreIssue> = emptyList()
     ) {
         val skippedCount: Int get() = skippedPaths + skippedFavorites + skippedSettings
     }
@@ -88,9 +89,23 @@ object SettingsBackupManager {
         }
         val settings = SettingsManager.getInstance(context)
         val settingsJson = root.optJSONObject("settings") ?: JSONObject()
-        val restored = decodeSettings(settingsJson)
-        var skippedSettings = settingsJson.length() - restored.size
+        val issues = mutableListOf<RestoreIssue>()
         var skippedPaths = 0
+        var skippedFavorites = 0
+        fun pathIssue(label: String, reason: RestoreSkipReason) {
+            issues += RestoreIssue(label, reason)
+            skippedPaths++
+        }
+        fun reporter(
+            section: String, json: JSONObject, fieldLabel: (String, Int) -> String = ::restoreFieldLabel
+        ): (String, RestoreSkipReason) -> Unit {
+            val labels = json.keys().asSequence().mapIndexed { index, key ->
+                key to "$section · ${fieldLabel(key, index)}"
+            }.toMap()
+            return { key, reason -> issues += RestoreIssue(labels.getValue(key), reason) }
+        }
+        val settingIssue = reporter("设置", settingsJson)
+        val restored = decodeSettings(settingsJson, settingIssue)
         val legacyDirectory = restored.remove("model_directory")
         val softwareDirectory = root.opt("softwareDirectory") ?: legacyDirectory
         if (softwareDirectory != null) {
@@ -98,29 +113,71 @@ object SettingsBackupManager {
             if (directory != null && directory.isDirectory && directory.canRead() && directory.canWrite()) {
                 settings.setSoftwareDirectory(directory.absolutePath)
             } else {
-                skippedPaths++
+                pathIssue("软件目录", if (softwareDirectory !is String) RestoreSkipReason.TYPE
+                    else directoryFailure(directory))
             }
         }
 
+        val npuModelKey = "sensevoice_npu_model_path"
+        val npuTokensKey = "sensevoice_npu_tokens_path"
+        val durationKey = "sensevoice_npu_duration_seconds"
+        val npuModel = (restored[npuModelKey] as? String)?.let(::localFile)
+        val npuTokens = (restored[npuTokensKey] as? String)?.let(::localFile)
         settings.modelPathGroups.forEach { group ->
-            val invalid = group.any { key ->
-                if (!settingsJson.has(key)) return@any false
-                val value = restored[key] as? String ?: return@any true
-                if (value.isEmpty()) return@any false
-                val reference = modelReference(context, key, value) ?: return@any true
-                restored[key] = reference
-                false
+            val failures = mutableMapOf<String, RestoreSkipReason>()
+            for (key in group) {
+                if (!settingsJson.has(key)) continue
+                val value = restored[key]
+                if (value !is String) { failures[key] = RestoreSkipReason.TYPE; continue }
+                if (value.isEmpty()) continue
+                val reference = modelReference(context, key, value)
+                if (reference == null) {
+                    val file = localFile(value) ?: resolveLocalDocumentReference(value)
+                    failures[key] = when {
+                        file == null -> RestoreSkipReason.URI
+                        !file.exists() -> RestoreSkipReason.MISSING
+                        !file.canRead() -> RestoreSkipReason.PERMISSION
+                        key == "funasr_nano_npu_path" -> RestoreSkipReason.NPU
+                        key == "funasr_nano_model_path" || key == "qwen3_forced_aligner_path" ||
+                            key.startsWith("qwen3_asr_tokenizer_path.") -> RestoreSkipReason.COMPONENTS
+                        else -> RestoreSkipReason.FILE
+                    }
+                } else restored[key] = reference
             }
-            if (invalid) {
-                // Don't mix a new encoder with old weights or tokens after a failed import.
-                group.forEach { if (restored.remove(it) != null) skippedPaths++ }
+            if (failures.isNotEmpty()) {
+                // Resolve an entire matching local SenseVoice pair before deciding it was skipped.
+                if (npuModelKey in group && npuModel != null && npuTokens != null &&
+                    (!settingsJson.has(durationKey) || restored[durationKey] is Int)
+                ) {
+                    val local = SenseVoiceNpuModelPathPolicy.relocateBackupPair(
+                        npuModel, npuTokens, restored[durationKey] as? Int,
+                        SenseVoiceNpuModelImporter.managedModelsRoot(context), settings.getModelDirectory()
+                    )
+                    if (local != null) {
+                        restored[npuModelKey] = Uri.fromFile(local.model).toString()
+                        restored[npuTokensKey] = Uri.fromFile(local.tokens).toString()
+                        restored[durationKey] = local.seconds
+                        return@forEach
+                    }
+                }
+                // Never mix components from different models. A decode failure was already reported.
+                group.forEachIndexed { index, key ->
+                    if (restored.remove(key) != null) pathIssue("模型 · ${restoreFieldLabel(key, index)}", failures[key] ?: RestoreSkipReason.GROUP)
+                }
+                if (npuModelKey in group && restored[durationKey] in ModelDownloader.SENSEVOICE_NPU_DURATIONS &&
+                    restored[durationKey] != settings.getSenseVoiceNpuDurationSeconds()
+                ) {
+                    // A retained local context must keep the duration it was compiled for.
+                    restored.remove(durationKey)
+                    settingIssue(durationKey, RestoreSkipReason.DEPENDENCY)
+                }
                 if ("funasr_nano_npu_path" in group && restored["funasr_nano_npu_enabled"] == true) {
                     restored.remove("funasr_nano_npu_enabled")
-                    skippedSettings++
+                    settingIssue("funasr_nano_npu_enabled", RestoreSkipReason.DEPENDENCY)
                 }
                 if ("vad_model_path" in group && restored["vad_use_built_in_model"] == false) {
                     restored.remove("vad_use_built_in_model")
-                    skippedSettings++
+                    settingIssue("vad_use_built_in_model", RestoreSkipReason.DEPENDENCY)
                 }
             }
         }
@@ -128,23 +185,37 @@ object SettingsBackupManager {
             val value = restored[key] as? String ?: return@forEach
             if (value.isNotEmpty() && !isOutputDirectory(context, value)) {
                 restored.remove(key)
+                settingIssue(key, directoryFailure(localFile(value)))
                 skippedPaths++
             }
         }
-        skippedSettings += settings.restoreSettingsSnapshot(restored)
+        settings.restoreSettingsSnapshot(restored, settingIssue)
 
         // This optional section extends version 1; older backups preserve current audio settings.
         val audioModeSettings = root.optJSONObject("audioModeSettings")
         audioModeSettings?.let { audioSettings ->
-            audioModeStores(context).forEach { (name, store) ->
-                val snapshot = audioSettings.optJSONObject(name) ?: return@forEach
-                val values = decodeSettings(snapshot)
-                skippedSettings += snapshot.length() - values.size + store.restoreSettingsSnapshot(values)
+            val stores = audioModeStores(context)
+            val groupIssue = reporter("音频模式", audioSettings)
+            for (name in audioSettings.keys()) {
+                val store = stores[name]
+                val snapshot = audioSettings.optJSONObject(name)
+                when {
+                    store == null -> groupIssue(name, RestoreSkipReason.UNKNOWN)
+                    snapshot == null -> groupIssue(name, RestoreSkipReason.BAD_ENTRY)
+                    else -> {
+                        val issue = reporter("音频模式 · $name", snapshot)
+                        store.restoreSettingsSnapshot(decodeSettings(snapshot, issue), issue)
+                    }
+                }
             }
         }
 
         val apiKeys = root.optJSONObject("credentials")?.optJSONObject("aiApiKeys")
+        if (root.optJSONObject("credentials")?.has("aiApiKeys") == true && apiKeys == null) {
+            issues += RestoreIssue("AI 服务商密钥列表", RestoreSkipReason.BAD_ENTRY)
+        }
         if (apiKeys != null) {
+            val credentialIssue = reporter("AI 服务商密钥", apiKeys, ::restoreItemId)
             val values = linkedMapOf<String, String>()
             val apiKeyNames = apiKeys.keys()
             while (apiKeyNames.hasNext()) {
@@ -152,13 +223,24 @@ object SettingsBackupManager {
                 val key = apiKeys.opt(provider) as? String
                 if (!key.isNullOrBlank() && settings.getAiProviders().any { it.id == provider }) {
                     values[provider] = key
-                } else skippedSettings++
+                } else credentialIssue(provider, when {
+                    key == null -> RestoreSkipReason.TYPE
+                    key.isBlank() -> RestoreSkipReason.EMPTY_KEY
+                    else -> RestoreSkipReason.PROVIDER
+                })
             }
             settings.restoreAiApiKeys(values)
         }
 
-        var skippedFavorites = 0
         val favorites = root.optJSONObject("favorites")
+        fun favoriteIssue(label: String, reason: RestoreSkipReason) {
+            issues += RestoreIssue(label, reason)
+            skippedFavorites++
+        }
+        for ((key, label) in listOf("directories" to "收藏目录列表", "mediaLibraryDirectories" to "媒体库目录列表")) {
+            if (favorites?.has(key) == true && favorites.optJSONArray(key) == null)
+                favoriteIssue(label, RestoreSkipReason.BAD_ENTRY)
+        }
         favorites?.optJSONArray("directories")?.let { directories ->
             val valid = linkedSetOf<String>()
             for (index in 0 until directories.length()) {
@@ -166,7 +248,14 @@ object SettingsBackupManager {
                 if (path.isNotEmpty() && File(path).isDirectory && File(path).canRead()) {
                     valid += File(path).absolutePath
                 } else {
-                    skippedFavorites++
+                    val file = File(path)
+                    favoriteIssue("收藏目录 · 第 ${index + 1} 项", when {
+                        directories.opt(index) !is String -> RestoreSkipReason.TYPE
+                        path.isBlank() -> RestoreSkipReason.FAVORITE
+                        !file.exists() -> RestoreSkipReason.MISSING
+                        !file.canRead() -> RestoreSkipReason.PERMISSION
+                        else -> RestoreSkipReason.FAVORITE
+                    })
                 }
             }
             val mediaLibraryPaths = linkedSetOf<String>()
@@ -174,6 +263,8 @@ object SettingsBackupManager {
                 for (index in 0 until libraryDirectories.length()) {
                     val path = (libraryDirectories.opt(index) as? String)?.trim().orEmpty()
                     if (path.isNotEmpty()) mediaLibraryPaths += File(path).absolutePath
+                    else favoriteIssue("媒体库目录 · 第 ${index + 1} 项",
+                        if (libraryDirectories.opt(index) !is String) RestoreSkipReason.TYPE else RestoreSkipReason.FAVORITE)
                 }
             }
             if (valid.isNotEmpty() || directories.length() == 0) {
@@ -182,7 +273,7 @@ object SettingsBackupManager {
         }
         if (audioModeSettings?.optJSONObject("player") != null) restoredPlayerSettingsRevision.update { it + 1L }
         if (audioModeSettings != null) restoredAudioModeSettingsRevision.update { it + 1L }
-        return RestoreResult(skippedPaths, skippedFavorites, skippedSettings)
+        return RestoreResult(skippedPaths, skippedFavorites, issues.size - skippedPaths - skippedFavorites, issues.toList())
     }
 
     fun resetToDefaults(context: Context) {
@@ -210,10 +301,14 @@ object SettingsBackupManager {
         else -> null
     }
 
-    private fun decodeSettings(snapshot: JSONObject): MutableMap<String, Any> {
+    private fun decodeSettings(snapshot: JSONObject, onSkip: (String, RestoreSkipReason) -> Unit): MutableMap<String, Any> {
         val values = linkedMapOf<String, Any>()
         snapshot.keys().forEach { key ->
-            val entry = snapshot.optJSONObject(key) ?: return@forEach
+            val entry = snapshot.optJSONObject(key)
+            if (entry == null || entry.opt("type") !is String || !entry.has("value")) {
+                onSkip(key, RestoreSkipReason.BAD_ENTRY)
+                return@forEach
+            }
             val raw = entry.opt("value")
             // optInt/optBoolean coerce mismatched types and silently supply defaults.
             val decoded: Any? = when (entry.opt("type") as? String) {
@@ -221,11 +316,23 @@ object SettingsBackupManager {
                 "boolean" -> raw as? Boolean
                 "int" -> raw as? Int
                 "float" -> (raw as? Number)?.toFloat()?.takeIf { it.isFinite() }
-                else -> null
+                else -> {
+                    onSkip(key, RestoreSkipReason.UNSUPPORTED_TYPE)
+                    return@forEach
+                }
             }
             if (decoded != null) values[key] = decoded
+            else onSkip(key, if (raw is Number && entry.opt("type") in setOf("float", "int"))
+                RestoreSkipReason.VALUE else RestoreSkipReason.TYPE)
         }
         return values
+    }
+
+    private fun directoryFailure(file: File?): RestoreSkipReason = when {
+        file == null -> RestoreSkipReason.URI
+        !file.exists() -> RestoreSkipReason.MISSING
+        file.isDirectory && (!file.canRead() || !file.canWrite()) -> RestoreSkipReason.PERMISSION
+        else -> RestoreSkipReason.DIRECTORY
     }
 
     private fun isOutputDirectory(context: Context, value: String): Boolean = runCatching {

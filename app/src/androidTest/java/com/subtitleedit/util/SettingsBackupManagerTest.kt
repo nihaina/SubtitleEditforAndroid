@@ -16,6 +16,56 @@ import org.junit.runner.RunWith
 class SettingsBackupManagerTest {
 
     @Test
+    fun senseVoiceNpuRestoreRelocatesTheExactPairAndStillReportsMissingCustomFiles() {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        val settings = SettingsManager.getInstance(app)
+        val modelKey = "sensevoice_npu_model_path"
+        val tokensKey = "sensevoice_npu_tokens_path"
+        val durationKey = "sensevoice_npu_duration_seconds"
+        val prefs = app.getSharedPreferences("subtitle_edit_settings", Context.MODE_PRIVATE)
+        val original = listOf(modelKey, tokensKey, durationKey).associateWith(prefs.all::get)
+        val name = "8s-" + java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+        val local = File(SenseVoiceNpuModelImporter.managedModelsRoot(app), name)
+        check(!local.exists() && local.mkdirs())
+        val model = File(local, "model.bin")
+        val tokens = File(local, "tokens.txt")
+        fun typed(type: String, value: Any) = JSONObject().put("type", type).put("value", value)
+        fun restore(from: File, seconds: Int?, unknown: Boolean = false): SettingsBackupManager.RestoreResult {
+            val fields = JSONObject()
+                .put(modelKey, typed("string", android.net.Uri.fromFile(File(from, "model.bin")).toString()))
+                .put(tokensKey, typed("string", android.net.Uri.fromFile(File(from, "tokens.txt")).toString()))
+            if (seconds != null) fields.put(durationKey, typed("int", seconds))
+            if (unknown) fields.put("future_setting", typed("boolean", true))
+            return SettingsBackupManager.restore(app,
+                JSONObject().put("schemaVersion", 1).put("settings", fields).toString())
+        }
+        try {
+            val old = File(app.cacheDir, "absent-install/files/models/sensevoice-qnn/old-runtime/$name")
+            model.writeText("synthetic model")
+            tokens.writeText("synthetic tokens")
+            settings.setSenseVoiceNpuDurationSeconds(5)
+            val restored = restore(old, null)
+            assertEquals(0, restored.skippedCount)
+            assertTrue(restored.issues.isEmpty())
+            assertEquals(8, settings.getSenseVoiceNpuDurationSeconds())
+            assertEquals(android.net.Uri.fromFile(model).toString(), settings.getSenseVoiceModelPath(SettingsManager.SENSEVOICE_PROVIDER_NPU))
+            assertEquals(android.net.Uri.fromFile(tokens).toString(), settings.getSenseVoiceTokensPath(SettingsManager.SENSEVOICE_PROVIDER_NPU))
+            assertEquals("设置 · future_setting", restore(old, 8, unknown = true).issues.single().item)
+            assertEquals(2, restore(File(app.cacheDir, "arbitrary-custom-model"), 8).skippedPaths)
+            assertEquals(2, restore(File(old.parentFile, "8s-ffffffffffffffff"), 8).skippedPaths)
+            assertEquals(2, restore(old, 5).skippedPaths)
+            assertEquals(8, settings.getSenseVoiceNpuDurationSeconds())
+            check(tokens.delete())
+            assertEquals(2, restore(old, 8).skippedPaths)
+        } finally {
+            settings.restoreSettingsSnapshot(original)
+            model.delete()
+            tokens.delete()
+            local.delete()
+        }
+    }
+
+    @Test
     fun missingFunAsrDeviceCacheDoesNotEnableNpuOnRestore() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = SettingsManager.getInstance(context)
@@ -31,7 +81,12 @@ class SettingsBackupManagerTest {
             settings.setFunAsrNpuEnabled(false)
             settings.setFunAsrNpuPath("")
             val backup = JSONObject().put("schemaVersion", 1).put("settings", fields)
-            assertEquals(2, SettingsBackupManager.restore(context, backup.toString()).skippedCount)
+            val result = SettingsBackupManager.restore(context, backup.toString())
+            assertEquals(2, result.skippedCount)
+            assertEquals(setOf(RestoreSkipReason.MISSING, RestoreSkipReason.DEPENDENCY),
+                result.issues.map { it.reason }.toSet())
+            assertTrue(result.issues.any { it.item.endsWith(path) })
+            assertFalse(result.issues.toString().contains("foreign-device"))
             assertFalse(settings.isFunAsrNpuEnabled())
             assertEquals("", settings.getFunAsrNpuPath())
         } finally {
@@ -172,11 +227,37 @@ class SettingsBackupManagerTest {
             val result = SettingsBackupManager.restore(context, JSONObject()
                 .put("schemaVersion", 1).put("settings", input).toString())
             assertEquals(input.length(), result.skippedCount)
+            assertEquals(input.length(), result.issues.size)
+            fun reason(key: String) = result.issues.single { it.item.endsWith(" · $key") }.reason
+            assertEquals(RestoreSkipReason.UNKNOWN, reason("unknown_key"))
+            assertEquals(RestoreSkipReason.TYPE, reason("hardware_decoding_enabled"))
+            assertEquals(RestoreSkipReason.VALUE, reason("theme_mode"))
+            assertEquals(RestoreSkipReason.GROUP, reason("haas_encoder_path"))
+            assertEquals(RestoreSkipReason.MISSING, reason("haas_decoder_path"))
+            assertEquals(RestoreSkipReason.CUSTOM_PROVIDERS, reason("ai_custom_providers"))
             assertEquals(before, prefs.all)
             assertFalse(prefs.contains("unknown_key"))
         } finally {
             graph.delete()
             directory.delete()
+        }
+    }
+
+    @Test
+    fun privateValuesAreNeverIncludedInPartialRestoreReports() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val backup = JSONObject().put("schemaVersion", 1)
+            .put("settings", JSONObject().put("future/unsafe-id", 1))
+            .put("credentials", JSONObject().put("aiApiKeys", JSONObject().put("missing_provider", "secret-fixture")))
+            .put("favorites", JSONObject().put("directories", JSONArray().put("/private-fixture/missing")))
+            .put("audioModeSettings", JSONObject().put("future_audio", JSONObject()))
+        val result = SettingsBackupManager.restore(context, backup.toString())
+        assertEquals(4, result.issues.size)
+        assertEquals(result.issues.size, result.skippedCount)
+        assertEquals(setOf(RestoreSkipReason.BAD_ENTRY, RestoreSkipReason.UNKNOWN,
+            RestoreSkipReason.PROVIDER, RestoreSkipReason.MISSING), result.issues.map { it.reason }.toSet())
+        for (privateValue in listOf("unsafe-id", "private-fixture", "secret-fixture")) {
+            assertFalse(result.issues.toString().contains(privateValue))
         }
     }
 

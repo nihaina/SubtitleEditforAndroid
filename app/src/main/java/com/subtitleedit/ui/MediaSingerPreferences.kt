@@ -6,6 +6,7 @@ import com.subtitleedit.library.AlbumTrackSortField
 import com.subtitleedit.library.AlbumTrackSortOptions
 import com.subtitleedit.library.MediaCreditRole
 import com.subtitleedit.library.SingerSortField
+import com.subtitleedit.util.RestoreSkipReason
 import com.subtitleedit.util.SettingsSnapshotStore
 import com.subtitleedit.util.restoreSettingsSnapshot
 
@@ -76,8 +77,8 @@ internal class MediaSingerPreferences(context: Context, role: MediaCreditRole = 
         )
     }
 
-    override fun restoreSettingsSnapshot(values: Map<String, Any>): Int =
-        preferences.restoreSettingsSnapshot(values, exportSettingsSnapshot()) { key, value ->
+    override fun restoreSettingsSnapshot(values: Map<String, Any>, onSkip: (String, RestoreSkipReason) -> Unit): Int =
+        preferences.restoreSettingsSnapshot(values, exportSettingsSnapshot(), onSkip = onSkip) { key, value ->
             when (key) {
                 "more_info" -> SingerMoreInfo.entries.any { it.name == value }
                 "sort_field" -> SingerSortField.entries.any { it.name == value }

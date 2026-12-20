@@ -3,6 +3,7 @@ package com.subtitleedit.util.settings
 import android.content.SharedPreferences
 import com.subtitleedit.util.AiProviderConfig
 import com.subtitleedit.util.CustomAiProviders
+import com.subtitleedit.util.RestoreSkipReason
 import com.subtitleedit.util.SettingsSnapshotFields
 
 /** 各功能登记自己的读写类型和约束。这里负责组合备份、处理跨字段依赖和一次性提交恢复结果。 */
@@ -48,7 +49,7 @@ internal class SettingsSnapshots(
     }
 
     /** Merge partial backups, rejecting unknown keys and mismatches before changing preferences. */
-    fun restoreSettingsSnapshot(values: Map<String, Any?>): Int {
+    fun restoreSettingsSnapshot(values: Map<String, Any?>, onSkip: (String, RestoreSkipReason) -> Unit = { _, _ -> }): Int {
         val restoredProviders = (values[KEY_AI_CUSTOM_PROVIDERS] as? String)?.let(CustomAiProviders::decodeBackup)
         val fields = snapshotFields(AiProviderConfig.providers + (restoredProviders ?: ai.getCustomAiProviders()))
         val editor = prefs.edit()
@@ -60,10 +61,12 @@ internal class SettingsSnapshots(
         }
         var skipped = 0
         values.forEach { (key, value) ->
+            val rejection = fields.rejection(key, value)
             when {
-                !fields.accepts(key, value) -> skipped++
+                rejection != null -> { skipped++; onSkip(key, rejection) }
                 key == KEY_AI_CUSTOM_PROVIDERS -> if (restoredProviders == null) {
                     skipped++
+                    onSkip(key, RestoreSkipReason.CUSTOM_PROVIDERS)
                 } else {
                     editor.putString(key, CustomAiProviders.encode(restoredProviders))
                 }

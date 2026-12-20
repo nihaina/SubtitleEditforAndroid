@@ -4,6 +4,7 @@ import android.content.Context
 import com.subtitleedit.library.AlbumSortField
 import com.subtitleedit.library.AlbumTrackSortField
 import com.subtitleedit.library.AlbumTrackSortOptions
+import com.subtitleedit.util.RestoreSkipReason
 import com.subtitleedit.util.SettingsSnapshotStore
 import com.subtitleedit.util.restoreSettingsSnapshot
 
@@ -72,8 +73,8 @@ internal class MediaAlbumPreferences(context: Context) : SettingsSnapshotStore {
         )
     }
 
-    override fun restoreSettingsSnapshot(values: Map<String, Any>): Int =
-        preferences.restoreSettingsSnapshot(values, exportSettingsSnapshot()) { key, value ->
+    override fun restoreSettingsSnapshot(values: Map<String, Any>, onSkip: (String, RestoreSkipReason) -> Unit): Int =
+        preferences.restoreSettingsSnapshot(values, exportSettingsSnapshot(), onSkip = onSkip) { key, value ->
             when (key) {
                 "view_mode" -> AlbumViewMode.entries.any { it.name == value }
                 "grid_size" -> AlbumGridSize.entries.any { it.name == value }

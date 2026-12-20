@@ -6,6 +6,7 @@ import com.subtitleedit.library.MediaFolderOrder
 import com.subtitleedit.model.FileSortDirection
 import com.subtitleedit.model.FileSortField
 import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.RestoreSkipReason
 import com.subtitleedit.util.SettingsSnapshotStore
 import com.subtitleedit.util.restoreSettingsSnapshot
 
@@ -50,8 +51,8 @@ internal class MediaFolderPreferences(context: Context) : SettingsSnapshotStore 
         )
     }
 
-    override fun restoreSettingsSnapshot(values: Map<String, Any>): Int =
-        preferences.restoreSettingsSnapshot(values, exportSettingsSnapshot()) { key, value ->
+    override fun restoreSettingsSnapshot(values: Map<String, Any>, onSkip: (String, RestoreSkipReason) -> Unit): Int =
+        preferences.restoreSettingsSnapshot(values, exportSettingsSnapshot(), onSkip = onSkip) { key, value ->
             when (key) {
                 "view_mode" -> AlbumViewMode.entries.any { it.name == value }
                 "grid_size" -> AlbumGridSize.entries.any { it.name == value }

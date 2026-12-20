@@ -118,7 +118,8 @@ class SettingsManager private constructor(context: Context) {
     // 备份、还原与重置
     internal val modelPathGroups get() = snapshots.modelPathGroups
     fun exportSettingsSnapshot() = snapshots.exportSettingsSnapshot()
-    fun restoreSettingsSnapshot(values: Map<String, Any?>) = snapshots.restoreSettingsSnapshot(values)
+    fun restoreSettingsSnapshot(values: Map<String, Any?>, onSkip: (String, RestoreSkipReason) -> Unit = { _, _ -> }) =
+        snapshots.restoreSettingsSnapshot(values, onSkip)
     internal fun resetToDefaults() = snapshots.resetToDefaults()
 
     // 通用、朗读与页面翻译
