@@ -5,6 +5,7 @@ import android.widget.Toast
 import androidx.lifecycle.viewModelScope
 import com.subtitleedit.AppViewModel
 import com.subtitleedit.R
+import com.subtitleedit.util.AI_API_MAX_RETRIES
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,7 +35,6 @@ internal class ChatViewModel(
     private companion object {
         const val STREAM_FLUSH_MS = 16L
         const val STREAM_RENDER_CHARS_PER_FRAME = 24
-        const val MAX_RETRY_ATTEMPTS = 3
     }
 
     private data class PendingAssistantCompletion(
@@ -190,7 +190,7 @@ internal class ChatViewModel(
             is ChatBackend.Event.ToolResult ->
                 append(ChatUiMessage.Status(string(R.string.chat_status_tool_finished, event.toolCall.name)))
             is ChatBackend.Event.Retrying ->
-                append(ChatUiMessage.Status(string(R.string.chat_status_retrying, event.attempt, MAX_RETRY_ATTEMPTS)))
+                append(ChatUiMessage.Status(string(R.string.chat_status_retrying, event.retry, AI_API_MAX_RETRIES)))
             is ChatBackend.Event.Request -> Unit
         }
     }

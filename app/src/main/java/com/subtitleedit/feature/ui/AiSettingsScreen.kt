@@ -45,12 +45,12 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.subtitleedit.R
 import com.subtitleedit.ui.components.AppDialog
 import com.subtitleedit.util.defaultAiSubtitlesPerRequest
+import com.subtitleedit.util.AiApiKey
 import com.subtitleedit.util.AiProviderConfig
 import com.subtitleedit.ui.components.AppOption
 import com.subtitleedit.ui.components.AppToolScaffold
@@ -94,9 +94,10 @@ data class AiSettingsScreenState(
     val localModelLoadProgress: Int? = null,
     val localModelMemoryBytes: Long = 0L,
     val localModelStatus: String = "",
-    val apiKey: String,
+    val apiKeyCount: Int,
+    val apiKeyDraft: List<AiApiKey>? = null,
+    val visibleApiKeyIndex: Int? = null,
     val baseUrl: String,
-    val apiKeyVisible: Boolean,
     val translationProvider: String,
     val translationModel: String,
     val targetLanguage: String,
@@ -123,13 +124,12 @@ data class AiSettingsScreenState(
                 providers = settings.getAiProviders(),
                 localModelName = settings.getLlmModelDisplayName(),
                 subtitlesPerRequest = settings.getAiSubtitlesPerRequest(provider),
-                apiKey = settings.getAiApiKey(provider),
+                apiKeyCount = settings.getAiApiKeys(provider).values.size,
                 baseUrl = if (settings.getAiProviderConfig(provider).customEndpoint) {
                     settings.getAiBaseUrl(provider)
                 } else {
                     ""
                 },
-                apiKeyVisible = false,
                 translationProvider = translationProvider,
                 translationModel = settings.getAiModel(translationProvider),
                 targetLanguage = settings.getAiTargetLanguage(),
@@ -157,8 +157,11 @@ fun AiSettingsScreen(
     onSelectPunctuationProvider: (String) -> Unit,
     onAddProvider: (String, String) -> String?,
     onDeleteProvider: (String) -> Unit,
-    onRevealApiKey: () -> Unit,
-    onCopyApiKey: () -> Unit,
+    onOpenApiKeys: () -> Unit,
+    onSaveApiKeys: () -> Unit,
+    onDismissApiKeys: () -> Unit,
+    onRevealApiKey: (Int) -> Unit,
+    onCopyApiKey: (Int) -> Unit,
     onLoadLocalModel: () -> Unit = {},
     onUnloadLocalModel: () -> Unit = {},
     onFetchModels: (AiModelTarget) -> Unit,
@@ -192,11 +195,8 @@ fun AiSettingsScreen(
                 onSelectProvider = onSelectProvider,
                 onAddProvider = { showAddProvider = true },
                 onDeleteProvider = { deletingProviderId = state.provider },
-                onApiKeyChange = { value -> onStateChange { it.copy(apiKey = value) } },
+                onOpenApiKeys = onOpenApiKeys,
                 onBaseUrlChange = { value -> onStateChange { it.copy(baseUrl = value) } },
-                onRevealApiKey = onRevealApiKey,
-                onHideApiKey = { onStateChange { it.copy(apiKeyVisible = false) } },
-                onCopyApiKey = onCopyApiKey,
                 onSubtitlesPerRequestChange = { value ->
                     onStateChange { it.copy(subtitlesPerRequest = value) }
                 },
@@ -224,6 +224,20 @@ fun AiSettingsScreen(
             )
     }
 
+    state.apiKeyDraft?.let { keys ->
+        AiApiKeysDialog(
+            providerName = AiProviderConfig.getProvider(state.provider, state.providers).displayName,
+            keys = keys,
+            visibleIndex = state.visibleApiKeyIndex,
+            onChange = { updated, visible ->
+                onStateChange { it.copy(apiKeyDraft = updated, visibleApiKeyIndex = visible) }
+            },
+            onReveal = onRevealApiKey,
+            onCopy = onCopyApiKey,
+            onSave = onSaveApiKeys,
+            onDismiss = onDismissApiKeys
+        )
+    }
     if (showAddProvider) {
         AddAiProviderDialog(onDismiss = { showAddProvider = false }, onAdd = onAddProvider)
     }
@@ -284,11 +298,8 @@ private fun ProviderCard(
     onSelectProvider: (String) -> Unit,
     onAddProvider: () -> Unit,
     onDeleteProvider: () -> Unit,
-    onApiKeyChange: (String) -> Unit,
+    onOpenApiKeys: () -> Unit,
     onBaseUrlChange: (String) -> Unit,
-    onRevealApiKey: () -> Unit,
-    onHideApiKey: () -> Unit,
-    onCopyApiKey: () -> Unit,
     onSubtitlesPerRequestChange: (Int) -> Unit,
     onLoadLocalModel: () -> Unit,
     onUnloadLocalModel: () -> Unit
@@ -384,43 +395,15 @@ private fun ProviderCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                AiTextField(
-                    value = state.apiKey,
-                    onValueChange = onApiKeyChange,
-                    modifier = Modifier.weight(1f),
-                    label = { Text("${provider.displayName} API Key") },
-                    singleLine = true,
-                    visualTransformation = if (state.apiKeyVisible) {
-                        VisualTransformation.None
-                    } else {
-                        PasswordVisualTransformation()
-                    },
-                    trailingIcon = {
-                        IconButton(
-                            onClick = if (state.apiKeyVisible) onHideApiKey else onRevealApiKey
-                        ) {
-                            Icon(
-                                painter = painterResource(
-                                    if (state.apiKeyVisible) R.drawable.ic_visibility_off else R.drawable.ic_visibility
-                                ),
-                                contentDescription = stringResource(
-                                    if (state.apiKeyVisible) R.string.ai_api_key_hide else R.string.ai_api_key_show
-                                ),
-                                tint = settingsSecondaryTextColor()
-                            )
-                        }
-                    }
-                )
-                IconButton(
-                    onClick = onCopyApiKey,
-                    modifier = Modifier.padding(start = 4.dp)
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_content_copy),
-                        contentDescription = stringResource(R.string.ai_api_key_copy),
-                        tint = settingsSecondaryTextColor()
-                    )
+                FilledTonalButton(onClick = onOpenApiKeys) {
+                    Text(stringResource(R.string.ai_api_keys_settings))
                 }
+                Text(
+                    text = stringResource(R.string.ai_api_keys_count, state.apiKeyCount),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = settingsSecondaryTextColor(),
+                    modifier = Modifier.padding(start = 12.dp)
+                )
             }
             if (provider.websiteUrl.isNotBlank()) {
                 Text(
@@ -847,7 +830,7 @@ private fun AiSection(content: @Composable ColumnScope.() -> Unit) {
  * from a visible outline instead.
  */
 @Composable
-private fun AiTextField(
+internal fun AiTextField(
     value: String,
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,

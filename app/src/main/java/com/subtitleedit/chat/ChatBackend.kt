@@ -4,7 +4,6 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -17,7 +16,11 @@ import okhttp3.ResponseBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import com.subtitleedit.util.AiApiKeys
+import com.subtitleedit.util.AiHttpException
 import com.subtitleedit.util.AiProviderConfig
+import com.subtitleedit.util.requestWithRetry
+import com.subtitleedit.util.useExplicitAiRetries
 
 /**
  * An OpenAI-compatible conversation backend. It owns request generation, stream decoding and
@@ -58,7 +61,7 @@ class ChatBackend(
         data class TextDelta(val text: String) : Event()
         data class ToolCalled(val toolCall: ToolCall) : Event()
         data class ToolResult(val toolCall: ToolCall, val result: String) : Event()
-        data class Retrying(val attempt: Int, val reason: String) : Event()
+        data class Retrying(val retry: Int, val reason: String) : Event()
     }
 
     data class SendResult(
@@ -128,8 +131,6 @@ class ChatBackend(
         }
     }
 
-    private class NonRetryableApiException(message: String) : IOException(message)
-
     /** Marker used until the llama.cpp/LMPlayground runtime is linked into this app. */
     class LocalLlmBackendUnavailableException : IOException(
         "本地 LLM 请通过 ChatConversation 使用"
@@ -139,7 +140,7 @@ class ChatBackend(
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.MINUTES)
         .writeTimeout(120, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
+        .apply { if (config.apiKeys.multiple) useExplicitAiRetries() }
         .build()
     private val sendMutex = Mutex()
     private val requestModel = if (config.providerId == AiProviderConfig.GOOGLE) {
@@ -265,65 +266,47 @@ class ChatBackend(
         tools: List<ChatTool>,
         onEvent: (Event) -> Unit,
         isCancelled: () -> Boolean
-    ): StreamingResponse {
-        var lastError: IOException? = null
-        repeat(MAX_RETRY_COUNT) { index ->
-            ensureNotCancelled(isCancelled)
-            val attempt = index + 1
-            val request = Request.Builder()
-                .url(apiUrl)
-                .post(buildRequestBody(requestMessages, tools).toString()
-                    .toRequestBody(JSON_MEDIA_TYPE))
-                .addHeader("Authorization", "Bearer ${config.apiKey}")
-                .addHeader("Content-Type", "application/json")
-                .addHeader("Accept", "text/event-stream")
-                // Avoid proxy compression/buffering that can turn an SSE response into one final chunk.
-                .addHeader("Accept-Encoding", "identity")
-                .addHeader("Cache-Control", "no-cache")
-                .build()
-            try {
-                onEvent(Event.Request(requestMessages, attempt))
-                val call = client.newCall(request)
-                activeCall = call
-                call.execute().use { response ->
-                    if (!response.isSuccessful) {
-                        val error = IOException(formatApiError(response.code, response.body?.string().orEmpty()))
-                        if (response.code !in RETRYABLE_HTTP_CODES && response.code !in 500..599) {
-                            throw NonRetryableApiException(error.message ?: "API 请求失败")
-                        }
-                        lastError = error
-                        if (index < MAX_RETRY_COUNT - 1) {
-                            onEvent(Event.Retrying(attempt + 1, error.message.orEmpty()))
-                            delay(retryAfterMs(response.header("Retry-After")) ?: (1_000L shl index))
-                        }
-                    } else {
-                        val body = response.body ?: throw IOException("响应为空")
-                        val streamed = readStreamingResponse(
-                            responseBody = body,
-                            onReasoning = { onEvent(Event.ReasoningDelta(it)) },
-                            onDelta = { onEvent(Event.TextDelta(it)) }
-                        )
-                        if (!streamed.isComplete) throw IOException("流式响应在完成前断开")
-                        if (streamed.visibleContent.isBlank() && streamed.toolCalls.isEmpty()) {
-                            throw IOException("响应为空")
-                        }
-                        return streamed
-                    }
+    ): StreamingResponse = config.apiKeys.requestWithRetry(
+        isCancelled = isCancelled,
+        onRetry = { retry, reason -> onEvent(Event.Retrying(retry, reason)) }
+    ) { apiKey, attempt ->
+        val request = Request.Builder()
+            .url(apiUrl)
+            .post(buildRequestBody(requestMessages, tools).toString().toRequestBody(JSON_MEDIA_TYPE))
+            .addHeader("Authorization", "Bearer $apiKey")
+            .addHeader("Content-Type", "application/json")
+            .addHeader("Accept", "text/event-stream")
+            // Avoid proxy compression/buffering that can turn an SSE response into one final chunk.
+            .addHeader("Accept-Encoding", "identity")
+            .addHeader("Cache-Control", "no-cache")
+            .build()
+        onEvent(Event.Request(requestMessages, attempt))
+        val call = client.newCall(request)
+        activeCall = call
+        try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw AiHttpException(
+                        response.code,
+                        formatApiError(response.code, response.body?.string().orEmpty()),
+                        response.header("Retry-After")
+                    )
                 }
-            } catch (error: NonRetryableApiException) {
-                throw error
-            } catch (error: IOException) {
-                if (isCancelled()) throw CancellationException("对话已取消")
-                lastError = error
-                if (index < MAX_RETRY_COUNT - 1) {
-                    onEvent(Event.Retrying(attempt + 1, error.message.orEmpty()))
-                    delay(1_000L shl index)
+                val body = response.body ?: throw IOException("响应为空")
+                val streamed = readStreamingResponse(
+                    responseBody = body,
+                    onReasoning = { onEvent(Event.ReasoningDelta(it)) },
+                    onDelta = { onEvent(Event.TextDelta(it)) }
+                )
+                if (!streamed.isComplete) throw IOException("流式响应在完成前断开")
+                if (streamed.visibleContent.isBlank() && streamed.toolCalls.isEmpty()) {
+                    throw IOException("响应为空")
                 }
-            } finally {
-                activeCall = null
+                streamed
             }
+        } finally {
+            activeCall = null
         }
-        throw lastError ?: IOException("请求失败")
     }
 
     private fun readStreamingResponse(
@@ -631,8 +614,6 @@ class ChatBackend(
         if (isCancelled()) throw CancellationException("对话已取消")
     }
 
-    private fun retryAfterMs(value: String?): Long? = value?.toLongOrNull()?.times(1_000L)
-
     companion object {
         private fun toolError(message: String) = JSONObject()
             .put("error", message.take(4_000))
@@ -642,16 +623,14 @@ class ChatBackend(
         private const val ROLE_USER = "user"
         private const val ROLE_ASSISTANT = "assistant"
         private const val ROLE_TOOL = "tool"
-        private const val MAX_RETRY_COUNT = 3
         private const val MAX_TOOL_ROUNDS = 8
         private val JSON_MEDIA_TYPE = "application/json".toMediaType()
-        private val RETRYABLE_HTTP_CODES = setOf(408, 429)
     }
 }
 
 data class ChatBackendConfig(
     val providerId: String,
-    val apiKey: String,
+    val apiKeys: AiApiKeys,
     val model: String,
     val baseUrl: String,
     val reasoningLevel: ChatReasoningLevel = ChatReasoningLevel.AUTO,

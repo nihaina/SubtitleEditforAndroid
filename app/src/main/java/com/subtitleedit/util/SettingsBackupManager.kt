@@ -71,7 +71,9 @@ object SettingsBackupManager {
         root.put("audioModeSettings", audioModeSettings)
 
         val credentials = JSONObject()
-        settings.exportAiApiKeys().forEach { (provider, key) -> credentials.put(provider, key) }
+        settings.exportAiApiKeys().forEach { (provider, keys) ->
+            credentials.put(provider, AiApiKeyCodec.encodeBackup(keys))
+        }
         root.put("credentials", JSONObject().put("aiApiKeys", credentials))
 
         val favorites = FavoriteDirectoryStore(context).load()
@@ -216,18 +218,19 @@ object SettingsBackupManager {
         }
         if (apiKeys != null) {
             val credentialIssue = reporter("AI 服务商密钥", apiKeys, ::restoreItemId)
-            val values = linkedMapOf<String, String>()
+            val values = linkedMapOf<String, List<AiApiKey>>()
             val apiKeyNames = apiKeys.keys()
             while (apiKeyNames.hasNext()) {
                 val provider = apiKeyNames.next()
-                val key = apiKeys.opt(provider) as? String
-                if (!key.isNullOrBlank() && settings.getAiProviders().any { it.id == provider }) {
-                    values[provider] = key
-                } else credentialIssue(provider, when {
-                    key == null -> RestoreSkipReason.TYPE
-                    key.isBlank() -> RestoreSkipReason.EMPTY_KEY
-                    else -> RestoreSkipReason.PROVIDER
-                })
+                val keys = AiApiKeyCodec.decodeBackup(apiKeys.opt(provider))
+                when {
+                    keys == null -> credentialIssue(provider, RestoreSkipReason.TYPE)
+                    keys.isEmpty() || keys.any { it.key.isBlank() } ->
+                        credentialIssue(provider, RestoreSkipReason.EMPTY_KEY)
+                    settings.getAiProviders().none { it.id == provider } ->
+                        credentialIssue(provider, RestoreSkipReason.PROVIDER)
+                    else -> values[provider] = keys
+                }
             }
             settings.restoreAiApiKeys(values)
         }

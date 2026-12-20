@@ -16,6 +16,7 @@ import com.subtitleedit.feature.ui.AutoTranslateUiState
 import com.subtitleedit.localllm.LocalLlmEngine
 import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.repository.AiTranslationService
+import com.subtitleedit.util.AiApiKeys
 import com.subtitleedit.util.AiProviderConfig
 import com.subtitleedit.util.AiTranslationConversation
 import com.subtitleedit.util.AiNoOutputTimeoutException
@@ -90,7 +91,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
     private var initialized = false
 
     private data class TranslationConfig(
-        val provider: String, val apiKey: String, val model: String, val targetLanguage: String,
+        val provider: String, val apiKeys: AiApiKeys, val model: String, val targetLanguage: String,
         val customPrompt: String, val baseUrl: String, val reasoningLevel: AiProviderConfig.ReasoningLevel,
         val thinkingEnabled: Boolean
     )
@@ -215,7 +216,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
 
     private fun PersistedTranslationConfig.toRuntimeConfig(): TranslationConfig = TranslationConfig(
         provider = provider,
-        apiKey = settingsManager.getAiApiKey(provider),
+        apiKeys = settingsManager.getAiApiKeys(provider),
         model = model,
         targetLanguage = targetLanguage,
         customPrompt = customPrompt,
@@ -621,15 +622,15 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
         ).also { file.punctuationSession = it }
         updateProcessingStage(file, ProcessingStage.PUNCTUATION_PREDICTION, session.processedCount, session.totalCount)
         if (session.totalCount == 0) return document
-        val apiKey = settingsManager.getAiApiKey(provider); val model = settingsManager.getAiPunctuationModel(provider); val baseUrl = settingsManager.getAiBaseUrl(provider)
+        val apiKeys = settingsManager.getAiApiKeys(provider); val model = settingsManager.getAiPunctuationModel(provider); val baseUrl = settingsManager.getAiBaseUrl(provider)
         if (file.punctuationConversation == null && settingsManager.isLocalAiProvider(provider)) {
             if (settingsManager.getLlmModelPath().isBlank()) {
                 throw IllegalArgumentException(string(R.string.ai_local_model_required))
             }
-        } else if (file.punctuationConversation == null && (apiKey.isBlank() || model.isBlank() || baseUrl.isBlank())) {
+        } else if (file.punctuationConversation == null && (apiKeys.values.isEmpty() || model.isBlank() || baseUrl.isBlank())) {
             throw IllegalArgumentException(string(R.string.ai_processing_configuration_required))
         }
-        val conversation = file.punctuationConversation ?: aiTranslationService.createConversation(app, provider, apiKey, model, "", settingsManager.getAiPunctuationCustomPrompt(), baseUrl, document.format, settingsManager.getAiPunctuationReasoningLevel(provider), "punctuation_${file.sessionId}", string(R.string.auto_translate_punctuation_history_title, file.fileName), settingsManager.isAiLocalPunctuationThinkingEnabled(), file.punctuationHistoryMessages, file.localParallelSessionKey).also { file.punctuationConversation = it }
+        val conversation = file.punctuationConversation ?: aiTranslationService.createConversation(app, provider, apiKeys, model, "", settingsManager.getAiPunctuationCustomPrompt(), baseUrl, document.format, settingsManager.getAiPunctuationReasoningLevel(provider), "punctuation_${file.sessionId}", string(R.string.auto_translate_punctuation_history_title, file.fileName), settingsManager.isAiLocalPunctuationThinkingEnabled(), file.punctuationHistoryMessages, file.localParallelSessionKey).also { file.punctuationConversation = it }
         file.activeConversation = conversation
         var preserveConversation = file.punctuationResumeConversationPending
         val punctuated = session.run(
@@ -709,20 +710,20 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
             session.totalCount
         )
         if (session.totalCount == 0) return document
-        val apiKey = settingsManager.getAiApiKey(provider)
+        val apiKeys = settingsManager.getAiApiKeys(provider)
         val model = settingsManager.getAiPunctuationModel(provider)
         val baseUrl = settingsManager.getAiBaseUrl(provider)
         if (file.punctuationConversation == null && settingsManager.isLocalAiProvider(provider)) {
             if (settingsManager.getLlmModelPath().isBlank()) {
                 throw IllegalArgumentException(string(R.string.ai_local_model_required))
             }
-        } else if (file.punctuationConversation == null && (apiKey.isBlank() || model.isBlank() || baseUrl.isBlank())) {
+        } else if (file.punctuationConversation == null && (apiKeys.values.isEmpty() || model.isBlank() || baseUrl.isBlank())) {
             throw IllegalArgumentException(string(R.string.ai_processing_configuration_required))
         }
         val conversation = file.punctuationConversation ?: aiTranslationService.createConversation(
             app,
             provider,
-            apiKey,
+            apiKeys,
             model,
             "",
             settingsManager.getAiPunctuationCustomPrompt(),
@@ -800,7 +801,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
         val translator = file.translationConversation ?: aiTranslationService.createConversation(
             app,
             config.provider,
-            config.apiKey,
+            config.apiKeys,
             config.model,
             config.targetLanguage,
             config.customPrompt,
@@ -921,7 +922,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
         val translator = file.translationConversation ?: aiTranslationService.createConversation(
             app,
             config.provider,
-            config.apiKey,
+            config.apiKeys,
             config.model,
             config.targetLanguage,
             config.customPrompt,
@@ -1003,20 +1004,20 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
         return true
     }
     private fun readTranslationConfig(): TranslationConfig? {
-        val provider = settingsManager.getAiTranslationProvider(); val apiKey = settingsManager.getAiApiKey(provider); val model = settingsManager.getAiModel(provider); val target = settingsManager.getAiTargetLanguage(); val base = settingsManager.getAiBaseUrl(provider)
+        val provider = settingsManager.getAiTranslationProvider(); val apiKeys = settingsManager.getAiApiKeys(provider); val model = settingsManager.getAiModel(provider); val target = settingsManager.getAiTargetLanguage(); val base = settingsManager.getAiBaseUrl(provider)
         if (settingsManager.isLocalAiProvider(provider)) {
             if (settingsManager.getLlmModelPath().isBlank() || target.isBlank()) return null
-        } else if (apiKey.isBlank() || model.isBlank() || target.isBlank() || base.isBlank()) {
+        } else if (apiKeys.values.isEmpty() || model.isBlank() || target.isBlank() || base.isBlank()) {
             return null
         }
-        return TranslationConfig(provider, apiKey, model, target, settingsManager.getAiCustomPrompt(), base, settingsManager.getAiReasoningLevel(provider), settingsManager.isAiLocalTranslationThinkingEnabled())
+        return TranslationConfig(provider, apiKeys, model, target, settingsManager.getAiCustomPrompt(), base, settingsManager.getAiReasoningLevel(provider), settingsManager.isAiLocalTranslationThinkingEnabled())
     }
     private fun isPunctuationAiConfigured(): Boolean {
         val provider = settingsManager.getAiPunctuationProvider()
         return if (settingsManager.isLocalAiProvider(provider)) {
             settingsManager.getLlmModelPath().isNotBlank()
         } else {
-            settingsManager.getAiApiKey(provider).isNotBlank() && settingsManager.getAiPunctuationModel(provider).isNotBlank() && settingsManager.getAiBaseUrl(provider).isNotBlank()
+            settingsManager.getAiApiKeys(provider).values.isNotEmpty() && settingsManager.getAiPunctuationModel(provider).isNotBlank() && settingsManager.getAiBaseUrl(provider).isNotBlank()
         }
     }
 

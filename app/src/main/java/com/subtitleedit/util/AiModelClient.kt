@@ -5,14 +5,22 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 
 /** Loads model ids from OpenAI-compatible providers. */
 object AiModelClient {
     private val client = OkHttpClient()
+    private val rotatingClient = client.newBuilder().useExplicitAiRetries().build()
 
-    suspend fun fetchModels(baseUrl: String, apiKey: String): List<String> = withContext(Dispatchers.IO) {
+    suspend fun fetchModels(baseUrl: String, apiKeys: AiApiKeys): List<String> = withContext(Dispatchers.IO) {
+        apiKeys.requestWithRetry { key, _ ->
+            fetchModels(if (apiKeys.multiple) rotatingClient else client, baseUrl, key)
+        }
+    }
+
+    private fun fetchModels(client: OkHttpClient, baseUrl: String, apiKey: String): List<String> {
         val request = Request.Builder()
             .url(AiProviderConfig.modelsUrl(baseUrl))
             .apply {
@@ -22,17 +30,28 @@ object AiModelClient {
             .get()
             .build()
 
-        client.newCall(request).execute().use { response ->
+        return client.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                throw IOException("获取模型列表失败：${response.code} ${parseError(body)}")
+                throw AiHttpException(
+                    response.code,
+                    "获取模型列表失败：${response.code} ${parseError(body)}",
+                    response.header("Retry-After")
+                )
             }
-            parseModelIds(body)
+            try {
+                parseModelIds(body)
+            } catch (error: JSONException) {
+                throw IOException(error.message, error)
+            }
         }
     }
 
     internal fun parseModelIds(body: String): List<String> {
         val root = JSONObject(body)
+        if (root.has("error") && !root.isNull("error")) {
+            throw IOException("获取模型列表失败：${parseError(body)}")
+        }
         val data = root.optJSONArray("data") ?: root.optJSONArray("models") ?: JSONArray()
         return buildList {
             for (index in 0 until data.length()) {

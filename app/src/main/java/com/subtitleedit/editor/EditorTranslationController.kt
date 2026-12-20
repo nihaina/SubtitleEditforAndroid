@@ -10,6 +10,7 @@ import com.subtitleedit.adapter.TranslationPreviewItem
 import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.repository.AiTranslationService
 import com.subtitleedit.repository.DefaultAiTranslationService
+import com.subtitleedit.util.AiApiKeys
 import com.subtitleedit.util.AiProviderConfig
 import com.subtitleedit.util.AiTranslationConversation
 import com.subtitleedit.util.OverwritingToast
@@ -53,12 +54,12 @@ internal class EditorTranslationController(
         val settingsManager = SettingsManager.getInstance(activity)
         val provider = settingsManager.getAiTranslationProvider()
         val providerName = settingsManager.getAiProviderConfig(provider).displayName
-        val apiKey = settingsManager.getAiApiKey(provider)
+        val apiKeys = settingsManager.getAiApiKeys(provider)
         if (settingsManager.isLocalAiProvider(provider) && settingsManager.getLlmModelPath().isBlank()) {
             showTranslationError("请先在模型管理中导入本地 LLM 模型")
             return
         }
-        if (!settingsManager.isLocalAiProvider(provider) && apiKey.isEmpty()) {
+        if (!settingsManager.isLocalAiProvider(provider) && apiKeys.values.isEmpty()) {
             OverwritingToast.makeText(
                 activity,
                 "请先在设置中配置 $providerName API Key",
@@ -92,7 +93,7 @@ internal class EditorTranslationController(
                 startTranslation(
                     selectedEntries,
                     provider,
-                    apiKey,
+                    apiKeys,
                     model,
                     targetLanguage,
                     customPrompt,
@@ -120,7 +121,7 @@ internal class EditorTranslationController(
     private fun startTranslation(
         selectedEntries: List<Pair<SubtitleEntry, Int>>,
         provider: String,
-        apiKey: String,
+        apiKeys: AiApiKeys,
         model: String,
         targetLanguage: String,
         customPrompt: String,
@@ -133,7 +134,7 @@ internal class EditorTranslationController(
         val translator = aiTranslationService.createConversation(
             context = activity,
             provider = provider,
-            apiKey = apiKey,
+            apiKeys = apiKeys,
             model = model,
             targetLanguage = targetLanguage,
             customPrompt = customPrompt,

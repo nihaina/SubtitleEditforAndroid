@@ -13,6 +13,8 @@ import com.subtitleedit.feature.ui.AiModelTarget
 import com.subtitleedit.feature.ui.AiSettingsScreenState
 import com.subtitleedit.repository.AiTranslationService
 import com.subtitleedit.localllm.LocalLlmEngine
+import com.subtitleedit.util.AiApiKey
+import com.subtitleedit.util.AiApiKeys
 import com.subtitleedit.util.AiKeyAccessSession
 import com.subtitleedit.util.AiProviderConfig
 import com.subtitleedit.util.SettingsManager
@@ -33,7 +35,10 @@ internal class AiSettingsViewModel(
     application,
     AiSettingsScreenState.from(SettingsManager.getInstance(application))
 ) {
-    private enum class SensitiveAction { REVEAL_KEY, COPY_KEY }
+    private sealed interface SensitiveAction {
+        data class Reveal(val index: Int) : SensitiveAction
+        data class Copy(val index: Int) : SensitiveAction
+    }
 
     private val settingsManager = SettingsManager.getInstance(application)
     private val aiTranslationService: AiTranslationService get() = dependencies.aiTranslationService
@@ -52,7 +57,7 @@ internal class AiSettingsViewModel(
 
     /** Activity.onStop: hide the key and drop the authorization window. */
     fun onStop() {
-        updateScreenState { it.copy(apiKeyVisible = false) }
+        setState { copy(visibleApiKeyIndex = null) }
         AiKeyAccessSession.reset()
     }
 
@@ -193,13 +198,8 @@ internal class AiSettingsViewModel(
         if (current.subtitlesPerRequest != next.subtitlesPerRequest) {
             settingsManager.setAiSubtitlesPerRequest(current.provider, next.subtitlesPerRequest)
         }
-        if (current.provider == next.provider) {
-            if (current.apiKey != next.apiKey) {
-                settingsManager.setAiApiKey(current.provider, next.apiKey.trim())
-            }
-            if (current.baseUrl != next.baseUrl) {
-                settingsManager.setAiBaseUrl(current.provider, next.baseUrl.trim())
-            }
+        if (current.provider == next.provider && current.baseUrl != next.baseUrl) {
+            settingsManager.setAiBaseUrl(current.provider, next.baseUrl.trim())
         }
 
         if (current.translationProvider == next.translationProvider) {
@@ -269,20 +269,21 @@ internal class AiSettingsViewModel(
     fun selectProvider(provider: String) {
         val current = currentState
         if (provider == current.provider) return
-        settingsManager.setAiApiKey(current.provider, current.apiKey.trim())
+        pendingSensitiveAction = null
         settingsManager.setAiBaseUrl(current.provider, current.baseUrl.trim())
         settingsManager.setAiProvider(provider)
         setState {
             current.copy(
                 provider = provider,
-                apiKey = settingsManager.getAiApiKey(provider),
+                apiKeyCount = settingsManager.getAiApiKeys(provider).values.size,
+                apiKeyDraft = null,
                 subtitlesPerRequest = settingsManager.getAiSubtitlesPerRequest(provider),
                 baseUrl = if (settingsManager.getAiProviderConfig(provider).customEndpoint) {
                     settingsManager.getAiBaseUrl(provider)
                 } else {
                     ""
                 },
-                apiKeyVisible = false
+                visibleApiKeyIndex = null
             )
         }
     }
@@ -364,7 +365,7 @@ internal class AiSettingsViewModel(
         modelFetchJobs[target]?.cancel()
         modelFetchJobs[target] = viewModelScope.launch {
             try {
-                val models = aiTranslationService.fetchModels(baseUrl, settingsManager.getAiApiKey(provider))
+                val models = aiTranslationService.fetchModels(baseUrl, settingsManager.getAiApiKeys(provider))
                 if (settingsManager.getAiProviders().none { it.id == provider }) return@launch
                 if (models.isEmpty()) {
                     toast(R.string.ai_models_empty)
@@ -418,18 +419,38 @@ internal class AiSettingsViewModel(
 
     fun dismissModelChooser() = updateScreenState { it.copy(modelChooser = null) }
 
-    fun revealApiKey() = requestSensitiveAccess(SensitiveAction.REVEAL_KEY)
+    fun openApiKeys() {
+        val keys = settingsManager.getAiApiKeys(currentState.provider).entries
+        setState { copy(apiKeyDraft = keys.ifEmpty { listOf(AiApiKey("")) }, visibleApiKeyIndex = null) }
+    }
 
-    fun requestCopyApiKey() {
-        if (currentState.apiKey.isEmpty()) {
+    fun dismissApiKeys() {
+        pendingSensitiveAction = null
+        setState { copy(apiKeyDraft = null, visibleApiKeyIndex = null) }
+    }
+
+    fun saveApiKeys() {
+        val state = currentState
+        val keys = AiApiKeys.normalize(state.apiKeyDraft ?: return)
+        if (keys != settingsManager.getAiApiKeys(state.provider).entries) {
+            settingsManager.setAiApiKeyEntries(state.provider, keys)
+        }
+        pendingSensitiveAction = null
+        setState { copy(apiKeyCount = keys.size, apiKeyDraft = null, visibleApiKeyIndex = null) }
+    }
+
+    fun revealApiKey(index: Int) = requestSensitiveAccess(SensitiveAction.Reveal(index))
+
+    fun requestCopyApiKey(index: Int) {
+        if (currentState.apiKeyDraft?.getOrNull(index)?.key.isNullOrBlank()) {
             toast(R.string.ai_api_key_empty)
             return
         }
-        requestSensitiveAccess(SensitiveAction.COPY_KEY)
+        requestSensitiveAccess(SensitiveAction.Copy(index))
     }
 
-    private fun copyApiKey() {
-        val apiKey = currentState.apiKey
+    private fun copyApiKey(index: Int) {
+        val apiKey = currentState.apiKeyDraft?.getOrNull(index)?.key?.trim() ?: return
         if (apiKey.isEmpty()) {
             toast(R.string.ai_api_key_empty)
             return
@@ -444,8 +465,8 @@ internal class AiSettingsViewModel(
     }
 
     private fun runSensitiveAction(action: SensitiveAction) = when (action) {
-        SensitiveAction.REVEAL_KEY -> updateScreenState { it.copy(apiKeyVisible = true) }
-        SensitiveAction.COPY_KEY -> copyApiKey()
+        is SensitiveAction.Reveal -> setState { copy(visibleApiKeyIndex = action.index) }
+        is SensitiveAction.Copy -> copyApiKey(action.index)
     }
 
     private fun requestSensitiveAccess(action: SensitiveAction) {
@@ -484,14 +505,13 @@ internal class AiSettingsViewModel(
 
     fun openAiChat() {
         val state = currentState
-        settingsManager.setAiApiKey(state.provider, state.apiKey.trim())
         settingsManager.setAiBaseUrl(state.provider, state.baseUrl.trim())
         persistDedicatedFields(state)
 
         val chatProvider = settingsManager.getAiTranslationProvider()
         val config = settingsManager.getAiProviderConfig(chatProvider)
-        val apiKey = settingsManager.getAiApiKey(chatProvider)
-        if (!config.isLocal && apiKey.isBlank()) {
+        val apiKeys = settingsManager.getAiApiKeys(chatProvider)
+        if (!config.isLocal && apiKeys.values.isEmpty()) {
             toast(R.string.ai_api_key_empty)
             return
         }
@@ -520,7 +540,7 @@ internal class AiSettingsViewModel(
                     backendConfig = ChatBackendConfig(
                         // Dispatch by template while credentials remain scoped to chatProvider.
                         providerId = config.templateId,
-                        apiKey = apiKey,
+                        apiKeys = apiKeys,
                         model = model,
                         baseUrl = baseUrl,
                         reasoningLevel = ChatReasoningLevel.valueOf(

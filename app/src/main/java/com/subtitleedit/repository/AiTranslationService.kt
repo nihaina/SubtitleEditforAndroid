@@ -2,17 +2,18 @@ package com.subtitleedit.repository
 
 import android.content.Context
 import com.subtitleedit.chat.ChatBackend
+import com.subtitleedit.util.AiApiKeys
 import com.subtitleedit.util.AiProviderConfig
 import com.subtitleedit.util.AiTranslationConversation
 import com.subtitleedit.util.SubtitleParser
 
 internal interface AiTranslationService {
-    suspend fun fetchModels(baseUrl: String, apiKey: String): List<String>
+    suspend fun fetchModels(baseUrl: String, apiKeys: AiApiKeys): List<String>
 
     fun createConversation(
         context: Context,
         provider: String,
-        apiKey: String,
+        apiKeys: AiApiKeys,
         model: String,
         targetLanguage: String,
         customPrompt: String,

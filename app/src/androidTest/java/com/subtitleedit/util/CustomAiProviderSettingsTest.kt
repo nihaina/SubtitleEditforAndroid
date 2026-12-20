@@ -3,6 +3,7 @@ package com.subtitleedit.util
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,6 +14,70 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class CustomAiProviderSettingsTest {
+    @Test
+    fun orderedKeysStayEncryptedAndIsolatedAcrossBackupAndRestore() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = SettingsManager.getInstance(context)
+        val first = settings.addAiProvider("多密钥 ${UUID.randomUUID()}", AiProviderConfig.CUSTOM)
+        val second = settings.addAiProvider("独立轮询 ${UUID.randomUUID()}", AiProviderConfig.CUSTOM)
+        val credentials = context.getSharedPreferences("subtitle_edit_credentials", Context.MODE_PRIVATE)
+        val field = "ai_api_key_${first.id}"
+        val expected = listOf("first-key", "second-key", "third-key")
+        try {
+            settings.setAiApiKeys(first.id, listOf(" first-key ", "", "second-key", "first-key", "third-key"))
+            settings.setAiApiKeys(second.id, expected)
+            val stored = credentials.getString(field, null).orEmpty()
+            assertTrue(AiApiKeyStore.isKeystoreEncrypted(stored))
+            assertFalse(expected.any(stored::contains))
+            assertEquals("first-key", settings.getAiApiKeys(first.id).next())
+            assertEquals("first-key", settings.getAiApiKeys(second.id).next())
+
+            val backup = JSONObject(SettingsBackupManager.export(context))
+            assertFalse(backup.getJSONObject("settings").has(field))
+            val exported = backup.getJSONObject("credentials").getJSONObject("aiApiKeys").getJSONArray(first.id)
+            assertEquals(expected, List(exported.length()) { exported.getString(it) })
+            assertEquals("second-key", settings.getAiApiKeys(first.id).next())
+
+            fun restore(keys: JSONArray) = SettingsBackupManager.restore(context, JSONObject()
+                .put("schemaVersion", 1)
+                .put("credentials", JSONObject().put("aiApiKeys", JSONObject().put(first.id, keys)))
+                .toString())
+            settings.setAiApiKey(first.id, "replacement")
+            assertEquals(listOf("replacement"), settings.getAiApiKeys(first.id).values)
+            assertEquals(0, restore(exported).skippedSettings)
+            assertEquals(expected, settings.getAiApiKeys(first.id).values)
+            assertEquals("first-key", settings.getAiApiKeys(first.id).next())
+            assertEquals("second-key", settings.getAiApiKeys(second.id).next())
+            assertEquals(1, restore(JSONArray().put("bad").put(7)).skippedSettings)
+            assertEquals(1, restore(JSONArray().put("")).skippedSettings)
+            assertEquals(expected, settings.getAiApiKeys(first.id).values)
+            val weighted = listOf(AiApiKey("first-key", 2), AiApiKey("second-key"), AiApiKey("third-key", 3))
+            settings.setAiApiKeyEntries(first.id, weighted)
+            val encrypted = credentials.getString(field, null).orEmpty()
+            assertTrue(AiApiKeyStore.isKeystoreEncrypted(encrypted))
+            assertFalse(expected.any(encrypted::contains))
+            val weightedBackup = JSONObject(SettingsBackupManager.export(context))
+                .getJSONObject("credentials").getJSONObject("aiApiKeys").getJSONArray(first.id)
+            settings.setAiApiKey(first.id, "temporary")
+            assertEquals(0, restore(weightedBackup).skippedSettings)
+            assertEquals(weighted, settings.getAiApiKeys(first.id).entries)
+            assertEquals(
+                listOf("first-key", "first-key", "second-key", "third-key", "third-key", "third-key", "first-key"),
+                List(7) { settings.getAiApiKeys(first.id).next() }
+            )
+            weightedBackup.getJSONObject(0).put("weight", 0)
+            assertEquals(1, restore(weightedBackup).skippedSettings)
+            assertEquals(weighted, settings.getAiApiKeys(first.id).entries)
+            assertEquals(0, restore(exported).skippedSettings)
+            assertEquals(listOf(1, 1, 1), settings.getAiApiKeys(first.id).entries.map { it.weight })
+            assertTrue(settings.removeAiProvider(first.id))
+            assertFalse(credentials.contains(field))
+        } finally {
+            settings.removeAiProvider(first.id)
+            settings.removeAiProvider(second.id)
+        }
+    }
+
     @Test
     fun sameTemplateSettingsAreIndependentAndDeletingResetsOnlyAffectedSelections() {
         val settings = SettingsManager.getInstance(ApplicationProvider.getApplicationContext())

@@ -1,5 +1,6 @@
 package com.subtitleedit.chat
 
+import com.subtitleedit.util.AiApiKeys
 import com.subtitleedit.util.AiModelClient
 import com.subtitleedit.util.AiProviderConfig
 import kotlinx.coroutines.runBlocking
@@ -14,6 +15,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatBackendTest {
+    private val testKeys = AiApiKeys(listOf("test-key"))
+
     private fun backend(
         baseUrl: String = "https://example.com/v1",
         reasoningLevel: ChatReasoningLevel = ChatReasoningLevel.AUTO,
@@ -21,7 +24,7 @@ class ChatBackendTest {
     ) = ChatBackend(
         ChatBackendConfig(
             providerId = "custom",
-            apiKey = "test-key",
+            apiKeys = testKeys,
             model = "test-model",
             baseUrl = baseUrl,
             reasoningLevel = reasoningLevel,
@@ -38,7 +41,7 @@ class ChatBackendTest {
         MockWebServer().use { server ->
             val baseUrl = server.url(google.baseUrl.removePrefix("https://generativelanguage.googleapis.com")).toString()
             server.enqueue(MockResponse().setBody("""{"data":[{"id":"models/gemini-3.8-flash"}]}"""))
-            val model = AiModelClient.fetchModels(baseUrl, "test-key").single()
+            val model = AiModelClient.fetchModels(baseUrl, testKeys).single()
             val list = server.takeRequest()
             assertEquals("/v1beta/openai/models", list.path)
             assertEquals("Bearer test-key", list.getHeader("Authorization"))
@@ -50,7 +53,7 @@ class ChatBackendTest {
             server.enqueue(MockResponse().setBody(
                 "data: {\"choices\":[{\"delta\":{\"content\":\"译文\"}}]}\n\ndata: [DONE]\n\n"
             ))
-            val backend = ChatBackend(ChatBackendConfig(google.id, "test-key", model, baseUrl))
+            val backend = ChatBackend(ChatBackendConfig(google.id, testKeys, model, baseUrl))
             val result = backend.send(
                 emptyList(), "翻译",
                 listOf(ChatBackend.ChatTool("lookup", "查询", JSONObject().put("type", "object")) { "词条" })
@@ -74,7 +77,7 @@ class ChatBackendTest {
     fun googleReasoningUsesTheModelsSupportedRange() {
         val google = AiProviderConfig.getProvider(AiProviderConfig.GOOGLE)
         fun effort(model: String, level: ChatReasoningLevel) = ChatBackend(
-            ChatBackendConfig(google.id, "test-key", model, google.baseUrl, level)
+            ChatBackendConfig(google.id, testKeys, model, google.baseUrl, level)
         ).buildRequestBody(emptyList()).getString("reasoning_effort")
 
         assertEquals("low", effort(google.defaultModel, ChatReasoningLevel.OFF))
@@ -148,7 +151,7 @@ class ChatBackendTest {
         val conversation = ChatConversation(
             config = ChatBackendConfig(
                 providerId = "custom",
-                apiKey = "test-key",
+                apiKeys = testKeys,
                 model = "test-model",
                 baseUrl = "https://example.com/v1",
             ),
@@ -175,7 +178,7 @@ class ChatBackendTest {
             val conversation = ChatConversation(
                 config = ChatBackendConfig(
                     providerId = "custom",
-                    apiKey = "test-key",
+                    apiKeys = testKeys,
                     model = "test-model",
                     baseUrl = server.url("/v1").toString(),
                 ),
@@ -201,7 +204,7 @@ class ChatBackendTest {
         val conversation = ChatConversation(
             config = ChatBackendConfig(
                 providerId = "custom",
-                apiKey = "test-key",
+                apiKeys = testKeys,
                 model = "test-model",
                 baseUrl = "https://example.com/v1"
             ),
@@ -235,7 +238,7 @@ class ChatBackendTest {
             val conversation = ChatConversation(
                 config = ChatBackendConfig(
                     providerId = "custom",
-                    apiKey = "test-key",
+                    apiKeys = testKeys,
                     model = "test-model",
                     baseUrl = server.url("/v1").toString(),
                 ),
@@ -276,7 +279,7 @@ class ChatBackendTest {
             val conversation = ChatConversation(
                 config = ChatBackendConfig(
                     providerId = "custom",
-                    apiKey = "test-key",
+                    apiKeys = testKeys,
                     model = "test-model",
                     baseUrl = server.url("/v1").toString(),
                 )

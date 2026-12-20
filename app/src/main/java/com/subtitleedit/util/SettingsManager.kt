@@ -245,6 +245,9 @@ class SettingsManager private constructor(context: Context) {
     fun setAiApiKey(apiKey: String) = ai.setAiApiKey(apiKey)
     fun getAiApiKey(provider: String) = ai.getAiApiKey(provider)
     fun setAiApiKey(provider: String, apiKey: String) = ai.setAiApiKey(provider, apiKey)
+    fun getAiApiKeys(provider: String) = ai.getAiApiKeys(provider)
+    fun setAiApiKeys(provider: String, keys: List<String>) = ai.setAiApiKeys(provider, keys)
+    fun setAiApiKeyEntries(provider: String, keys: List<AiApiKey>) = ai.setAiApiKeyEntries(provider, keys)
     fun getAiModel() = ai.getAiModel()
     fun setAiModel(model: String) = ai.setAiModel(model)
     fun getAiModel(provider: String) = ai.getAiModel(provider)
@@ -281,7 +284,7 @@ class SettingsManager private constructor(context: Context) {
     fun getAiSubtitleConcurrentFiles() = ai.getAiSubtitleConcurrentFiles()
     fun setAiSubtitleConcurrentFiles(count: Int) = ai.setAiSubtitleConcurrentFiles(count)
     fun exportAiApiKeys() = ai.exportAiApiKeys()
-    fun restoreAiApiKeys(keys: Map<String, String>) = ai.restoreAiApiKeys(keys)
+    fun restoreAiApiKeys(keys: Map<String, List<AiApiKey>>) = ai.restoreAiApiKeys(keys)
 
     // 语音模型、热词与识别参数
     fun getWhisperEncoderPath() = asr.getWhisperEncoderPath()

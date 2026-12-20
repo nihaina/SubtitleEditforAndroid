@@ -1,7 +1,10 @@
 package com.subtitleedit.util.settings
 
 import android.content.SharedPreferences
+import com.subtitleedit.util.AiApiKey
+import com.subtitleedit.util.AiApiKeyCodec
 import com.subtitleedit.util.AiApiKeyStore
+import com.subtitleedit.util.AiApiKeys
 import com.subtitleedit.util.AiProviderConfig
 import com.subtitleedit.util.CustomAiProviders
 import com.subtitleedit.util.SettingsSnapshotFields
@@ -35,6 +38,8 @@ internal class AiSettings(
     private val credentialPrefs: SharedPreferences,
     private val llm: LocalLlmSettings,
 ) {
+    private val apiKeyCursors = mutableMapOf<String, AiApiKeys.Cursor>()
+
     init {
         migrateAiApiKeys()
         clearRemovedAiContextPreferences()
@@ -80,6 +85,7 @@ internal class AiSettings(
         return true
     }
 
+    @Synchronized
     fun removeAiProviderPreferences(provider: String, editor: SharedPreferences.Editor) {
         listOf(
             KEY_AI_API_KEY, KEY_AI_MODEL, KEY_AI_CUSTOM_BASE_URL, KEY_AI_REASONING_LEVEL,
@@ -87,6 +93,7 @@ internal class AiSettings(
             KEY_AI_LOCAL_TRANSLATION_THINKING, KEY_AI_LOCAL_PUNCTUATION_THINKING
         ).forEach { editor.remove(providerKey(it, provider)) }
         credentialPrefs.edit().remove(providerKey(KEY_AI_API_KEY, provider)).apply()
+        apiKeyCursors.remove(provider)
     }
 
     fun getAiProvider(): String =
@@ -130,15 +137,28 @@ internal class AiSettings(
         setAiApiKey(getAiProvider(), apiKey)
     }
 
-    fun getAiApiKey(provider: String): String {
+    fun getAiApiKey(provider: String): String = getAiApiKeys(provider).values.firstOrNull().orEmpty()
+
+    @Synchronized
+    fun getAiApiKeys(provider: String): AiApiKeys {
         val stored = credentialPrefs.getString(providerKey(KEY_AI_API_KEY, provider), "").orEmpty()
-        return AiApiKeyStore.decrypt(stored)
+        val keys = AiApiKeyCodec.decodeStored(AiApiKeyStore.decrypt(stored))
+        return AiApiKeys(keys, apiKeyCursors.getOrPut(provider) { AiApiKeys.Cursor() })
     }
 
-    fun setAiApiKey(provider: String, apiKey: String) {
+    fun setAiApiKey(provider: String, apiKey: String) = setAiApiKeys(provider, listOf(apiKey))
+
+    fun setAiApiKeys(provider: String, keys: List<String>) =
+        setAiApiKeyEntries(provider, keys.map(::AiApiKey))
+
+    @Synchronized
+    fun setAiApiKeyEntries(provider: String, keys: List<AiApiKey>) {
+        val normalized = AiApiKeys.normalize(keys)
+        val encrypted = AiApiKeyStore.encrypt(AiApiKeyCodec.encodeStored(normalized))
         credentialPrefs.edit()
-            .putString(providerKey(KEY_AI_API_KEY, provider), AiApiKeyStore.encrypt(apiKey))
+            .putString(providerKey(KEY_AI_API_KEY, provider), encrypted)
             .apply()
+        apiKeyCursors.remove(provider)
         removeLegacyAiApiKey(provider)
     }
 
@@ -328,15 +348,15 @@ internal class AiSettings(
     }
 
     /** Export decrypted provider API keys so a backup can be restored on another install. */
-    fun exportAiApiKeys(): Map<String, String> = getAiProviders()
+    fun exportAiApiKeys(): Map<String, List<AiApiKey>> = getAiProviders()
         .mapNotNull { provider ->
-            getAiApiKey(provider.id).takeIf { it.isNotBlank() }?.let { provider.id to it }
+            getAiApiKeys(provider.id).entries.takeIf { it.isNotEmpty() }?.let { provider.id to it }
         }
         .toMap()
 
-    fun restoreAiApiKeys(keys: Map<String, String>) {
-        keys.forEach { (provider, key) ->
-            if (getAiProviders().any { it.id == provider }) setAiApiKey(provider, key)
+    fun restoreAiApiKeys(keys: Map<String, List<AiApiKey>>) {
+        keys.forEach { (provider, entries) ->
+            if (getAiProviders().any { it.id == provider }) setAiApiKeyEntries(provider, entries)
         }
     }
 

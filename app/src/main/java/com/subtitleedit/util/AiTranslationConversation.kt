@@ -21,7 +21,7 @@ import java.util.UUID
 class AiTranslationConversation(
     context: Context,
     private val provider: String,
-    apiKey: String,
+    apiKeys: AiApiKeys,
     model: String,
     private val targetLanguage: String,
     private val customPrompt: String = "",
@@ -59,7 +59,7 @@ class AiTranslationConversation(
         config = ChatBackendConfig(
             // Runtime dispatch follows the template; the settings identity remains provider.
             providerId = providerConfig.templateId,
-            apiKey = apiKey,
+            apiKeys = apiKeys,
             model = model,
             baseUrl = baseUrl,
             reasoningLevel = ChatReasoningLevel.valueOf(reasoningLevel.name),
@@ -758,6 +758,11 @@ class AiTranslationConversation(
             content = content,
             onEvent = { event ->
                 when (event) {
+                    is ChatBackend.Event.Retrying -> {
+                        // A disconnected stream may already have emitted part of this batch.
+                        streamedContent.setLength(0)
+                        streamedReasoning.setLength(0)
+                    }
                     is ChatBackend.Event.ReasoningDelta -> {
                         if (event.text.isNotEmpty()) onOutput()
                         streamedReasoning.append(event.text)

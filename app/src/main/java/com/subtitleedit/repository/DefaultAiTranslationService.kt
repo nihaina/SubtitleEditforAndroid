@@ -3,18 +3,19 @@ package com.subtitleedit.repository
 import android.content.Context
 import com.subtitleedit.chat.ChatBackend
 import com.subtitleedit.util.AiModelClient
+import com.subtitleedit.util.AiApiKeys
 import com.subtitleedit.util.AiProviderConfig
 import com.subtitleedit.util.AiTranslationConversation
 import com.subtitleedit.util.SubtitleParser
 
 internal class DefaultAiTranslationService : AiTranslationService {
-    override suspend fun fetchModels(baseUrl: String, apiKey: String): List<String> =
-        AiModelClient.fetchModels(baseUrl, apiKey)
+    override suspend fun fetchModels(baseUrl: String, apiKeys: AiApiKeys): List<String> =
+        AiModelClient.fetchModels(baseUrl, apiKeys)
 
     override fun createConversation(
         context: Context,
         provider: String,
-        apiKey: String,
+        apiKeys: AiApiKeys,
         model: String,
         targetLanguage: String,
         customPrompt: String,
@@ -29,7 +30,7 @@ internal class DefaultAiTranslationService : AiTranslationService {
     ) = AiTranslationConversation(
         context = context,
         provider = provider,
-        apiKey = apiKey,
+        apiKeys = apiKeys,
         model = model,
         targetLanguage = targetLanguage,
         customPrompt = customPrompt,
