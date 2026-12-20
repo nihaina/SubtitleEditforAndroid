@@ -1,7 +1,7 @@
 {
-  "versionCode": 19,
-  "versionName": "1.2.9",
+  "versionCode": 20,
+  "versionName": "1.3.0",
   "downloadUrl": "https://github.com/nihaina/SubtitleEditforAndroid/releases/latest",
-  "releaseNotes": "新版调整了部分默认参数。如果之前改过 ASR 配置，建议升级后先在「设置」里选择「恢复默认」再使用。\n\n1. 新增 Fun-ASR-Nano 模型（推荐），支持热词。速度比 SenseVoice 略慢，准确率大幅提升。\n2. 适配 Haas-ja 模型（日语专用）。速度快，识别率尚可，但时间戳不准，整体无明显优势。\n3. 播放视频时，可以自定义屏幕不同区域的滑动手势功能。\n4. 导入 Qwen3 强制对齐模型时，会一并导入 tokenizer 文件。\n5. 固定分段时长现在可以更精细地调整。\n6. Qwen3-ASR 新增使用 SenseVoice 打轴的选项，并支持热词。\n7. 修复备份和恢复时遗漏部分配置的问题。",
+  "releaseNotes": "为提升流畅度，新版本改为正式包，与旧版共存，可以使用备份恢复功能迁移数据后卸载旧版本\n\n1. FunASR适配npu模型\n2. 优化FunASR对数字的识别\n3. 优化热词页，支持导出导入\n4. 均衡器预设可保存\n5. 音声模式添加自适应音量功能\n6. AI平台适配Google api（有免费额度，用来翻译刚刚好）\n7. 现在一个平台可添加多个api，多个api轮询使用，可设置不同api的权重",
   "forceUpdate": false
 }

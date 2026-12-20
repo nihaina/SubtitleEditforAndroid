@@ -113,8 +113,8 @@ android {
         applicationId = "com.TusmugiSub"
         minSdk = 26
         targetSdk = 34
-        versionCode = 19
-        versionName = "1.2.9"
+        versionCode = 20
+        versionName = "1.3.0"
 
         ndk {
             // The local llama.cpp runtime is built for 64-bit ARM and x86.
