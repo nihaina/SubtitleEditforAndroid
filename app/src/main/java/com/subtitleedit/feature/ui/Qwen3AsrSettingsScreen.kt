@@ -103,9 +103,7 @@ fun Qwen3AsrSettingsScreen(
                     refreshKey = refreshKey,
                     onOpenVadSettings = onOpenVadSettings,
                 )
-                if (isFunAsrNano && settingsManager.isFunAsrNpuEnabled()) {
-                    Text(stringResource(R.string.funasr_npu_pipeline_hint), style = MaterialTheme.typography.bodySmall)
-                } else if (isFunAsrNano) {
+                if (isFunAsrNano) {
                     var parallel by remember(refreshKey, modelType) {
                         mutableStateOf(settingsManager.isFunAsrNanoParallelRecognitionEnabled())
                     }

@@ -44,6 +44,7 @@ import com.subtitleedit.ui.settings.WhisperSettingsState
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 import com.subtitleedit.util.SettingsManager
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -136,13 +137,14 @@ class AsrSettingsPresentationTest {
         val settings = SettingsManager.getInstance(compose.activity)
         val model = SettingsManager.ASR_MODEL_FUNASR_NANO
         val prefs = compose.activity.getSharedPreferences("subtitle_edit_settings", 0)
-        val original = listOf("asr_timeline_funasr_nano_vad_enabled", "funasr_nano_parallel_recognition")
+        val original = listOf("asr_timeline_funasr_nano_vad_enabled", "funasr_nano_parallel_recognition", "funasr_nano_npu_enabled")
             .associateWith(prefs.all::get)
         val senseVoice = settings.isSenseVoiceParallelRecognitionEnabled()
         val selected = mutableStateOf(model)
         val refresh = mutableStateOf(0)
         try {
             settings.setAsrVadTimestampEnabled(model, true)
+            settings.setFunAsrNpuEnabled(false)
             settings.setFunAsrNanoParallelRecognitionEnabled(false)
             compose.setContent {
                 SubtitleEditComposeTheme {
@@ -159,10 +161,15 @@ class AsrSettingsPresentationTest {
             compose.runOnIdle {
                 assertTrue(settings.isFunAsrNanoParallelRecognitionEnabled())
                 assertEquals(senseVoice, settings.isSenseVoiceParallelRecognitionEnabled())
+                settings.setFunAsrNpuEnabled(true)
                 refresh.value++
             }
-            toggle.performScrollTo().assertIsOn()
-            compose.runOnIdle { selected.value = SettingsManager.ASR_MODEL_QWEN3_ASR }
+            toggle.performScrollTo().assertIsOn().performClick().assertIsOff()
+            compose.runOnIdle {
+                assertFalse(settings.isFunAsrNanoParallelRecognitionEnabled())
+                assertEquals(senseVoice, settings.isSenseVoiceParallelRecognitionEnabled())
+                selected.value = SettingsManager.ASR_MODEL_QWEN3_ASR
+            }
             toggle.assertDoesNotExist()
         } finally {
             settings.restoreSettingsSnapshot(original)

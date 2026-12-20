@@ -385,7 +385,7 @@ internal class SpeechToSubtitleRunner(
         }
         if (modelType != SettingsManager.ASR_MODEL_SENSEVOICE) {
             val threads = if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
-                if (funAsrNpu) settings.getSpeechWhisperThreads() else settings.getFunAsrNanoThreads()
+                settings.getFunAsrNanoThreads()
             } else {
                 settings.getSpeechWhisperThreads()
             }

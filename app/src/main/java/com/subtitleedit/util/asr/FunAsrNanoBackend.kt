@@ -23,6 +23,8 @@ internal class FunAsrNanoBackend(
     override val maxSamples get() = (fixedSeconds ?: 30) * ASR_SAMPLE_RATE
     private var funAsrNanoRecognizer: FunAsrNanoRecognizer? = null
     private var parallel = false
+    // Only the PCM reader's thread enters a nested text-only retry.
+    private var retryLane = 0
 
     override fun open(files: AsrModelFiles, onHotwordsPrepared: HotwordsPrepared?, initializeVad: () -> Unit) {
         val directory = PickedUriAccess.file(Uri.parse(files.encoderPath))
@@ -31,11 +33,13 @@ internal class FunAsrNanoBackend(
             "请重新导入 Fun-ASR-Nano 完整 INT8 组件包"
         }
         val settings = files.settings
+        val useParallel = settings.isFunAsrNanoParallelRecognitionEnabled()
+        val threads = settings.getFunAsrNanoThreads(useParallel)
         val npu = if (settings.isFunAsrNpuEnabled()) {
             try {
                 val file = checkNotNull(PickedUriAccess.file(Uri.parse(settings.getFunAsrNpuPath())))
                 val context = FunAsrNpu.open(files.context, file)
-                FunAsrNanoRecognizer(directory, settings.getSpeechWhisperThreads(), language, hotwords, npu = context)
+                FunAsrNanoRecognizer(directory, threads, language, hotwords, npu = context)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -47,8 +51,6 @@ internal class FunAsrNanoBackend(
             }
         } else null
         fixedSeconds = if (npu != null) FunAsrNpu.SECONDS else null
-        val useParallel = npu == null && settings.isFunAsrNanoParallelRecognitionEnabled()
-        val threads = settings.getFunAsrNanoThreads(useParallel)
         val local = npu ?: FunAsrNanoRecognizer(directory, threads, language, hotwords)
         funAsrNanoRecognizer = local
         parallel = useParallel && local.nativeEngine != null
@@ -66,21 +68,40 @@ internal class FunAsrNanoBackend(
         retry: ((LongRange) -> String)?,
     ) {
         // retry == null identifies the nested, text-only quick pass.
-        if (fixedSeconds != null && retry != null) {
-            val local = checkNotNull(funAsrNanoRecognizer)
+        if (retry == null || isCancelled()) {
+            return super.processInputs(count, isCancelled, onStart, readInput, onResult, retry)
+        }
+        val local = checkNotNull(funAsrNanoRecognizer)
+        if (parallel) parallel = local.nativeEngine?.prepareSecondLane() == true
+        if (fixedSeconds != null) {
+            if (parallel) {
+                return processFunAsrDualPipeline(
+                    count, maxSamples, isCancelled, onStart, readInput, onResult,
+                    prepare = { lane, input, cancelled -> local.prepare(lane, input.audioData, cancelled) },
+                    decode = { lane, input, prepared, cancelled, recover ->
+                        decodeLane(lane, input, cancelled, recover, prepared)
+                    },
+                    retry = { lane, range ->
+                        // The requesting decoder is paused. The other lane may still be generating.
+                        retryLane = lane
+                        try {
+                            retry(range)
+                        } finally {
+                            retryLane = 0
+                        }
+                    },
+                )
+            }
             return processFunAsrPipeline(
                 count, maxSamples, isCancelled, onStart, readInput, onResult,
-                prepare = { input, cancelled -> local.prepare(input.audioData, cancelled) },
+                prepare = { input, cancelled -> local.prepare(0, input.audioData, cancelled) },
                 decode = { input, prepared -> decodeLane(0, input, isCancelled, retry, prepared) },
             )
         }
-        if (parallel && retry != null && !isCancelled()) {
-            parallel = funAsrNanoRecognizer?.nativeEngine?.prepareSecondLane() == true
-            if (parallel) {
-                return FunAsrParallel(maxSamples, isCancelled, retry) { lane, input, cancelled, recover ->
-                    decodeLane(lane, input, cancelled, recover)
-                }.process(count, onStart, readInput, onResult)
-            }
+        if (parallel) {
+            return FunAsrParallel(maxSamples, isCancelled, retry) { lane, input, cancelled, recover ->
+                decodeLane(lane, input, cancelled, recover)
+            }.process(count, onStart, readInput, onResult)
         }
         super.processInputs(count, isCancelled, onStart, readInput, onResult, retry)
     }
@@ -89,7 +110,7 @@ internal class FunAsrNanoBackend(
         input: RecognitionInput,
         isCancelled: () -> Boolean,
         retry: ((LongRange) -> String)?,
-    ) = decodeLane(0, input, isCancelled, retry)
+    ) = decodeLane(retryLane, input, isCancelled, retry)
 
     private fun decodeLane(
         lane: Int,

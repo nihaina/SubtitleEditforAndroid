@@ -60,8 +60,8 @@ internal class FunAsrEngine private constructor(private var engine: Long, val mo
         }
     }
 
-    fun encodeAhead(features: FloatArray, cancel: FunAsrCancellation) =
-        FunAsrNative.encode(lanes[0], features, cancel)
+    fun encodeAhead(index: Int, features: FloatArray, cancel: FunAsrCancellation) =
+        FunAsrNative.encode(lanes[index], features, cancel)
 
     fun <T> withSegment(index: Int, features: FloatArray, cancel: FunAsrCancellation, block: (Long) -> T): T {
         val segment = FunAsrNative.encode(lanes[index], features, cancel)

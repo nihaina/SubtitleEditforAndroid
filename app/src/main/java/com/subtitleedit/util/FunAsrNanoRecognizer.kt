@@ -67,10 +67,10 @@ internal class FunAsrNanoRecognizer @JvmOverloads constructor(
         return data
     }
 
-    fun prepare(audio: FloatArray, isCancelled: () -> Boolean): Prepared {
+    fun prepare(lane: Int, audio: FloatArray, isCancelled: () -> Boolean): Prepared {
         checkCancelled(isCancelled)
         val data = features(audio, isCancelled)
-        val handle = checkNotNull(nativeEngine).encodeAhead(data, FunAsrCancellation(isCancelled))
+        val handle = checkNotNull(nativeEngine).encodeAhead(lane, data, FunAsrCancellation(isCancelled))
         return Prepared(handle, data.size / 560)
     }
 

@@ -48,8 +48,6 @@
     <string name="model_mgmt_funasr_npu_device">请在支持 HTP FP16 的骁龙设备上使用 arm64 QNN 版。</string>
     <string name="model_mgmt_funasr_npu_guide">需要 arm64 QNN 版和支持 HTP FP16 的骁龙设备。首次导入时会用模型库为本机生成 8 秒 FP16 编码器。识别结果可能与 CPU 不同。\n\n手动导入时请选择 libfunasr_encoder_fp16.so 或本机导出的 BIN，并选择已解压的完整 INT8 组件目录。导出的 BIN 请保留原文件名。换机或 QNN 版本变化后请重新导入 SO。旧版 BIN 仅适用于 SM8650。</string>
     <string name="model_mgmt_funasr_npu_download">首次导入会下载约 840 MiB 的模型库，在本机生成并测试 8 秒 FP16 编码器。需要支持 HTP FP16 的骁龙设备，编译期间内存占用较高。\n\n生成后会清理临时模型库，编码器保存在应用内部，后续可直接复用。缺少完整 INT8 组件包时会另外下载约 802 MiB。</string>
-    <string name="funasr_npu_pipeline_hint">NPU 提前编码下一段，CPU 按顺序解码。切回 CPU 模式可设置双路并行。</string>
-    <string name="funasr_npu_fixed_hint">NPU 模型每段最长 8 秒，超长音频会自动分段。</string>
     <string name="model_import_funasr_directory">模型目录</string>
     <string name="model_import_funasr_select_directory">选择目录</string>
     <string name="model_mgmt_funasr_import_title">正在导入 Fun-ASR-Nano 模型</string>
