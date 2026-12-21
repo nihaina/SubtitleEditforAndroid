@@ -91,7 +91,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
     private var initialized = false
 
     private data class TranslationConfig(
-        val provider: String, val apiKeys: AiApiKeys, val model: String, val targetLanguage: String,
+        val provider: String, val model: String, val targetLanguage: String,
         val customPrompt: String, val baseUrl: String, val reasoningLevel: AiProviderConfig.ReasoningLevel,
         val thinkingEnabled: Boolean
     )
@@ -102,7 +102,14 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
         TRANSLATION(R.string.auto_translate_stage_translation, R.string.auto_translate_stage_translation_short),
         SAVING(R.string.auto_translate_stage_saving)
     }
-    private class AutoTranslateFile(val uri: Uri, val fileName: String, val fileSize: Long, val sessionId: String = UUID.randomUUID().toString()) {
+    private class AutoTranslateFile(
+        val uri: Uri,
+        val fileName: String,
+        val fileSize: Long,
+        val sessionId: String = UUID.randomUUID().toString(),
+        val assignedKeys: AutoTranslateFileKeys? = null
+    ) {
+        val keys get() = checkNotNull(assignedKeys)
         var execution: AutoTranslateQueueController.Execution? = null
         var queuedForRun = false
         var localParallelSessionKey: String? = null
@@ -128,7 +135,6 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
         @Volatile var activeConversation: AiTranslationConversation? = null
         var punctuationConversation: AiTranslationConversation? = null
         var punctuationResumeConversationPending = false
-        var punctuationProvider: String? = null
         var translationConversation: AiTranslationConversation? = null
         var translationConfig: TranslationConfig? = null
         var translationBatchSize: Int? = null
@@ -179,12 +185,13 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
         addFiles(initialUris)
     }
 
-    private fun restoreFile(persisted: AutoTranslateFileSnapshot): AutoTranslateFile {
+    private fun restoreFile(persisted: AutoTranslateFileSnapshot, keys: AutoTranslateFileKeys): AutoTranslateFile {
         val file = AutoTranslateFile(
             uri = Uri.parse(persisted.uri),
             fileName = persisted.fileName,
             fileSize = persisted.fileSize,
-            sessionId = persisted.sessionId
+            sessionId = persisted.sessionId,
+            assignedKeys = keys
         )
         file.applyProgress(persisted)
         file.document = persisted.documentContent?.let { content ->
@@ -202,7 +209,6 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
         file.translationResumeStart = persisted.translationResumeStart
         file.translationBatchSize = persisted.translationBatchSize
         file.translationConfig = persisted.translationConfig?.toRuntimeConfig()
-        file.punctuationProvider = persisted.punctuationProvider
         file.punctuationEnabledForRun = persisted.punctuationEnabled
         file.translationEnabledForRun = persisted.translationEnabled
         file.overwriteOutput = persisted.overwriteOutput
@@ -216,7 +222,6 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
 
     private fun PersistedTranslationConfig.toRuntimeConfig(): TranslationConfig = TranslationConfig(
         provider = provider,
-        apiKeys = settingsManager.getAiApiKeys(provider),
         model = model,
         targetLanguage = targetLanguage,
         customPrompt = customPrompt,
@@ -323,34 +328,48 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
                 file.activeConversation?.cancel()
             }
         }) { execution ->
-            // Claim slots in list order before reading subtitle content or history.
-            yield()
-            val file = restoreFile(execution.initial).also { it.execution = execution }
-            activeFile.set(file)
-            val useLocalModel = (file.punctuationEnabledForRun &&
-                settingsManager.isLocalAiProvider(file.punctuationProvider ?: settingsManager.getAiPunctuationProvider())) ||
-                (file.translationEnabledForRun &&
-                    settingsManager.isLocalAiProvider(file.translationConfig?.provider ?: settingsManager.getAiTranslationProvider()))
-            if (parallel && useLocalModel) file.localParallelSessionKey = UUID.randomUUID().toString()
-            if (file.punctuationResumeConversationPending || file.translationResumeHistoryPending) {
-                val store = ChatHistoryStore(app)
-                if (file.punctuationResumeConversationPending) {
-                    file.punctuationHistoryMessages = store.load("punctuation_" + file.sessionId)?.messages.orEmpty()
-                }
-                if (file.translationResumeHistoryPending) {
-                    file.translationHistoryMessages = store.load(file.sessionId)?.messages.orEmpty()
-                }
+            // Reserve in list order before the first suspension. File reads may finish out of order.
+            val initial = execution.initial
+            AutoTranslateFileKeys(
+                initial,
+                initial.translationConfig?.provider ?: settingsManager.getAiTranslationProvider(),
+                initial.punctuationProvider ?: settingsManager.getAiPunctuationProvider(),
+                settingsManager::getAiApiKeys
+            ).use { keys ->
+                yield()
+                val file = restoreFile(initial, keys)
+                file.execution = execution
+                activeFile.set(file)
+                runAssignedFile(file, output, parallel)
             }
-            val config = file.translationConfig ?: readTranslationConfig()
-            file.translationConfig = config
-            file.translationBatchSize = file.translationBatchSize ?: config?.provider?.let(settingsManager::getAiSubtitlesPerRequest)
-            file.status = FileStatus.RUNNING
-            persistQueueSnapshot(file)
-            try {
-                processFile(file, config, output, file.overwriteOutput)
-            } finally {
-                file.localParallelSessionKey?.let(LocalLlmEngine::releaseSession)
+        }
+    }
+
+    private suspend fun runAssignedFile(file: AutoTranslateFile, output: Uri, parallel: Boolean) {
+        val keys = file.keys
+        val useLocalModel = (file.punctuationEnabledForRun && settingsManager.isLocalAiProvider(keys.punctuationProvider)) ||
+            (file.translationEnabledForRun && settingsManager.isLocalAiProvider(keys.translationProvider))
+        if (parallel && useLocalModel) file.localParallelSessionKey = UUID.randomUUID().toString()
+        if (file.punctuationResumeConversationPending || file.translationResumeHistoryPending) {
+            val store = ChatHistoryStore(app)
+            if (file.punctuationResumeConversationPending) {
+                file.punctuationHistoryMessages = store.load("punctuation_" + file.sessionId)?.messages.orEmpty()
             }
+            if (file.translationResumeHistoryPending) {
+                file.translationHistoryMessages = store.load(file.sessionId)?.messages.orEmpty()
+            }
+        }
+        val config = file.translationConfig ?: if (file.translationEnabledForRun) {
+            readTranslationConfig(keys.translationProvider, keys.translation)
+        } else null
+        file.translationConfig = config
+        file.translationBatchSize = file.translationBatchSize ?: config?.provider?.let(settingsManager::getAiSubtitlesPerRequest)
+        file.status = FileStatus.RUNNING
+        persistQueueSnapshot(file)
+        try {
+            processFile(file, config, output, file.overwriteOutput)
+        } finally {
+            file.localParallelSessionKey?.let(LocalLlmEngine::releaseSession)
         }
     }
 
@@ -544,7 +563,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
                 file.punctuationPredictionCompleted = true
             }
             if (isFeatureEnabled(file, Feature.TRANSLATION)) {
-                val config = initialConfig ?: readTranslationConfig() ?: throw IllegalArgumentException(string(R.string.ai_processing_configuration_required))
+                val config = initialConfig ?: throw IllegalArgumentException(string(R.string.ai_processing_configuration_required))
                 document = translateDocument(file, document, config)
                 file.document = document
             }
@@ -612,7 +631,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
         if (document.format == SubtitleParser.SubtitleFormat.TXT) {
             return predictTxtPunctuation(file, document)
         }
-        val provider = file.punctuationProvider ?: settingsManager.getAiPunctuationProvider().also { file.punctuationProvider = it }
+        val provider = file.keys.punctuationProvider
         val preparedEntries = SubtitlePunctuationPredictor.prepareEntries(document.entries)
         val entriesPerBatch = settingsManager.getAiSubtitlesPerRequest(provider)
         val session = file.punctuationSession ?: SubtitlePunctuationPredictor.Session(
@@ -622,7 +641,9 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
         ).also { file.punctuationSession = it }
         updateProcessingStage(file, ProcessingStage.PUNCTUATION_PREDICTION, session.processedCount, session.totalCount)
         if (session.totalCount == 0) return document
-        val apiKeys = settingsManager.getAiApiKeys(provider); val model = settingsManager.getAiPunctuationModel(provider); val baseUrl = settingsManager.getAiBaseUrl(provider)
+        val apiKeys = file.keys.punctuation
+        val model = settingsManager.getAiPunctuationModel(provider)
+        val baseUrl = settingsManager.getAiBaseUrl(provider)
         if (file.punctuationConversation == null && settingsManager.isLocalAiProvider(provider)) {
             if (settingsManager.getLlmModelPath().isBlank()) {
                 throw IllegalArgumentException(string(R.string.ai_local_model_required))
@@ -702,7 +723,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
             { text, offset -> SubtitleTextSplitOps.wordStartAt(app, text, offset) },
             file.textPunctuationCompletedTexts
         ).also { file.textPunctuationSession = it }
-        val provider = file.punctuationProvider ?: settingsManager.getAiPunctuationProvider().also { file.punctuationProvider = it }
+        val provider = file.keys.punctuationProvider
         updateProcessingStage(
             file,
             ProcessingStage.PUNCTUATION_PREDICTION,
@@ -710,7 +731,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
             session.totalCount
         )
         if (session.totalCount == 0) return document
-        val apiKeys = settingsManager.getAiApiKeys(provider)
+        val apiKeys = file.keys.punctuation
         val model = settingsManager.getAiPunctuationModel(provider)
         val baseUrl = settingsManager.getAiBaseUrl(provider)
         if (file.punctuationConversation == null && settingsManager.isLocalAiProvider(provider)) {
@@ -801,7 +822,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
         val translator = file.translationConversation ?: aiTranslationService.createConversation(
             app,
             config.provider,
-            config.apiKeys,
+            file.keys.translation,
             config.model,
             config.targetLanguage,
             config.customPrompt,
@@ -922,7 +943,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
         val translator = file.translationConversation ?: aiTranslationService.createConversation(
             app,
             config.provider,
-            config.apiKeys,
+            file.keys.translation,
             config.model,
             config.targetLanguage,
             config.customPrompt,
@@ -1003,14 +1024,17 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
         if ((punctuation && !isPunctuationAiConfigured()) || (translation && config == null)) { toast(R.string.ai_processing_configuration_required, duration = android.widget.Toast.LENGTH_LONG); return false }
         return true
     }
-    private fun readTranslationConfig(): TranslationConfig? {
-        val provider = settingsManager.getAiTranslationProvider(); val apiKeys = settingsManager.getAiApiKeys(provider); val model = settingsManager.getAiModel(provider); val target = settingsManager.getAiTargetLanguage(); val base = settingsManager.getAiBaseUrl(provider)
+    private fun readTranslationConfig(
+        provider: String = settingsManager.getAiTranslationProvider(),
+        apiKeys: AiApiKeys = settingsManager.getAiApiKeys(provider)
+    ): TranslationConfig? {
+        val model = settingsManager.getAiModel(provider); val target = settingsManager.getAiTargetLanguage(); val base = settingsManager.getAiBaseUrl(provider)
         if (settingsManager.isLocalAiProvider(provider)) {
             if (settingsManager.getLlmModelPath().isBlank() || target.isBlank()) return null
         } else if (apiKeys.values.isEmpty() || model.isBlank() || target.isBlank() || base.isBlank()) {
             return null
         }
-        return TranslationConfig(provider, apiKeys, model, target, settingsManager.getAiCustomPrompt(), base, settingsManager.getAiReasoningLevel(provider), settingsManager.isAiLocalTranslationThinkingEnabled())
+        return TranslationConfig(provider, model, target, settingsManager.getAiCustomPrompt(), base, settingsManager.getAiReasoningLevel(provider), settingsManager.isAiLocalTranslationThinkingEnabled())
     }
     private fun isPunctuationAiConfigured(): Boolean {
         val provider = settingsManager.getAiPunctuationProvider()
@@ -1108,7 +1132,8 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
         } else translationResumeStart,
         translationBatchSize = translationBatchSize,
         translationConfig = translationConfig?.toPersisted(),
-        punctuationProvider = punctuationProvider,
+        apiKeyIndices = assignedKeys?.indices.orEmpty(),
+        punctuationProvider = assignedKeys?.punctuationProvider,
         punctuationEnabled = punctuationEnabledForRun,
         translationEnabled = translationEnabledForRun,
         overwriteOutput = overwriteOutput,

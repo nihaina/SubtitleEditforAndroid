@@ -9,52 +9,84 @@ import okhttp3.OkHttpClient
 
 internal const val AI_API_MAX_RETRIES = 3
 
-data class AiApiKey(val key: String, val weight: Int = 1) {
+data class AiApiKey(val key: String, val retryCount: Int = 1) {
     init {
-        require(weight > 0)
+        require(retryCount > 0)
     }
 
-    override fun toString() = "AiApiKey(weight=$weight)"
+    override fun toString() = "AiApiKey(retryCount=$retryCount)"
 }
 
-/** A snapshot of one platform's credentials. Only its position is shared between sessions. */
-class AiApiKeys internal constructor(
-    keys: List<AiApiKey>,
-    private val cursor: Cursor = Cursor()
+/** Credentials are snapshots. Only positions and usage counts are shared across files. */
+class AiApiKeys private constructor(
+    val entries: List<AiApiKey>,
+    private val cursor: Cursor,
+    internal val fileIndex: Int?
 ) {
+    internal constructor(keys: List<AiApiKey>, cursor: Cursor = Cursor()) : this(normalize(keys), cursor, null)
     internal constructor(keys: Collection<String>) : this(keys.map(::AiApiKey))
 
-    val entries = normalize(keys)
     val values = entries.map { it.key }
     val multiple: Boolean get() = values.size > 1
 
     internal class Cursor {
-        var index = 0
-        var used = 0
+        private var nextRequest = 0
+        private var nextFile = 0
+        private val active = mutableMapOf<Int, Int>()
+        private val finished = ArrayDeque<Int>()
+
+        // Chat and model listing must not consume a file's place in the queue.
+        @Synchronized
+        fun request(size: Int): Int = nextRequest.also { nextRequest = (it + 1) % size }
+
+        @Synchronized
+        fun acquire(size: Int, preferred: Int?): Int {
+            val previous = finished.removeFirstOrNull()
+            val selected = preferred?.takeIf { it in 0 until size } ?: run {
+                var leastBusy = nextFile
+                for (offset in 0 until size) {
+                    val index = (nextFile + offset) % size
+                    if (index != previous && index !in active) return@run index
+                    if ((active[index] ?: 0) < (active[leastBusy] ?: 0)) leastBusy = index
+                }
+                // Refill a saturated slot on its previous key. Extra initial slots
+                // have no predecessor, so spread them across the least busy keys.
+                previous ?: leastBusy
+            }
+            active[selected] = (active[selected] ?: 0) + 1
+            nextFile = (selected + 1) % size
+            return selected
+        }
+
+        @Synchronized
+        fun release(index: Int) {
+            val count = active.getValue(index)
+            if (count == 1) active.remove(index) else active[index] = count - 1
+            if (active.isEmpty()) finished.clear() else finished.addLast(index)
+        }
+    }
+
+    internal fun forFile(preferred: Int? = null): AiApiKeys =
+        if (multiple) AiApiKeys(entries, cursor, cursor.acquire(entries.size, preferred)) else this
+
+    /** Editor actions keep a single key across batches without occupying a queue slot. */
+    internal fun forEditorSession(): AiApiKeys =
+        if (multiple) AiApiKeys(entries, cursor, cursor.request(entries.size)) else this
+
+    internal fun releaseFile() {
+        fileIndex?.let(cursor::release)
     }
 
     /** Per-request progress survives backoff and the subtitle no-output watchdog. */
     internal class Turn(val index: Int, val retriesOnKey: Int = 0, val retry: Int = 0)
 
-    /** Reading settings or preparing a conversation must not consume a turn. */
-    internal fun takeTurn(previous: Turn? = null): Turn = synchronized(cursor) {
-        // The initial request uses a normal turn, never a retry. Even a weight of
-        // one therefore gives the original key the first retry.
-        val turn = when {
-            previous == null -> Turn(cursor.index)
-            !multiple || previous.retriesOnKey < entries[previous.index].weight ->
-                Turn(previous.index, previous.retriesOnKey + 1, previous.retry + 1)
-            else -> Turn((previous.index + 1) % entries.size, 1, previous.retry + 1)
-        }
-        // Other files can advance the shared rotation during backoff. Never rewind it.
-        if (multiple && cursor.index == turn.index) {
-            cursor.used++
-            if (cursor.used == entries[turn.index].weight) {
-                cursor.index = (cursor.index + 1) % entries.size
-                cursor.used = 0
-            }
-        }
-        turn
+    /** A retry belongs to the current request and cannot advance either cursor. */
+    internal fun takeTurn(previous: Turn? = null): Turn = when {
+        previous == null -> Turn(fileIndex ?: if (multiple) cursor.request(entries.size) else 0)
+        // Retries never move the file assignment. The initial attempt does not count.
+        !multiple || previous.retriesOnKey < entries[previous.index].retryCount ->
+            Turn(previous.index, previous.retriesOnKey + 1, previous.retry + 1)
+        else -> Turn((previous.index + 1) % entries.size, 1, previous.retry + 1)
     }
 
     internal fun next() = values.getOrNull(takeTurn().index).orEmpty()
@@ -67,7 +99,7 @@ class AiApiKeys internal constructor(
     }
 }
 
-/** Let the application rotate credentials on every retry, including HTTP 408 and 503. */
+/** Let the application handle retries, including HTTP 408 and 503. */
 internal fun OkHttpClient.Builder.useExplicitAiRetries(): OkHttpClient.Builder =
     retryOnConnectionFailure(false).addNetworkInterceptor { chain ->
         val response = chain.proceed(chain.request())

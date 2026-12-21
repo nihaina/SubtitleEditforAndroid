@@ -48,7 +48,8 @@ class AutoTranslateQueueCodecTest {
                     punctuationResumeHistory = true,
                     translationResumeHistory = true,
                     message = "AI 长时间无响应，正在自动重试 1/3",
-                    queuedForRun = true
+                    queuedForRun = true,
+                    apiKeyIndices = mapOf("custom" to 2)
                 )
             )
         )

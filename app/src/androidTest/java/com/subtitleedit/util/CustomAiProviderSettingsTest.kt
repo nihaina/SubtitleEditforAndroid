@@ -51,25 +51,28 @@ class CustomAiProviderSettingsTest {
             assertEquals(1, restore(JSONArray().put("bad").put(7)).skippedSettings)
             assertEquals(1, restore(JSONArray().put("")).skippedSettings)
             assertEquals(expected, settings.getAiApiKeys(first.id).values)
-            val weighted = listOf(AiApiKey("first-key", 2), AiApiKey("second-key"), AiApiKey("third-key", 3))
-            settings.setAiApiKeyEntries(first.id, weighted)
+            val entries = listOf(AiApiKey("first-key", 2), AiApiKey("second-key"), AiApiKey("third-key", 3))
+            settings.setAiApiKeyEntries(first.id, entries)
             val encrypted = credentials.getString(field, null).orEmpty()
             assertTrue(AiApiKeyStore.isKeystoreEncrypted(encrypted))
             assertFalse(expected.any(encrypted::contains))
-            val weightedBackup = JSONObject(SettingsBackupManager.export(context))
+            val retryBackup = JSONObject(SettingsBackupManager.export(context))
                 .getJSONObject("credentials").getJSONObject("aiApiKeys").getJSONArray(first.id)
             settings.setAiApiKey(first.id, "temporary")
-            assertEquals(0, restore(weightedBackup).skippedSettings)
-            assertEquals(weighted, settings.getAiApiKeys(first.id).entries)
+            assertEquals(0, restore(retryBackup).skippedSettings)
+            assertEquals(entries, settings.getAiApiKeys(first.id).entries)
             assertEquals(
-                listOf("first-key", "first-key", "second-key", "third-key", "third-key", "third-key", "first-key"),
-                List(7) { settings.getAiApiKeys(first.id).next() }
+                expected + expected + "first-key",
+                List(7) {
+                    val file = settings.getAiApiKeys(first.id).forFile()
+                    try { file.next() } finally { file.releaseFile() }
+                }
             )
-            weightedBackup.getJSONObject(0).put("weight", 0)
-            assertEquals(1, restore(weightedBackup).skippedSettings)
-            assertEquals(weighted, settings.getAiApiKeys(first.id).entries)
+            retryBackup.getJSONObject(0).put("weight", 0)
+            assertEquals(1, restore(retryBackup).skippedSettings)
+            assertEquals(entries, settings.getAiApiKeys(first.id).entries)
             assertEquals(0, restore(exported).skippedSettings)
-            assertEquals(listOf(1, 1, 1), settings.getAiApiKeys(first.id).entries.map { it.weight })
+            assertEquals(listOf(1, 1, 1), settings.getAiApiKeys(first.id).entries.map { it.retryCount })
             assertTrue(settings.removeAiProvider(first.id))
             assertFalse(credentials.contains(field))
         } finally {

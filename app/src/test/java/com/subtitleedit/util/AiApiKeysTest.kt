@@ -33,7 +33,7 @@ class AiApiKeysTest {
     }
 
     @Test
-    fun unitWeightsRetryTheCurrentKeyFirstAndThenRotate() = runBlocking {
+    fun defaultCountsRetryTheCurrentKeyFirstAndThenRotate() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(error(401))
             server.enqueue(error(503))
@@ -41,49 +41,74 @@ class AiApiKeysTest {
             server.enqueue(success())
             server.enqueue(success())
             val retries = mutableListOf<Int>()
-            val result = server.backend().send(emptyList(), "first", onEvent = {
+            val file = keys.forFile()
+            val result = server.backend(file).send(emptyList(), "first", onEvent = {
                 if (it is ChatBackend.Event.Retrying) retries += it.retry
             })
             assertEquals("ok", result.text)
             assertEquals(listOf(1, 2, 3), retries)
-            server.backend().send(emptyList(), "second")
+            server.backend(file).send(emptyList(), "second")
+            file.releaseFile()
             server.assertKeys("A", "A", "B", "C", "A")
         }
     }
 
     @Test
-    fun weightControlsConsecutiveRequestsAcrossConversationsAndModelFetching() = runBlocking {
+    fun differentFilesKeepTheirKeysAcrossBatchesRegardlessOfModelFetchingAndRetryCounts() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody("""{"data":[{"id":"model"}]}"""))
             repeat(5) { server.enqueue(success()) }
             AiModelClient.fetchModels(server.url("/v1").toString(), weighted)
-            val first = server.backend(weighted)
-            val second = server.backend(weighted)
+            val firstFile = weighted.forFile()
+            val secondFile = weighted.forFile()
+            val first = server.backend(firstFile)
+            val second = server.backend(secondFile)
             repeat(5) { (if (it % 2 == 0) first else second).send(emptyList(), "message") }
-            server.assertKeys("A", "A", "B", "C", "A", "A")
+            server.assertKeys("A", "A", "B", "A", "B", "A")
+            firstFile.releaseFile()
+            secondFile.releaseFile()
         }
     }
 
     @Test
-    fun theInitialRequestDoesNotUseUpEitherRetryForWeightTwo() = runBlocking {
+    fun twoRetriesExcludeInitialRequestAndSuccessfulFailoverDoesNotReassignFile() = runBlocking {
         MockWebServer().use { server ->
             repeat(3) { server.enqueue(error(429)) }
             repeat(2) { server.enqueue(success()) }
             val retries = mutableListOf<Int>()
-            val result = server.backend(weighted).send(emptyList(), "first", onEvent = {
+            val file = weighted.forFile()
+            val result = server.backend(file).send(emptyList(), "first", onEvent = {
                 if (it is ChatBackend.Event.Retrying) retries += it.retry
             })
             assertEquals("ok", result.text)
             assertEquals(listOf(1, 2, 3), retries)
-            server.backend(weighted).send(emptyList(), "second")
-            server.assertKeys("A", "A", "A", "B", "C")
+            server.backend(file).send(emptyList(), "second")
+            server.assertKeys("A", "A", "A", "B", "A")
+            file.releaseFile()
+            val next = weighted.forFile()
+            assertEquals("B", next.next())
+            next.releaseFile()
+        }
+    }
+
+    @Test
+    fun laterFileStartsRetriesOnItsOwnKeyAndUsesEachSuccessorsCount() = runBlocking {
+        MockWebServer().use { server ->
+            val files = List(3) { weighted.forFile() }
+            repeat(3) { server.enqueue(error(503)) }
+            repeat(2) { server.enqueue(success()) }
+            val backend = server.backend(files.last())
+            backend.send(emptyList(), "first")
+            backend.send(emptyList(), "second")
+            server.assertKeys("C", "C", "A", "A", "C")
+            files.forEach { it.releaseFile() }
         }
     }
 
     @Test
     fun weightedTimeoutRetriesContinueAcrossWatchdogRestarts() = runBlocking {
         MockWebServer().use { server ->
-            val backend = server.backend(weighted)
+            val backend = server.backend(weighted.forEditorSession())
             repeat(3) { server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)) }
             server.enqueue(success())
             val response = retryAiRequestWhenNoOutput(
@@ -98,11 +123,11 @@ class AiApiKeysTest {
     }
 
     @Test
-    fun weightsStayWithTheFirstDistinctKeyAndDoNotExpandIntoCopies() {
+    fun retryCountsStayWithTheFirstDistinctKeyAndDoNotExpandIntoCopies() {
         val entries = listOf(AiApiKey(" first ", Int.MAX_VALUE), AiApiKey("first", 2), AiApiKey("second"))
         val keys = AiApiKeys(entries)
-        assertEquals(listOf(Int.MAX_VALUE, 1), keys.entries.map { it.weight })
-        assertEquals(listOf("first", "first", "first"), List(3) { keys.next() })
+        assertEquals(listOf(Int.MAX_VALUE, 1), keys.entries.map { it.retryCount })
+        assertEquals(listOf("first", "second", "first"), List(3) { keys.next() })
         assertEquals(keys.entries, AiApiKeyCodec.decodeStored(AiApiKeyCodec.encodeStored(keys.entries)))
         assertEquals(listOf(AiApiKey("A"), AiApiKey("B")), AiApiKeyCodec.decodeStored("A\nB"))
     }
@@ -179,7 +204,7 @@ class AiApiKeysTest {
             assertTrue(failure is IOException)
             assertEquals(listOf(1, 2, 3), retries)
             assertEquals("ok", backend.send(emptyList(), "second").text)
-            server.assertKeys("A", "A", "A", "B", "C")
+            server.assertKeys("A", "A", "A", "B", "B")
         }
     }
 
@@ -219,21 +244,43 @@ class AiApiKeysTest {
     }
 
     @Test
-    fun concurrentWeightedRequestsShareOneRotationButKeepTheirOwnRetryCounts() = runBlocking {
+    fun concurrentFilesShareOneRotationButKeepTheirOwnRetryCounts() = runBlocking {
         val cursor = AiApiKeys.Cursor()
-        val sessions = List(12) { AiApiKeys(weighted.entries, cursor) }
+        val sessions = List(12) { AiApiKeys(weighted.entries, cursor).forFile() }
         val used = sessions.map { session ->
             async(Dispatchers.Default) { List(100) { session.next() } }
         }.awaitAll().flatten()
-        assertEquals(mapOf("A" to 600, "B" to 300, "C" to 300), used.groupingBy { it }.eachCount())
+        assertEquals(mapOf("A" to 400, "B" to 400, "C" to 400), used.groupingBy { it }.eachCount())
         val first = sessions[0].takeTurn()
-        val second = sessions[1].takeTurn()
-        assertEquals("B", sessions[2].next())
+        val second = sessions[3].takeTurn()
+        assertEquals("B", sessions[1].next())
         listOf(first, second).forEach { failed ->
             val retry1 = sessions[0].takeTurn(failed)
             val retry2 = sessions[0].takeTurn(retry1)
             val retry3 = sessions[0].takeTurn(retry2)
             assertEquals(listOf(0, 0, 1), listOf(retry1.index, retry2.index, retry3.index))
         }
+        sessions.forEach { it.releaseFile() }
+    }
+
+    @Test
+    fun whenAllKeysAreBusyAReplacementFileReusesTheReleasedSlot() {
+        val active = List(5) { keys.forFile() }
+        assertEquals(listOf("A", "B", "C", "A", "B"), active.map { it.next() })
+        active[0].releaseFile()
+        val replacement = keys.forFile()
+        assertEquals("A", replacement.next())
+        replacement.releaseFile()
+        active.drop(1).forEach { it.releaseFile() }
+    }
+
+    @Test
+    fun editorKeepsItsKeyForTheWholeOperationAndDoesNotAdvanceTheFileQueue() {
+        val editor = weighted.forEditorSession()
+        assertEquals(listOf("A", "A", "A"), List(3) { editor.next() })
+        assertEquals("B", weighted.forEditorSession().next())
+        val file = weighted.forFile()
+        assertEquals("A", file.next())
+        file.releaseFile()
     }
 }

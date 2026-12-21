@@ -43,7 +43,8 @@ internal data class AutoTranslateFileSnapshot(
     val punctuationResumeHistory: Boolean,
     val translationResumeHistory: Boolean,
     val message: String = "",
-    val queuedForRun: Boolean = false
+    val queuedForRun: Boolean = false,
+    val apiKeyIndices: Map<String, Int> = emptyMap()
 )
 
 internal data class AutoTranslateQueueSnapshot(
@@ -135,6 +136,7 @@ internal object AutoTranslateQueueCodec {
         .put("translationResumeHistory", translationResumeHistory)
         .put("message", message)
         .put("queuedForRun", queuedForRun)
+        .apply { if (apiKeyIndices.isNotEmpty()) put("apiKeyIndices", JSONObject(apiKeyIndices)) }
 
     private fun JSONObject.toSnapshot(): AutoTranslateFileSnapshot? {
         val uri = optString("uri").takeIf(String::isNotBlank) ?: return null
@@ -167,7 +169,15 @@ internal object AutoTranslateQueueCodec {
             punctuationResumeHistory = optBoolean("punctuationResumeHistory", false),
             translationResumeHistory = optBoolean("translationResumeHistory", false),
             message = optString("message"),
-            queuedForRun = optBoolean("queuedForRun", false)
+            queuedForRun = optBoolean("queuedForRun", false),
+            apiKeyIndices = optJSONObject("apiKeyIndices")?.let { indices ->
+                buildMap {
+                    for (provider in indices.keys()) {
+                        val index = indices.opt(provider) as? Int ?: continue
+                        if (index >= 0) put(provider, index)
+                    }
+                }
+            }.orEmpty()
         )
     }
 

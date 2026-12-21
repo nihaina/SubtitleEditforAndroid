@@ -1,5 +1,7 @@
 package com.subtitleedit
 
+import com.subtitleedit.util.AiApiKey
+import com.subtitleedit.util.AiApiKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -8,6 +10,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -244,6 +247,98 @@ class AutoTranslateQueueControllerTest {
             batch.await()
             assertEquals(listOf("PAUSED", "WAITING"), queue.snapshot().files.map { it.status })
             assertFalse(queue.snapshot().workRunning)
+        }
+    }
+
+    @Test fun filesKeepOneKeyForBothStagesAndRefillInOrderSkippingBusyKeys() = runBlocking {
+        withTimeout(5_000) {
+            val ids = (1..6).map { it.toString() }
+            val queue = queue(*ids.map(::file).toTypedArray())
+            queue.prepare(ids.toSet(), configuration.copy(punctuationEnabled = true))
+            val keys = AiApiKeys(listOf(AiApiKey("A", 2), AiApiKey("B"), AiApiKey("C"), AiApiKey("D"), AiApiKey("E")))
+            val release = ids.associateWith { CompletableDeferred<Unit>() }
+            val started = Channel<Pair<String, String>>(Channel.UNLIMITED)
+            val batch = async {
+                queue.runPendingFiles(3) { id ->
+                    queue.runFile(id, requirePrepared = true, onStop = {}) { execution ->
+                        AutoTranslateFileKeys(execution.initial, "custom", "custom") { keys }.use { assigned ->
+                            yield()
+                            val first = assigned.punctuation.next()
+                            started.send(id to first)
+                            release.getValue(id).await()
+                            repeat(4) { assertEquals(first, assigned.translation.next()) }
+                            queue.progress(execution, execution.initial.copy(status = "COMPLETED"))
+                        }
+                    }
+                }
+            }
+            assertEquals(listOf("1" to "A", "2" to "B", "3" to "C"), List(3) { started.receive() })
+            release.getValue("2").complete(Unit)
+            assertEquals("4" to "D", started.receive())
+            release.getValue("3").complete(Unit)
+            assertEquals("5" to "E", started.receive())
+            release.getValue("4").complete(Unit)
+            assertEquals("6" to "B", started.receive()) // A still belongs to file 1.
+            release.values.forEach { it.complete(Unit) }
+            batch.await()
+            assertTrue(queue.snapshot().files.isEmpty())
+        }
+    }
+
+    @Test fun pausedFileRestoresOnlyKeyPositionsAndToleratesShortenedLists() {
+        val original = file("1").copy(punctuationEnabled = true, status = "PAUSED")
+        val translation = AiApiKeys(listOf("translate-first", "translate-second"))
+        val punctuation = AiApiKeys(listOf("punctuate-first", "punctuate-second"))
+        val previous = translation.forFile()
+        val paused = AutoTranslateFileKeys(original, "t", "p") { if (it == "t") translation else punctuation }.use {
+            assertEquals("translate-second", it.translation.next())
+            assertEquals("punctuate-first", it.punctuation.next())
+            original.copy(apiKeyIndices = it.indices)
+        }
+        previous.releaseFile()
+        val json = AutoTranslateQueueCodec.encode(AutoTranslateQueueSnapshot(true, true, listOf(paused)))
+        assertFalse(json.contains("translate-second"))
+        assertFalse(json.contains("punctuate-first"))
+        val restored = AutoTranslateQueueCodec.decode(json).files.single()
+        AutoTranslateFileKeys(restored, "t", "p") { if (it == "t") translation else punctuation }.use {
+            assertEquals("translate-second", it.translation.next())
+            assertEquals("punctuate-first", it.punctuation.next())
+        }
+        val changed = restored.copy(apiKeyIndices = mapOf("t" to 99), punctuationPredictionCompleted = true)
+        AutoTranslateFileKeys(changed, "t", "p") { translation }.use {
+            assertEquals(mapOf("t" to 0), it.indices)
+            assertEquals("translate-first", it.translation.next())
+        }
+    }
+
+    @Test fun stoppingAFileReleasesItsKeyForTheNextRotation() = runBlocking {
+        for (reason in AutoTranslateQueueController.StopReason.entries) {
+            val queue = queue(file("1"))
+            val keys = AiApiKeys(listOf("A", "B", "C"))
+            val worker = async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching {
+                    queue.runFile("1", onStop = {}) { execution ->
+                        AutoTranslateFileKeys(execution.initial, "t", "p") { keys }.use {
+                            assertEquals("A", it.translation.next())
+                            awaitCancellation()
+                        }
+                    }
+                }.exceptionOrNull()
+            }
+            when (reason) {
+                AutoTranslateQueueController.StopReason.PAUSED -> queue.pause("1")
+                AutoTranslateQueueController.StopReason.REMOVED -> queue.remove("1")
+            }
+            val error = withTimeout(1_000) { worker.await() }
+            if (reason == AutoTranslateQueueController.StopReason.PAUSED) {
+                assertTrue(error is CancellationException)
+            } else {
+                assertNull(error)
+            }
+            val next = List(3) { id ->
+                AutoTranslateFileKeys(file("next$id"), "t", "p") { keys }.use { it.translation.next() }
+            }
+            assertEquals(listOf("B", "C", "A"), next)
         }
     }
 

@@ -5,11 +5,11 @@ import org.json.JSONObject
 
 /** Keep plain single keys and unweighted lists readable in existing installations and backups. */
 internal object AiApiKeyCodec {
-    // A NUL is not a valid HTTP header character, so this cannot match an existing key.
+    // Keep the original marker and "weight" field for installed credentials and old backups.
     private const val WEIGHTED = "\u0000weighted-v1:"
 
     fun encodeStored(entries: List<AiApiKey>): String =
-        if (entries.all { it.weight == 1 }) entries.joinToString("\n") { it.key }
+        if (entries.all { it.retryCount == 1 }) entries.joinToString("\n") { it.key }
         else WEIGHTED + encodeBackup(entries)
 
     fun decodeStored(value: String): List<AiApiKey> {
@@ -19,11 +19,11 @@ internal object AiApiKeyCodec {
     }
 
     fun encodeBackup(entries: List<AiApiKey>): Any {
-        entries.singleOrNull()?.takeIf { it.weight == 1 }?.let { return it.key }
+        entries.singleOrNull()?.takeIf { it.retryCount == 1 }?.let { return it.key }
         return JSONArray().apply {
             entries.forEach { entry ->
-                if (entry.weight == 1) put(entry.key)
-                else put(JSONObject().put("key", entry.key).put("weight", entry.weight))
+                if (entry.retryCount == 1) put(entry.key)
+                else put(JSONObject().put("key", entry.key).put("weight", entry.retryCount))
             }
         }
     }
@@ -37,9 +37,9 @@ internal object AiApiKeyCodec {
                 is String -> AiApiKey(item)
                 is JSONObject -> {
                     val key = item.opt("key") as? String ?: return null
-                    val weight = item.opt("weight") as? Int ?: return null
-                    if (weight <= 0) return null
-                    AiApiKey(key, weight)
+                    val retryCount = item.opt("weight") as? Int ?: return null
+                    if (retryCount <= 0) return null
+                    AiApiKey(key, retryCount)
                 }
                 else -> return null
             }

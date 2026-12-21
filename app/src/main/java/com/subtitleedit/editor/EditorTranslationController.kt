@@ -134,7 +134,7 @@ internal class EditorTranslationController(
         val translator = aiTranslationService.createConversation(
             context = activity,
             provider = provider,
-            apiKeys = apiKeys,
+            apiKeys = apiKeys.forEditorSession(),
             model = model,
             targetLanguage = targetLanguage,
             customPrompt = customPrompt,

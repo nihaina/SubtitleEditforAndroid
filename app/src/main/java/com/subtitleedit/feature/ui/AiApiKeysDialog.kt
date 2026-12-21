@@ -46,7 +46,7 @@ internal fun AiApiKeysDialog(
     onDismiss: () -> Unit
 ) {
     var menuIndex by remember { mutableStateOf<Int?>(null) }
-    var weightIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+    var retryCountIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     var focusIndex by remember { mutableStateOf<Int?>(null) }
 
     fun move(index: Int, destination: Int) {
@@ -83,8 +83,8 @@ internal fun AiApiKeysDialog(
                             modifier = Modifier.weight(1f).focusRequester(focus),
                             label = {
                                 Text(
-                                    if (entry.weight == 1) stringResource(R.string.ai_api_key_number, index + 1)
-                                    else stringResource(R.string.ai_api_key_weighted_number, index + 1, entry.weight),
+                                    if (entry.retryCount == 1) stringResource(R.string.ai_api_key_number, index + 1)
+                                    else stringResource(R.string.ai_api_key_retry_number, index + 1, entry.retryCount),
                                     maxLines = 1
                                 )
                             },
@@ -126,11 +126,11 @@ internal fun AiApiKeysDialog(
                                     )
                                 }
                                 DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.ai_api_key_weight)) },
-                                    trailingIcon = { Text(entry.weight.toString()) },
+                                    text = { Text(stringResource(R.string.ai_api_key_retry_count)) },
+                                    trailingIcon = { Text(entry.retryCount.toString()) },
                                     onClick = {
                                         menuIndex = null
-                                        weightIndex = index
+                                        retryCountIndex = index
                                     }
                                 )
                                 DropdownMenuItem(
@@ -163,44 +163,44 @@ internal fun AiApiKeysDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } }
     )
 
-    weightIndex?.let { index ->
+    retryCountIndex?.let { index ->
         val entry = keys.getOrNull(index) ?: return@let
-        ApiKeyWeightDialog(
+        ApiKeyRetryCountDialog(
             number = index + 1,
-            initialWeight = entry.weight,
-            onDismiss = { weightIndex = null },
-            onConfirm = { weight ->
-                onChange(keys.toMutableList().apply { set(index, entry.copy(weight = weight)) }, visibleIndex)
-                weightIndex = null
+            initialRetryCount = entry.retryCount,
+            onDismiss = { retryCountIndex = null },
+            onConfirm = { retryCount ->
+                onChange(keys.toMutableList().apply { set(index, entry.copy(retryCount = retryCount)) }, visibleIndex)
+                retryCountIndex = null
             }
         )
     }
 }
 
 @Composable
-private fun ApiKeyWeightDialog(
+private fun ApiKeyRetryCountDialog(
     number: Int,
-    initialWeight: Int,
+    initialRetryCount: Int,
     onDismiss: () -> Unit,
     onConfirm: (Int) -> Unit
 ) {
-    var input by rememberSaveable { mutableStateOf(initialWeight.toString()) }
-    val weight = input.toIntOrNull()?.takeIf { it > 0 }
+    var input by rememberSaveable { mutableStateOf(initialRetryCount.toString()) }
+    val retryCount = input.toIntOrNull()?.takeIf { it > 0 }
     val focus = remember { FocusRequester() }
     AppInputDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.ai_api_key_weight_title, number)) },
+        title = { Text(stringResource(R.string.ai_api_key_retry_count_title, number)) },
         text = {
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it },
-                label = { Text(stringResource(R.string.ai_api_key_weight)) },
+                label = { Text(stringResource(R.string.ai_api_key_retry_count)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                isError = weight == null,
+                isError = retryCount == null,
                 supportingText = {
                     Text(stringResource(
-                        if (weight == null) R.string.ai_api_key_weight_invalid else R.string.ai_api_key_weight_hint
+                        if (retryCount == null) R.string.ai_api_key_retry_count_invalid else R.string.ai_api_key_retry_count_hint
                     ))
                 },
                 modifier = Modifier.fillMaxWidth().focusRequester(focus)
@@ -208,7 +208,7 @@ private fun ApiKeyWeightDialog(
             LaunchedEffect(Unit) { focus.requestFocus() }
         },
         confirmButton = {
-            TextButton(enabled = weight != null, onClick = { weight?.let(onConfirm) }) {
+            TextButton(enabled = retryCount != null, onClick = { retryCount?.let(onConfirm) }) {
                 Text(stringResource(R.string.confirm))
             }
         },
