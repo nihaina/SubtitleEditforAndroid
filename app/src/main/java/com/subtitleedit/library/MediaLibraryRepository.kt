@@ -2,6 +2,7 @@ package com.subtitleedit.library
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabase
 import androidx.annotation.WorkerThread
 import com.subtitleedit.R
@@ -11,6 +12,7 @@ import com.subtitleedit.util.FileUtils
 import com.subtitleedit.util.SharedFileCache
 import java.io.Closeable
 import java.io.File
+import java.io.IOException
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -18,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import org.json.JSONObject
 
 /**
  * Blocking storage API. Callers execute it on IO; disk metadata is never read inside a transaction.
@@ -837,6 +840,23 @@ private constructor(
                 nowMs - deltaMs,
                 deltaMs,
             )
+    }
+
+    // Keep the history, aggregates and deduplication keys at the same point in time.
+    fun exportListeningStats(): JSONObject? = write { ListeningStatsBackup.export(this) }
+
+    fun restoreListeningStats(snapshot: JSONObject): Boolean {
+        try {
+            write { ListeningStatsBackup.restore(this, snapshot) }
+        } catch (e: Exception) {
+            // Invalid data must escape the transaction before it can be reported as skipped.
+            if (e is IOException || e is IllegalArgumentException || e is IllegalStateException ||
+                e is SQLiteConstraintException
+            ) return false
+            throw e
+        }
+        changed()
+        return true
     }
 
     fun getAllDailyStats(): List<ListeningDayStat> = ListeningStatsStore.daily(db)

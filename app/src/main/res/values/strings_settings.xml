@@ -36,7 +36,7 @@
     <string name="settings_restore_success_skipped">配置已还原，已跳过 %1$d 项无效或不支持的配置及路径</string>
     <string name="settings_backup_invalid">备份文件无效或版本不受支持</string>
     <string name="settings_backup_warning_title">备份配置</string>
-    <string name="settings_backup_warning_message">备份文件包含所有设置、AI 配置（包括 API Key）、模型和软件目录路径、常用目录及输出目录。API Key 将以明文写入 JSON，请妥善保管。是否继续备份？</string>
+    <string name="settings_backup_warning_message">备份文件包含所有设置、AI 配置（包括 API Key）、模型和软件目录路径、常用目录及输出目录。音声模式的听音统计和播放历史也会一并备份，恢复时将覆盖本机对应记录。API Key 将以明文写入 JSON，请妥善保管。是否继续备份？</string>
     <string name="settings_backup_continue">继续备份</string>
     <string name="settings_restore_details_title">还原结果：已跳过 %1$d 项</string>
     <string name="settings_restore_details_help">下面列出未还原的项目和原因，其他有效项目已按备份处理。</string>

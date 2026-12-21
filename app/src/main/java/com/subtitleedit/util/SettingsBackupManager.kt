@@ -6,6 +6,7 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import com.subtitleedit.library.MediaCreditRole
+import com.subtitleedit.library.MediaLibraryRepository
 import com.subtitleedit.player.PlayerPreferences
 import com.subtitleedit.ui.MediaAlbumPreferences
 import com.subtitleedit.ui.MediaFolderPreferences
@@ -19,7 +20,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/** JSON export/import for user settings and references to locally selected resources. */
+/** JSON export/import for settings, local resource references and listening statistics. */
 object SettingsBackupManager {
     private const val SCHEMA_VERSION = 1
     private val restoredAudioModeSettingsRevision = MutableStateFlow(0L)
@@ -48,7 +49,9 @@ object SettingsBackupManager {
         restore(context, json)
     }
 
-    fun export(context: Context): String {
+    fun export(context: Context): String = export(context, MediaLibraryRepository.getInstance(context))
+
+    internal fun export(context: Context, library: MediaLibraryRepository): String {
         val settings = SettingsManager.getInstance(context)
         val root = JSONObject()
             .put("schemaVersion", SCHEMA_VERSION)
@@ -69,6 +72,7 @@ object SettingsBackupManager {
             audioModeSettings.put(name, snapshot)
         }
         root.put("audioModeSettings", audioModeSettings)
+        library.exportListeningStats()?.let { root.put("listeningStats", it) }
 
         val credentials = JSONObject()
         settings.exportAiApiKeys().forEach { (provider, keys) ->
@@ -83,7 +87,10 @@ object SettingsBackupManager {
         return root.toString(2)
     }
 
-    fun restore(context: Context, json: String): RestoreResult {
+    fun restore(context: Context, json: String): RestoreResult =
+        restore(context, json, MediaLibraryRepository.getInstance(context))
+
+    internal fun restore(context: Context, json: String, library: MediaLibraryRepository): RestoreResult {
         val root = JSONObject(json)
         require(root.opt("schemaVersion") == SCHEMA_VERSION) { "不支持的备份版本" }
         for (section in listOf("settings", "audioModeSettings", "favorites", "credentials")) {
@@ -209,6 +216,13 @@ object SettingsBackupManager {
                         store.restoreSettingsSnapshot(decodeSettings(snapshot, issue), issue)
                     }
                 }
+            }
+        }
+
+        if (root.has("listeningStats")) {
+            val stats = root.optJSONObject("listeningStats")
+            if (stats == null || !library.restoreListeningStats(stats)) {
+                issues += RestoreIssue("音声模式 · 数据统计", RestoreSkipReason.BAD_ENTRY)
             }
         }
 
