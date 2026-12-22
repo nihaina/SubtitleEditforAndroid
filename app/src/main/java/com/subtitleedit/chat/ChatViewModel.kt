@@ -5,7 +5,6 @@ import android.widget.Toast
 import androidx.lifecycle.viewModelScope
 import com.subtitleedit.AppViewModel
 import com.subtitleedit.R
-import com.subtitleedit.util.AI_API_MAX_RETRIES
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -189,8 +188,11 @@ internal class ChatViewModel(
                 append(ChatUiMessage.Status(string(R.string.chat_status_tool_called, event.toolCall.name)))
             is ChatBackend.Event.ToolResult ->
                 append(ChatUiMessage.Status(string(R.string.chat_status_tool_finished, event.toolCall.name)))
-            is ChatBackend.Event.Retrying ->
-                append(ChatUiMessage.Status(string(R.string.chat_status_retrying, event.retry, AI_API_MAX_RETRIES)))
+            is ChatBackend.Event.Retrying -> {
+                val message = if (event.retry == 0) string(R.string.ai_api_key_switched)
+                else string(R.string.chat_status_retrying, event.retry)
+                append(ChatUiMessage.Status(message))
+            }
             is ChatBackend.Event.Request -> Unit
         }
     }

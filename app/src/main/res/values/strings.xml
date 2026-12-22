@@ -323,7 +323,7 @@
     <string name="ai_api_keys_settings">设置 API</string>
     <string name="ai_api_keys_count">已设置 %1$d 个 API Key</string>
     <string name="ai_api_keys_title">%1$s · 设置 API</string>
-    <string name="ai_api_keys_hint">每个文件固定使用一个密钥，并发时按顺序优先分配空闲密钥。可批量粘贴，每行一个密钥。</string>
+    <string name="ai_api_keys_hint">按文件分配密钥，重试失败后按顺序切换到空闲密钥，后续批次继续使用新密钥。可批量粘贴，每行一个密钥。</string>
     <string name="ai_api_keys_add">添加 API Key</string>
     <string name="ai_api_key_number">API Key %1$d</string>
     <string name="ai_api_key_actions">管理第 %1$d 个 API Key</string>
@@ -332,7 +332,8 @@
     <string name="ai_api_key_retry_count">重试次数</string>
     <string name="ai_api_key_retry_count_title">API Key %1$d 的重试次数</string>
     <string name="ai_api_key_retry_number">API Key %1$d · 重试 %2$d 次</string>
-    <string name="ai_api_key_retry_count_hint">失败后先用当前密钥重试指定次数，仍失败再依次换用下一个密钥。每个请求总共最多重试 3 次，首次请求不计入。</string>
+    <string name="ai_api_key_retry_count_hint">每个密钥的首次请求都不计入重试。默认重试 3 次，仍失败则按顺序切换到空闲密钥。没有可用的空闲密钥时停止。</string>
+    <string name="ai_api_key_switched">已切换到空闲 API</string>
     <string name="ai_api_key_retry_count_invalid">请输入大于 0 的整数</string>
     <string name="ai_api_key_show">显示 API Key</string>
     <string name="ai_api_key_hide">隐藏 API Key</string>

@@ -140,7 +140,7 @@ class ChatBackend(
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.MINUTES)
         .writeTimeout(120, TimeUnit.SECONDS)
-        .apply { if (config.apiKeys.multiple) useExplicitAiRetries() }
+        .useExplicitAiRetries()
         .build()
     private val sendMutex = Mutex()
     private val requestModel = if (config.providerId == AiProviderConfig.GOOGLE) {

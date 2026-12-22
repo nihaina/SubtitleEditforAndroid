@@ -2,6 +2,8 @@ package com.subtitleedit
 
 import com.subtitleedit.util.AiApiKey
 import com.subtitleedit.util.AiApiKeys
+import com.subtitleedit.util.AiHttpException
+import com.subtitleedit.util.requestWithRetry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -308,6 +310,28 @@ class AutoTranslateQueueControllerTest {
         AutoTranslateFileKeys(changed, "t", "p") { translation }.use {
             assertEquals(mapOf("t" to 0), it.indices)
             assertEquals("translate-first", it.translation.next())
+        }
+    }
+
+    @Test fun handoffChangesBothStagesAndThePersistedResumeKey() = runBlocking {
+        val source = file("1").copy(punctuationEnabled = true)
+        val pool = AiApiKeys(listOf(AiApiKey("A", 1), AiApiKey("B"), AiApiKey("C")))
+        val paused = AutoTranslateFileKeys(source, "custom", "custom") { pool }.use { keys ->
+            assertEquals(mapOf("custom" to 0), keys.indices)
+            keys.punctuation.requestWithRetry { key, _ ->
+                if (key == "A") throw AiHttpException(429, "busy", "0")
+            }
+            assertEquals("B", keys.translation.next())
+            assertEquals(mapOf("custom" to 1), keys.indices)
+            source.copy(status = "PAUSED", apiKeyIndices = keys.indices)
+        }
+        val restored = AutoTranslateQueueCodec.decode(
+            AutoTranslateQueueCodec.encode(AutoTranslateQueueSnapshot(true, true, listOf(paused)))
+        ).files.single()
+        val fresh = AiApiKeys(listOf("A", "B", "C"))
+        AutoTranslateFileKeys(restored, "custom", "custom") { fresh }.use {
+            assertEquals("B", it.translation.next())
+            assertEquals("B", it.punctuation.next())
         }
     }
 

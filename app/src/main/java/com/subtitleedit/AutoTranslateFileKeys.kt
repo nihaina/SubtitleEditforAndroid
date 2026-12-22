@@ -14,7 +14,7 @@ internal class AutoTranslateFileKeys(
         if (file.punctuationEnabled && !file.punctuationPredictionCompleted) add(punctuationProvider)
     }.associateWith(load).mapValues { (provider, keys) -> keys.forFile(file.apiKeyIndices[provider]) }
 
-    val indices = assignments.mapNotNull { (provider, keys) ->
+    val indices get() = assignments.mapNotNull { (provider, keys) ->
         keys.fileIndex?.let { provider to it }
     }.toMap()
 

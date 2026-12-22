@@ -19,8 +19,7 @@ import com.subtitleedit.repository.AiTranslationService
 import com.subtitleedit.util.AiApiKeys
 import com.subtitleedit.util.AiProviderConfig
 import com.subtitleedit.util.AiTranslationConversation
-import com.subtitleedit.util.AiNoOutputTimeoutException
-import com.subtitleedit.util.AI_NO_OUTPUT_MAX_RETRIES
+import com.subtitleedit.util.AiRequestFailedException
 import com.subtitleedit.util.DirectoryDisplayPath
 import com.subtitleedit.util.FileUtils
 import com.subtitleedit.util.SettingsManager
@@ -796,7 +795,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
                 throw cancelled
             } catch (error: Exception) {
                 if (file.pauseRequested) throw CancellationException("字幕处理已暂停")
-                if (error is InvalidTxtAiResponseException) throw error
+                if (error is InvalidTxtAiResponseException || error is AiRequestFailedException) throw error
                 consecutiveErrors++
                 if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) throw error
                 file.message = error.message ?: string(R.string.auto_translate_processing_failed)
@@ -885,7 +884,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
                     continue
                 }
                 if (result.error != null) {
-                    if (result.error is AiNoOutputTimeoutException) throw result.error
+                    if (result.error is AiRequestFailedException) throw result.error
                     consecutiveErrors++
                     file.message = result.error.message ?: string(R.string.auto_translate_translation_failed)
                     if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) throw result.error
@@ -995,7 +994,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
                 throw cancelled
             } catch (error: Exception) {
                 if (file.pauseRequested) throw CancellationException("字幕处理已暂停")
-                if (error is InvalidTxtAiResponseException || error is AiNoOutputTimeoutException) throw error
+                if (error is InvalidTxtAiResponseException || error is AiRequestFailedException) throw error
                 consecutiveErrors++
                 if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) throw error
                 file.message = error.message ?: string(R.string.auto_translate_translation_failed)
@@ -1069,7 +1068,8 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
     private fun updateNoOutputRetryStatus(file: AutoTranslateFile, retries: Int) {
         file.lastStreamPublishedAt = 0L
         file.lastStreamPreview = ""
-        file.message = string(R.string.auto_translate_translation_no_output_retry, retries, AI_NO_OUTPUT_MAX_RETRIES)
+        file.message = if (retries == 0) string(R.string.ai_api_key_switched)
+        else string(R.string.auto_translate_translation_no_output_retry, retries)
         publishLiveProgress(file)
     }
 

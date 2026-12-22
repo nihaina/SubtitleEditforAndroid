@@ -9,7 +9,7 @@ internal object AiApiKeyCodec {
     private const val WEIGHTED = "\u0000weighted-v1:"
 
     fun encodeStored(entries: List<AiApiKey>): String =
-        if (entries.all { it.retryCount == 1 }) entries.joinToString("\n") { it.key }
+        if (entries.all { it.retryCount == AI_DEFAULT_RETRY_COUNT }) entries.joinToString("\n") { it.key }
         else WEIGHTED + encodeBackup(entries)
 
     fun decodeStored(value: String): List<AiApiKey> {
@@ -19,10 +19,10 @@ internal object AiApiKeyCodec {
     }
 
     fun encodeBackup(entries: List<AiApiKey>): Any {
-        entries.singleOrNull()?.takeIf { it.retryCount == 1 }?.let { return it.key }
+        entries.singleOrNull()?.takeIf { it.retryCount == AI_DEFAULT_RETRY_COUNT }?.let { return it.key }
         return JSONArray().apply {
             entries.forEach { entry ->
-                if (entry.retryCount == 1) put(entry.key)
+                if (entry.retryCount == AI_DEFAULT_RETRY_COUNT) put(entry.key)
                 else put(JSONObject().put("key", entry.key).put("weight", entry.retryCount))
             }
         }

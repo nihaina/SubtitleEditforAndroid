@@ -3,6 +3,7 @@ package com.subtitleedit.util
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -14,6 +15,29 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class CustomAiProviderSettingsTest {
+    @Test
+    fun savedRetryCountsExcludeTheFirstRequestOnEveryKey() = runBlocking {
+        val settings = SettingsManager.getInstance(ApplicationProvider.getApplicationContext<Context>())
+        val provider = settings.addAiProvider("切换 ${UUID.randomUUID()}", AiProviderConfig.CUSTOM)
+        try {
+            settings.setAiApiKeyEntries(provider.id, listOf(AiApiKey("A", 1), AiApiKey("B")))
+            val file = settings.getAiApiKeys(provider.id).forFile()
+            try {
+                val sent = mutableListOf<String>()
+                file.requestWithRetry { key, attempt ->
+                    sent += key
+                    if (attempt < 6) throw AiHttpException(429, "busy", "0")
+                }
+                assertEquals(listOf("A", "A", "B", "B", "B", "B"), sent)
+                assertEquals("B", file.next())
+            } finally {
+                file.releaseFile()
+            }
+        } finally {
+            settings.removeAiProvider(provider.id)
+        }
+    }
+
     @Test
     fun orderedKeysStayEncryptedAndIsolatedAcrossBackupAndRestore() {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -51,7 +75,7 @@ class CustomAiProviderSettingsTest {
             assertEquals(1, restore(JSONArray().put("bad").put(7)).skippedSettings)
             assertEquals(1, restore(JSONArray().put("")).skippedSettings)
             assertEquals(expected, settings.getAiApiKeys(first.id).values)
-            val entries = listOf(AiApiKey("first-key", 2), AiApiKey("second-key"), AiApiKey("third-key", 3))
+            val entries = listOf(AiApiKey("first-key", 2), AiApiKey("second-key", 1), AiApiKey("third-key", 5))
             settings.setAiApiKeyEntries(first.id, entries)
             val encrypted = credentials.getString(field, null).orEmpty()
             assertTrue(AiApiKeyStore.isKeystoreEncrypted(encrypted))
@@ -72,7 +96,7 @@ class CustomAiProviderSettingsTest {
             assertEquals(1, restore(retryBackup).skippedSettings)
             assertEquals(entries, settings.getAiApiKeys(first.id).entries)
             assertEquals(0, restore(exported).skippedSettings)
-            assertEquals(listOf(1, 1, 1), settings.getAiApiKeys(first.id).entries.map { it.retryCount })
+            assertEquals(listOf(3, 3, 3), settings.getAiApiKeys(first.id).entries.map { it.retryCount })
             assertTrue(settings.removeAiProvider(first.id))
             assertFalse(credentials.contains(field))
         } finally {

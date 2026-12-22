@@ -11,16 +11,15 @@ import java.io.IOException
 
 /** Loads model ids from OpenAI-compatible providers. */
 object AiModelClient {
-    private val client = OkHttpClient()
-    private val rotatingClient = client.newBuilder().useExplicitAiRetries().build()
+    private val client = OkHttpClient.Builder().useExplicitAiRetries().build()
 
     suspend fun fetchModels(baseUrl: String, apiKeys: AiApiKeys): List<String> = withContext(Dispatchers.IO) {
         apiKeys.requestWithRetry { key, _ ->
-            fetchModels(if (apiKeys.multiple) rotatingClient else client, baseUrl, key)
+            fetchModels(baseUrl, key)
         }
     }
 
-    private fun fetchModels(client: OkHttpClient, baseUrl: String, apiKey: String): List<String> {
+    private fun fetchModels(baseUrl: String, apiKey: String): List<String> {
         val request = Request.Builder()
             .url(AiProviderConfig.modelsUrl(baseUrl))
             .apply {

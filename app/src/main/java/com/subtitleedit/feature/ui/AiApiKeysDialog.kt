@@ -32,6 +32,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.subtitleedit.R
 import com.subtitleedit.ui.components.AppInputDialog
+import com.subtitleedit.util.AI_DEFAULT_RETRY_COUNT
 import com.subtitleedit.util.AiApiKey
 
 @Composable
@@ -83,7 +84,7 @@ internal fun AiApiKeysDialog(
                             modifier = Modifier.weight(1f).focusRequester(focus),
                             label = {
                                 Text(
-                                    if (entry.retryCount == 1) stringResource(R.string.ai_api_key_number, index + 1)
+                                    if (entry.retryCount == AI_DEFAULT_RETRY_COUNT) stringResource(R.string.ai_api_key_number, index + 1)
                                     else stringResource(R.string.ai_api_key_retry_number, index + 1, entry.retryCount),
                                     maxLines = 1
                                 )
