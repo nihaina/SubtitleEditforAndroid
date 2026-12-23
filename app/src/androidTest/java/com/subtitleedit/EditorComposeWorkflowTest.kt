@@ -8,6 +8,7 @@ import android.view.View
 import android.widget.TextView
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
 import androidx.lifecycle.ViewModelProvider
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -520,6 +521,25 @@ class EditorComposeWorkflowTest {
         }
         scenario.await { list(it).findViewHolderForAdapterPosition(1) != null }
         compose.onNodeWithContentDescription("取消选择").assertDoesNotExist()
+    }
+
+    @Test fun loadingPopupSkipsBriefUpdatesAndStaysCompact() = editor { scenario ->
+        val popup = compose.onNodeWithTag("editorLoading")
+        scenario.onActivity { activity ->
+            activity.renderer.showListLoading()
+            activity.window.decorView.postDelayed({ activity.renderer.hideLoading() }, 50)
+        }
+        scenario.await { !it.renderer.loading }
+        popup.assertDoesNotExist()
+        scenario.onActivity { it.renderer.showListLoading() }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("editorLoading").fetchSemanticsNodes().isNotEmpty()
+        }
+        popup.assertIsDisplayed()
+        val bounds = popup.getUnclippedBoundsInRoot()
+        assertTrue(bounds.right - bounds.left < 280.dp && bounds.bottom - bounds.top < 100.dp)
+        scenario.onActivity { it.renderer.hideLoading() }
+        popup.assertDoesNotExist()
     }
 
     @Test fun deferredBulkEditCannotRunOnTheNextDocument() = editor { scenario ->

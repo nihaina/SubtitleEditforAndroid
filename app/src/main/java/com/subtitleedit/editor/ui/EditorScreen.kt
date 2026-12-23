@@ -16,6 +16,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.subtitleedit.EditorViewModel
 import com.subtitleedit.editor.*
+import kotlinx.coroutines.delay
 
 internal data class EditorMediaActions(
     val transcribe: () -> Unit,
@@ -69,7 +70,7 @@ internal fun EditorScreen(
             if (coordinatePicker.active) {
                 CoordinateBar(coordinatePicker, Modifier.align(Alignment.BottomCenter))
             }
-            if (loading && !fullscreen) LoadingOverlay()
+            if (loading && !fullscreen) EditorLoadingPopup()
         }
     }
     if (playback.speedDialogVisible) PlaybackSpeedDialog(playback)
@@ -100,21 +101,37 @@ private fun CoordinateBar(picker: EditorCoordinatePickerController, modifier: Mo
 }
 
 @Composable
-private fun LoadingOverlay() {
+private fun BoxScope.EditorLoadingPopup() {
+    // Block duplicate edits immediately. Leaving composition cancels the pending popup.
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(200)
+        visible = true
+    }
     Box(
-        Modifier.fillMaxSize().testTag("editorLoading")
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = .86f))
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) awaitPointerEvent().changes.forEach { it.consume() }
-                }
-            },
+        Modifier.matchParentSize().pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) awaitPointerEvent().changes.forEach { it.consume() }
+            }
+        },
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CircularProgressIndicator(Modifier.size(48.dp))
-            Spacer(Modifier.height(16.dp))
-            Text("正在更新字幕…")
+        if (visible) {
+            Surface(
+                modifier = Modifier.padding(16.dp).testTag("editorLoading"),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shadowElevation = 6.dp
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                    Text("正在更新字幕…", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
         }
     }
 }
