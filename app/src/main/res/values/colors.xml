@@ -2,6 +2,7 @@
 <resources>
     <color name="primary">#0E58C8</color>
     <color name="launcher_background">#0E58C8</color>
+    <color name="editor_index_text">@color/white</color>
     <color name="primary_dark">#1565C0</color>
     <color name="primary_container">#D9E2FF</color>
     <color name="on_primary_container">#001945</color>

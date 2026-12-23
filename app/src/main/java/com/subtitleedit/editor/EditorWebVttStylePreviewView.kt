@@ -32,7 +32,11 @@ internal class EditorWebVttStylePreviewView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawColor(Color.rgb(38, 38, 38))
+        // AndroidView can share its canvas with the surrounding Compose form.
+        // drawColor fills the entire clip, including neighbouring input fields.
+        paint.color = Color.rgb(38, 38, 38)
+        paint.style = Paint.Style.FILL
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
         val style = settings
         val family = style.fontName
             .substringBefore(',')
@@ -60,7 +64,6 @@ internal class EditorWebVttStylePreviewView(context: Context) : View(context) {
         val saved = canvas.save()
         canvas.translate((width - frameWidth * scale) / 2f, (height - frameHeight * scale) / 2f)
         canvas.scale(scale, scale)
-        canvas.drawColor(Color.rgb(38, 38, 38))
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 2f
         paint.color = Color.rgb(90, 90, 90)

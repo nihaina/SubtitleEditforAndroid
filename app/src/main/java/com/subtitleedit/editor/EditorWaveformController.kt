@@ -3,28 +3,18 @@ package com.subtitleedit.editor
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Color
 import android.util.Log
-import android.view.MotionEvent
-import android.view.View
-import android.widget.TextView
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.FFmpegSession
-import com.subtitleedit.audio.FfmpegWaveformChunkLoader
-import com.subtitleedit.databinding.ActivityEditorBinding
-import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.EditorWaveformDragEvent
+import com.subtitleedit.audio.FfmpegWaveformChunkLoader
+import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.repository.MediaRepository
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.view.WaveformTimelineView
-import java.io.File
-import java.io.RandomAccessFile
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.util.UUID
-import java.util.concurrent.atomic.AtomicReference
-import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -35,10 +25,18 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.RandomAccessFile
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resume
 
 internal class EditorWaveformController(
     private val context: Context,
-    private val binding: ActivityEditorBinding,
+    private val timeline: WaveformTimelineView,
     private val scope: CoroutineScope,
     private var hasPlayableMedia: Boolean,
     private val appCacheDir: File,
@@ -58,8 +56,14 @@ internal class EditorWaveformController(
     private var durationMs = 0L
     private var audioStreamIndex: Int? = null
     private var hasAudioTrack = true
-    private var isWaveformExpanded = true
-    private var currentDisplayMode = WaveformTimelineView.DisplayMode.WAVEFORM
+    var expanded by mutableStateOf(true)
+        private set
+    var currentDisplayMode by mutableStateOf(WaveformTimelineView.DisplayMode.WAVEFORM)
+        private set
+    data class CacheButton(val label: String, val enabled: Boolean = false)
+    var cacheButton by mutableStateOf<CacheButton?>(null)
+        private set
+    private var timestampStartMs = 0L
     private var spectrogramTotalChunks = 0
     private var spectrogramDoneChunks = 0
     private var spectrogramIsGenerating = false
@@ -82,43 +86,12 @@ internal class EditorWaveformController(
     )
 
     fun bind() {
-        binding.mediaPlayerContainer.visibility =
-            if (hasPlayableMedia) View.VISIBLE else View.GONE
-        binding.waveformTimelineView.onSubtitleDragListener = onSubtitleDrag
-        binding.waveformTimelineView.onSelectedIndicesChangeListener = { indices ->
+        timeline.onSubtitleDragListener = onSubtitleDrag
+        timeline.onSelectedIndicesChangeListener = { indices ->
             indices.firstOrNull()?.let(onSelectedIndexChanged)
         }
 
-        binding.btnToggleWaveform.setOnClickListener {
-            setExpanded(!isWaveformExpanded)
-        }
-
-        binding.btnToggleDisplayMode.setOnClickListener {
-            currentDisplayMode =
-                if (currentDisplayMode == WaveformTimelineView.DisplayMode.WAVEFORM) {
-                    WaveformTimelineView.DisplayMode.SPECTROGRAM
-                } else {
-                    WaveformTimelineView.DisplayMode.WAVEFORM
-                }
-            binding.waveformTimelineView.setDisplayMode(currentDisplayMode)
-
-            if (currentDisplayMode == WaveformTimelineView.DisplayMode.SPECTROGRAM) {
-                if (isSpectrogramGenerationStarted) {
-                    spectrogramIsGenerating = spectrogramDoneChunks < spectrogramTotalChunks
-                    binding.waveformTimelineView.refreshVisibleChunks()
-                } else {
-                    binding.waveformTimelineView.resetSpectrogramCache()
-                    spectrogramTotalChunks = calcTotalChunks()
-                    spectrogramDoneChunks = 0
-                    spectrogramIsGenerating = false
-                }
-            }
-
-            updateGenerateButton()
-            refreshWaveformToolbarState()
-        }
-
-        binding.waveformTimelineView.onSpectrogramChunkRequest =
+        timeline.onSpectrogramChunkRequest =
             { chunkIndex, startMs, endMs, widthPx, heightPx ->
                 if (isSpectrogramGenerationStarted) {
                     generateSpectrogramChunkAsync(
@@ -130,64 +103,77 @@ internal class EditorWaveformController(
                     )
                 }
             }
+    }
 
-        binding.btnAmplitudeZoomIn.setOnClickListener {
-            binding.waveformTimelineView.zoomInAmplitude()
-        }
-        binding.btnAmplitudeZoomIn.setOnLongClickListener {
-            binding.waveformTimelineView.resetAmplitudeScale()
-            showMessage("振幅已重置")
-            true
-        }
-        binding.btnAmplitudeZoomOut.setOnClickListener {
-            binding.waveformTimelineView.zoomOutAmplitude()
-        }
+    fun toggleExpanded() = updateExpanded(!expanded)
 
-        binding.btnGenerateCache.setOnClickListener {
+    fun toggleDisplayMode() {
+        currentDisplayMode =
             if (currentDisplayMode == WaveformTimelineView.DisplayMode.WAVEFORM) {
-                startWaveformGeneration()
+                WaveformTimelineView.DisplayMode.SPECTROGRAM
             } else {
-                startSpectrogramGeneration()
+                WaveformTimelineView.DisplayMode.WAVEFORM
+            }
+        timeline.setDisplayMode(currentDisplayMode)
+
+        if (currentDisplayMode == WaveformTimelineView.DisplayMode.SPECTROGRAM) {
+            if (isSpectrogramGenerationStarted) {
+                spectrogramIsGenerating = spectrogramDoneChunks < spectrogramTotalChunks
+                timeline.refreshVisibleChunks()
+            } else {
+                timeline.resetSpectrogramCache()
+                spectrogramTotalChunks = calcTotalChunks()
+                spectrogramDoneChunks = 0
+                spectrogramIsGenerating = false
             }
         }
 
-        var timestampStartMs = 0L
-        binding.btnInsertSubtitle.setOnLongClickListener {
-            timestampStartMs = currentPlaybackPositionMs()
-            binding.waveformTimelineView.startTimestamping(timestampStartMs)
-            true
+        updateGenerateButton()
+    }
+
+    fun zoomIn() = timeline.zoomInAmplitude()
+    fun zoomOut() = timeline.zoomOutAmplitude()
+
+    fun resetAmplitude() {
+        timeline.resetAmplitudeScale()
+        showMessage("振幅已重置")
+    }
+
+    fun generateCache() {
+        if (cacheButton?.enabled != true) return
+        if (currentDisplayMode == WaveformTimelineView.DisplayMode.WAVEFORM) {
+            startWaveformGeneration()
+        } else {
+            startSpectrogramGeneration()
         }
-        binding.btnInsertSubtitle.setOnTouchListener { _, event ->
-            if ((event.action == MotionEvent.ACTION_UP || event.action == MotionEvent.ACTION_CANCEL) &&
-                binding.waveformTimelineView.isInTimestampingMode()
-            ) {
-                val endMs = binding.waveformTimelineView.stopTimestamping()
-                onTimestampInserted(timestampStartMs, endMs)
-            }
-            false
+    }
+
+    fun beginTimestamp() {
+        timestampStartMs = currentPlaybackPositionMs()
+        timeline.startTimestamping(timestampStartMs)
+    }
+
+    fun endTimestamp() {
+        if (timeline.isInTimestampingMode()) {
+            onTimestampInserted(timestampStartMs, timeline.stopTimestamping())
         }
     }
 
     fun expand() {
-        setExpanded(true)
+        updateExpanded(true)
     }
 
-    fun finishSubtitleDrag() = binding.waveformTimelineView.finishSubtitleDrag()
+    fun finishSubtitleDrag() = timeline.finishSubtitleDrag()
 
-    private fun setExpanded(expanded: Boolean) {
-        if (isWaveformExpanded == expanded) return
+    private fun updateExpanded(expanded: Boolean) {
+        if (this.expanded == expanded) return
         if (!expanded) onCollapsed()
-        isWaveformExpanded = expanded
-        binding.timelineContainer.visibility = if (expanded) View.VISIBLE else View.GONE
-        binding.btnToggleWaveform.text = if (expanded) "▼" else "▶"
-        updateGenerateButton()
-        refreshWaveformToolbarState()
+        this.expanded = expanded
     }
 
     /** Makes the waveform/media panel available after opening media in subtitle-only mode. */
     fun setMediaAvailable(available: Boolean) {
         hasPlayableMedia = available
-        binding.mediaPlayerContainer.visibility = if (available) View.VISIBLE else View.GONE
         if (!available) {
             release()
         }
@@ -216,7 +202,7 @@ internal class EditorWaveformController(
         spectrogramIsGenerating = false
         chunkLoader?.release()
         chunkLoader = null
-        binding.waveformTimelineView.initialize(durationMs, subtitles)
+        timeline.initialize(durationMs, subtitles)
         updateGenerateButton()
 
         cacheIndexJob = scope.launch(Dispatchers.IO) {
@@ -262,35 +248,33 @@ internal class EditorWaveformController(
         chunkLoader = null
         isWaveformGenerated = false
         isSpectrogramGenerationStarted = false
-        binding.waveformTimelineView.initialize(durationMs, subtitles)
-        binding.btnGenerateCache.visibility = View.VISIBLE
-        binding.btnGenerateCache.isEnabled = false
-        binding.btnGenerateCache.text = context.getString(com.subtitleedit.R.string.editor_video_no_audio)
+        timeline.initialize(durationMs, subtitles)
+        updateGenerateButton()
     }
 
     fun setSubtitles(subtitles: List<SubtitleEntry>) {
         if (!hasPlayableMedia) return
-        binding.waveformTimelineView.setSubtitles(subtitles)
+        timeline.setSubtitles(subtitles)
     }
 
     fun selectSubtitleIndex(index: Int): Boolean {
         if (!hasPlayableMedia) return false
-        return binding.waveformTimelineView.selectSubtitleIndex(index)
+        return timeline.selectSubtitleIndex(index)
     }
 
     fun updateSubtitleEntries(changes: Map<Int, SubtitleEntry>, totalCount: Int): Boolean {
         if (!hasPlayableMedia) return true
-        return binding.waveformTimelineView.updateSubtitleEntries(changes, totalCount)
+        return timeline.updateSubtitleEntries(changes, totalCount)
     }
 
     fun setSubtitlesPreserveSelection(subtitles: List<SubtitleEntry>) {
         if (!hasPlayableMedia) return
-        binding.waveformTimelineView.setSubtitlesPreserveSelection(subtitles)
+        timeline.setSubtitlesPreserveSelection(subtitles)
     }
 
     fun setSubtitlesKeepSelection(subtitles: List<SubtitleEntry>, selectedIndex: Int) {
         if (!hasPlayableMedia) return
-        binding.waveformTimelineView.setSubtitlesKeepSelection(subtitles, selectedIndex)
+        timeline.setSubtitlesKeepSelection(subtitles, selectedIndex)
     }
 
     fun getAudioCacheKey(file: File): String? =
@@ -298,21 +282,22 @@ internal class EditorWaveformController(
 
     fun replaceSubtitleRange(startIndex: Int, removedCount: Int, inserted: List<SubtitleEntry>): Boolean {
         if (!hasPlayableMedia) return true
-        return binding.waveformTimelineView.replaceSubtitleRange(startIndex, removedCount, inserted)
+        return timeline.replaceSubtitleRange(startIndex, removedCount, inserted)
     }
 
     fun setSubtitlesAfterDelete(subtitles: List<SubtitleEntry>, deletedIndices: Set<Int>) {
         if (!hasPlayableMedia) return
-        binding.waveformTimelineView.setSubtitlesAfterDelete(subtitles, deletedIndices)
+        timeline.setSubtitlesAfterDelete(subtitles, deletedIndices)
     }
 
     fun removeSubtitleIndices(deletedIndices: Set<Int>): Boolean {
         if (!hasPlayableMedia) return true
-        return binding.waveformTimelineView.removeSubtitleIndices(deletedIndices)
+        return timeline.removeSubtitleIndices(deletedIndices)
     }
 
     fun release() {
         cancelSpectrogramJobs()
+        timeline.release()
         cacheIndexGeneration++
         cacheIndexJob?.cancel()
         cacheIndexJob = null
@@ -333,13 +318,13 @@ internal class EditorWaveformController(
         if (cacheIndexRequest != cacheIndexGeneration) return
 
         restoreSpectrogramCacheState(audioFile)
-        binding.waveformTimelineView.post {
+        timeline.post {
             if (cacheIndexRequest != cacheIndexGeneration) return@post
             restoreSpectrogramCacheState(audioFile)
             if (isSpectrogramGenerationStarted &&
                 currentDisplayMode == WaveformTimelineView.DisplayMode.SPECTROGRAM
             ) {
-                binding.waveformTimelineView.resetSpectrogramCache()
+                timeline.resetSpectrogramCache()
             }
             updateGenerateButton()
         }
@@ -366,19 +351,6 @@ internal class EditorWaveformController(
         if (durationMs <= 0) return 0
         val chunkMs = WaveformTimelineView.CHUNK_DURATION_MS
         return ((durationMs + chunkMs - 1) / chunkMs).toInt()
-    }
-
-    private fun refreshWaveformToolbarState() {
-        val isSpectrogram = currentDisplayMode == WaveformTimelineView.DisplayMode.SPECTROGRAM
-        (binding.btnToggleDisplayMode as? TextView)?.text =
-            if (isSpectrogram) "频谱" else "波形"
-
-        val amplitudeEnabled = isWaveformExpanded && !isSpectrogram
-        binding.btnAmplitudeZoomIn.isEnabled = amplitudeEnabled
-        binding.btnAmplitudeZoomOut.isEnabled = amplitudeEnabled
-        val color = if (amplitudeEnabled) "#CCCCCC" else "#555555"
-        (binding.btnAmplitudeZoomIn as? TextView)?.setTextColor(Color.parseColor(color))
-        (binding.btnAmplitudeZoomOut as? TextView)?.setTextColor(Color.parseColor(color))
     }
 
     private fun generateSpectrogramChunkAsync(
@@ -474,11 +446,11 @@ internal class EditorWaveformController(
             }
 
             if (bitmap == null) {
-                binding.waveformTimelineView.markSpectrogramChunkFailed(key.chunkIndex)
+                timeline.markSpectrogramChunkFailed(key.chunkIndex)
                 return@withContext
             }
 
-            val accepted = binding.waveformTimelineView.updateSpectrogramChunk(key.chunkIndex, bitmap!!)
+            val accepted = timeline.updateSpectrogramChunk(key.chunkIndex, bitmap)
             if (!accepted) return@withContext
             if (spectrogramReadyChunks.add(key.chunkIndex)) {
                 spectrogramDoneChunks = spectrogramReadyChunks.size
@@ -674,7 +646,7 @@ internal class EditorWaveformController(
 
     private fun restoreSpectrogramCacheState(audioFile: File) {
         spectrogramTotalChunks = calcTotalChunks()
-        val dimensions = binding.waveformTimelineView.getSpectrogramCacheDimensions() ?: return
+        val dimensions = timeline.getSpectrogramCacheDimensions() ?: return
         val (width, height) = dimensions
         spectrogramCacheDimensions = dimensions
         val cacheBaseDir = spectrogramCacheBaseDir(audioFile) ?: return
@@ -721,42 +693,15 @@ internal class EditorWaveformController(
     }
 
     private fun updateGenerateButton() {
-        if (!hasAudioTrack) {
-            binding.btnGenerateCache.visibility = if (isWaveformExpanded) View.VISIBLE else View.GONE
-            binding.btnGenerateCache.isEnabled = false
-            binding.btnGenerateCache.text = context.getString(com.subtitleedit.R.string.editor_video_no_audio)
-            return
-        }
-        if (isPreparingCacheIndex) {
-            binding.btnGenerateCache.visibility = if (isWaveformExpanded) View.VISIBLE else View.GONE
-            binding.btnGenerateCache.isEnabled = false
-            binding.btnGenerateCache.text = "正在准备缓存..."
-            return
-        }
-        if (cacheIndexFailure != null) {
-            binding.btnGenerateCache.visibility = if (isWaveformExpanded) View.VISIBLE else View.GONE
-            binding.btnGenerateCache.isEnabled = false
-            binding.btnGenerateCache.text = "缓存准备失败"
-            return
-        }
-        val needsGenerate = when (currentDisplayMode) {
-            WaveformTimelineView.DisplayMode.WAVEFORM -> !isWaveformGenerated
-            WaveformTimelineView.DisplayMode.SPECTROGRAM -> !isSpectrogramGenerationStarted
-        }
-        binding.btnGenerateCache.visibility =
-            if (needsGenerate && isWaveformExpanded) View.VISIBLE else View.GONE
-
-        if (currentDisplayMode == WaveformTimelineView.DisplayMode.WAVEFORM) {
-            if (isWaveformGenerating) {
-                binding.btnGenerateCache.text = "生成中..."
-                binding.btnGenerateCache.isEnabled = false
-            } else {
-                binding.btnGenerateCache.text = "生成波形图"
-                binding.btnGenerateCache.isEnabled = true
-            }
-        } else {
-            binding.btnGenerateCache.text = "生成频谱图"
-            binding.btnGenerateCache.isEnabled = true
+        cacheButton = when {
+            !hasAudioTrack -> CacheButton(context.getString(com.subtitleedit.R.string.editor_video_no_audio))
+            isPreparingCacheIndex -> CacheButton("正在准备缓存...")
+            cacheIndexFailure != null -> CacheButton("缓存准备失败")
+            currentDisplayMode == WaveformTimelineView.DisplayMode.SPECTROGRAM ->
+                if (isSpectrogramGenerationStarted) null else CacheButton("生成频谱图", true)
+            isWaveformGenerated -> null
+            isWaveformGenerating -> CacheButton("生成中...")
+            else -> CacheButton("生成波形图", true)
         }
     }
 
@@ -786,7 +731,7 @@ internal class EditorWaveformController(
         spectrogramIsGenerating = spectrogramDoneChunks < spectrogramTotalChunks
         updateGenerateButton()
         showMessage("频谱图将在浏览时按需生成")
-        binding.waveformTimelineView.resetSpectrogramCache()
+        timeline.resetSpectrogramCache()
     }
 
     private fun cancelSpectrogramJobs() {
@@ -800,7 +745,7 @@ internal class EditorWaveformController(
     }
 
     private fun connectWaveformLoader() {
-        binding.waveformTimelineView.onChunkLoadRequest =
+        timeline.onChunkLoadRequest =
             { chunkIndex, startMs, endMs, targetSamples ->
                 chunkLoader?.requestChunk(
                     chunkIndex,
@@ -808,12 +753,12 @@ internal class EditorWaveformController(
                     endMs,
                     targetSamples
                 ) { index, data ->
-                    binding.waveformTimelineView.post {
-                        binding.waveformTimelineView.updateChunk(index, data)
+                    timeline.post {
+                        timeline.updateChunk(index, data)
                     }
                 }
             }
-        binding.waveformTimelineView.refreshVisibleChunks()
+        timeline.refreshVisibleChunks()
     }
 
     private companion object {

@@ -1,31 +1,20 @@
 package com.subtitleedit.editor
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
 import android.util.Log
-import android.widget.ArrayAdapter
-import android.widget.LinearLayout
-import android.widget.Spinner
-import android.widget.TextView
 import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.FFmpegSession
 import com.subtitleedit.ModelManagementActivity
 import com.subtitleedit.adapter.TranslationPreviewItem
+import com.subtitleedit.editor.ui.EditorTaskProgress
+import com.subtitleedit.editor.ui.editorTranscriptionOptions
 import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.repository.DefaultSpeechRecognitionService
 import com.subtitleedit.repository.SpeechRecognitionService
 import com.subtitleedit.util.AsrLanguageCatalog
-import com.subtitleedit.util.AsrLanguageOption
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.WhisperRecognizer
-import java.io.File
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.util.UUID
-import java.util.concurrent.atomic.AtomicReference
-import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +22,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resume
 
 /** 对选中的字幕行按各自时间范围执行离线语音转录，不持有字幕文档本身。 */
 internal class EditorTranscribeController(
@@ -128,87 +124,26 @@ internal class EditorTranscribeController(
         val selectedLanguage = languageOptions.firstOrNull { it.id == sourceLanguageId }
             ?: languageOptions.first()
         val fixedLanguage = languageOptions.size == 1
-        val (dialogView, languageSpinner) = createLanguageView(
-            selectedEntries.size,
-            languageOptions,
-            selectedLanguage,
-        )
-        languageSpinner.isEnabled = !fixedLanguage
-        AlertDialog.Builder(activity)
-            .setTitle("快速转录")
-            .setView(dialogView)
-            .setPositiveButton("开始转录") { _, _ ->
-                val selectedLanguage = languageOptions[languageSpinner.selectedItemPosition.coerceIn(
-                    0,
-                    languageOptions.lastIndex,
-                )]
-                if (!fixedLanguage) settings.setQuickTranscribeSourceLanguageId(selectedLanguage.id)
-                startTranscription(
-                    selectedEntries,
-                    timelineEntries,
-                    audioFile,
-                    encoderPath,
-                    decoderPath,
-                    joinerPath,
-                    tokensPath,
-                    modelType,
-                    selectedLanguage.label,
-                    audioCacheKey,
-                    audioStreamIndex,
-                    qwen3AsrHotwords = when (modelType) {
-                        SettingsManager.ASR_MODEL_QWEN3_ASR -> settings.getQwen3AsrHotwords()
-                        SettingsManager.ASR_MODEL_FUNASR_NANO -> settings.getFunAsrNanoHotwords()
-                        else -> ""
-                    },
-                )
-            }
-            .setNeutralButton("模型管理") { _, _ ->
-                activity.startActivity(Intent(activity, ModelManagementActivity::class.java))
-            }
-            .setNegativeButton("取消", null)
-            .show()
+        activity.editorTranscriptionOptions(
+            selectedEntries.size, languageOptions, selectedLanguage,
+            manageModels = { activity.startActivity(Intent(activity, ModelManagementActivity::class.java)) }
+        ) { language ->
+            if (!fixedLanguage) settings.setQuickTranscribeSourceLanguageId(language.id)
+            startTranscription(
+                selectedEntries, timelineEntries, audioFile, encoderPath, decoderPath, joinerPath, tokensPath,
+                modelType, language.label, audioCacheKey, audioStreamIndex,
+                qwen3AsrHotwords = when (modelType) {
+                    SettingsManager.ASR_MODEL_QWEN3_ASR -> settings.getQwen3AsrHotwords()
+                    SettingsManager.ASR_MODEL_FUNASR_NANO -> settings.getFunAsrNanoHotwords()
+                    else -> ""
+                }
+            )
+        }
     }
 
     fun release() {
         transcribeCancelled = true
         transcribeJob?.cancel()
-    }
-
-    private fun createLanguageView(
-        selectedCount: Int,
-        languageOptions: List<AsrLanguageOption>,
-        selectedLanguage: AsrLanguageOption,
-    ): Pair<LinearLayout, Spinner> {
-        val horizontalPadding = (16 * activity.resources.displayMetrics.density).toInt()
-        val container = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(horizontalPadding, 0, horizontalPadding, 0)
-        }
-        val summary = TextView(activity).apply {
-            text = "将识别选中的 $selectedCount 条字幕对应音频，并在预览中确认后应用。"
-            textSize = 14f
-        }
-        val label = TextView(activity).apply {
-            text = "源语言"
-            textSize = 14f
-            setPadding(0, 24, 0, 0)
-        }
-        val spinner = Spinner(activity).apply {
-            val spinnerAdapter = ArrayAdapter(
-                activity,
-                android.R.layout.simple_spinner_item,
-                languageOptions.map(AsrLanguageOption::label)
-            )
-            spinnerAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-            adapter = spinnerAdapter
-            setSelection(
-                languageOptions.indexOfFirst { it.id == selectedLanguage.id }.coerceAtLeast(0)
-            )
-        }
-        container.addView(summary)
-        container.addView(label)
-        container.addView(spinner)
-        return container to spinner
     }
 
     private fun startTranscription(
@@ -227,14 +162,13 @@ internal class EditorTranscribeController(
     ) {
         val cachedPcmFile = recognitionPcmCacheFile(audioCacheKey, audioStreamIndex)
         val hasCachedPcm = isRecognitionPcmCacheValid(cachedPcmFile)
-        val progressDialog = AlertDialog.Builder(activity)
-            .setTitle("正在转录")
-            .setMessage(if (hasCachedPcm) "正在使用缓存音频..." else "正在准备音频...")
-            .setNegativeButton("取消") { _, _ -> transcribeCancelled = true }
-            .setCancelable(false)
-            .create()
-        progressDialog.show()
         transcribeCancelled = false
+        val progressDialog = EditorTaskProgress(
+            activity, "正在转录", if (hasCachedPcm) "正在使用缓存音频..." else "正在准备音频..."
+        ) {
+            transcribeCancelled = true
+            transcribeJob?.cancel()
+        }
 
         transcribeJob = scope.launch {
             try {
@@ -266,7 +200,7 @@ internal class EditorTranscribeController(
                         rangeContexts = rangeContexts,
                         progressCallback = { current, total ->
                             activity.runOnUiThread {
-                                progressDialog.setMessage("正在转录第 $current/$total 条...")
+                                progressDialog.updateMessage("正在转录第 $current/$total 条...")
                             }
                         },
                         isCancelled = { transcribeCancelled }
@@ -420,7 +354,7 @@ internal class EditorTranscribeController(
             return
         }
         val previewItems = selectedEntries.mapIndexed { index, (entry, position) ->
-            TranslationPreviewItem(position, entry.text, transcribedTexts[index])
+            TranslationPreviewItem(position, entry.text, transcribedTexts[index], sourceId = entry.stableId)
         }
         previewDialog.show(
             title = "转录结果预览",

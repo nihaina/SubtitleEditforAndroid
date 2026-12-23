@@ -1,8 +1,12 @@
 package com.subtitleedit
 
+import com.subtitleedit.editor.EditorHistoryDescriptionFormatter
+import com.subtitleedit.editor.EditorSourceTextEdit
 import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.usecase.ApplySubtitleEditUseCase
 import com.subtitleedit.usecase.SyncSourceDocumentUseCase
+import com.subtitleedit.util.SubtitleParser
+import com.subtitleedit.util.SubtitleSourceSynchronizer
 
 /** Single-row edits address the row captured by the UI, even if its position changes. */
 internal sealed interface EditorEntryEdit {
@@ -32,15 +36,15 @@ internal data class EditorEntryChange(val position: Int, val stableId: Long)
 /** Commits a row, raw source, dirty state and history through one synchronous boundary. */
 internal class EditorEditSession(
     private val state: EditorDocumentState,
-    private val recordHistory: (
-        before: EditorEditHistory.ListState,
-        after: EditorEditHistory.ListState,
-        beforeSource: String,
-        afterSource: String
-    ) -> Unit,
+    private val history: EditorEditHistory,
     private val synchronizeSource: SyncSourceDocumentUseCase = SyncSourceDocumentUseCase()
 ) {
     private val applyEdit = ApplySubtitleEditUseCase()
+    private var srtIndex = SubtitleSourceSynchronizer.SrtIndex()
+
+    fun installIndex(prepared: SubtitleSourceSynchronizer.SrtIndex?) {
+        srtIndex = prepared ?: SubtitleSourceSynchronizer.SrtIndex()
+    }
 
     fun commit(edit: EditorEntryEdit, selectedIds: Set<Long>): EditorEntryChange? {
         val position = state.subtitleEntries.indexOfFirst { it.stableId == edit.stableId }
@@ -55,22 +59,45 @@ internal class EditorEditSession(
         val updated = prepared.subtitleEntries.single()
         if (updated == current) return null
 
-        val afterEntries = object : AbstractList<SubtitleEntry>() {
-            override val size: Int get() = state.subtitleEntries.size
-            override fun get(index: Int) = if (index == position) updated else state.subtitleEntries[index]
-        }
+        val entries = state.subtitleEntries
         val beforeSource = state.originalFileContent
-        val afterSource = synchronizeSource(beforeSource, state.currentFormat, state.subtitleEntries, afterEntries)
-        val baseline = state.historyEntriesSnapshot.takeIf { entries ->
-            state.historyBaselineInitialized && entries.size == state.subtitleEntries.size &&
-                entries.indices.all { entries[it] == state.subtitleEntries[it] && entries[it] !== state.subtitleEntries[it] }
-        } ?: state.subtitleEntries.map { it.copy() }.toMutableList()
-        val before = EditorEditHistory.ListState(
-            baseline,
-            if (state.historyBaselineInitialized) state.historySelectionSnapshot else selectedIds.toSet()
-        )
+        val patch = if (state.currentFormat == SubtitleParser.SubtitleFormat.SRT) {
+            srtIndex.patch(beforeSource, entries.size, position, current, updated)
+        } else null
+        val afterSource = patch?.content ?: run {
+            val afterEntries = object : AbstractList<SubtitleEntry>() {
+                override val size get() = entries.size
+                override fun get(index: Int) = if (index == position) updated else entries[index]
+            }
+            synchronizeSource(beforeSource, state.currentFormat, entries, afterEntries)
+        }
+        val editRange = if (patch != null) {
+            val local = EditorSourceTextEdit.between(patch.originalBlock, patch.updatedBlock)
+            local.copy(startOffset = patch.offset + local.startOffset, lineNumber = patch.line + local.lineNumber)
+        } else EditorSourceTextEdit.between(beforeSource, afterSource)
 
-        recordHistory(before, EditorEditHistory.ListState(afterEntries, selectedIds.toSet()), beforeSource, afterSource)
+        // A row dialog always changes one stable ID. Reuse its exact before/after images and
+        // the parsed source range for undo instead of repeatedly diffing two entire tables.
+        val priorSelection = if (state.historyBaselineInitialized) state.historySelectionSnapshot else selectedIds
+        val selected = selectedIds - priorSelection
+        val deselected = priorSelection - selectedIds
+        val difference = EditorEditHistory.ListDifference(
+            emptyList(), emptyList(), listOf(current to updated), selected.toList(), deselected.toList(), false
+        )
+        val operation = EditorEditHistory.Operation.ListChange(
+            updated = listOf(EditorEditHistory.Operation.ListChange.EntryUpdate(position, position, current.copy(), updated)),
+            selected = selected, deselected = deselected,
+            sourceEdit = editRange.takeUnless { it.isNoOp },
+            description = EditorHistoryDescriptionFormatter.describeListStateChange(difference)
+        )
+        val baseline = state.historyEntriesSnapshot.takeIf { rows ->
+            state.historyBaselineInitialized && rows.size == entries.size &&
+                rows.indices.all { rows[it] !== entries[it] && rows[it] == entries[it] }
+        }?.toMutableList() ?: entries.mapTo(ArrayList(entries.size)) { it.copy() }
+        baseline[position] = updated.copy()
+        history.record(operation)
+        state.historyEntriesSnapshot = baseline
+        state.historySelectionSnapshot = selectedIds.toSet()
         EditorDocumentOperations.updateFields(current, updated)
         state.originalFileContent = afterSource
         state.sourceViewContent = afterSource

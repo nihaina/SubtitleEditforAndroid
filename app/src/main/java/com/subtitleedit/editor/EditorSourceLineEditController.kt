@@ -1,11 +1,12 @@
 package com.subtitleedit.editor
 
 import com.subtitleedit.model.SubtitleEntry
-import com.subtitleedit.util.SubtitleParser
 import com.subtitleedit.util.SubtitleEntryOps
+import com.subtitleedit.util.SubtitleParser
 import com.subtitleedit.util.subtitle.LrcSubtitleFormatHandler
 import com.subtitleedit.util.subtitle.SrtSubtitleFormatHandler
 import com.subtitleedit.util.subtitle.WebVttSubtitleFormatHandler
+import com.subtitleedit.util.subtitle.isCanonicalCueTimeline
 
 /** Resolves a source-editor line change to one parsed subtitle row. */
 internal class EditorSourceLineEditController(
@@ -25,7 +26,8 @@ internal class EditorSourceLineEditController(
 
     // Prefix counts are extended only as far as the edited block. Editing near
     // EOF reuses the unchanged prefix instead of recounting the whole document.
-    private val cuePrefix = mutableListOf(0)
+    private var cuePrefix = IntArray(1)
+    private var indexedLines = 0
     private val lrcTimeTagPattern = Regex("\\[-?\\d{1,4}[:.]\\d{1,2}(?:[.:]\\d{1,3})?]")
     private val lrcOffsetLinePattern = Regex("^\\s*\\[offset:\\s*[+-]?\\d+(?:\\.\\d+)?]\\s*$", RegexOption.IGNORE_CASE)
     private val lrcOffsetPrefixPattern = Regex("\\[offset\\s*:", RegexOption.IGNORE_CASE)
@@ -46,20 +48,24 @@ internal class EditorSourceLineEditController(
         private set
 
     fun invalidateLineIndex(fromLine: Int = 0) {
-        val retained = (fromLine.coerceAtLeast(0) + 1).coerceAtMost(cuePrefix.size)
-        if (retained < cuePrefix.size) cuePrefix.subList(retained, cuePrefix.size).clear()
+        indexedLines = fromLine.coerceIn(0, indexedLines)
         if (fromLine < vttPrefixContext.nextLine) vttPrefixContext = VttPrefixContext()
     }
 
     /** Cache global cue features once when a source document is installed. */
-    fun prepareDocument(content: String, format: SubtitleParser.SubtitleFormat) {
+    fun prepareDocument(
+        content: String,
+        format: SubtitleParser.SubtitleFormat,
+        preparedPrefix: IntArray? = null
+    ) {
         documentFormat = format
         documentHasGlobalCueContext = hasGlobalCueContext(content, format)
         documentHasTimestampMap = format == SubtitleParser.SubtitleFormat.VTT &&
             content.contains("X-TIMESTAMP-MAP", ignoreCase = true)
         vttPrefixContext = VttPrefixContext()
         vttPrefixLinesRead = 0L
-        invalidateLineIndex()
+        cuePrefix = preparedPrefix ?: IntArray(1)
+        indexedLines = cuePrefix.lastIndex
     }
 
     fun preservesEntriesForBlankLineEdit(
@@ -199,7 +205,7 @@ internal class EditorSourceLineEditController(
         // VTT timestamp maps and merged/roll-up cue groups depend on the whole document.
         // Let the existing debounced source parser resolve these edits with that context.
         if (currentFormat() == SubtitleParser.SubtitleFormat.VTT) return null
-        if (oldLineCount != newLineCount) return null
+        if (oldLineCount != 1 || newLineCount != 1) return null
         val count = lineCount()
         if (startLine !in 0 until count) return null
         if (currentFormat() == SubtitleParser.SubtitleFormat.LRC) {
@@ -250,7 +256,8 @@ internal class EditorSourceLineEditController(
         oldLineCount: Int,
         newLineCount: Int,
         oldStartOffset: Int? = null,
-        newStartOffset: Int? = null
+        newStartOffset: Int? = null,
+        liveSource: Boolean = true
     ): BlockUpdate? {
         val format = currentFormat()
         if (format == SubtitleParser.SubtitleFormat.UNKNOWN ||
@@ -259,11 +266,18 @@ internal class EditorSourceLineEditController(
         ) return null
 
         if (oldStartOffset != null && newStartOffset != null) {
-            val oldBlock = blockTextAtOffset(before, oldStartOffset, oldLineCount, format)
-            val newBlock = blockTextAtOffset(after, newStartOffset, newLineCount, format)
+            // For physical edits the caller already knows the changed line. Around CRLF
+            // boundaries the same character offset can refer to a different physical row.
+            val hint = startLine.takeUnless {
+                oldStartOffset != newStartOffset || before.getOrNull(oldStartOffset - 1) == '\r'
+            }
+            val oldBlock = blockTextAtOffset(before, oldStartOffset, oldLineCount, format, hint)
+            val newBlock = blockTextAtOffset(after, newStartOffset, newLineCount, format, hint)
             val oldParsed = SubtitleParser.parseEditorDocument(oldBlock.text, format = format).entries
             val newParsed = SubtitleParser.parseEditorDocument(newBlock.text, format = format).entries
-            val entryIndex = cueIndexBeforeLine(newBlock.startLine)
+            // After a list-mode undo the hidden editor can be several revisions behind.
+            val entryIndex = if (liveSource) cueIndexBeforeLine(newBlock.startLine) else
+                countCuesBeforeOffset(after, newBlock.startOffset, format)
             val currentEntries = entries()
             if (entryIndex < 0 || entryIndex + oldParsed.size > currentEntries.size) return null
             val replacement = associateBlockStableIds(
@@ -296,7 +310,7 @@ internal class EditorSourceLineEditController(
         return BlockUpdate(entryIndex, oldParsed.size, replacement)
     }
 
-    private data class TextBlock(val text: String, val startLine: Int)
+    private data class TextBlock(val text: String, val startLine: Int, val startOffset: Int)
 
     private fun associateBlockStableIds(
         currentEntries: List<SubtitleEntry>,
@@ -350,18 +364,19 @@ internal class EditorSourceLineEditController(
         content: String,
         offset: Int,
         affectedCount: Int,
-        format: SubtitleParser.SubtitleFormat
+        format: SubtitleParser.SubtitleFormat,
+        lineHint: Int?
     ): TextBlock {
-        if (content.isEmpty()) return TextBlock("", 0)
+        if (content.isEmpty()) return TextBlock("", 0, 0)
         var start = lineStartAtOffset(content, offset)
-        var startLine = lineIndexAtOffset(content, offset)
+        var startLine = lineHint ?: lineIndexAtOffset(content, offset)
         var end = lineEnd(content, start)
         repeat(affectedCount.coerceAtLeast(1) - 1) {
             val next = nextLineStart(content, end) ?: return@repeat
             end = lineEnd(content, next)
         }
         if (format == SubtitleParser.SubtitleFormat.TXT) {
-            return TextBlock(content.substring(start, end), startLine)
+            return TextBlock(content.substring(start, end), startLine, start)
         }
         if (format == SubtitleParser.SubtitleFormat.LRC) {
             while (start > 0) {
@@ -408,7 +423,7 @@ internal class EditorSourceLineEditController(
             if (format == SubtitleParser.SubtitleFormat.VTT &&
                 (start != 0 || !body.trimStart('\uFEFF').startsWith("WEBVTT", ignoreCase = true))
             ) vttParsePrefix(content, startLine) + body else body,
-            startLine
+            startLine, start
         )
     }
 
@@ -565,40 +580,96 @@ internal class EditorSourceLineEditController(
     ): Int {
         var count = 0
         for (index in 0 until lineIndex.coerceIn(0, lines.size)) {
-            val line = lines[index]
-            count += when (format) {
-                SubtitleParser.SubtitleFormat.SRT ->
-                    if (SrtSubtitleFormatHandler.parseTimeLine(line) != null) 1 else 0
-                SubtitleParser.SubtitleFormat.VTT ->
-                    if (WebVttSubtitleFormatHandler.parseTimeLine(line) != null) 1 else 0
-                SubtitleParser.SubtitleFormat.LRC -> LrcSubtitleFormatHandler.lyricCueCount(line)
-                SubtitleParser.SubtitleFormat.TXT -> if (line.isNotBlank()) 1 else 0
-                else -> 0
-            }
+            count += cueCount(lines[index], format)
         }
         return count
+    }
+
+    private fun countCuesBeforeOffset(content: String, limit: Int, format: SubtitleParser.SubtitleFormat): Int {
+        var cursor = 0
+        var count = 0
+        while (cursor < limit) {
+            val end = lineEnd(content, cursor)
+            count += cueCount(content.substring(cursor, end), format)
+            cursor = nextLineStart(content, end) ?: break
+        }
+        return count
+    }
+
+    /** Map a list row to its timeline, including its SRT number or VTT identifier when present. */
+    fun sourceLineForEntry(position: Int): Int {
+        val count = lineCount()
+        if (position <= 0 || count <= 1) return 0
+        val format = currentFormat()
+        while (indexedLines < count && cuePrefix[indexedLines] <= position) extendPrefix(format)
+        var low = 0
+        var high = indexedLines
+        while (low < high) {
+            val middle = (low + high) ushr 1
+            if (cuePrefix[middle] <= position) low = middle + 1 else high = middle
+        }
+        val timeline = (low - 1).coerceIn(0, count - 1)
+        return if (timeline > 0 && isCueLabel(timeline - 1, format)) timeline - 1 else timeline
+    }
+
+    fun entryForSourceLine(line: Int): Int {
+        if (line < 0 || line >= lineCount()) return 0
+        val format = currentFormat()
+        val preceding = cueIndexBeforeLine(line)
+        val startsCue = cueCount(lineText(line), format) > 0 || isCueLabel(line, format)
+        return (if (startsCue) preceding else preceding - 1).coerceAtLeast(0)
+    }
+
+    private fun isCueLabel(line: Int, format: SubtitleParser.SubtitleFormat): Boolean {
+        if (line + 1 >= lineCount()) return false
+        val label = lineText(line)
+        val candidate = when (format) {
+            SubtitleParser.SubtitleFormat.SRT -> label.trim().toIntOrNull() != null
+            SubtitleParser.SubtitleFormat.VTT -> label.isNotBlank() && "-->" !in label
+            else -> false
+        }
+        return candidate && cueCount(lineText(line + 1), format) > 0
+    }
+
+    private fun extendPrefix(format: SubtitleParser.SubtitleFormat) {
+        if (indexedLines + 1 >= cuePrefix.size) cuePrefix = cuePrefix.copyOf(cuePrefix.size * 2)
+        cuePrefix[indexedLines + 1] = cuePrefix[indexedLines] + cueCount(lineText(indexedLines), format)
+        indexedLines++
     }
 
     private fun cueIndexBeforeLine(lineIndex: Int): Int {
         val count = lineCount()
         if (lineIndex >= count) return entries().size
         val target = lineIndex.coerceAtLeast(0)
-        while (cuePrefix.size <= target) {
-            val text = lineText(cuePrefix.lastIndex)
-            val added = when (currentFormat()) {
-                SubtitleParser.SubtitleFormat.SRT,
-                SubtitleParser.SubtitleFormat.VTT -> if (text.contains("-->")) 1 else 0
-                SubtitleParser.SubtitleFormat.LRC -> LrcSubtitleFormatHandler.lyricCueCount(text)
-                SubtitleParser.SubtitleFormat.TXT -> if (text.isNotBlank()) 1 else 0
-                else -> 0
-            }
-            cuePrefix += cuePrefix.last() + added
-        }
+        val format = currentFormat()
+        if (cuePrefix.size <= target) cuePrefix = cuePrefix.copyOf(maxOf(target + 1, cuePrefix.size * 2))
+        while (indexedLines < target) extendPrefix(format)
         return cuePrefix[target]
     }
 
-    private companion object {
-        const val TXT_ENTRY_DURATION_MS = 3_000L
-        val VTT_METADATA_MARKERS = listOf("NOTE", "STYLE", "REGION")
+    companion object {
+        /** Prepared alongside the native source rows, before publishing either to the UI. */
+        fun prepareCuePrefix(format: SubtitleParser.SubtitleFormat, size: Int, textAt: (Int) -> String): IntArray {
+            val prefix = IntArray(size + 1)
+            for (line in 0 until size) prefix[line + 1] = prefix[line] + cueCount(textAt(line), format)
+            return prefix
+        }
+
+        // Caption text can contain arrows. Count only timelines accepted by the format,
+        // including non-canonical arrows supported by the SRT parser.
+        private fun cueCount(line: String, format: SubtitleParser.SubtitleFormat): Int = when (format) {
+            SubtitleParser.SubtitleFormat.SRT -> if ('>' in line &&
+                (isCanonicalCueTimeline(line, vtt = false) || SrtSubtitleFormatHandler.parseTimeLine(line) != null)
+            ) 1 else 0
+            SubtitleParser.SubtitleFormat.VTT -> if ("-->" in line &&
+                (isCanonicalCueTimeline(line, vtt = true) || WebVttSubtitleFormatHandler.parseTimeLine(line) != null)
+            ) 1 else 0
+            SubtitleParser.SubtitleFormat.LRC -> LrcSubtitleFormatHandler.lyricCueCount(line)
+            SubtitleParser.SubtitleFormat.TXT -> if (line.isNotBlank()) 1 else 0
+            else -> 0
+        }
+
+        private const val TXT_ENTRY_DURATION_MS = 3_000L
+        private val VTT_METADATA_MARKERS = listOf("NOTE", "STYLE", "REGION")
     }
 }

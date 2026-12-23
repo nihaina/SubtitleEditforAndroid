@@ -23,7 +23,6 @@ class EditorUiStateTest {
         viewModel.isVideoFullscreen = true
         viewModel.isVideoCollapsed = true
         viewModel.previousRequestedOrientation = 1
-        viewModel.videoViewportInlineIndex = 2
         viewModel.selectedIndices = setOf(1, 3)
         viewModel.playbackPositionMs = 2500L
         viewModel.playbackSpeed = 1.5f
@@ -37,7 +36,6 @@ class EditorUiStateTest {
         assertTrue(viewModel.uiState.value.isVideoFullscreen)
         assertTrue(viewModel.uiState.value.isVideoCollapsed)
         assertEquals(1, viewModel.uiState.value.previousRequestedOrientation)
-        assertEquals(2, viewModel.uiState.value.videoViewportInlineIndex)
         assertEquals(setOf(1, 3), viewModel.uiState.value.selectedIndices)
         assertEquals(2500L, viewModel.uiState.value.playbackPositionMs)
         assertEquals(1.5f, viewModel.uiState.value.playbackSpeed)

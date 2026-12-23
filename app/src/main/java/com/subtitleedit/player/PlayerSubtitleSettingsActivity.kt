@@ -28,7 +28,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.subtitleedit.AppComposeActivity
 import com.subtitleedit.R
-import com.subtitleedit.editor.EditorColorPickerDialog
 import com.subtitleedit.ui.settings.ModelSettingsScaffold
 import com.subtitleedit.ui.settings.ModelSettingsSliderTile
 import com.subtitleedit.ui.settings.SettingsTileGroup
@@ -300,7 +299,7 @@ internal fun showFloatingSubtitleColorPicker(
     background: Boolean = false,
     outline: Boolean = false,
     onConfirm: (Int) -> Unit,
-): AlertDialog = EditorColorPickerDialog(context).show(
+): AlertDialog = PlayerSubtitleColorPickerDialog(context).show(
     initialColor = color,
     recentColors = if (outline) listOf(Color.BLACK, Color.WHITE, Color.YELLOW, Color.LTGRAY)
         else listOf(Color.WHITE, Color.YELLOW, Color.CYAN, Color.LTGRAY),

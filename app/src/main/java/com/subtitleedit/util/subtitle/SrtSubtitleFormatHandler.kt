@@ -61,12 +61,15 @@ object SrtSubtitleFormatHandler : SubtitleFormatHandler {
     private val rawTimestamp = """-?\d+\s*[:.]\s*-?\d+(?:\s*[:.]\s*-?\d+)?\s*[,.;:\u060C\uF7C8\u00A1]\s*\d+"""
     private val rawTimeLinePattern = Regex("""^(\s*)($rawTimestamp)(\s*[-\u2014\s]*>+\s*)($rawTimestamp)(.*)$""")
 
-    override fun isMine(lines: List<String>, fileName: String?): Boolean {
+    override fun isMine(lines: List<String>, fileName: String?): Boolean =
+        loadIfRecognized(lines, fileName) != null
+
+    internal fun loadIfRecognized(lines: List<String>, fileName: String?): SubtitleDocument? {
         if (lines.firstOrNull()?.trimStart { it.isWhitespace() || it == '\uFEFF' }
                 ?.startsWith("WEBVTT", ignoreCase = true) == true
-        ) return false
+        ) return null
         val parsed = parse(lines, fileName)
-        return parsed.document.entries.size > parsed.errorCount
+        return parsed.document.takeIf { it.entries.size > parsed.errorCount }
     }
 
     override fun load(lines: List<String>, fileName: String?): SubtitleDocument = parse(lines, fileName).document
@@ -234,6 +237,14 @@ object SrtSubtitleFormatHandler : SubtitleFormatHandler {
 
     internal fun parseTimeLine(input: String): SrtTimeLine? {
         if (input.length < 10 || '>' !in input) return null
+        if (isCanonicalCueTimeline(input, vtt = false)) {
+            // Exactly HH:MM:SS,mmm with a standard arrow. Preserve raw token ranges for
+            // source rewrites and accept the same unbounded minute/second values as below.
+            return SrtTimeLine(
+                canonicalMillis(input, 0), canonicalMillis(input, 17),
+                input.substring(0, 12), input.substring(17), "", false, 0..11, 17..28
+            )
+        }
         val beginning = input.removePrefix("\uFEFF").trimStart('-', ' ')
         if (beginning.length < 10 || !beginning.first().isDigit()) return null
 
@@ -294,6 +305,12 @@ object SrtSubtitleFormatHandler : SubtitleFormatHandler {
             rawLayout?.groups?.get(2)?.range,
             rawLayout?.groups?.get(4)?.range
         )
+    }
+
+    private fun canonicalMillis(input: String, start: Int): Long {
+        fun pair(i: Int) = (input[i] - '0') * 10 + (input[i + 1] - '0')
+        return pair(start) * 3_600_000L + pair(start + 3) * 60_000L + pair(start + 6) * 1_000L +
+            pair(start + 9) * 10 + (input[start + 11] - '0')
     }
 
     internal fun readTimeLine(input: String): Pair<Long, Long>? = parseTimeLine(input)?.let { it.startTime to it.endTime }

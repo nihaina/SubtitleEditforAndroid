@@ -36,6 +36,25 @@ class TimeUtilsTest {
         assertEquals(-3661234L, TimeUtils.parseFromInput(TimeUtils.formatForInput(-3661234)))
     }
 
+    @Test
+    fun formattedTimesMatchExistingFormatForNegativeAndLongDurations() {
+        val samples = listOf(
+            Long.MIN_VALUE, Long.MAX_VALUE, 0L, 1L, 9L, 10L, 90L, 99L, 100L, 999L, 1_000L,
+            59_999L, 60_000L, 3_599_999L, 3_600_000L, 35_999_999L, 359_999_999L, 360_000_000L
+        )
+        val random = kotlin.random.Random(730)
+        for (ms in samples + samples.map { -it } + List(500) { random.nextLong() }) {
+            val expected = String.format(
+                java.util.Locale.US, "%s%02d:%02d:%02d,%03d", if (ms < 0) "-" else "",
+                kotlin.math.abs(ms / 3600000), kotlin.math.abs(ms % 3600000 / 60000),
+                kotlin.math.abs(ms % 60000 / 1000), kotlin.math.abs(ms % 1000)
+            )
+            assertEquals(expected, TimeUtils.formatSRT(ms))
+            assertEquals(expected.replace(',', '.'), TimeUtils.formatForInput(ms))
+            assertEquals(expected.replace(',', '.'), TimeUtils.formatForDisplay(ms))
+        }
+    }
+
     // ==================== formatLRC ====================
 
     @Test

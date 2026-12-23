@@ -5,7 +5,6 @@ import com.subtitleedit.EditorEditHistory
 import com.subtitleedit.EditorEditHistory.Operation
 import com.subtitleedit.EditorHistoryCommandResult
 import com.subtitleedit.EditorViewModel
-import com.subtitleedit.model.SubtitleEntry
 
 /** Coordinates history snapshots and stack movement without owning any Android UI. */
 internal class EditorHistoryCoordinator(
@@ -17,16 +16,9 @@ internal class EditorHistoryCoordinator(
     private val invalidateMenu: () -> Unit,
     private val renderListResult: (EditorHistoryCommandResult, Operation.ListChange, Boolean) -> Unit = { _, _, _ -> }
 ) {
-    /**
-     * Build a history state from the document model.  The current state used while recording an
-     * edit is only read by the diff builder, so it can borrow the live entry list.  Baselines and
-     * undo/redo synchronization still request an owned snapshot below.
-     */
-    private fun currentState(copyEntries: Boolean = true) = EditorEditHistory.ListState(
-        if (copyEntries) documentState.subtitleEntries.map { it.copy() }
-        else documentState.subtitleEntries,
-        selectedIds()
-    )
+    // setHistoryBaseline and syncHistoryBaseline own all copies. A second copy here
+    // doubles the cost of opening a document and is not needed for comparison.
+    private fun currentState() = EditorEditHistory.ListState(documentState.subtitleEntries, selectedIds())
 
     fun initialize(clear: Boolean) {
         val state = currentState()
@@ -36,7 +28,7 @@ internal class EditorHistoryCoordinator(
     fun sync() {
         // syncHistoryBaseline() owns only the changed rows for same-order list edits. Passing the
         // live list avoids a redundant whole-document deep copy here after undo/redo.
-        val state = currentState(copyEntries = false)
+        val state = currentState()
         stateModel.syncHistoryBaseline(state, documentState.sourceViewContent, sourceMode())
     }
 
@@ -49,7 +41,7 @@ internal class EditorHistoryCoordinator(
         // The command has already mutated the document model.  Avoid copying every subtitle just
         // to compare it with the previous baseline; changed entries are copied when the baseline
         // is advanced by EditorViewModel.recordListHistory().
-        val current = currentState(copyEntries = false)
+        val current = currentState()
         val after = selectedOverride?.let { current.copy(selectedIds = it) } ?: current
         val difference = EditorEditHistory.difference(before, after)
         if (!difference.isEmpty) {

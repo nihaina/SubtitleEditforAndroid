@@ -1,8 +1,13 @@
 package com.subtitleedit
 
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.IntentFilter
 import android.net.Uri
-import android.view.View
-import android.widget.LinearLayout
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -17,7 +22,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.ReturnCode
 import com.subtitleedit.adapter.SubtitleAdapter
-import com.subtitleedit.databinding.ActivityEditorBinding
+import com.subtitleedit.editor.EditorMediaViews
+import com.subtitleedit.editor.EditorPlaybackController
 import com.subtitleedit.editor.EditorCoordinatePickerController
 import com.subtitleedit.editor.EditorFileSessionController
 import com.subtitleedit.editor.EditorMediaType
@@ -55,11 +61,43 @@ class ActivityBusinessControllersTest {
         }
     }
 
+    // These tests use app-private files. Return a cancelled system picker result on
+    // phones without broad storage access so that MainActivity remains the Compose host.
+    private fun withFileTaskHost(test: (ActivityScenario<MainActivity>) -> Unit) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val monitor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+            val filter = IntentFilter(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                addDataScheme("package")
+            }
+            instrumentation.addMonitor(filter, Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true)
+        } else null
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                dismissStorageNotice()
+                test(scenario)
+            }
+        } finally {
+            monitor?.let(instrumentation::removeMonitor)
+        }
+    }
+
+    private fun dismissStorageNotice() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+            val notice = app.getString(R.string.file_op_permission_denied_message)
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(notice).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(androidx.compose.ui.test.hasText(app.getString(R.string.cancel)) and
+                androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasAnyDescendant(
+                    androidx.compose.ui.test.hasText(notice)
+                ))).performClick()
+            compose.onNodeWithText(notice).assertDoesNotExist()
+        }
+    }
+
     @Test fun progressAndCancellationFollowTheRecreatedActivity() {
         lateinit var host: MainActivity.FileTaskHost
         lateinit var progress: ArchiveProgressDialogController.ProgressUi
         var requests = 0
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+        withFileTaskHost { scenario ->
             scenario.onActivity {
                 host = MainActivity.FileTaskHost(ViewModelProvider(it)[MainViewModel::class.java], app)
                 progress = host.progress.show("测试复制", "准备中", showCancel = true)
@@ -70,6 +108,7 @@ class ActivityBusinessControllersTest {
             }
             compose.onNodeWithText("测试复制").assertExists()
             scenario.recreate()
+            dismissStorageNotice()
             scenario.onActivity {
                 assertSame(it, host.activity())
                 assertSame(progress, host.model.fileProgress.single())
@@ -93,7 +132,7 @@ class ActivityBusinessControllersTest {
         val source = File(root, "example.srt").apply { writeText(subtitle) }
         val directory = File(root, "dest").apply { check(mkdir()) }
         val existing = File(directory, source.name).apply { writeText("existing") }
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+        withFileTaskHost { scenario ->
             lateinit var host: MainActivity.FileTaskHost
             scenario.onActivity {
                 host = MainActivity.FileTaskHost(ViewModelProvider(it)[MainViewModel::class.java], app)
@@ -118,7 +157,7 @@ class ActivityBusinessControllersTest {
             override fun delete(): Boolean = false
         }.apply { writeText(subtitle) }
         var success = false
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+        withFileTaskHost { scenario ->
             lateinit var host: MainActivity.FileTaskHost
             scenario.onActivity {
                 host = MainActivity.FileTaskHost(ViewModelProvider(it)[MainViewModel::class.java], app)
@@ -137,7 +176,7 @@ class ActivityBusinessControllersTest {
         val good = File(root, "good.srt").apply { writeText(subtitle) }
         val blocked = File(root, "blocked.srt").apply { writeText(subtitle) }
         val existing = File(root, "blocked.vtt").apply { writeText("existing") }
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+        withFileTaskHost { scenario ->
             lateinit var conversion: MainSubtitleConversionController
             var completed = 0
             scenario.onActivity {
@@ -247,18 +286,16 @@ class ActivityBusinessControllersTest {
             assertTrue(result.getAllLogsAsString().takeLast(1000), ReturnCode.isSuccess(result.getReturnCode()))
         }
         fun ActivityScenario<EditorActivity>.open(file: File) = onActivity { activity ->
-            EditorActivity::class.java.getDeclaredMethod("openFileFromUri", Uri::class.java)
-                .apply { isAccessible = true }.invoke(activity, Uri.fromFile(file))
+            activity.documents.openUri(Uri.fromFile(file))
         }
         fun ActivityScenario<EditorActivity>.checkDocument(file: File, media: File, type: EditorMediaType) {
-            val play = if (type == EditorMediaType.AUDIO) R.id.btnPlayPause else R.id.btnVideoPlayPause
             compose.waitUntil(15_000) {
                 var ready = false
                 onActivity { activity ->
                     val model = ViewModelProvider(activity)[EditorViewModel::class.java]
                     ready = model.documentUri == Uri.fromFile(file).toString() &&
                         model.subtitleEntries.size == 4 && model.mediaType == type &&
-                        model.currentFile == media && activity.findViewById<View>(play).isEnabled
+                        model.currentFile == media && activity.editorField<EditorPlaybackController>("playbackController").controlsEnabled
                 }
                 ready
             }
@@ -310,7 +347,7 @@ class ActivityBusinessControllersTest {
             scenario.onActivity { activity ->
                 activity.parseTestSubtitle(subtitle, "test.srt")
                 val model = ViewModelProvider(activity)[EditorViewModel::class.java]
-                val binding = ActivityEditorBinding.bind(activity.findViewById(R.id.editorRoot))
+                val surfaces = activity.editorField<EditorMediaViews>("mediaViews")
                 @Suppress("UNCHECKED_CAST")
                 fun <T> field(name: String) = EditorActivity::class.java.getDeclaredField(name)
                     .apply { isAccessible = true }.get(activity) as T
@@ -318,7 +355,7 @@ class ActivityBusinessControllersTest {
                 val initial = SubtitleCoordinate(45f, 76f)
                 val returned = mutableListOf<SubtitleCoordinate>()
                 val picker = EditorCoordinatePickerController(
-                    binding, model, field("playbackController"), field("subtitlePreviewController"),
+                    surfaces.viewport, model, field("playbackController"), field("subtitlePreviewController"),
                     fullscreen = { null }, finishWaveformEdits = {}, scheduleSubtitlePreview = {},
                     showShortToast = { fail(it) },
                     returnToAlignment = { positions, coordinate, enabled, alignment ->
@@ -331,21 +368,19 @@ class ActivityBusinessControllersTest {
                 val previousType = model.mediaType
                 try {
                     model.mediaType = EditorMediaType.VIDEO
-                    val overlay = binding.videoControlsOverlay
-                    overlay.visibility = View.VISIBLE
-                    overlay.alpha = 0.6f
-                    val viewport = binding.videoViewportContainer
+                    val playback = field<EditorPlaybackController>("playbackController")
+                    val originalControls = playback.videoControlsVisible
+                    val viewport = surfaces.viewport
                     viewport.layout(0, 0, 640, 360)
                     val initialCount = viewport.childCount
                     for (button in listOf(1, 2)) {
                         picker.begin(setOf(0), 2, initial, true)
-                        assertEquals(View.GONE, overlay.visibility)
+                        assertTrue(picker.active)
                         assertNotNull(picker.previewEntries())
-                        val bar = binding.editorRoot.getChildAt(binding.editorRoot.childCount - 1) as LinearLayout
-                        assertTrue(bar.getChildAt(button).performClick())
+                        picker.finishCoordinatePicker(confirm = button == 2)
                         assertEquals(initialCount, viewport.childCount)
-                        assertEquals(View.VISIBLE, overlay.visibility)
-                        assertEquals(0.6f, overlay.alpha)
+                        assertFalse(picker.active)
+                        assertEquals(originalControls, playback.videoControlsVisible)
                         assertNull(picker.previewEntries())
                         assertEquals(original, model.subtitleEntries)
                     }
@@ -372,24 +407,20 @@ class ActivityBusinessControllersTest {
                 assertEquals(setOf(ids.first(), ids.last()), model.historySelectionSnapshot)
                 val groups = EditorMergeController.groups(model.subtitleEntries, 10)
                 val accepted = EditorMergeController.preview(groups).take(1)
-                fun invoke(name: String, types: Array<Class<*>> = emptyArray(), vararg args: Any) {
-                    EditorActivity::class.java.getDeclaredMethod(name, *types)
-                        .apply { isAccessible = true }.invoke(activity, *args)
-                }
-                invoke("applyMergedPreview", arrayOf(List::class.java, List::class.java), groups, accepted)
+                activity.rows.applyMergedPreview(groups, accepted)
                 assertEquals(ids.drop(2), model.subtitleEntries.drop(1).map { it.stableId })
                 assertEquals(setOf(ids.last()), model.historySelectionSnapshot)
                 val mergedId = model.subtitleEntries.first().stableId
                 val bold = SubtitleFormattingTagOps.Kind.BOLD
-                invoke("removeFormattingTags", arrayOf(Set::class.java, bold.javaClass), setOf(0), bold)
+                activity.edits.removeFormattingTags(setOf(0), bold)
                 assertEquals("First；Second", model.subtitleEntries.first().text)
-                invoke("undoEdit")
+                activity.edits.undo()
                 assertEquals("<b>First</b>；Second", model.subtitleEntries.first().text)
-                invoke("undoEdit")
+                activity.edits.undo()
                 assertEquals(ids, model.subtitleEntries.map { it.stableId })
                 assertEquals(setOf(ids.first(), ids.last()), model.historySelectionSnapshot)
-                invoke("redoEdit")
-                invoke("redoEdit")
+                activity.edits.redo()
+                activity.edits.redo()
                 assertEquals(mergedId, model.subtitleEntries.first().stableId)
                 assertEquals(setOf(ids.last()), model.historySelectionSnapshot)
                 assertEquals("First；Second", model.subtitleEntries.first().text)

@@ -68,7 +68,15 @@ object SubtitleParser {
         // Reuse the line list already required by the selected handler.  Calling the public
         // detectFormat overload here would normalize and split the whole document a second
         // time, which is a sizeable transient allocation for large subtitle files.
-        val selectedFormat = format ?: detectFormat(content, fileName, lines)
+        // SRT detection itself parses the document. Keep that verified parse for loading.
+        var parsedSrt: SubtitleDocument? = null
+        val selectedFormat = format ?: detectFormat(content, fileName) { handler ->
+            if (handler === SrtSubtitleFormatHandler) {
+                parsedSrt = SrtSubtitleFormatHandler.loadIfRecognized(lines, fileName)
+                parsedSrt != null
+            } else handler.isMine(lines, fileName)
+        }
+        parsedSrt?.let { return it }
         if (forEditing && selectedFormat == SubtitleFormat.LRC) {
             return LrcSubtitleFormatHandler.loadForEditing(lines)
         }
@@ -83,23 +91,21 @@ object SubtitleParser {
 
     fun detectFormat(content: String, fileName: String? = null): SubtitleFormat {
         val lines = content.toSubtitleLines()
-        return detectFormat(content, fileName, lines)
+        return detectFormat(content, fileName) { it.isMine(lines, fileName) }
     }
 
     private fun detectFormat(
         content: String,
         fileName: String?,
-        lines: List<String>
+        matches: (SubtitleFormatHandler) -> Boolean
     ): SubtitleFormat {
         val extension = fileName?.substringAfterLast('.', "")?.lowercase().orEmpty()
 
         // 文本文件始终使用原文编辑，避免其中的时间戳或配置节被误识别为字幕。
         if (extension in FileTypePolicy.textExtensions) return SubtitleFormat.TXT
 
-        handlers.asSequence()
-            .filter { extension in it.extensions }
-            .firstOrNull { it.isMine(lines, fileName) }
-            ?.let { return it.format }
+        val preferred = handlers.firstOrNull { extension in it.extensions }
+        if (preferred != null && matches(preferred)) return preferred.format
 
         val trimmed = content.trim().trimStart('\uFEFF')
         when (extension) {
@@ -107,7 +113,7 @@ object SubtitleParser {
             "ssa" -> if (trimmed.isNotEmpty()) return SubtitleFormat.SSA
         }
 
-        handlers.firstOrNull { it.isMine(lines, fileName) }?.let { return it.format }
+        handlers.firstOrNull { it !== preferred && matches(it) }?.let { return it.format }
 
         if (trimmed.contains("[V4+ Styles]", ignoreCase = true) ||
             trimmed.contains("ScriptType: v4.00+", ignoreCase = true)

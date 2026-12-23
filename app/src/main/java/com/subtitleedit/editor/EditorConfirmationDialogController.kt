@@ -1,20 +1,16 @@
 package com.subtitleedit.editor
 
-import android.app.AlertDialog
-import android.content.Context
+import android.app.Activity
+import com.subtitleedit.editor.ui.editorConfirm
 
 /** Centralizes confirmation dialogs used by the editor's destructive or replacing actions. */
 internal class EditorConfirmationDialogController(
-    private val context: Context,
+    private val activity: Activity,
+    private val documents: EditorDocumentController,
     private val hasUnsavedChanges: () -> Boolean
 ) {
-    fun show(title: String, message: String, positiveText: String = "确定", negativeText: String = "取消", onConfirm: () -> Unit) {
-        AlertDialog.Builder(context)
-            .setTitle(title)
-            .setMessage(message)
-            .setPositiveButton(positiveText) { _, _ -> onConfirm() }
-            .setNegativeButton(negativeText, null)
-            .show()
+    private fun show(title: String, message: String, onConfirm: () -> Unit) {
+        activity.editorConfirm(title, message, onConfirm = documents.guardEdit(onConfirm))
     }
 
     fun runAfterUnsavedChangesConfirmed(message: String, action: () -> Unit) {

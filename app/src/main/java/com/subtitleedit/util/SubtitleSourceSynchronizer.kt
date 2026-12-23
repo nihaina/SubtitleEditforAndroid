@@ -8,6 +8,7 @@ import com.subtitleedit.util.subtitle.SrtSubtitleFormatHandler
 import com.subtitleedit.util.subtitle.WebVttParseResult
 import com.subtitleedit.util.subtitle.WebVttSubtitleFormatHandler
 import com.subtitleedit.util.subtitle.WebVttTextFormatting
+import com.subtitleedit.util.subtitle.isCanonicalCueTimeline
 import com.subtitleedit.util.subtitle.toSubtitleLines
 import java.util.Locale
 import kotlin.math.roundToLong
@@ -221,7 +222,14 @@ object SubtitleSourceSynchronizer {
             old.cueIdentifier != new.cueIdentifier || old.cueSettings != new.cueSettings
         ) return null
         val span = findCueSpan(content, target.first, vtt = false) ?: return null
-        val block = splitLines(content.substring(span.start, span.endExclusive))
+        val patched = patchSrtBlock(content.substring(span.start, span.endExclusive), old, new) ?: return null
+        return replaceContentRange(content, span.start, span.endExclusive, patched)
+    }
+
+    private fun patchSrtBlock(raw: String, old: SubtitleEntry, new: SubtitleEntry): String? {
+        val timingChanged = old.startTime != new.startTime || old.endTime != new.endTime ||
+            old.endTimeModified != new.endTimeModified
+        val block = splitLines(raw)
         val timelineOffset = block.indexOfFirst { SrtSubtitleFormatHandler.parseTimeLine(it.text) != null }
         if (timelineOffset < 0) return null
         val rawTimeline = SrtSubtitleFormatHandler.parseTimeLine(block[timelineOffset].text) ?: return null
@@ -235,8 +243,87 @@ object SubtitleSourceSynchronizer {
         val body = block.drop(timelineOffset + 1).dropLast(originalBody.size)
             .joinToString("\n") { it.text }
         if (body.trimEnd() != old.text.trimEnd()) return null
-        val patched = patchSrtCue(block, timelineOffset, old, new)
-        return replaceContentRange(content, span.start, span.endExclusive, patched)
+        return patchSrtCue(block, timelineOffset, old, new)
+    }
+
+    /**
+     * An editor session can identify a single changed cue without diffing either list. Retain
+     * only primitive offsets and a weak identity of the exact source they describe. Any other
+     * source installation (including undo, paste or a source edit) invalidates the offsets.
+     */
+    internal class SrtIndex {
+        private var source = java.lang.ref.WeakReference<String>(null)
+        private var offsets = IntArray(0)
+        private var lines = IntArray(0)
+
+        data class Patch(
+            val content: String, val offset: Int, val line: Int,
+            val originalBlock: String, val updatedBlock: String
+        )
+
+        /** Building an index on a worker is safe before it is handed to the edit session. */
+        fun prepare(content: String, count: Int): Boolean {
+            if (source.get() === content && offsets.size == count + 1) return true
+            source.clear()
+            offsets = IntArray(count + 1)
+            lines = IntArray(count)
+            var line = 0
+            var cursor = 0
+            val scan = scanCueSpans(content, null, vtt = false) { index, span ->
+                if (index >= count || span.start < cursor || span.endExclusive < span.start) return false
+                offsets[index] = span.start
+                line += lineBreaks(content, cursor, span.start)
+                lines[index] = line
+                cursor = span.start
+            }
+            if (scan.cueCount != count) return false
+            offsets[count] = content.length
+            source = java.lang.ref.WeakReference(content)
+            return true
+        }
+
+        fun patch(
+            content: String, count: Int, position: Int, old: SubtitleEntry, new: SubtitleEntry
+        ): Patch? {
+            if (position !in 0 until count || old.stableId != new.stableId || old.index != new.index ||
+                old.cueIdentifier != new.cueIdentifier || old.cueSettings != new.cueSettings
+            ) return null
+            if (!prepare(content, count)) return null
+            val start = offsets[position]
+            val end = offsets[position + 1]
+            val raw = content.substring(start, end)
+            val replacement = patchSrtBlock(raw, old, new) ?: return null
+            val result = replaceContentRange(content, start, end, replacement)
+            val delta = replacement.length - raw.length
+            val lineDelta = lineBreaks(replacement) - lineBreaks(raw)
+            // A timeline embedded in new text or an ambiguous numeric prefix can change
+            // the next scan's cue boundaries. Re-scan on the next edit in either case.
+            if (new.text != old.text && ('>' in new.text ||
+                    new.text.trimEnd().substringAfterLast('\n').substringAfterLast('\r')
+                        .trimStart('\uFEFF').trim().toIntOrNull() != null)) {
+                source.clear()
+            } else {
+                if (delta != 0) for (i in position + 1..count) offsets[i] += delta
+                if (lineDelta != 0) for (i in position + 1 until count) lines[i] += lineDelta
+                source = java.lang.ref.WeakReference(result)
+            }
+            return Patch(result, start, lines[position], raw, replacement)
+        }
+
+        private fun lineBreaks(text: String, start: Int = 0, end: Int = text.length): Int {
+            var line = 0
+            var cursor = start
+            while (cursor < end) {
+                when (text[cursor++]) {
+                    '\r' -> {
+                        if (cursor < end && text[cursor] == '\n') cursor++
+                        line++
+                    }
+                    '\n', '\u0085', '\u2028', '\u2029' -> line++
+                }
+            }
+            return line
+        }
     }
 
     /** Patch multiple ordinary SRT cues by reparsing only the changed cue blocks. */
@@ -256,26 +343,8 @@ object SubtitleSourceSynchronizer {
         val replacements = ArrayList<RawReplacement>(changes.size)
         for ((entryIndex, old, new) in changes) {
             val span = spans[entryIndex] ?: return null
-            val block = splitLines(content.substring(span.start, span.endExclusive))
-            val timelineOffset = block.indexOfFirst { SrtSubtitleFormatHandler.parseTimeLine(it.text) != null }
-            if (timelineOffset < 0) return null
-            val rawTimeline = SrtSubtitleFormatHandler.parseTimeLine(block[timelineOffset].text) ?: return null
-            val timingChanged = old.startTime != new.startTime || old.endTime != new.endTime ||
-                old.endTimeModified != new.endTimeModified
-            if ((rawTimeline.isFrameCandidate && timingChanged) ||
-                (!rawTimeline.isFrameCandidate &&
-                    (rawTimeline.startTime != old.startTime || rawTimeline.endTime != old.endTime)) ||
-                block.count { SrtSubtitleFormatHandler.parseTimeLine(it.text) != null } != 1
-            ) return null
-            val trailing = block.drop(timelineOffset + 1).takeLastWhile { it.text.isBlank() }
-            val body = block.drop(timelineOffset + 1).dropLast(trailing.size)
-                .joinToString("\n") { it.text }
-            if (body.trimEnd() != old.text.trimEnd()) return null
-            replacements += RawReplacement(
-                span.start,
-                span.endExclusive,
-                patchSrtCue(block, timelineOffset, old, new)
-            )
+            val patched = patchSrtBlock(content.substring(span.start, span.endExclusive), old, new) ?: return null
+            replacements += RawReplacement(span.start, span.endExclusive, patched)
         }
         return applyReplacements(content, replacements)
     }
@@ -694,22 +763,6 @@ object SubtitleSourceSynchronizer {
         return true
     }
 
-    /** Boundary scans need no timestamp objects for the ordinary fixed-width form. */
-    private fun isCanonicalCueTimeline(line: String, vtt: Boolean, start: Int = 0, end: Int = line.length): Boolean {
-        if (end - start != 29 || line[start + 2] != ':' || line[start + 5] != ':' ||
-            line[start + 19] != ':' || line[start + 22] != ':' ||
-            line[start + 8] != (if (vtt) '.' else ',') || line[start + 25] != line[start + 8] ||
-            !line.regionMatches(start + 12, " --> ", 0, 5)
-        ) return false
-        for (index in 0 until 29) {
-            if (index == 2 || index == 5 || index == 8 || index in 12..16 ||
-                index == 19 || index == 22 || index == 25
-            ) continue
-            if (line[start + index] !in '0'..'9') return false
-        }
-        return true
-    }
-
     private fun isCueTimeline(line: String, vtt: Boolean): Boolean =
         isCanonicalCueTimeline(line, vtt) || ('>' in line && isParsedTimeline(line, vtt))
 
@@ -916,7 +969,7 @@ object SubtitleSourceSynchronizer {
             val oldIndex = oldIndexById[entry.stableId]
             val offset = when {
                 oldIndex != null -> parsed.cues[oldIndex].single().timestampOffsetMs
-                followingOldIndex != null -> parsed.cues[followingOldIndex!!].single().timestampOffsetMs
+                followingOldIndex != null -> parsed.cues[followingOldIndex].single().timestampOffsetMs
                 else -> parsed.finalTimestampOffsetMs
             }
             if (oldIndex != null) followingOldIndex = oldIndex

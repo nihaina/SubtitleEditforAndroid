@@ -25,8 +25,14 @@
             android:layout_height="32dp"
             android:gravity="center"
             android:background="@drawable/bg_index"
-            android:textColor="@color/white"
+            android:paddingHorizontal="2dp"
+            android:textColor="@color/editor_index_text"
             android:textSize="14sp"
+            android:maxLines="1"
+            android:autoSizeTextType="uniform"
+            android:autoSizeMinTextSize="7dp"
+            android:autoSizeMaxTextSize="14sp"
+            android:autoSizeStepGranularity="1dp"
             android:textStyle="bold"
             tools:text="1" />
 

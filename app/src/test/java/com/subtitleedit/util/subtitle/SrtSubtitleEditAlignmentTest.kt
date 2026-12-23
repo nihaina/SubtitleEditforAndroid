@@ -164,6 +164,37 @@ class SrtSubtitleEditAlignmentTest {
     }
 
     @Test
+    fun canonicalTimestampsMatchFlexibleParsingAndRetainRewriteRanges() {
+        for (start in listOf("00:00:00,000", "01:23:45,678", "99:99:99,999")) {
+            val line = "$start --> 03:04:05,006"
+            val parsed = requireNotNull(SrtSubtitleFormatHandler.parseTimeLine(line))
+            val flexible = requireNotNull(SrtSubtitleFormatHandler.parseTimeLine(" $line"))
+            assertEquals(flexible.startTime, parsed.startTime)
+            assertEquals(11_045_006L, parsed.endTime)
+            assertEquals(start, parsed.startToken)
+            assertEquals("03:04:05,006", parsed.endToken)
+            assertEquals("", parsed.suffix)
+            assertFalse(parsed.isFrameCandidate)
+            assertEquals(0..11, parsed.startRange)
+            assertEquals(17..28, parsed.endRange)
+            assertEquals("00:00:01,999 --> 00:00:04,012",
+                SrtSubtitleFormatHandler.rewriteTimeLine(line, 1999, 4012))
+        }
+    }
+
+    @Test
+    fun editorDetectionKeepsExtensionPrecedenceAndVerifiedSrtContent() {
+        val srt = "1\r\n00:00:01,000 --> 00:00:02,000\r\n<31>123</31>\r\n"
+        assertEquals("<i>123</i>", SubtitleParser.parseEditorDocument(srt, "styled.wsrt").entries.single().text)
+        assertEquals("<31>123</31>", SubtitleParser.parseEditorDocument(srt).entries.single().text)
+        assertEquals(SubtitleParser.SubtitleFormat.TXT, SubtitleParser.parseEditorDocument(srt, "plain.txt").format)
+        assertEquals(SubtitleParser.SubtitleFormat.TXT,
+            SubtitleParser.parseEditorDocument("1\nbad line\nbody", "invalid.srt").format)
+        val vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nexample\n"
+        assertEquals(SubtitleParser.SubtitleFormat.VTT, SubtitleParser.parseEditorDocument(vtt, "wrong.srt").format)
+    }
+
+    @Test
     fun acceptsSubtitleEditArrowAndTimestampVariants() {
         val variants = listOf("-->>", "- >", "-- >", "->>", "\u2014>", "\u2014\u2014>", ">")
         val source = buildString {

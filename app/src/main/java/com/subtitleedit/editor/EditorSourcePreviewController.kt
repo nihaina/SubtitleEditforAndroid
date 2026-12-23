@@ -2,8 +2,8 @@ package com.subtitleedit.editor
 
 import com.subtitleedit.util.SubtitleParser
 import com.subtitleedit.util.subtitle.SubtitleDocument
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -39,27 +39,19 @@ internal class EditorSourcePreviewController(
         previewJob = scope.launch {
             try {
                 delay(debounceMillis)
-                if (
-                    !isSourceViewMode() ||
-                    suppressSourceViewChanges() ||
-                    scheduledGeneration != editGeneration()
-                ) {
-                    if (isSourceViewMode() && scheduledGeneration != editGeneration()) {
-                        onFinished?.invoke(scheduledGeneration, false)
-                    }
+                if (!isSourceViewMode()) return@launch
+                if (suppressSourceViewChanges() || scheduledGeneration != editGeneration()) {
+                    onFinished?.invoke(scheduledGeneration, false)
                     return@launch
                 }
                 val sourceSnapshot = snapshotContent()
+                val format = currentFormat()
                 val parsedDocument = withContext(parseDispatcher) {
-                    parseDocument(sourceSnapshot, currentFormat())
+                    parseDocument(sourceSnapshot, format)
                 }
-                if (!coroutineContext.isActive || !isSourceViewMode() || scheduledGeneration != editGeneration()) {
-                    if (coroutineContext.isActive &&
-                        isSourceViewMode() &&
-                        scheduledGeneration != editGeneration()
-                    ) {
-                        onFinished?.invoke(scheduledGeneration, false)
-                    }
+                if (!coroutineContext.isActive || !isSourceViewMode()) return@launch
+                if (scheduledGeneration != editGeneration()) {
+                    onFinished?.invoke(scheduledGeneration, false)
                     return@launch
                 }
                 onParsed(scheduledGeneration, sourceSnapshot, parsedDocument)
@@ -67,12 +59,9 @@ internal class EditorSourcePreviewController(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                // A synchronous parser may finish with an error after its coroutine was
-                // cancelled. Do not let that stale job unlock a newer full-parse request.
-                if (coroutineContext.isActive &&
-                    isSourceViewMode() &&
-                    scheduledGeneration == editGeneration()
-                ) {
+                // Cancellation gives ownership to another job. A changed generation alone
+                // still needs a completion so the session can parse the latest revision.
+                if (coroutineContext.isActive && isSourceViewMode()) {
                     onFinished?.invoke(scheduledGeneration, false)
                 }
                 // Parsing is a best-effort background refresh.  Re-throwing here escapes the

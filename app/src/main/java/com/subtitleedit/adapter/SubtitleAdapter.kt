@@ -130,7 +130,17 @@ class SubtitleAdapter(
         }
     }
 
+    /** Single selections need no scan. Keep document order for bulk history descriptions. */
+    fun selectedStableIds(): Set<Long> = when (selectedEntries.size) {
+        0 -> emptySet()
+        1 -> setOf(selectedEntries.first().stableId)
+        else -> currentList.mapNotNullTo(linkedSetOf()) { row ->
+            row.stableId.takeIf { row in selectedEntries }
+        }
+    }
+
     fun getSelectedEntries(): List<Pair<SubtitleEntry, Int>> {
+        if (selectedEntries.isEmpty()) return emptyList()
         // 当前列表本身已经按字幕顺序排列，单次扫描即可得到有序结果。
         return currentList.mapIndexedNotNull { index, entry ->
             if (selectedEntries.contains(entry)) Pair(entry, index) else null
@@ -343,6 +353,29 @@ class SubtitleAdapter(
         private val btnJumpToTime: ImageView = itemView.findViewById(R.id.btnJumpToTime)
         private val btnSetTime: ImageView = itemView.findViewById(R.id.btnSetTime)
 
+        init {
+            // DiffUtil can move or replace a row without rebinding the holder. Look up both
+            // the position and the entry when the user taps, and install listeners only once.
+            itemView.setOnClickListener {
+                val position = bindingAdapterPosition
+                if (position != RecyclerView.NO_POSITION) toggleSelection(position)
+            }
+            itemView.setOnLongClickListener { withCurrentEntry(onItemLongClick) }
+            tvFormatMetadata.setOnClickListener { onFormatMetadataClick?.let { withCurrentEntry(it) } }
+            tvStartTime.setOnClickListener { withCurrentEntry { row, position -> onTimeClick(row, position, true) } }
+            tvEndTime.setOnClickListener { withCurrentEntry { row, position -> onTimeClick(row, position, false) } }
+            tvSubtitleText.setOnClickListener { withCurrentEntry(onTextClick) }
+            btnJumpToTime.setOnClickListener { withCurrentEntry(onJumpToTimeClick) }
+            btnSetTime.setOnClickListener { withCurrentEntry(onSetTimeClick) }
+        }
+
+        private inline fun withCurrentEntry(action: (SubtitleEntry, Int) -> Unit): Boolean {
+            val position = bindingAdapterPosition
+            val entry = currentList.getOrNull(position) ?: return false
+            action(entry, position)
+            return true
+        }
+
         fun bindTimeColors(entries: List<SubtitleEntry>, position: Int) {
             val markers = SubtitleTimeConflict.markers(entries, position)
             val normalColor = ContextCompat.getColor(itemView.context, R.color.primary)
@@ -412,8 +445,7 @@ class SubtitleAdapter(
         }
 
         fun bind(entry: SubtitleEntry, position: Int, isSelected: Boolean) {
-            // 设置序号
-            tvIndex.text = String.format(Locale.getDefault(), "%d", entry.index)
+            bindIndex(entry.index)
 
             // 设置时间轴
             tvStartTime.text = TimeUtils.formatForInput(entry.startTime)
@@ -424,13 +456,6 @@ class SubtitleAdapter(
             }.joinToString(" · ")
             tvFormatMetadata.text = formatMetadata
             tvFormatMetadata.visibility = if (formatMetadata.isBlank()) View.GONE else View.VISIBLE
-            tvFormatMetadata.setOnClickListener {
-                val adapterPosition = adapterPosition
-                if (adapterPosition != RecyclerView.NO_POSITION) {
-                    onFormatMetadataClick?.invoke(entry, adapterPosition)
-                }
-            }
-
             bindTimeColors(currentList, position)
 
             // 根据是否为音频文件模式控制按钮显示
@@ -438,68 +463,7 @@ class SubtitleAdapter(
             btnSetTime.visibility = if (hasPlayableMedia) View.VISIBLE else View.GONE
             bindSearchHighlight(entry, position)
 
-            // 设置选中状态
-            ivSelected.visibility = if (isSelected) View.VISIBLE else View.GONE
-            contentContainer.alpha = if (isSelected) 0.6f else 1.0f
-
-            // 点击事件 - 切换选中状态
-            // 使用 adapterPosition 获取实时的位置，避免 ViewHolder 复用时 position 过期
-            itemView.setOnClickListener {
-                val pos = adapterPosition
-                if (pos != RecyclerView.NO_POSITION) {
-                    toggleSelection(pos)
-                }
-            }
-
-            // 长按事件 - 弹出菜单（不自动选中）
-            itemView.setOnLongClickListener {
-                val adapterPosition = adapterPosition
-                if (adapterPosition != RecyclerView.NO_POSITION) {
-                    onItemLongClick(entry, adapterPosition)
-                    true
-                } else {
-                    false
-                }
-            }
-
-            // 时间点击事件 - 编辑时间
-            tvStartTime.setOnClickListener {
-                val adapterPosition = adapterPosition
-                if (adapterPosition != RecyclerView.NO_POSITION) {
-                    onTimeClick(entry, adapterPosition, true)
-                }
-            }
-
-            tvEndTime.setOnClickListener {
-                val adapterPosition = adapterPosition
-                if (adapterPosition != RecyclerView.NO_POSITION) {
-                    onTimeClick(entry, adapterPosition, false)
-                }
-            }
-
-            // 文本点击事件 - 编辑文本
-            tvSubtitleText.setOnClickListener {
-                val adapterPosition = adapterPosition
-                if (adapterPosition != RecyclerView.NO_POSITION) {
-                    onTextClick(entry, adapterPosition)
-                }
-            }
-
-            // 右上按钮：跳转到字幕时间
-            btnJumpToTime.setOnClickListener {
-                val adapterPosition = adapterPosition
-                if (adapterPosition != RecyclerView.NO_POSITION) {
-                    onJumpToTimeClick(entry, adapterPosition)
-                }
-            }
-
-            // 右下按钮：设置字幕时间为当前进度
-            btnSetTime.setOnClickListener {
-                val adapterPosition = adapterPosition
-                if (adapterPosition != RecyclerView.NO_POSITION) {
-                    onSetTimeClick(entry, adapterPosition)
-                }
-            }
+            bindSelection(isSelected)
         }
     }
 

@@ -37,21 +37,26 @@ object SearchTextMatcher {
         matchCase: Boolean = false,
         wholeWord: Boolean = false
     ): List<Int> {
-        val regex = literalRegex(query, matchCase, wholeWord) ?: return emptyList()
-        val starts = mutableListOf<Int>()
-        var searchStart = 0
-        while (searchStart < content.length) {
-            val match = regex.find(content, searchStart) ?: break
-            starts += match.range.first
-            searchStart = match.range.first + 1
+        if (content.isEmpty()) return emptyList()
+        // Rebinding a Matcher to the full source for every hit is costly on Android.
+        // A zero-width lookahead preserves overlaps such as both occurrences of "aa" in "aaa".
+        val regex = literalRegex(query, matchCase, wholeWord, overlapping = query.length > 1)
+            ?: return emptyList()
+        val matcher = regex.toPattern().matcher(content)
+        var starts = IntArray(64)
+        var count = 0
+        while (matcher.find()) {
+            if (count == starts.size) starts = starts.copyOf(count * 2)
+            starts[count++] = matcher.start()
         }
-        return starts
+        return if (count == 0) emptyList() else starts.copyOf(count).asList()
     }
 
     internal fun literalRegex(
         query: String,
         matchCase: Boolean,
-        wholeWord: Boolean
+        wholeWord: Boolean,
+        overlapping: Boolean = false
     ): Regex? {
         if (query.isEmpty()) return null
         val literal = Regex.escape(query)
@@ -61,6 +66,6 @@ object SearchTextMatcher {
             literal
         }
         val options = if (matchCase) emptySet() else setOf(RegexOption.IGNORE_CASE)
-        return Regex(pattern, options)
+        return Regex(if (overlapping) "(?=$pattern)" else pattern, options)
     }
 }

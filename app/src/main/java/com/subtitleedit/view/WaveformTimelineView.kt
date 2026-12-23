@@ -8,7 +8,6 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.DashPathEffect
-import android.graphics.Path
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.util.LruCache
@@ -413,11 +412,16 @@ class WaveformTimelineView @JvmOverloads constructor(
         spectrogramChunks.evictAll()
         spectrogramRequested.clear()
         spectrogramRetryAfterMs = LongArray(0)
+        totalChunks = 0
+        isInitialized = false
     }
 
     override fun onDetachedFromWindow() {
+        // Compose may remove the timeline temporarily when collapsed, in fullscreen
+        // or during an IME resize. The media session still owns its in-flight chunks.
+        finishSubtitleDrag()
+        cancelPendingSingleTap()
         super.onDetachedFromWindow()
-        release()
     }
 
     // ==================== 坐标转换 ====================

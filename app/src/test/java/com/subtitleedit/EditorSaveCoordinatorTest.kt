@@ -23,6 +23,20 @@ class EditorSaveCoordinatorTest {
     }
 
     @Test
+    fun pickerCallbackCanOnlyBeAcceptedOnceForTheCurrentSave() {
+        val coordinator = EditorSaveCoordinator()
+        coordinator.begin(SaveContinuation.FINISH, chooseDestination = true)
+        assertEquals(true, coordinator.consumeDestination())
+        assertEquals(false, coordinator.consumeDestination())
+        assertEquals(SaveContinuation.FINISH, coordinator.complete(success = true))
+        coordinator.begin(SaveContinuation.NONE, chooseDestination = true)
+        coordinator.cancel()
+        assertEquals(false, coordinator.consumeDestination())
+        coordinator.begin(SaveContinuation.NONE)
+        assertEquals(false, coordinator.consumeDestination())
+    }
+
+    @Test
     fun cancelledDocumentCreationClearsContinuation() {
         val coordinator = EditorSaveCoordinator()
         coordinator.begin(SaveContinuation.FINISH)

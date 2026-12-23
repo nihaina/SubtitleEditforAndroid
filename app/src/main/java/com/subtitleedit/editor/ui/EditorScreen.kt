@@ -1,0 +1,120 @@
+package com.subtitleedit.editor.ui
+
+import android.view.View
+import android.widget.FrameLayout
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.subtitleedit.EditorViewModel
+import com.subtitleedit.editor.*
+
+internal data class EditorMediaActions(
+    val transcribe: () -> Unit,
+    val transcribeSettings: () -> Unit,
+    val speak: () -> Unit,
+    val speechSettings: () -> Unit,
+    val split: () -> Unit
+)
+
+/** This route observes only session UI. The document and frame clock have their own consumers. */
+@Composable
+internal fun EditorScreen(
+    model: EditorViewModel,
+    menu: EditorMenuController,
+    search: EditorSearchController,
+    document: EditorDocumentViews,
+    surfaces: EditorMediaViews,
+    playback: EditorPlaybackController,
+    waveform: EditorWaveformController,
+    video: EditorVideoFullscreenController,
+    coordinatePicker: EditorCoordinatePickerController,
+    actions: EditorMediaActions,
+    loading: Boolean,
+    navigateUp: () -> Unit
+) {
+    val session by model.uiState.collectAsStateWithLifecycle()
+    val fullscreen = session.isVideoFullscreen && playback.mediaType == EditorMediaType.VIDEO
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Box {
+            Column(Modifier.fillMaxSize()) {
+                if (!fullscreen) {
+                    EditorTopBar(menu, navigateUp)
+                    EditorSearchBar(search)
+                }
+                if (playback.mediaType.hasPlayableMedia) {
+                    EditorMediaPanel(
+                        surfaces, playback, waveform, video, actions,
+                        fullscreen, session.isVideoCollapsed, session.isVideoMixed, coordinatePicker.active
+                    )
+                }
+                // Keep the same native document in composition even when video takes all the space.
+                AndroidView(
+                    factory = { document },
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    update = {
+                        it.importantForAccessibility = if (fullscreen) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                            else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                    }
+                )
+            }
+            if (coordinatePicker.active) {
+                CoordinateBar(coordinatePicker, Modifier.align(Alignment.BottomCenter))
+            }
+            if (loading && !fullscreen) LoadingOverlay()
+        }
+    }
+    if (playback.speedDialogVisible) PlaybackSpeedDialog(playback)
+}
+
+/** The activity owns persistent media surfaces, the composition owns the disposable wrapper. */
+@Composable
+internal fun NativeMediaSurface(view: View, modifier: Modifier) {
+    AndroidView(
+        factory = { context -> FrameLayout(context).apply { addView(view) } },
+        modifier = modifier,
+        onRelease = { it.removeView(view) }
+    )
+}
+
+@Composable
+private fun CoordinateBar(picker: EditorCoordinatePickerController, modifier: Modifier) {
+    Row(
+        modifier.fillMaxWidth().background(Color(0xE6141414)).padding(horizontal = 16.dp)
+            .heightIn(min = 56.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("拖动绿色十字调整字幕位置", Modifier.weight(1f), color = Color.White,
+            style = MaterialTheme.typography.bodyMedium)
+        TextButton({ picker.finishCoordinatePicker(false) }) { Text("取消", color = Color.White) }
+        Button({ picker.finishCoordinatePicker(true) }) { Text("确定") }
+    }
+}
+
+@Composable
+private fun LoadingOverlay() {
+    Box(
+        Modifier.fillMaxSize().testTag("editorLoading")
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = .86f))
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator(Modifier.size(48.dp))
+            Spacer(Modifier.height(16.dp))
+            Text("正在更新字幕…")
+        }
+    }
+}

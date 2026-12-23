@@ -2468,24 +2468,30 @@ class SourceEditorView @JvmOverloads constructor(
         value: String,
         change: DocumentChange
     ): Boolean {
-        val startLine = change.startLine.coerceIn(0, lines.size)
-        val oldEndLine = (startLine + change.oldLineCount.coerceAtLeast(0))
-            .coerceIn(startLine, lines.size)
-        if (startLine > lines.size || oldEndLine > lines.size) {
+        val startLine = change.startLine
+        if (startLine !in lines.indices || change.oldLineCount !in 1..(lines.size - startLine)) {
             return replaceLinesIncrementally(value)
         }
-
+        val oldEndLine = startLine + change.oldLineCount
         val newStartOffset = lineStartAtOffset(value, change.startOffset)
+        if (offsets.start(startLine) != newStartOffset) return replaceLinesIncrementally(value)
         val newEndOffset = endOffsetAfterLines(
             value,
             newStartOffset,
             change.newLineCount.coerceAtLeast(1)
         )
+        // An edit can split a CRLF or change how many rows share a boundary. If the
+        // unchanged suffix no longer lines up, derive the actual range from the rows.
+        if (offsets.documentLength - offsets.start(oldEndLine) != value.length - newEndOffset) {
+            return replaceLinesIncrementally(value)
+        }
         val replacement = SourceDocumentLineDiffs.splitRange(
             content = value,
             start = newStartOffset,
             end = newEndOffset,
-            appendTerminalEmptyRow = newEndOffset == value.length
+            // History hints often cover the last text row but leave its terminal empty
+            // row in the untouched suffix. Insert that row only when replacing it too.
+            appendTerminalEmptyRow = oldEndLine == lines.size && newEndOffset == value.length
         )
         val oldCount = oldEndLine - startLine
         if (oldCount == replacement.size) {

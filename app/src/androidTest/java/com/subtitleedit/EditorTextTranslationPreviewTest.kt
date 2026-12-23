@@ -1,19 +1,19 @@
 package com.subtitleedit
 
 import android.content.Intent
-import android.graphics.drawable.Drawable
 import android.os.SystemClock
-import android.view.MenuItem
 import android.view.View
-import android.view.ViewGroup
-import androidx.appcompat.widget.Toolbar
-import androidx.core.graphics.drawable.toBitmap
-import androidx.core.view.ViewCompat
+import androidx.activity.compose.setContent
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.lifecycle.ViewModelProvider
+import com.subtitleedit.editor.ui.EditorTopBar
+import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
+import org.junit.Rule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.google.android.material.progressindicator.CircularProgressIndicator
 import com.subtitleedit.editor.EditorMediaType
 import com.subtitleedit.editor.EditorMenuController
 import com.subtitleedit.translation.FoxletPageTranslation
@@ -25,7 +25,6 @@ import com.subtitleedit.util.SubtitleParser.SubtitleFormat
 import com.subtitleedit.view.SourceEditorView
 import java.io.File
 import java.util.Locale
-import kotlin.math.roundToInt
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,6 +37,7 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class EditorTextTranslationPreviewTest {
+    @get:Rule val compose = createEmptyComposeRule()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test fun translationActionPrecedesTheFileMenuForPlainTextOnly() {
@@ -57,66 +57,43 @@ class EditorTextTranslationPreviewTest {
 
     @Test fun translationButtonShowsProgressAndCanCancelWhileTranslating() {
         assumeTrue("Foxlet must be available", FoxletPageTranslation.isSupported)
-        withDocument(".txt", "A plain text document.\n") { scenario ->
+        ActivityScenario.launch(EditorActivity::class.java).use { scenario ->
+            val actions = mutableListOf<EditorMenuController.Action>()
+            val controller = EditorMenuController { actions.add(it) }
             scenario.onActivity { activity ->
-                val actions = mutableListOf<EditorMenuController.Action>()
-                val controller = EditorMenuController(activity) { actions.add(it) }
-                val menu = Toolbar(activity).menu
-                fun prepare(active: Boolean, running: Boolean = false, transitioning: Boolean = false): MenuItem {
-                    controller.prepare(
-                        menu = menu,
-                        sourceMode = true,
-                        selectedCount = 0,
-                        undo = null,
-                        redo = null,
-                        sourceTransitioning = transitioning,
-                        showTextTranslation = true,
-                        textTranslationActive = active,
-                        textTranslationRunning = running,
-                    )
-                    return requireNotNull(menu.findItem(R.id.menu_text_translation))
-                }
-
-                val idle = prepare(active = false)
-                assertNull(idle.actionView)
-                assertEquals(activity.getString(R.string.editor_text_translation_preview), idle.title.toString())
-                assertSameIcon(activity.getDrawable(R.drawable.ic_page_translation), idle.icon)
-
-                val running = prepare(active = true, running = true)
-                val action = requireNotNull(running.actionView as? ViewGroup)
-                val indicator = requireNotNull(action.getChildAt(0) as? CircularProgressIndicator)
-                val density = activity.resources.displayMetrics.density
-                assertTrue(indicator.isIndeterminate)
-                assertEquals((18 * density).roundToInt(), indicator.indicatorSize)
-                assertEquals((2 * density).roundToInt(), indicator.trackThickness)
-                assertEquals(activity.getString(R.string.editor_text_translation_loading),
-                    ViewCompat.getStateDescription(action).toString())
-                assertTrue(action.isEnabled)
-                assertTrue(action.performClick())
-                assertEquals(listOf(EditorMenuController.Action.TEXT_TRANSLATION), actions)
-
-                val disabled = prepare(active = true, running = true, transitioning = true)
-                assertFalse(requireNotNull(disabled.actionView).isEnabled)
-
-                val preview = prepare(active = true)
-                assertNull(preview.actionView)
-                assertEquals(activity.getString(R.string.editor_text_translation_show_original), preview.title.toString())
-                assertSameIcon(activity.getDrawable(R.drawable.ic_page_translation_active), preview.icon)
-
-                val reset = prepare(active = false)
-                assertNull(reset.actionView)
-                assertSameIcon(activity.getDrawable(R.drawable.ic_page_translation), reset.icon)
+                activity.setContent { SubtitleEditComposeTheme { EditorTopBar(controller) {} } }
             }
+            fun prepare(active: Boolean, running: Boolean = false, transitioning: Boolean = false) {
+                compose.runOnIdle {
+                    controller.prepare(
+                        title = "test.txt", subtitle = "TXT", sourceMode = true, selectedCount = 0,
+                        undo = null, redo = null, sourceTransitioning = transitioning,
+                        showTextTranslation = true, textTranslationActive = active, textTranslationRunning = running
+                    )
+                }
+            }
+            val idle = context.getString(R.string.editor_text_translation_preview)
+            val active = context.getString(R.string.editor_text_translation_show_original)
+            val progress = SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
+            prepare(active = false)
+            compose.onNodeWithContentDescription(idle).assertIsDisplayed().assertIsEnabled()
+            compose.onNode(progress).assertDoesNotExist()
+            prepare(active = true, running = true)
+            compose.onNode(progress, useUnmergedTree = true).assertWidthIsEqualTo(androidx.compose.ui.unit.Dp(18f))
+            compose.onNodeWithContentDescription(active)
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
+                    context.getString(R.string.editor_text_translation_loading)))
+                .assertIsEnabled().performClick()
+            compose.runOnIdle { assertEquals(listOf(EditorMenuController.Action.TEXT_TRANSLATION), actions) }
+            prepare(active = true, running = true, transitioning = true)
+            compose.onNodeWithContentDescription(active).assertIsNotEnabled()
+            prepare(active = true)
+            compose.onNodeWithContentDescription(active).assertIsEnabled()
+            compose.onNode(progress).assertDoesNotExist()
+            prepare(active = false)
+            compose.onNodeWithContentDescription(idle).assertIsDisplayed()
+            compose.onNodeWithContentDescription(active).assertDoesNotExist()
         }
-    }
-
-    private fun assertSameIcon(expected: Drawable?, actual: Drawable?) {
-        // colorControlNormal is stateful on some devices. Render the reference drawable
-        // with the same enabled/focused state as the toolbar before comparing every pixel.
-        val menuIcon = requireNotNull(actual)
-        val expectedBitmap = requireNotNull(expected).apply { state = menuIcon.state }.toBitmap()
-        val actualBitmap = menuIcon.toBitmap()
-        assertTrue(expectedBitmap.sameAs(actualBitmap))
     }
 
     @Test fun previewUsesUnsavedChangesAndLeavesTheSourceIntact() {
@@ -140,7 +117,7 @@ class EditorTextTranslationPreviewTest {
             settings.setPageTranslationOptions(options)
             withDocument(".txt", savedText) { scenario ->
                 var originalViewport: SourceEditorView.DocumentViewport? = null
-                await(scenario) { toolbarAction(it)?.isShown == true }
+                awaitTranslationAction()
                 scenario.onActivity { activity ->
                     activity.findViewById<SourceEditorView>(R.id.etSourceView).apply {
                         replaceDocumentText(editedText)
@@ -155,8 +132,8 @@ class EditorTextTranslationPreviewTest {
                     val source = activity.findViewById<SourceEditorView>(R.id.etSourceView)
                     source.scrollBy(0, 5)
                     originalViewport = requireNotNull(source.captureDocumentViewport())
-                    assertTrue(requireNotNull(toolbarAction(activity)).performClick())
                 }
+                compose.onNodeWithContentDescription(translationLabel()).performClick()
                 await(scenario) {
                     it.findViewById<SourceEditorView>(R.id.editor_text_translation_content)
                         ?.captureDocumentViewport()?.lineOffset == prefix.length
@@ -186,31 +163,32 @@ class EditorTextTranslationPreviewTest {
         }
     }
 
-    private fun assertToolbarActionPrecedesFileMenu(scenario: ActivityScenario<EditorActivity>) {
-        await(scenario) { toolbarAction(it)?.isShown == true && it.findViewById<View>(R.id.menu_file)?.isShown == true }
-        scenario.onActivity { activity ->
-            val action = requireNotNull(toolbarAction(activity))
-            val fileMenu = activity.findViewById<View>(R.id.menu_file)
-            val actionLocation = IntArray(2).also(action::getLocationOnScreen)
-            val fileLocation = IntArray(2).also(fileMenu::getLocationOnScreen)
-            assertTrue(actionLocation[0] + action.width <= fileLocation[0])
-            val description = if (FoxletPageTranslation.isSupported) R.string.editor_text_translation_preview
-                else R.string.page_translation_unsupported
-            assertEquals(activity.getString(description), action.contentDescription.toString())
+    private fun translationLabel() = context.getString(
+        if (FoxletPageTranslation.isSupported) R.string.editor_text_translation_preview
+        else R.string.page_translation_unsupported
+    )
+
+    private fun awaitTranslationAction() {
+        compose.waitUntil(15_000) {
+            compose.onAllNodesWithContentDescription(translationLabel()).fetchSemanticsNodes().size == 1
         }
+    }
+
+    private fun assertToolbarActionPrecedesFileMenu(scenario: ActivityScenario<EditorActivity>) {
+        await(scenario) { ViewModelProvider(it)[EditorViewModel::class.java].documentLoaded }
+        awaitTranslationAction()
+        val action = compose.onNodeWithContentDescription(translationLabel()).assertIsDisplayed()
+        val file = compose.onNodeWithContentDescription(context.getString(R.string.menu_file)).assertIsDisplayed()
+        assertTrue(action.fetchSemanticsNode().boundsInRoot.right <= file.fetchSemanticsNode().boundsInRoot.left)
     }
 
     private fun assertActionHidden(scenario: ActivityScenario<EditorActivity>, format: SubtitleFormat) {
         await(scenario) {
             val model = ViewModelProvider(it)[EditorViewModel::class.java]
-            model.currentFormat == format && model.isSourceViewMode == format.isSourceOnly
+            model.documentLoaded && model.currentFormat == format && model.isSourceViewMode == format.isSourceOnly
         }
-        scenario.onActivity { activity ->
-            assertFalse(activity.findViewById<Toolbar>(R.id.toolbar).menu.findItem(R.id.menu_text_translation)?.isVisible == true)
-        }
+        compose.onNodeWithContentDescription(translationLabel()).assertDoesNotExist()
     }
-
-    private fun toolbarAction(activity: EditorActivity): View? = activity.findViewById(R.id.menu_text_translation)
 
     private fun withDocument(suffix: String, text: String, test: (ActivityScenario<EditorActivity>) -> Unit) {
         val file = File.createTempFile("translation-preview-", suffix, context.cacheDir).apply { writeText(text) }

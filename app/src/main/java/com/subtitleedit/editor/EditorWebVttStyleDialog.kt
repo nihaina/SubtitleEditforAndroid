@@ -1,374 +1,189 @@
 package com.subtitleedit.editor
 
-import android.app.AlertDialog
-import android.graphics.Rect
-import android.graphics.Typeface
-import android.text.Editable
-import android.text.InputType
-import android.text.TextWatcher
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
-import android.view.ViewTreeObserver
-import android.view.WindowManager
-import android.widget.Button
-import android.widget.CheckBox
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.doOnPreDraw
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.subtitleedit.editor.ui.documentDialog
 import com.subtitleedit.R
+import com.subtitleedit.editor.ui.EditorWindow
+import com.subtitleedit.editor.ui.EditorWindowButtons
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.subtitle.WebVttStyleDefinition
 import com.subtitleedit.util.subtitle.WebVttStyleSettings
 import java.math.BigDecimal
 
-/** Optional CSS properties, live preview and before/after CSS, as in Subtitle Edit. */
+/** Preserve imported precision and declarations not represented by a control until explicitly edited. */
 internal class EditorWebVttStyleDialog(private val activity: AppCompatActivity) {
     fun show(
         existing: WebVttStyleDefinition?,
         initialName: String,
         onSave: (String, Map<String, String>) -> Boolean,
-        onClosed: () -> Unit,
-        onChooseFont: ((currentName: String, onSelected: (String) -> Unit) -> Unit)? = null
-    ): AlertDialog {
-        val initial = WebVttStyleSettings.fromDefinition(existing)
-        var color = initial.color
-        var backgroundColor = initial.backgroundColor
-        var shadowColor = initial.shadowColor
-        val name = input(initialName).apply { contentDescription = text(R.string.vtt_style_name) }
-        val fontName = EditText(activity).apply {
-            setSingleLine(true)
-            textSize = 15f
-            hint = text(R.string.vtt_style_font_hint)
-            contentDescription = text(R.string.vtt_style_font_name)
-            setText(initial.fontName)
-            setSelectAllOnFocus(true)
-        }
-        val fontSize = input(formatNumber(initial.fontSize ?: 0.0), numeric = true)
-        val shadowWidth = input(formatNumber(initial.shadowWidth), numeric = true)
-        val bold = check(R.string.vtt_style_bold, initial.bold)
-        val italic = check(R.string.vtt_style_italic, initial.italic)
-        val underline = check(R.string.vtt_style_underline, initial.underline)
-        val strikeout = check(R.string.vtt_style_strikeout, initial.strikeout)
-        val useColor = check(R.string.vtt_style_color, initial.useColor)
-        val useBackground = check(R.string.vtt_style_background, initial.useBackgroundColor)
-        val useShadow = check(R.string.vtt_style_shadow, initial.useShadow)
-        val preview = EditorWebVttStylePreviewView(activity)
-        val beforeCss = cssLabel(existing?.rawDeclarations.orEmpty())
-        val afterCss = cssLabel("")
-        var fontSizeEdited = false
-        var shadowWidthEdited = false
-        lateinit var dialog: AlertDialog
-        var shown = false
-
-        fun settings() = initial.copy(
-            fontName = fontName.text.toString().trim(),
-            fontSize = number(fontSize)?.takeIf { it > 0 },
-            bold = bold.isChecked,
-            italic = italic.isChecked,
-            underline = underline.isChecked,
-            strikeout = strikeout.isChecked,
-            useColor = useColor.isChecked,
-            color = color,
-            useBackgroundColor = useBackground.isChecked,
-            backgroundColor = backgroundColor,
-            useShadow = useShadow.isChecked,
-            shadowColor = shadowColor,
-            shadowWidth = number(shadowWidth) ?: initial.shadowWidth
+        onChooseFont: (String, (String) -> Unit) -> Unit
+    ) = activity.documentDialog { dialog ->
+        val initial = remember { WebVttStyleSettings.fromDefinition(existing) }
+        var name by remember { mutableStateOf(initialName) }
+        var form by remember { mutableStateOf(initial) }
+        var size by remember { mutableStateOf(format(initial.fontSize ?: 0.0)) }
+        var width by remember { mutableStateOf(format(initial.shadowWidth)) }
+        var sizeEdited by remember { mutableStateOf(false) }
+        var widthEdited by remember { mutableStateOf(false) }
+        val validName = namePattern.matches(name.trim())
+        val validSize = valid(size, 500, !sizeEdited && initial.fontSize != null)
+        val validWidth = !form.useShadow || valid(width, 100, !widthEdited)
+        val enabled = validName && validSize && validWidth
+        val style = form.copy(
+            fontName = form.fontName.trim(),
+            fontSize = number(size)?.takeIf { it > 0 },
+            shadowWidth = number(width) ?: initial.shadowWidth
         )
-
-        fun numericValid(input: EditText, maximum: Int): Boolean {
-            val value = number(input)
-            val oneDecimal = Regex("\\d*(?:[.,]\\d?)?").matches(input.text.toString().trim())
-            val importedPrecision = when (input) {
-                fontSize -> !fontSizeEdited && initial.fontSize != null && value == initial.fontSize
-                shadowWidth -> !shadowWidthEdited && value == initial.shadowWidth
-                else -> false
-            }
-            return value != null && value in 0.0..maximum.toDouble() && (oneDecimal || importedPrecision)
+        val declarations = remember(style) { style.toDeclarations(existing, initial) }
+        val title = stringResource(if (existing == null) R.string.vtt_style_new else R.string.vtt_style_edit)
+        fun save(close: Boolean) {
+            if (enabled && onSave(name.trim(), declarations) && close) dialog.dismiss()
         }
-
-        fun refresh() {
-            val current = settings()
-            preview.settings = current
-            afterCss.text = current.toDeclarations(existing, initial).entries
-                .joinToString("\n") { "${it.key}:${it.value};" }
-            val validName = Regex("[A-Za-z0-9_#-]+").matches(name.text.toString().trim())
-            val validSize = numericValid(fontSize, 500)
-            val validShadow = !useShadow.isChecked || numericValid(shadowWidth, 100)
-            name.error = if (validName) null else text(R.string.vtt_style_invalid_name)
-            fontSize.error = if (validSize) null else activity.getString(R.string.vtt_style_number_range, 500)
-            shadowWidth.error = if (validShadow) null else activity.getString(R.string.vtt_style_number_range, 100)
-            if (shown) {
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = validName && validSize && validShadow
-                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = validName && validSize && validShadow
-            }
-        }
-
-        val root = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(2), dp(16), dp(8))
-            addView(fieldRow(R.string.vtt_style_name, name))
-            addView(fieldRow(R.string.vtt_style_font_name, LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                addView(fontName, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                addView(Button(activity).apply {
-                    text = "+"
-                    contentDescription = text(R.string.vtt_style_choose_font)
-                    minWidth = 0
-                    minimumWidth = 0
-                    setPadding(0, 0, 0, 0)
-                    setOnClickListener {
-                        onChooseFont?.invoke(fontName.text.toString().trim()) { selected ->
-                            fontName.setText(selected)
-                            fontName.setSelection(fontName.text.length)
-                            refresh()
-                        }
-                    }
-                }, LinearLayout.LayoutParams(dp(40), dp(48)))
-            }))
-            addView(fieldRow(R.string.vtt_style_font_size, numberControl(fontSize, 500, R.string.vtt_style_font_size)))
-            addView(pair(bold, italic))
-            addView(pair(underline, strikeout))
-            addView(pair(
-                colorControl(useColor, color) { chosen -> color = chosen; refresh() },
-                colorControl(useBackground, backgroundColor) { chosen -> backgroundColor = chosen; refresh() }
-            ))
-            addView(colorControl(useShadow, shadowColor) { chosen -> shadowColor = chosen; refresh() })
-            addView(fieldRow(R.string.vtt_style_shadow_width, numberControl(shadowWidth, 100, R.string.vtt_style_shadow_width)))
-            addView(heading(R.string.vtt_style_preview))
-            addView(preview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150)))
-            addView(pair(
-                LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    addView(heading(R.string.vtt_style_before))
-                    addView(beforeCss)
-                },
-                LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    addView(heading(R.string.vtt_style_after))
-                    addView(afterCss)
+        EditorWindow(title, dialog::dismiss, 600.dp, actions = {
+            TextButton({ save(false) }, enabled = enabled) { Text(stringResource(R.string.vtt_style_apply)) }
+            Spacer(Modifier.weight(1f))
+            EditorWindowButtons(dialog::dismiss, { save(true) }, enabled)
+        }) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.vtt_style_name)) }, singleLine = true, isError = !validName,
+                    supportingText = if (!validName) { { Text(stringResource(R.string.vtt_style_invalid_name)) } } else null)
+                val choose = stringResource(R.string.vtt_style_choose_font)
+                OutlinedTextField(form.fontName, { form = form.copy(fontName = it) }, Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.vtt_style_font_name)) }, singleLine = true,
+                    placeholder = { Text(stringResource(R.string.vtt_style_font_hint)) },
+                    trailingIcon = {
+                        IconButton({
+                            onChooseFont(form.fontName.trim()) { form = form.copy(fontName = it) }
+                        }, Modifier.semantics { contentDescription = choose }) { Text("+") }
+                    })
+                NumberInput(R.string.vtt_style_font_size, size, 500, validSize) {
+                    sizeEdited = true
+                    size = it
                 }
-            ))
-        }
-        listOf(name, fontName, fontSize, shadowWidth).forEach { input ->
-            input.addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-                override fun afterTextChanged(s: Editable?) {
-                    if (input === fontSize) fontSizeEdited = true
-                    if (input === shadowWidth) shadowWidthEdited = true
-                    refresh()
+                Row {
+                    StyleToggle(R.string.vtt_style_bold, form.bold) { form = form.copy(bold = it) }
+                    StyleToggle(R.string.vtt_style_italic, form.italic) { form = form.copy(italic = it) }
                 }
-            })
-        }
-        listOf(bold, italic, underline, strikeout, useColor, useBackground, useShadow).forEach { checkbox ->
-            checkbox.setOnCheckedChangeListener { _, _ -> refresh() }
-        }
-
-        val scroll = BoundedScrollView().apply { addView(root) }
-        dialog = AlertDialog.Builder(activity)
-            .setTitle(if (existing == null) R.string.vtt_style_new else R.string.vtt_style_edit)
-            .setView(scroll)
-            .setPositiveButton(R.string.confirm, null)
-            .setNeutralButton(R.string.vtt_style_apply, null)
-            .setNegativeButton(R.string.cancel, null)
-            .create()
-        dialog.window?.decorView?.alpha = 0f
-        dialog.setOnShowListener {
-            shown = true
-            dialog.window?.apply {
-                setLayout(minOf(activity.resources.displayMetrics.widthPixels - dp(24), dp(600)), ViewGroup.LayoutParams.WRAP_CONTENT)
-                setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
-            }
-            fun save(close: Boolean) {
-                if (onSave(name.text.toString().trim(), settings().toDeclarations(existing, initial)) && close) {
-                    dialog.dismiss()
+                Row {
+                    StyleToggle(R.string.vtt_style_underline, form.underline) { form = form.copy(underline = it) }
+                    StyleToggle(R.string.vtt_style_strikeout, form.strikeout) { form = form.copy(strikeout = it) }
+                }
+                Row {
+                    ColorOption(R.string.vtt_style_color, form.useColor, form.color,
+                        { form = form.copy(useColor = it) }, { form = form.copy(color = it) })
+                    ColorOption(R.string.vtt_style_background, form.useBackgroundColor, form.backgroundColor,
+                        { form = form.copy(useBackgroundColor = it) }, { form = form.copy(backgroundColor = it) })
+                }
+                Row {
+                    ColorOption(R.string.vtt_style_shadow, form.useShadow, form.shadowColor,
+                        { form = form.copy(useShadow = it) }, { form = form.copy(shadowColor = it) })
+                }
+                NumberInput(R.string.vtt_style_shadow_width, width, 100, validWidth) {
+                    widthEdited = true
+                    width = it
+                }
+                Text(stringResource(R.string.vtt_style_preview), style = MaterialTheme.typography.titleSmall)
+                AndroidView(factory = { EditorWebVttStylePreviewView(it) },
+                    modifier = Modifier.fillMaxWidth().height(116.dp).clipToBounds(), update = { it.settings = style })
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Css(R.string.vtt_style_before, existing?.rawDeclarations.orEmpty())
+                    Css(R.string.vtt_style_after, declarations.entries.joinToString("\n") { "${it.key}:${it.value};" })
                 }
             }
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { save(true) }
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { save(false) }
-            refresh()
-            scroll.doOnPreDraw { dialog.window?.decorView?.alpha = 1f }
         }
-        dialog.show()
-        val decor = dialog.window?.decorView
-        if (decor != null) {
-            val normalMaximumHeight = (activity.resources.displayMetrics.heightPixels * 0.9f)
-                .toInt().coerceAtLeast(dp(48))
-            var chromeHeight = -1
-            var lastMaximumHeight = -1
-
-            fun updateBounds() {
-                if (scroll.height <= 0) return
-                val frame = Rect()
-                decor.getWindowVisibleDisplayFrame(frame)
-                if (frame.height() <= 0) return
-
-                val rootInsets = ViewCompat.getRootWindowInsets(decor)
-                val imeVisible = rootInsets?.let {
-                    it.isVisible(WindowInsetsCompat.Type.ime())
-                } ?: (frame.height() < activity.resources.displayMetrics.heightPixels * 0.85f)
-
-                // Measure the dialog chrome only before the first IME resize.  Recomputing
-                // it from the already-shrunk ScrollView makes the reduced height feed back
-                // into the next layout pass and prevents restoration after the IME is hidden.
-                if (chromeHeight < 0 && !imeVisible) {
-                    chromeHeight = (decor.height - scroll.height).coerceAtLeast(0)
-                }
-                if (chromeHeight < 0) {
-                    chromeHeight = (decor.height - scroll.height).coerceAtLeast(0)
-                }
-
-                val targetMaximumHeight = if (imeVisible) {
-                    (frame.height() - chromeHeight - dp(24)).coerceAtLeast(dp(48))
-                } else {
-                    normalMaximumHeight
-                }
-                if (targetMaximumHeight == lastMaximumHeight) return
-                lastMaximumHeight = targetMaximumHeight
-                scroll.maximumHeight = targetMaximumHeight
-
-                // AlertDialog keeps its previous WRAP_CONTENT measurement after an
-                // ADJUST_RESIZE pass on some Android versions. Re-wrap it after changing
-                // the bound so hiding the IME restores the full style editor height.
-                decor.post {
-                    if (!dialog.isShowing) return@post
-                    dialog.window?.setLayout(
-                        minOf(activity.resources.displayMetrics.widthPixels - dp(24), dp(600)),
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    )
-                }
-            }
-
-            val boundsListener = ViewTreeObserver.OnGlobalLayoutListener { updateBounds() }
-            decor.viewTreeObserver.addOnGlobalLayoutListener(boundsListener)
-            ViewCompat.setOnApplyWindowInsetsListener(decor) { _, insets ->
-                decor.post { updateBounds() }
-                insets
-            }
-            decor.post { updateBounds() }
-            dialog.setOnDismissListener {
-                if (decor.viewTreeObserver.isAlive) decor.viewTreeObserver.removeOnGlobalLayoutListener(boundsListener)
-                ViewCompat.setOnApplyWindowInsetsListener(decor, null)
-                onClosed()
-            }
-        } else {
-            dialog.setOnDismissListener { onClosed() }
-        }
-        return dialog
     }
 
-    private fun colorControl(checkbox: CheckBox, initialColor: Int, changed: (Int) -> Unit): View =
-        LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(checkbox, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            val swatch = ColorPreviewView(activity).apply {
-                color = initialColor
-                contentDescription = activity.getString(R.string.vtt_style_choose_color, checkbox.text)
-                isClickable = true
-                isFocusable = true
-                setOnClickListener {
+    @Composable
+    private fun RowScope.Css(label: Int, text: String) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(label), style = MaterialTheme.typography.titleSmall)
+            SelectionContainer { Text(text, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
+
+    @Composable
+    private fun RowScope.StyleToggle(label: Int, enabled: Boolean, toggle: (Boolean) -> Unit) {
+        Row(
+            Modifier.weight(1f).heightIn(min = 40.dp).toggleable(enabled, role = Role.Checkbox, onValueChange = toggle),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Checkbox(enabled, onCheckedChange = null)
+            Text(stringResource(label), Modifier.padding(start = 6.dp), style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+
+    @Composable
+    private fun RowScope.ColorOption(
+        label: Int, enabled: Boolean, argb: Int, toggle: (Boolean) -> Unit, change: (Int) -> Unit
+    ) {
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            StyleToggle(label, enabled, toggle)
+            ColorSample(argb, stringResource(R.string.vtt_style_choose_color, stringResource(label)),
+                Modifier.size(42.dp).clickable(role = Role.Button) {
                     val settings = SettingsManager.getInstance(activity)
-                    EditorColorPickerDialog(activity).show(color, settings.getRecentSubtitleColors()) { chosen ->
-                        color = chosen
-                        settings.rememberSubtitleColor(chosen)
-                        changed(chosen)
+                    EditorColorPickerDialog(activity).show(argb, settings.getRecentSubtitleColors()) {
+                        settings.rememberSubtitleColor(it)
+                        change(it)
                     }
+                })
+        }
+    }
+
+    @Composable
+    private fun NumberInput(label: Int, text: String, max: Int, valid: Boolean, update: (String) -> Unit) {
+        val title = stringResource(label)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                text, update, Modifier.weight(1f), label = { Text(title) },
+                singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                isError = !valid, supportingText = if (!valid) {
+                    { Text(stringResource(R.string.vtt_style_number_range, max)) }
+                } else null
+            )
+            for (delta in listOf(-1, 1)) {
+                val hint = stringResource(if (delta < 0) R.string.vtt_style_decrease else R.string.vtt_style_increase, title)
+                IconButton({
+                    update(format(((number(text) ?: 0.0) + delta).coerceIn(0.0, max.toDouble())))
+                }, Modifier.semantics { contentDescription = hint }) {
+                    Text(if (delta < 0) "−" else "+")
                 }
             }
-            addView(swatch, LinearLayout.LayoutParams(dp(48), dp(48)))
-        }
-
-    private fun input(value: String, numeric: Boolean = false): EditText = EditText(activity).apply {
-        setSingleLine(true)
-        textSize = 15f
-        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-        if (numeric) inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-        setText(value)
-        setSelectAllOnFocus(true)
-    }
-
-    private fun check(label: Int, checked: Boolean) = CheckBox(activity).apply {
-        text = text(label)
-        textSize = 14f
-        isChecked = checked
-        minimumHeight = dp(48)
-    }
-
-    private fun heading(label: Int) = TextView(activity).apply {
-        text = text(label)
-        textSize = 15f
-        setTypeface(typeface, Typeface.BOLD)
-        setPadding(0, dp(8), 0, dp(4))
-    }
-
-    private fun cssLabel(css: String) = TextView(activity).apply {
-        text = css.replace(Regex(";\\s*"), ";\n").trimEnd()
-        textSize = 12f
-        typeface = Typeface.MONOSPACE
-        setTextIsSelectable(true)
-        setPadding(0, 0, dp(4), dp(4))
-    }
-
-    private fun fieldRow(label: Int, control: View) = LinearLayout(activity).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        minimumHeight = dp(48)
-        addView(TextView(activity).apply { text = text(label); textSize = 14f },
-            LinearLayout.LayoutParams(dp(72), ViewGroup.LayoutParams.WRAP_CONTENT))
-        addView(control, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-    }
-
-    private fun pair(left: View, right: View) = LinearLayout(activity).apply {
-        orientation = LinearLayout.HORIZONTAL
-        addView(left, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        addView(right, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
-    }
-
-    private fun numberControl(input: EditText, maximum: Int, label: Int) = LinearLayout(activity).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        input.contentDescription = text(label)
-        addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        listOf(-1 to R.string.vtt_style_decrease, 1 to R.string.vtt_style_increase).forEach { (step, description) ->
-            addView(Button(activity).apply {
-                text = if (step < 0) "−" else "+"
-                contentDescription = activity.getString(description, text(label))
-                minWidth = 0
-                minimumWidth = 0
-                setPadding(0, 0, 0, 0)
-                setOnClickListener { input.setText(formatNumber(((number(input) ?: 0.0) + step).coerceIn(0.0, maximum.toDouble()))) }
-            }, LinearLayout.LayoutParams(dp(40), dp(48)))
         }
     }
 
-    private fun number(input: EditText): Double? = input.text.toString().trim().replace(',', '.').let {
+    private fun number(raw: String): Double? = raw.trim().replace(',', '.').let {
         if (it.isEmpty()) 0.0 else it.toDoubleOrNull()?.takeIf(Double::isFinite)
     }
 
-    private fun formatNumber(value: Double): String = BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
-    private fun text(id: Int) = activity.getString(id)
-    private fun dp(value: Int) = (value * activity.resources.displayMetrics.density + 0.5f).toInt()
-
-    private inner class BoundedScrollView : ScrollView(activity) {
-        // Keep the style editor tall enough to show the live preview when it opens.
-        // The global-layout listener still reduces this when the IME is visible, so
-        // the dialog remains usable on smaller screens and while editing a field.
-        var maximumHeight = (activity.resources.displayMetrics.heightPixels * 0.9f).toInt()
-            set(value) { if (field != value) { field = value; requestLayout() } }
-
-        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            val parentHeight = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) maximumHeight
-                else MeasureSpec.getSize(heightMeasureSpec)
-            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(minOf(parentHeight, maximumHeight), MeasureSpec.AT_MOST))
-        }
+    private fun valid(text: String, max: Int, imported: Boolean): Boolean {
+        val value = number(text) ?: return false
+        return value in 0.0..max.toDouble() && (imported || decimalPattern.matches(text.trim()))
     }
+
+    private fun format(value: Double) = BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
+    private val namePattern = Regex("[A-Za-z0-9_#-]+")
+    private val decimalPattern = Regex("[0-9]*(?:[.,][0-9]?)?")
 }

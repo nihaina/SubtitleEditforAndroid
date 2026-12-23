@@ -39,24 +39,17 @@ internal class SearchReplaceSubtitleUseCase {
         wholeWord
     )
 
-    fun collectEntryUpdates(
+    fun prepareEntryUpdates(
         entries: List<SubtitleEntry>,
         query: String,
         replacement: String,
         matchCase: Boolean = false,
         wholeWord: Boolean = false
-    ): List<SearchReplaceOps.TextUpdate> = SearchReplaceOps.collectTextUpdates(
-        entries.map { it.text },
+    ): SearchReplaceOps.ReplacementPlan = SearchReplaceOps.prepareTextUpdates(
+        entries.asSequence().map { it.text },
         query,
         replacement,
         matchCase,
         wholeWord
     )
-
-    fun countMatches(
-        content: String,
-        query: String,
-        matchCase: Boolean = false,
-        wholeWord: Boolean = false
-    ): Int = SearchReplaceOps.countMatches(content, query, matchCase, wholeWord)
 }

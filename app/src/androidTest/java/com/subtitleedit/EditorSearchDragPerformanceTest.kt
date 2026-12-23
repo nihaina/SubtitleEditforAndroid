@@ -1,8 +1,6 @@
 package com.subtitleedit
 
 import android.os.Debug
-import android.view.View
-import android.widget.EditText
 import androidx.lifecycle.ViewModelProvider
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
@@ -29,9 +27,7 @@ class EditorSearchDragPerformanceTest {
                     }
                 }
                 scenario.onActivity { activity ->
-                    val parse = activity.javaClass.declaredMethods.single { it.name == "parseContent" }
-                    parse.isAccessible = true
-                    parse.invoke(activity, *arrayOf(source, "drag.srt", null, null))
+                    activity.parseTestSubtitle(source, "drag.srt")
                 }
                 val deadline = android.os.SystemClock.elapsedRealtime() + 10_000L
                 var installed = false
@@ -43,10 +39,13 @@ class EditorSearchDragPerformanceTest {
                 scenario.onActivity { activity ->
                     val model = ViewModelProvider(activity)[EditorViewModel::class.java]
                     val adapter = activity.findViewById<RecyclerView>(R.id.rvSubtitles).adapter!!
-                    val search = activity.findViewById<EditText>(R.id.etSearch)
+                    val search = activity.testSearch
                     val target = model.subtitleEntries[size / 2]
                     val fullRanges = mutableListOf<Int>()
                     val observer = object : RecyclerView.AdapterDataObserver() {
+                        override fun onChanged() {
+                            fullRanges += size
+                        }
                         override fun onItemRangeChanged(start: Int, count: Int, payload: Any?) {
                             if (count == size) fullRanges += count
                         }
@@ -54,14 +53,14 @@ class EditorSearchDragPerformanceTest {
                     adapter.registerAdapterDataObserver(observer)
                     try {
                         for ((mode, query) in listOf("closed" to "", "text" to "needle", "time" to ".000")) {
-                            activity.findViewById<View>(R.id.searchBar).visibility = if (query.isEmpty()) View.GONE else View.VISIBLE
-                            search.setText(query)
+                            if (query.isEmpty()) search.hide() else search.show()
+                            search.updateQuery(query)
                             fullRanges.clear()
                             val key = size.toLong() + mode.hashCode()
                             assertEquals(true, event(activity, EditorWaveformDragEvent.Begin(key, target.stableId)))
                             val times = mutableListOf<Long>()
                             val allocated = Debug.getRuntimeStat("art.gc.bytes-allocated")?.toLongOrNull()
-                            repeat(12) { step ->
+                            repeat(12) {
                                 val before = System.nanoTime()
                                 assertEquals(true, event(activity, EditorWaveformDragEvent.Update(key,
                                     EditorTimingRange(target.startTime + 1L, target.endTime + 1L, false))))
@@ -72,11 +71,12 @@ class EditorSearchDragPerformanceTest {
                             reports += String.format(Locale.US,
                                 "rows=%d mode=%s median_ms=%.3f p90_ms=%.3f allocated_bytes_per_move=%s full_range_notifications=%d",
                                 size, mode, times[times.size / 2] / 1e6, times[10] / 1e6, bytes, fullRanges.size)
+                            assertTrue("$mode drag must refresh only local rows", fullRanges.isEmpty())
                             assertEquals(true, event(activity, EditorWaveformDragEvent.Finish(key)))
                         }
                     } finally {
                         adapter.unregisterAdapterDataObserver(observer)
-                        search.setText("")
+                        search.updateQuery("")
                     }
                 }
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync()

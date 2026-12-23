@@ -13,7 +13,6 @@ internal sealed interface EditorEvent {
     data class SetVideoCollapsed(val value: Boolean) : EditorEvent
     data class SetVideoMixed(val value: Boolean) : EditorEvent
     data class SetPreviousRequestedOrientation(val value: Int) : EditorEvent
-    data class SetVideoViewportInlineIndex(val value: Int) : EditorEvent
     data class SetSelectedIndices(val value: Set<Int>) : EditorEvent
     data class SetPlaybackPositionMs(val value: Long) : EditorEvent
     data class SetPlaybackSpeed(val value: Float) : EditorEvent

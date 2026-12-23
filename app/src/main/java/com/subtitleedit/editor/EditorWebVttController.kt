@@ -1,23 +1,29 @@
 package com.subtitleedit.editor
 
-import android.app.AlertDialog
 import android.content.ClipData
 import android.content.Intent
-import android.view.Gravity
-import android.view.ViewGroup
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.subtitleedit.editor.ui.documentDialog
 import com.subtitleedit.EditorCommandResult
 import com.subtitleedit.EditorViewModel
 import com.subtitleedit.EditorVttEdit
 import com.subtitleedit.R
+import com.subtitleedit.editor.ui.EditorWindow
+import com.subtitleedit.editor.ui.editorTextInput
 import com.subtitleedit.util.SubtitleParser
 import com.subtitleedit.util.subtitle.WebVttBrowserPreview
+import com.subtitleedit.util.subtitle.WebVttStyleDefinition
 import java.io.File
 
 /** WebVTT 弹窗和浏览器分享。所有文档改动仍通过编辑器的格式编辑会话。 */
@@ -31,9 +37,6 @@ internal class EditorWebVttController(
     private val showStyleFontPicker: (String, (String) -> Unit) -> Unit,
     private val showShortToast: (String) -> Unit,
 ) {
-    private fun menuDp(value: Int): Int =
-        (value * activity.resources.displayMetrics.density + 0.5f).toInt()
-
     fun showVttBrowserPreview() {
         if (stateModel.currentFormat != SubtitleParser.SubtitleFormat.VTT) return
         if (stateModel.mediaType != EditorMediaType.VIDEO) {
@@ -100,147 +103,88 @@ internal class EditorWebVttController(
     /** Subtitle Edit's VTT style manager, scoped to CSS ::cue(.class) rules. */
     fun showVttStyleDialog() {
         if (!ensureListMode() || stateModel.currentFormat != SubtitleParser.SubtitleFormat.VTT) return
-        val rows = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(menuDp(8), menuDp(2), menuDp(8), menuDp(2))
-        }
-        val dialog = AlertDialog.Builder(activity)
-            .setTitle("VTT 样式")
-            .setView(ScrollView(activity).apply { addView(rows) })
-            .setNegativeButton("关闭", null)
-            .create()
-
-        var refreshStyles: (() -> Unit)? = null
-        fun showStyleEditor(existing: com.subtitleedit.util.subtitle.WebVttStyleDefinition? = null) {
-            val usedNames = stateModel.vttStyles().map { it.name }
-            var nextName = "new"
-            var suffix = 2
-            while (usedNames.any { it.equals(nextName, true) }) nextName = "new${suffix++}"
-            var savedName = existing?.name
-            EditorWebVttStyleDialog(activity).show(
-                existing = existing,
-                initialName = existing?.name ?: nextName,
-                onSave = { styleName, declarations ->
-                    if (stateModel.vttStyles().any {
-                            it.name.equals(styleName, true) && !it.name.equals(savedName, true)
-                        }) {
-                        showShortToast(activity.getString(R.string.vtt_style_duplicate_name))
-                        false
-                    } else {
-                        if (applyVttDocumentChanges(EditorVttEdit.SaveStyle(savedName, styleName, declarations)) == null) {
-                            false
-                        } else {
-                            savedName = styleName
-                            refreshStyles?.invoke()
-                            true
+        activity.documentDialog { dialog ->
+            var styles by remember { mutableStateOf(stateModel.vttStyles()) }
+            fun reload() { styles = stateModel.vttStyles() }
+            EditorWindow("VTT 样式", dialog::dismiss, actions = {
+                TextButton({ editStyle(null, ::reload) }) { Text("新建样式") }
+                Spacer(Modifier.weight(1f))
+                TextButton(dialog::dismiss) { Text("关闭") }
+            }) {
+                LazyColumn(Modifier.fillMaxWidth()) {
+                    if (styles.isEmpty()) item { Text("暂无样式", Modifier.padding(12.dp)) }
+                    items(styles) { style ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(style.name + "  (" + style.usageCount + ")",
+                                Modifier.weight(1f).clickable { editStyle(style, ::reload) }.padding(12.dp))
+                            TextButton({
+                                val edit = EditorVttEdit.ApplyStyle(vttTargetPositions(), style.name)
+                                if (applyVttDocumentChanges(edit) != null) dialog.dismiss()
+                            }) { Text("应用") }
+                            TextButton({
+                                if (applyVttDocumentChanges(EditorVttEdit.DeleteStyle(style.name)) != null) reload()
+                            }) { Text("删除") }
                         }
                     }
-                },
-                onClosed = { refreshStyles?.invoke() },
-                onChooseFont = { currentName, onSelected ->
-                    showStyleFontPicker(currentName, onSelected)
                 }
-            )
-        }
-
-        fun rebuild() {
-            rows.removeAllViews()
-            val styles = stateModel.vttStyles()
-            if (styles.isEmpty()) {
-                rows.addView(TextView(activity).apply {
-                    text = "暂无样式"
-                    setPadding(menuDp(12), menuDp(12), menuDp(12), menuDp(12))
-                })
             }
-            styles.forEach { style ->
-                val row = LinearLayout(activity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(menuDp(8), menuDp(6), menuDp(4), menuDp(6))
-                }
-                row.addView(TextView(activity).apply {
-                    text = "${style.name}  (${style.usageCount})"
-                    setTextSize(16f)
-                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                row.addView(TextView(activity).apply {
-                    text = "应用"
-                    setPadding(menuDp(10), menuDp(8), menuDp(10), menuDp(8))
-                    setOnClickListener {
-                        val positions = vttTargetPositions()
-                        if (applyVttDocumentChanges(EditorVttEdit.ApplyStyle(positions, style.name)) != null) {
-                            dialog.dismiss()
-                        }
-                    }
-                })
-                row.addView(TextView(activity).apply {
-                    text = "删除"
-                    setPadding(menuDp(10), menuDp(8), menuDp(10), menuDp(8))
-                    setOnClickListener {
-                        if (applyVttDocumentChanges(EditorVttEdit.DeleteStyle(style.name)) != null) rebuild()
-                    }
-                })
-                row.setOnClickListener { showStyleEditor(style) }
-                rows.addView(row)
-            }
-            rows.addView(TextView(activity).apply {
-                text = "新建样式"
-                setTextColor(ContextCompat.getColor(activity, R.color.primary))
-                setPadding(menuDp(12), menuDp(12), menuDp(12), menuDp(12))
-                setOnClickListener { showStyleEditor() }
-            })
         }
-        refreshStyles = ::rebuild
-        rebuild()
-        dialog.show()
     }
 
-    /** Subtitle Edit's VTT voice list manages native <v Name> cue wrappers. */
+    private fun editStyle(existing: WebVttStyleDefinition?, refresh: () -> Unit) {
+        val names = stateModel.vttStyles().map { it.name }
+        var nextName = "new"
+        var suffix = 2
+        while (names.any { it.equals(nextName, true) }) nextName = "new" + suffix++
+        var savedName = existing?.name
+        EditorWebVttStyleDialog(activity).show(
+            existing, existing?.name ?: nextName,
+            onSave = { name, declarations ->
+                val duplicate = stateModel.vttStyles().any {
+                    it.name.equals(name, true) && !it.name.equals(savedName, true)
+                }
+                when {
+                    duplicate -> {
+                        showShortToast(activity.getString(R.string.vtt_style_duplicate_name))
+                        false
+                    }
+                    applyVttDocumentChanges(EditorVttEdit.SaveStyle(savedName, name, declarations)) == null -> false
+                    else -> {
+                        savedName = name
+                        refresh()
+                        true
+                    }
+                }
+            },
+            onChooseFont = showStyleFontPicker
+        )
+    }
+
     fun showVttSpeakerListDialog() {
         if (!ensureListMode() || stateModel.currentFormat != SubtitleParser.SubtitleFormat.VTT) return
-        val rows = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(menuDp(8), menuDp(2), menuDp(8), menuDp(2))
-        }
-        val dialog = AlertDialog.Builder(activity)
-            .setTitle("说话人列表")
-            .setView(ScrollView(activity).apply { addView(rows) })
-            .setNegativeButton("关闭", null)
-            .create()
-
-        fun applyVoice(voice: String?) {
-            if (applyVttDocumentChanges(EditorVttEdit.Voice(vttTargetPositions(), voice)) != null) {
+        val voices = stateModel.vttVoices().toList()
+        activity.documentDialog { dialog ->
+            fun applyVoice(voice: String?): Boolean {
+                if (applyVttDocumentChanges(EditorVttEdit.Voice(vttTargetPositions(), voice)) == null) return false
                 dialog.dismiss()
+                return true
+            }
+            EditorWindow("说话人列表", dialog::dismiss, actions = {
+                TextButton({
+                    activity.editorTextInput("新建说话人", "", "说话人名称") { text ->
+                        text.isNotBlank() && applyVoice(text.trim())
+                    }
+                }) { Text("新建说话人") }
+                Spacer(Modifier.weight(1f))
+                TextButton(dialog::dismiss) { Text("关闭") }
+            }) {
+                LazyColumn(Modifier.fillMaxWidth()) {
+                    item { Text("移除说话人", Modifier.fillMaxWidth().clickable { applyVoice(null) }.padding(12.dp)) }
+                    items(voices) { voice ->
+                        Text(voice, Modifier.fillMaxWidth().clickable { applyVoice(voice) }.padding(12.dp))
+                    }
+                }
             }
         }
-        fun addVoice() {
-            val input = EditText(activity).apply { hint = "说话人名称"; setSingleLine(true) }
-            AlertDialog.Builder(activity)
-                .setTitle("新建说话人")
-                .setView(input)
-                .setPositiveButton("确定") { _, _ ->
-                    input.text?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let(::applyVoice)
-                }
-                .setNegativeButton("取消", null)
-                .show()
-        }
-        rows.addView(TextView(activity).apply {
-            text = "移除说话人"
-            setPadding(menuDp(12), menuDp(12), menuDp(12), menuDp(12))
-            setOnClickListener { applyVoice(null) }
-        })
-        stateModel.vttVoices().forEach { voice ->
-            rows.addView(TextView(activity).apply {
-                text = voice
-                setPadding(menuDp(12), menuDp(12), menuDp(12), menuDp(12))
-                setOnClickListener { applyVoice(voice) }
-            })
-        }
-        rows.addView(TextView(activity).apply {
-            text = "新建说话人"
-            setTextColor(ContextCompat.getColor(activity, R.color.primary))
-            setPadding(menuDp(12), menuDp(12), menuDp(12), menuDp(12))
-            setOnClickListener { addVoice() }
-        })
-        dialog.show()
     }
 }

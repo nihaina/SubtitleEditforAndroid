@@ -337,7 +337,7 @@ internal class EditorEditHistory {
                     added = emptyList(),
                     modified = before.entries.mapIndexedNotNull { index, old ->
                         val current = after.entries[index]
-                        (old to current).takeIf { hasEditableDifference(old, current) }
+                        if (hasEditableDifference(old, current)) old to current else null
                     },
                     selected = (after.selectedIds - before.selectedIds).toList(),
                     deselected = (before.selectedIds - after.selectedIds).toList(),
@@ -353,7 +353,7 @@ internal class EditorEditHistory {
                 added = after.entries.filter { it.stableId !in beforeById },
                 modified = after.entries.mapNotNull { current ->
                     val old = beforeById[current.stableId] ?: return@mapNotNull null
-                    (old to current).takeIf { hasEditableDifference(old, current) }
+                    if (hasEditableDifference(old, current)) old to current else null
                 },
                 selected = selectedOrder.distinct().filter {
                     it in after.selectedIds && it !in before.selectedIds

@@ -115,4 +115,25 @@ class EditorSourcePreviewControllerTest {
         scope.cancel()
     }
 
+    @Test
+    fun failedObsoleteParseReportsItsGenerationWithoutPublishing() = runBlocking {
+        val generation = AtomicLong(7L)
+        val finished = CompletableDeferred<Pair<Long, Boolean>>()
+        val controller = EditorSourcePreviewController(
+            scope = this,
+            isSourceViewMode = { true },
+            suppressSourceViewChanges = { false },
+            editGeneration = generation::get,
+            currentFormat = { SubtitleParser.SubtitleFormat.SRT },
+            snapshotContent = { "obsolete" },
+            onParsed = { _, _, _ -> error("obsolete parse published") },
+            debounceMillis = 1L,
+            parseDocument = { _, _ ->
+                generation.incrementAndGet()
+                error("obsolete parse")
+            }
+        )
+        controller.schedule { token, success -> finished.complete(token to success) }
+        assertEquals(7L to false, withTimeout(2000L) { finished.await() })
+    }
 }

@@ -185,6 +185,72 @@ class EditorSourceLineEditControllerTest {
         assertEquals(7_000L, edit.entry.endTime)
     }
 
+    @Test fun literalArrowsAndAlternativeSeparatorsDoNotShiftSubsequentRowEdits() {
+        val format = SubtitleParser.SubtitleFormat.SRT
+        for ((arrow, body) in listOf("-->" to "turn --> left", "->" to "first")) {
+            val before = "1\n00:00:01,000 $arrow 00:00:02,000\n$body\n\n" +
+                "2\n00:00:03,000 --> 00:00:04,000\nedit me\n\n3\n00:00:05,000 --> 00:00:06,000\nlast"
+            val rows = SubtitleParser.parseEditorDocument(before, format = format).entries
+            assertEquals(3, rows.size)
+            val after = before.replace("edit me", "changed")
+            val controller = controller(format, after.lines(), rows)
+            val simple = requireNotNull(controller.resolve(6, 1, 1))
+            assertEquals(1, simple.entryIndex)
+            assertEquals(rows[1].stableId, simple.entry.stableId)
+            val offset = before.indexOf("edit me")
+            val block = requireNotNull(controller.resolveBlock(before, after, 6, 1, 1, offset, offset))
+            assertEquals(1, block.entryIndex)
+            assertEquals("changed", block.entries.single().text)
+        }
+    }
+
+    @Test fun sourceAndListAnchorsFollowPhysicalRowsInsteadOfEstimatedHeights() {
+        val examples = listOf(
+            Triple(SubtitleParser.SubtitleFormat.SRT,
+                "1\n00:00:01,000 --> 00:00:02,000\none\ncontinued\n\n2\n00:00:03,000 --> 00:00:04,000\ntwo", 5),
+            Triple(SubtitleParser.SubtitleFormat.VTT,
+                "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\none\n\nlabel\n00:00:03.000 --> 00:00:04.000\ntwo", 5),
+            Triple(SubtitleParser.SubtitleFormat.LRC, "[ar:Artist]\n[00:01.00]one\n[00:02.00]\n[00:03.00]two", 3)
+        )
+        for ((format, source, expectedLine) in examples) {
+            val lines = source.lines()
+            val rows = SubtitleParser.parseEditorDocument(source, format = format).entries
+            val controller = controller(format, lines, rows)
+            assertEquals(2, rows.size)
+            assertEquals(expectedLine, controller.sourceLineForEntry(1))
+            assertEquals(1, controller.entryForSourceLine(expectedLine))
+            assertEquals(1, controller.entryForSourceLine(lines.lastIndex))
+            assertEquals(0, controller.entryForSourceLine(2))
+        }
+    }
+
+    @Test fun preparedPrefixAvoidsReadingTheUnchangedDocumentOnFirstEdit() {
+        val format = SubtitleParser.SubtitleFormat.SRT
+        val lines = (1..5000).flatMap { listOf("$it", "00:00:01,000 --> 00:00:02,000", "row $it", "") }
+        val entries = (1..5000).map { SubtitleEntry(it, 1000, 2000, "row $it") }
+        val prefix = EditorSourceLineEditController.prepareCuePrefix(format, lines.size, lines::get)
+        var reads = 0
+        val controller = EditorSourceLineEditController({ lines.size }, { reads++; lines[it] }, { format }, { entries })
+        controller.prepareDocument(lines.joinToString("\n"), format, prefix)
+        val line = 4900 * 4 + 2
+        controller.invalidateLineIndex(line)
+        assertEquals(4900, requireNotNull(controller.resolve(line, 1, 1)).entryIndex)
+        assertTrue("First edit should only read the affected block", reads < 12)
+    }
+
+    @Test fun listHistoryNeverReadsStaleLinesFromTheHiddenEditor() {
+        val format = SubtitleParser.SubtitleFormat.SRT
+        val before = "1\n00:00:01,000 --> 00:00:02,000\none\n\n2\n00:00:03,000 --> 00:00:04,000\ntwo\n"
+        val after = before.replace("two", "changed")
+        val entries = SubtitleParser.parseEditorDocument(before, format = format).entries
+        val stale = EditorSourceLineEditController({ error("hidden list") }, { error("hidden line") },
+            { format }, { entries })
+        val offset = before.indexOf("two")
+        val update = requireNotNull(stale.resolveBlock(before, after, 6, 1, 1, offset, offset, liveSource = false))
+        assertEquals(1, update.entryIndex)
+        assertEquals("changed", update.entries.single().text)
+    }
+
     @Test fun repeatedLocalEditsReuseTheUnchangedCueIndexPrefix() {
         val lines = mutableListOf<String>()
         repeat(1_000) { index -> lines += listOf("${index + 1}", "00:00:01,000 --> 00:00:02,000", "row $index", "") }

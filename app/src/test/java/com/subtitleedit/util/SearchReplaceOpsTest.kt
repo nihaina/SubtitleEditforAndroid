@@ -148,6 +148,17 @@ class SearchReplaceOpsTest {
     // ==================== replaceAllInContent ====================
 
     @Test
+    fun replaceAllConsumesOverlapsAndPreservesUnmatchedUnicodeAndLineBreaks() {
+        val original = "🌻aaAaA\r\naaa\r🐳"
+        val replacement = "$1\\b"
+        val result = SearchReplaceOps.replaceAllInContent(original, "aa", replacement)
+        assertEquals(3, result.matchCount)
+        assertEquals("🌻" + replacement.repeat(2) + "A\r\n" + replacement + "a\r🐳", result.newContent)
+        assertEquals(result.newContent,
+            SearchReplaceOps.collectTextUpdates(listOf(original), "aa", replacement).single().newText)
+    }
+
+    @Test
     fun replaceAllInContent_countsAndReplacesCaseInsensitive() {
         val result = SearchReplaceOps.replaceAllInContent("aAbA", "a", "x")
         assertEquals(3, result.matchCount)

@@ -1,0 +1,211 @@
+package com.subtitleedit
+
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.graphics.SurfaceTexture
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.recyclerview.widget.RecyclerView
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.arthenica.ffmpegkit.FFmpegKit
+import com.arthenica.ffmpegkit.ReturnCode
+import com.subtitleedit.editor.EditorMediaType
+import com.subtitleedit.editor.EditorMediaViews
+import com.subtitleedit.editor.EditorPlaybackController
+import com.subtitleedit.mpv.MPVLib
+import com.subtitleedit.view.WaveformTimelineView
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/** Muted fixtures only. Exercise the actual MPV engine and the Compose touch/seek paths. */
+@RunWith(AndroidJUnit4::class)
+class EditorMediaComposeTest {
+    @get:Rule val compose = createEmptyComposeRule()
+    private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private fun surfaces(activity: EditorActivity) = activity.editorField<EditorMediaViews>("mediaViews")
+    private fun player(activity: EditorActivity) = activity.editorField<EditorPlaybackController>("playbackController")
+    private fun model(activity: EditorActivity) = ViewModelProvider(activity)[EditorViewModel::class.java]
+
+    private fun withMedia(video: Boolean, block: (ActivityScenario<EditorActivity>) -> Unit) {
+        val root = File(context.cacheDir, "editor-media-" + System.nanoTime()).apply { check(mkdir()) }
+        try {
+            val fixture = File(root, if (video) "sample.mp4" else "sample.wav")
+            val subtitles = File(root, "sample.srt").apply {
+                writeText("1\n00:00:00,000 --> 00:00:03,000\nfirst\n\n2\n00:00:04,000 --> 00:00:14,000\nsecond\n")
+            }
+            val args = buildList {
+                if (video) addAll(listOf("-f", "lavfi", "-i", "testsrc2=size=160x90:rate=15"))
+                addAll(listOf("-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", "20"))
+                if (video) addAll(listOf("-c:v", "mpeg4", "-c:a", "aac")) else addAll(listOf("-c:a", "pcm_s16le"))
+                add(fixture.path)
+            }
+            val result = FFmpegKit.executeWithArguments(args.toTypedArray())
+            assertTrue(result.getAllLogsAsString().takeLast(500), ReturnCode.isSuccess(result.getReturnCode()))
+            val intent = Intent(context, EditorActivity::class.java)
+                .putExtra(EditorActivity.EXTRA_FILE_PATH, fixture.path)
+                .putExtra(EditorActivity.EXTRA_SUBTITLE_FILE_PATH, subtitles.path)
+                .putExtra(EditorActivity.EXTRA_MEDIA_TYPE, if (video) EditorMediaType.VIDEO.name else EditorMediaType.AUDIO.name)
+            ActivityScenario.launch<EditorActivity>(intent).use { scenario ->
+                scenario.await {
+                    player(it).controlsEnabled && player(it).durationMs > 18_000 &&
+                        surfaces(it).timeline.width > 0 && surfaces(it).timeline.getSubtitles().size == 2
+                }
+                block(scenario)
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    private fun ActivityScenario<EditorActivity>.await(check: (EditorActivity) -> Boolean) {
+        compose.waitUntil(20_000) {
+            var ready = false
+            onActivity { ready = check(it) }
+            ready
+        }
+    }
+
+    private fun clickIcon(description: Int) {
+        compose.onNodeWithContentDescription(context.getString(description)).performClick()
+    }
+
+    private fun tapVideoCenter(scenario: ActivityScenario<EditorActivity>) {
+        val rect = Rect()
+        scenario.onActivity { assertTrue(surfaces(it).video.getGlobalVisibleRect(rect)) }
+        val down = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                rect.exactCenterX(), rect.exactCenterY(), 0)
+            try {
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                InstrumentationRegistry.getInstrumentation().sendPointerSync(event)
+            } finally {
+                event.recycle()
+            }
+        }
+    }
+
+    @Test fun fullscreenAndMixedVideoRetainTheEngineAndReturnToSelectedRows() = withMedia(true) { scenario ->
+        lateinit var initial: EditorMediaViews
+        lateinit var list: RecyclerView
+        lateinit var texture: SurfaceTexture
+        fun mixedLayersAligned(): Boolean {
+            val timeline = Rect()
+            val video = Rect()
+            return initial.timeline.getGlobalVisibleRect(timeline) &&
+                initial.video.getGlobalVisibleRect(video) && timeline == video
+        }
+        scenario.await { surfaces(it).video.isAvailable }
+        scenario.onActivity {
+            initial = surfaces(it)
+            list = it.findViewById(R.id.rvSubtitles)
+            assertSame(initial.viewport, initial.video.parent)
+            texture = requireNotNull(initial.video.surfaceTexture)
+        }
+        // Seek off the first keyframe so an output restart cannot pass as ordinary jitter.
+        compose.onNodeWithContentDescription("播放进度").performTouchInput { click(center) }
+        scenario.await { player(it).currentPositionMs in 9_000L..11_000L }
+        clickIcon(R.string.editor_video_play)
+        scenario.await { player(it).isCurrentlyPlaying && player(it).currentPositionMs > 10_200L }
+        // A slow decoder can outlast the inline auto-hide delay. Exercise the same tap
+        // that a user needs when the seek bar and More menu have faded out.
+        val more = context.getString(R.string.editor_video_more)
+        compose.waitUntil(8_000) { compose.onAllNodesWithContentDescription(more).fetchSemanticsNodes().isEmpty() }
+        scenario.onActivity {
+            assertTrue(player(it).isCurrentlyPlaying)
+            assertFalse(player(it).videoControlsVisible)
+        }
+        tapVideoCenter(scenario)
+        scenario.await { player(it).videoControlsVisible }
+        clickIcon(R.string.editor_video_more)
+        compose.onNodeWithText(context.getString(R.string.editor_video_mixed_display)).performClick()
+        scenario.await { model(it).isVideoMixed && mixedLayersAligned() }
+        scenario.onActivity {
+            assertSame(texture, initial.video.surfaceTexture)
+            assertEquals(0.5f, initial.timeline.alpha)
+        }
+        clickIcon(R.string.editor_video_fullscreen)
+        scenario.await {
+            model(it).isVideoFullscreen && initial.video.parent === initial.viewport &&
+                initial.video.isAvailable && it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        }
+        scenario.onActivity {
+            assertSame(initial.video, surfaces(it).video)
+            assertSame(texture, initial.video.surfaceTexture)
+            assertSame(list, it.findViewById(R.id.rvSubtitles))
+            assertTrue(player(it).isCurrentlyPlaying)
+            it.onBackPressedDispatcher.onBackPressed()
+        }
+        scenario.await {
+            !model(it).isVideoFullscreen && model(it).isVideoMixed && initial.video.isAvailable &&
+                initial.timeline.isAttachedToWindow && mixedLayersAligned()
+        }
+        clickIcon(R.string.editor_video_pause)
+        scenario.await { !player(it).isCurrentlyPlaying }
+        clickIcon(R.string.editor_video_more)
+        compose.onNodeWithText(context.getString(R.string.editor_video_expand)).performClick()
+        scenario.await { !model(it).isVideoMixed && !model(it).isVideoCollapsed && !mixedLayersAligned() }
+        scenario.onActivity {
+            assertSame(initial.video, surfaces(it).video)
+            assertSame(initial.viewport, initial.video.parent)
+            assertSame(texture, initial.video.surfaceTexture)
+            assertEquals(1f, initial.timeline.alpha)
+            val actual = requireNotNull(MPVLib.getPropertyDouble("time-pos")) * 1_000
+            val displayed = player(it).currentPositionMs
+            assertTrue("Native position was $actual ms", actual >= 10_000)
+            assertTrue("UI position was $displayed ms", displayed >= 10_000L)
+            assertEquals("Native and UI pause positions differ", actual, displayed.toDouble(), 300.0)
+            assertEquals(2, list.adapter!!.itemCount)
+        }
+    }
+
+    @Test fun collapseAndResumeRetainSpectrogramAndSeekControls() = withMedia(false) { scenario ->
+        lateinit var timeline: WaveformTimelineView
+        scenario.onActivity { timeline = surfaces(it).timeline }
+        clickIcon(R.string.activity_editor_contentdescription_05)
+        scenario.await { timeline.getDisplayMode() == WaveformTimelineView.DisplayMode.SPECTROGRAM }
+        clickIcon(R.string.activity_editor_contentdescription_02)
+        scenario.await { !timeline.isAttachedToWindow }
+        scenario.onActivity {
+            // A chunk may finish while the AndroidView is detached. Its indices are still valid.
+            val size = requireNotNull(timeline.getSpectrogramCacheDimensions())
+            val sample = Bitmap.createBitmap(size.first, size.second, Bitmap.Config.ARGB_8888)
+            assertTrue(timeline.updateSpectrogramChunk(0, sample))
+            timeline.markSpectrogramChunkFailed(0)
+        }
+        clickIcon(R.string.activity_editor_contentdescription_02)
+        scenario.await { timeline.isAttachedToWindow }
+        scenario.onActivity { assertSame(timeline, surfaces(it).timeline) }
+        clickIcon(R.string.activity_editor_contentdescription_05)
+        compose.onNodeWithContentDescription("播放进度").performTouchInput { click(center) }
+        scenario.await { player(it).currentPositionMs in 9_000L..11_000L }
+        compose.onNodeWithContentDescription("播放速度").performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement("4.1")
+        compose.onNodeWithText("确定").performClick()
+        compose.onNodeWithText("设置播放速率").assertExists()
+        compose.onNode(hasSetTextAction()).performTextReplacement("1.5")
+        compose.onNodeWithText("确定").performClick()
+        clickIcon(R.string.activity_editor_contentdescription_08)
+        scenario.await { player(it).isCurrentlyPlaying && player(it).currentPositionMs > 10_200L }
+        scenario.moveToState(Lifecycle.State.CREATED)
+        scenario.onActivity {
+            assertFalse(player(it).isCurrentlyPlaying)
+            assertEquals(1.5f, model(it).playbackSpeed)
+        }
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        scenario.await { timeline.isAttachedToWindow && player(it).controlsEnabled }
+        scenario.onActivity { assertEquals(2, timeline.getSubtitles().size) }
+    }
+}

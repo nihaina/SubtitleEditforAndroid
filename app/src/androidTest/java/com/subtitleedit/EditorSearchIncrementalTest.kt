@@ -2,7 +2,6 @@ package com.subtitleedit
 
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
-import android.view.View
 import android.view.MotionEvent
 import androidx.lifecycle.ViewModelProvider
 import android.widget.TextView
@@ -12,7 +11,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.subtitleedit.adapter.SubtitleAdapter
-import com.subtitleedit.databinding.ActivityEditorBinding
+import com.subtitleedit.editor.EditorDocumentViews
 import com.subtitleedit.editor.EditorSearchController
 import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.util.SearchReplaceEngine
@@ -22,6 +21,58 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class EditorSearchIncrementalTest {
+    /** Include the first scan and the replace-all confirmation, outside the waveform MOVE timer. */
+    @Test fun measureLargeListSearchAndReplacePreparation() {
+        val rows = List(20_000) {
+            SubtitleEntry(index = it + 1, startTime = it * 3_000L,
+                text = if (it % 4 == 0) "needle and Needle" else "另一条字幕 $it")
+        }
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        ActivityScenario.launch(EditorActivity::class.java).use { scenario ->
+            lateinit var h: Harness
+            scenario.onActivity {
+                h = Harness(it, rows)
+                h.controller.show()
+                h.controller.updateReplacement("result")
+            }
+            fun measure(name: String, block: () -> Unit) {
+                val times = List(6) {
+                    var elapsed = 0L
+                    scenario.onActivity {
+                        val start = System.nanoTime()
+                        block()
+                        elapsed = System.nanoTime() - start
+                    }
+                    elapsed
+                }.drop(1).sorted()
+                instrumentation.sendStatus(2, android.os.Bundle().apply {
+                    putString("stream", "\nSEARCH_COST rows=${rows.size} operation=$name medianNs=${times[2]}\n")
+                })
+            }
+            measure("missing") {
+                h.controller.updateQuery("")
+                h.controller.updateQuery("找不到")
+                assertTrue(h.engine.results.isEmpty())
+            }
+            measure("time") {
+                h.controller.updateQuery("")
+                h.controller.updateQuery(".000")
+                assertEquals(rows.size, h.engine.results.size)
+            }
+            measure("text") {
+                h.controller.updateQuery("")
+                h.controller.updateQuery("needle")
+                assertEquals(5_000, h.engine.results.size)
+            }
+            measure("replace-preview") {
+                h.confirmCount = 0
+                h.controller.replaceAll()
+                assertEquals(10_000, h.confirmCount)
+            }
+            assertEquals("needle and Needle", rows.first().text)
+        }
+    }
+
     @Test fun touchTimingDragUnderSearchStaysLocalAndKeepsUndoRedo() {
         ActivityScenario.launch(EditorActivity::class.java).use { scenario ->
             val size = 30 // Keep history synchronous; large-document costs are measured separately.
@@ -33,9 +84,7 @@ class EditorSearchIncrementalTest {
                 }
             }
             scenario.onActivity { activity ->
-                val parse = activity.javaClass.declaredMethods.single { it.name == "parseContent" }
-                parse.isAccessible = true
-                parse.invoke(activity, source, "touch-drag.srt", null, null)
+                activity.parseTestSubtitle(source, "touch-drag.srt")
             }
             val deadline = android.os.SystemClock.elapsedRealtime() + 5_000L
             var installed = false
@@ -46,13 +95,13 @@ class EditorSearchIncrementalTest {
             assertTrue(installed)
             scenario.onActivity { activity ->
                 val model = ViewModelProvider(activity)[EditorViewModel::class.java]
-                val waveform = activity.findViewById<com.subtitleedit.view.WaveformTimelineView>(R.id.waveformTimelineView)
+                val waveform = activity.editorField<com.subtitleedit.editor.EditorMediaViews>("mediaViews").timeline
                 val adapter = activity.findViewById<RecyclerView>(R.id.rvSubtitles).adapter!!
                 waveform.layout(0, 0, 1_000, 400)
                 waveform.initialize(10_000L, model.subtitleEntries)
                 waveform.setSelectedIndices(setOf(0))
-                activity.findViewById<View>(R.id.searchBar).visibility = View.VISIBLE
-                activity.findViewById<android.widget.EditText>(R.id.etSearch).setText("needle")
+                activity.testSearch.show()
+                activity.testSearch.updateQuery("needle")
                 var fullRanges = 0
                 val observer = object : RecyclerView.AdapterDataObserver() {
                     override fun onItemRangeChanged(start: Int, count: Int, payload: Any?) { if (count > 3) fullRanges++ }
@@ -70,11 +119,10 @@ class EditorSearchIncrementalTest {
                     touch(MotionEvent.ACTION_UP, 240f, 48)
                     assertEquals(1_400L, model.subtitleEntries[0].startTime)
                     assertEquals(0, fullRanges)
-                    val method = activity.javaClass.getDeclaredMethod("undoEdit").apply { isAccessible = true }
-                    method.invoke(activity)
+                    activity.edits.undo()
                     assertEquals(1_000L, model.subtitleEntries[0].startTime)
                     assertNull("One gesture must make exactly one history operation", model.peekUndo())
-                    activity.javaClass.getDeclaredMethod("redoEdit").apply { isAccessible = true }.invoke(activity)
+                    activity.edits.redo()
                     assertEquals(1_400L, model.subtitleEntries[0].startTime)
                     assertEquals(0, fullRanges)
                 } finally {
@@ -90,9 +138,9 @@ class EditorSearchIncrementalTest {
             val rows = (0..2).map { SubtitleEntry(text = "needle $it") }
             scenario.onActivity { activity ->
                 h = Harness(activity, rows)
-                h.binding.rvSubtitles.adapter = h.adapter
-                (h.binding.rvSubtitles.parent as android.view.ViewGroup).removeView(h.binding.rvSubtitles)
-                activity.setContentView(h.binding.rvSubtitles)
+                h.document.list.adapter = h.adapter
+                (h.document.list.parent as android.view.ViewGroup).removeView(h.document.list)
+                activity.setContentView(h.document.list)
                 h.search("needle")
             }
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
@@ -110,7 +158,7 @@ class EditorSearchIncrementalTest {
             assertTrue(installed)
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             scenario.onActivity { activity ->
-                val row = h.binding.rvSubtitles.findViewHolderForAdapterPosition(0)!!.itemView
+                val row = h.document.list.findViewHolderForAdapterPosition(0)!!.itemView
                 assertEquals(ContextCompat.getColor(activity, R.color.primary_container),
                     (row.background as android.graphics.drawable.ColorDrawable).color)
             }
@@ -140,7 +188,7 @@ class EditorSearchIncrementalTest {
         val h = Harness(activity, rows)
         h.search(".000")
         assertEquals(listOf(0, 2, 3), h.engine.results)
-        h.binding.btnSearchNext.performClick()
+        h.controller.moveToNext()
         assertEquals(2, h.engine.currentResultPositionOrNull())
         rows[1].startTime = 1_000L
         h.controller.onDocumentChanged(listOf(1))
@@ -158,7 +206,33 @@ class EditorSearchIncrementalTest {
         h.controller.onDocumentChanged(listOf(3))
         assertTrue(h.engine.results.isEmpty())
         assertNull(h.engine.currentResultPositionOrNull())
-        assertEquals(activity.getString(R.string.search_result_position, 0, 0), h.binding.tvSearchResultCount.text.toString())
+        assertEquals(activity.getString(R.string.search_result_position, 0, 0), h.controller.state.resultText)
+    }
+
+    @Test fun timeAndTextSearchMatchTheVisibleStartIncludingSignsAndBoundaries() = withActivity { activity ->
+        val entries = listOf(
+            SubtitleEntry(startTime = -1_001L, text = "我喜欢书"),
+            SubtitleEntry(startTime = 360_000_000L, text = "cat!"),
+            SubtitleEntry(startTime = 10_320L, text = "scatter 11:09"),
+            SubtitleEntry(startTime = 91_987L, text = "CAT .000")
+        )
+        val h = Harness(activity, entries)
+        for (caseSensitive in listOf(false, true)) {
+            if (h.controller.state.matchCase != caseSensitive) h.controller.toggleMatchCase()
+            for (word in listOf(false, true)) {
+                if (h.controller.state.wholeWord != word) h.controller.toggleWholeWord()
+                for (q in listOf("-", "-00:00", "100:", "00", ".", ".000", "11:09", "cat", "喜欢", ".*", "CAT")) {
+                    h.search(q)
+                    fun matches(text: String) =
+                        com.subtitleedit.util.SearchTextMatcher.contains(text, q, caseSensitive, word)
+                    val expected = entries.indices.filter {
+                        matches(entries[it].text) ||
+                            matches(com.subtitleedit.util.TimeUtils.formatForDisplay(entries[it].startTime))
+                    }
+                    assertEquals("query=$q case=$caseSensitive word=$word", expected, h.engine.results)
+                }
+            }
+        }
     }
 
     @Test fun queryOptionsAndDocumentReplacementsInvalidateTheLocalSearchCache() = withActivity { activity ->
@@ -166,8 +240,8 @@ class EditorSearchIncrementalTest {
         val h = Harness(activity, rows)
         h.search("cat")
         assertEquals(listOf(0, 1, 2), h.engine.results)
-        h.binding.btnSearchMatchCase.performClick()
-        h.binding.btnSearchWholeWord.performClick()
+        h.controller.toggleMatchCase()
+        h.controller.toggleWholeWord()
         assertEquals(listOf(2), h.engine.results)
         rows[0].text = "cat"
         h.controller.onDocumentChanged(listOf(0))
@@ -178,7 +252,7 @@ class EditorSearchIncrementalTest {
         h.input = CountingList(listOf(SubtitleEntry(text = "none"), SubtitleEntry(text = "cat")))
         h.controller.onDocumentChanged(listOf(0))
         assertEquals(listOf(1), h.engine.results)
-        h.binding.etSearch.setText("")
+        h.controller.updateQuery("")
         h.input.reads = 0
         h.controller.onDocumentChanged(listOf(0))
         assertEquals(0, h.input.reads)
@@ -188,7 +262,7 @@ class EditorSearchIncrementalTest {
     @Test fun highlightChangesTouchOnlyOldAndNewRowsAndKeepPlaybackAndTextSpansCorrect() = withActivity { activity ->
         val h = Harness(activity, listOf(SubtitleEntry(text = "needle zero"), SubtitleEntry(text = "needle one")))
         val adapter = h.adapter
-        val holders = (0..1).map { adapter.onCreateViewHolder(h.binding.rvSubtitles, 0) }
+        val holders = (0..1).map { adapter.onCreateViewHolder(h.document.list, 0) }
         h.notifications.clear()
         adapter.highlightSearchResult(0, "needle")
         assertEquals(listOf(Triple(0, 1, SubtitleAdapter.PAYLOAD_SEARCH_HIGHLIGHT)), h.notifications)
@@ -225,22 +299,23 @@ class EditorSearchIncrementalTest {
     }
 
     private class Harness(activity: EditorActivity, rows: List<SubtitleEntry>) {
-        val binding = ActivityEditorBinding.inflate(activity.layoutInflater)
+        val document = EditorDocumentViews(activity)
         var input = CountingList(rows)
         val adapter = SubtitleAdapter({ _, _ -> }, { _, _ -> }, { _, _, _ -> },
             { _, _ -> }, { _, _ -> }, { _, _ -> })
         val notifications = mutableListOf<Triple<Int, Int, Any?>>()
-        val controller = EditorSearchController(activity, binding, adapter, { false }, { false }, { input },
-            {}, { 0 }, { _, _ -> }, {})
+        var confirmCount = 0
+        val controller = EditorSearchController(activity, document, adapter, { false }, { false }, { input },
+            {}, { 0 }, { count, _ -> confirmCount = count }, {})
         val engine get() = controller.javaClass.getDeclaredField("engine").apply { isAccessible = true }.get(controller) as SearchReplaceEngine
         init {
-            binding.rvSubtitles.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity)
+            document.list.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(activity)
             adapter.submitList(rows.toList())
             adapter.registerAdapterDataObserver(object : RecyclerView.AdapterDataObserver() {
                 override fun onItemRangeChanged(start: Int, count: Int, payload: Any?) { notifications += Triple(start, count, payload) }
             })
         }
-        fun search(query: String) { binding.searchBar.visibility = View.VISIBLE; binding.etSearch.setText(query) }
+        fun search(query: String) { controller.show(); controller.updateQuery(query) }
     }
 
     private fun withActivity(block: (EditorActivity) -> Unit) {

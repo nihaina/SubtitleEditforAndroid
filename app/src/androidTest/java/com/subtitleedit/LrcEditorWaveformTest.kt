@@ -2,7 +2,9 @@ package com.subtitleedit
 
 import android.content.Context
 import android.content.Intent
-import androidx.appcompat.widget.Toolbar
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -41,7 +43,7 @@ class LrcEditorWaveformTest {
             awaitEditor(scenario) { waveform(it).getSubtitles().size == 3 }
             scenario.onActivity { activity ->
                 assertEquals(listOf(2_000L, 5_000L), waveformEnds(activity))
-                invoke(activity, "toggleSourceView")
+                activity.source.toggleSourceView()
             }
             awaitEditor(scenario) { it.findViewById<SourceEditorView>(R.id.etSourceView).isShown }
             scenario.onActivity { activity ->
@@ -56,13 +58,11 @@ class LrcEditorWaveformTest {
             awaitEditor(scenario) { waveform(it).getSubtitles().firstOrNull()?.endTime == 3_000L }
             scenario.onActivity {
                 assertEquals(listOf(3_000L, 5_000L), waveformEnds(it))
-                invoke(it, "toggleSourceView")
+                it.source.toggleSourceView()
             }
             awaitEditor(scenario) { !ViewModelProvider(it)[EditorViewModel::class.java].isSourceViewMode }
-            scenario.onActivity {
-                val save = checkNotNull(it.findViewById<Toolbar>(R.id.toolbar).menu.findItem(R.id.menu_save))
-                invoke(it, "handleMenuClick", arrayOf(android.view.MenuItem::class.java), save)
-            }
+            compose.onNodeWithContentDescription(context.getString(R.string.menu_file)).performClick()
+            compose.onNodeWithText(context.getString(R.string.menu_save)).performClick()
             compose.waitUntil(10_000L) { marker.trim() !in lyrics.readText() && "[00:02.00]" !in lyrics.readText() }
         }
 

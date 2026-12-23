@@ -3,14 +3,14 @@ package com.subtitleedit.editor
 import android.content.Intent
 import android.view.View
 import android.widget.FrameLayout
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.subtitleedit.ComposeDialogHandle
 import com.subtitleedit.PageTranslationSettingsActivity
 import com.subtitleedit.R
+import com.subtitleedit.editor.ui.editorConfirm
 import com.subtitleedit.translation.FoxletPageTranslation
 import com.subtitleedit.translation.TextDocumentPreviewer
 import com.subtitleedit.util.SettingsManager
@@ -35,7 +35,7 @@ internal class EditorTextTranslationPreview(
     private var job: Job? = null
     private var preview: SourceEditorView? = null
     private var originalViewport: SourceEditorView.DocumentViewport? = null
-    private var modelDialog: AlertDialog? = null
+    private var modelDialog: ComposeDialogHandle? = null
     val running: Boolean get() = job != null
     val active: Boolean get() = running || preview != null
 
@@ -91,15 +91,15 @@ internal class EditorTextTranslationPreview(
                             activity.getString(R.string.page_translation_model_direction,
                                 model.source.toLocale().getDisplayName(locale), model.target.toLocale().getDisplayName(locale))
                         }
-                        modelDialog = MaterialAlertDialogBuilder(activity)
-                            .setTitle(R.string.page_translation_missing_models)
-                            .setMessage(activity.getString(R.string.editor_text_translation_missing_models, names))
-                            .setPositiveButton(R.string.page_translation_open_settings) { _, _ ->
-                                close()
-                                activity.startActivity(Intent(activity, PageTranslationSettingsActivity::class.java))
-                            }
-                            .setNegativeButton(android.R.string.cancel, null)
-                            .show()
+                        modelDialog = activity.editorConfirm(
+                            activity.getString(R.string.page_translation_missing_models),
+                            activity.getString(R.string.editor_text_translation_missing_models, names),
+                            activity.getString(R.string.page_translation_open_settings),
+                            activity.getString(android.R.string.cancel)
+                        ) {
+                            close()
+                            activity.startActivity(Intent(activity, PageTranslationSettingsActivity::class.java))
+                        }
                     }
                     result.hasFailures -> showMessage(activity.getString(R.string.editor_text_translation_partial_failure))
                     translated == null -> showMessage(activity.getString(R.string.editor_text_translation_no_changes))

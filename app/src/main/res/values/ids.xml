@@ -8,4 +8,11 @@
     <item name="nav_stats" type="id" />
     <item name="nav_tools" type="id" />
     <item name="nav_settings" type="id" />
+    <item name="editor_document_dialogs" type="id" />
+    <!-- Stable identities for the native editing surfaces hosted in EditorScreen. -->
+    <item name="rvSubtitles" type="id" />
+    <item name="etSourceView" type="id" />
+    <item name="mpvView" type="id" />
+    <item name="videoViewportContainer" type="id" />
+    <item name="waveformTimelineView" type="id" />
 </resources>

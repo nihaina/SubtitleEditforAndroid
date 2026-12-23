@@ -1,10 +1,10 @@
 package com.subtitleedit.editor
 
-import android.app.AlertDialog
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import com.subtitleedit.EditorDocumentState
 import com.subtitleedit.adapter.SubtitleAdapter
+import com.subtitleedit.editor.ui.editorDecision
 
 /** Owns editor back navigation across fullscreen, selection and unsaved-document states. */
 internal class EditorNavigationCoordinator(
@@ -44,12 +44,6 @@ internal class EditorNavigationCoordinator(
     }
 
     private fun showUnsavedChangesDialog() {
-        AlertDialog.Builder(activity)
-            .setTitle("提示")
-            .setMessage("是否保存更改？")
-            .setPositiveButton("保存") { _, _ -> saveAndFinish() }
-            .setNegativeButton("不保存") { _, _ -> finishWithoutSaving() }
-            .setNeutralButton("取消", null)
-            .show()
+        activity.editorDecision("提示", "是否保存更改？", "保存", "不保存", saveAndFinish, finishWithoutSaving)
     }
 }

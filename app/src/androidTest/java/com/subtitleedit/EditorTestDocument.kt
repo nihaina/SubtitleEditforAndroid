@@ -1,18 +1,21 @@
 package com.subtitleedit
 
-import com.subtitleedit.util.subtitle.SubtitleDocument
-import com.subtitleedit.view.SourceEditorView
+import androidx.lifecycle.ViewModelProvider
+import com.subtitleedit.editor.EditorDocumentController
 
-/** Exercise the normal parse path with no pre-parsed document or source layout. */
+/** Exercise installation with a synchronous parse so the caller controls the UI turn. */
 internal fun EditorActivity.parseTestSubtitle(content: String, fileName: String) {
-    EditorActivity::class.java.getDeclaredMethod(
-        "parseContent", String::class.java, String::class.java,
-        SubtitleDocument::class.java, SourceEditorView.PreparedDocument::class.java
-    ).apply { isAccessible = true }.invoke(this, content, fileName, null, null)
+    val model = ViewModelProvider(this)[EditorViewModel::class.java]
+    val parsed = model.subtitleRepository.loadForEditing(content, fileName)
+    installDocument(content, EditorDocumentController.Prepared(parsed, source = null, index = null))
 }
 
 internal fun EditorActivity.enterTestSourceView() {
-    EditorActivity::class.java.getDeclaredMethod(
-        "enterSourceViewMode", SourceEditorView.PreparedDocument::class.java, Function0::class.java
-    ).apply { isAccessible = true }.invoke(this, null, null)
+    source.enterSourceViewMode()
 }
+
+internal inline fun <reified T> EditorActivity.editorField(name: String): T =
+    EditorActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.get(this) as T
+
+internal val EditorActivity.testSearch: com.subtitleedit.editor.EditorSearchController
+    get() = editorField("searchController")

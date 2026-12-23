@@ -28,6 +28,16 @@ class EditorTranslationPreviewTest {
     }
 
     @Test
+    fun previewCanOnlyReplaceTheOriginalUnchangedRow() {
+        val row = SubtitleEntry(text = "original")
+        val item = buildTranslationPreviewItems(listOf(row to 0), listOf("translation")).single()
+        assertTrue(item.matchesSource(listOf(row.copy())))
+        assertFalse(item.matchesSource(listOf(row.copyWithNewStableId())))
+        assertFalse(item.matchesSource(listOf(row.copy(text = "edited"))))
+        assertFalse(item.matchesSource(emptyList()))
+    }
+
+    @Test
     fun completeTranslations_keepAllItemsChecked() {
         val items = buildTranslationPreviewItems(selectedEntries, listOf("一", "二", "三"))
 

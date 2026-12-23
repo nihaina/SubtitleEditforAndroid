@@ -107,6 +107,34 @@ class EditorHistoryCoordinatorTest {
         assertFalse(model.hasUnsavedChanges)
     }
 
+    @Test fun pureSelectionDoesNotCopyRowsOrChangeTheDocument() {
+        val model = loaded()
+        val baseline = model.historyEntriesSnapshot
+        val document = model.document.value
+        val ids = model.subtitleEntries.mapTo(linkedSetOf()) { it.stableId }
+        val selected = ids.toSet()
+        model.recordSelection(ids)
+        ids.clear()
+        assertEquals(selected, model.historySelectionSnapshot)
+        val applied = model.peekUndo() as Operation.ListChange
+        assertTrue(applied.isSelectionOnly())
+        assertEquals(selected, applied.selected)
+        model.recordSelection(selected)
+        assertSame(applied, model.peekUndo())
+        assertSame(baseline, model.historyEntriesSnapshot)
+        assertSame(document, model.document.value)
+        assertFalse(model.hasUnsavedChanges)
+        val coordinator = coordinator(model)
+        assertTrue(coordinator.undo())
+        assertTrue(model.historySelectionSnapshot.isEmpty())
+        assertNull(model.peekUndo())
+        assertTrue(coordinator.redo())
+        assertEquals(selected, model.historySelectionSnapshot)
+        assertSame(baseline, model.historyEntriesSnapshot)
+        assertSame(document, model.document.value)
+        assertFalse(model.hasUnsavedChanges)
+    }
+
     @Test fun selectionHistoryRendersSelectionWithoutPublishingOrMarkingTheDocumentDirty() {
         val model = loaded()
         val selected = setOf(model.subtitleEntries.first().stableId)

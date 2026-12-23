@@ -64,12 +64,31 @@ class EditorUseCaseTest {
     }
 
     @Test
+    fun batchReplacementCountsOccurrencesButOnlySubmitsChangedRows() {
+        val useCase = SearchReplaceSubtitleUseCase()
+        val entries = listOf("Cat cat cat!", "scatter", "Cat", "cat", "猫cat", "CAT").map {
+            SubtitleEntry(text = it)
+        }
+        val (updates, count) = useCase.prepareEntryUpdates(entries, "cat", "Cat", wholeWord = true)
+        assertEquals(6, count)
+        assertEquals(listOf(0, 3, 5), updates.map { it.index })
+        assertEquals(listOf("Cat Cat Cat!", "Cat", "Cat"), updates.map { it.newText })
+        assertEquals("Cat cat cat!", entries.first().text)
+        val literal = "price $5\\file"
+        val plan = useCase.prepareEntryUpdates(entries, "Cat", literal, matchCase = true)
+        assertEquals(2, plan.matchCount)
+        assertEquals(listOf("$literal cat cat!", literal), plan.updates.map { it.newText })
+        assertEquals(0, useCase.prepareEntryUpdates(entries, "", literal).matchCount)
+    }
+
+    @Test
     fun searchReplaceUseCaseSupportsContentAndEntryReplacement() {
         val useCase = SearchReplaceSubtitleUseCase()
         val entries = listOf(SubtitleEntry(text = "hello"), SubtitleEntry(text = "world"))
 
         val contentResult = useCase.replaceAllInContent("hello hello", "hello", "hi")
-        val updates = useCase.collectEntryUpdates(entries, "hell", "hi")
+        val (updates, count) = useCase.prepareEntryUpdates(entries, "hell", "hi")
+        assertEquals(1, count)
 
         assertEquals(2, contentResult.matchCount)
         assertEquals("hi hi", contentResult.newContent)

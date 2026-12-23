@@ -13,19 +13,27 @@ object TimeUtils {
     /**
      * 将毫秒时间转换为 SRT 格式字符串 (HH:MM:SS,mmm)
      */
-    fun formatSRT(timeMs: Long): String {
-        val negative = timeMs < 0
-        // Take absolute components separately to avoid overflow at Long.MIN_VALUE.
-        val hours = (timeMs / 3600000).absoluteValue
-        val minutes = ((timeMs % 3600000) / 60000).absoluteValue
-        val seconds = ((timeMs % 60000) / 1000).absoluteValue
-        val millis = (timeMs % 1000).absoluteValue
-        return String.format(
-            Locale.US, "%s%02d:%02d:%02d,%03d",
-            if (negative) "-" else "", hours, minutes, seconds, millis
-        )
+    fun formatSRT(timeMs: Long): String = formatTimestamp(timeMs, ',')
+
+    // Used for every matching time row and both ends of each serialized SRT cue.
+    // Take absolute components separately so Long.MIN_VALUE is safe as well.
+    private fun formatTimestamp(timeMs: Long, decimal: Char): String = buildString(13) {
+        if (timeMs < 0) append('-')
+        val hours = (timeMs / 3_600_000).absoluteValue
+        val minutes = (timeMs / 60_000 % 60).toInt().absoluteValue
+        val seconds = (timeMs / 1_000 % 60).toInt().absoluteValue
+        val millis = (timeMs % 1_000).toInt().absoluteValue
+        if (hours < 10) append('0')
+        append(hours).append(':')
+        if (minutes < 10) append('0')
+        append(minutes).append(':')
+        if (seconds < 10) append('0')
+        append(seconds).append(decimal)
+        if (millis < 100) append('0')
+        if (millis < 10) append('0')
+        append(millis)
     }
-    
+
     /**
      * 将毫秒时间转换为 LRC 格式字符串 ([MM:SS.xx])
      * 使用整数厘秒运算：浮点 %05.2f 会把 59.999 秒舍入成 "60.00"，产生非法的 [MM:60.00]
@@ -131,9 +139,7 @@ object TimeUtils {
     /**
      * 将毫秒转换为输入框友好的格式 (HH:MM:SS.mmm)
      */
-    fun formatForInput(timeMs: Long): String {
-        return formatSRT(timeMs).replace(',', '.')
-    }
+    fun formatForInput(timeMs: Long): String = formatTimestamp(timeMs, '.')
     
     /**
      * 从输入框解析时间

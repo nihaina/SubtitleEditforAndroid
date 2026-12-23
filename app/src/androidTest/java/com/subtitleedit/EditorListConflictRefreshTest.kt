@@ -90,10 +90,9 @@ class EditorListConflictRefreshTest {
                     else EditorCommand.UpdateTexts(deleted.map { it to "" })
                 val change = model.commitListEdit(command, emptySet())!!
                 if (explicitDelete) {
-                    invoke(activity, "syncAfterDelete", arrayOf(Set::class.java, EditorListChange::class.java), deleted, change)
+                    activity.renderer.syncAfterDelete(deleted, change)
                 } else {
-                    invoke(activity, "renderCommittedListEdit",
-                        arrayOf(EditorListChange::class.java, Boolean::class.javaPrimitiveType!!), change, false)
+                    activity.renderer.render(change, includeNeighbors = false)
                 }
             }
 
@@ -132,9 +131,6 @@ class EditorListConflictRefreshTest {
         }
         fail("Expected list submission and time-color payloads were not delivered")
     }
-
-    private fun invoke(target: Any, name: String, types: Array<Class<*>>, vararg arguments: Any?) =
-        target.javaClass.getDeclaredMethod(name, *types).apply { isAccessible = true }.invoke(target, *arguments)
 
     private fun source(size: Int) = buildString {
         repeat(size) { index ->

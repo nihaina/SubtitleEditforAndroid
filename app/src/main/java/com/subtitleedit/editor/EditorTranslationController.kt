@@ -1,12 +1,14 @@
 package com.subtitleedit.editor
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
 import android.os.SystemClock
 import android.widget.Toast
 import com.subtitleedit.AiSettingsActivity
 import com.subtitleedit.adapter.TranslationPreviewItem
+import com.subtitleedit.editor.ui.EditorTaskProgress
+import com.subtitleedit.editor.ui.editorDecision
+import com.subtitleedit.editor.ui.editorRetry
 import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.repository.AiTranslationService
 import com.subtitleedit.repository.DefaultAiTranslationService
@@ -41,7 +43,7 @@ internal class EditorTranslationController(
     private var translateCancelled = false
     private var userCancelledTranslation = false
     private var activeTranslationConversation: AiTranslationConversation? = null
-    private var activeTranslationDialog: AlertDialog? = null
+    private var activeTranslationDialog: EditorTaskProgress? = null
 
     private data class TranslationSession(
         val selectedEntries: List<Pair<SubtitleEntry, Int>>,
@@ -83,33 +85,23 @@ internal class EditorTranslationController(
             return
         }
 
-        AlertDialog.Builder(activity)
-            .setTitle("AI 翻译")
-            .setMessage(
-                "将使用 $providerName / $model 翻译选中的 ${selectedEntries.size} 条字幕\n" +
-                    "目标语言：$targetLanguage\n\n每 $subtitlesPerRequest 条字幕会作为一条对话消息发送，并按原时间轴格式处理。"
-            )
-            .setPositiveButton("开始翻译") { _, _ ->
+        activity.editorDecision(
+            "AI 翻译",
+            "将使用 $providerName / $model 翻译选中的 " + selectedEntries.size + " 条字幕\n" +
+                "目标语言：$targetLanguage\n\n每 $subtitlesPerRequest 条字幕会作为一条对话消息发送，并按原时间轴格式处理。",
+            "开始翻译", "AI 设置",
+            onPrimary = {
                 startTranslation(
-                    selectedEntries,
-                    provider,
-                    apiKeys,
-                    model,
-                    targetLanguage,
-                    customPrompt,
-                    baseUrl,
-                    reasoningLevel,
-                    settingsManager.isAiLocalTranslationThinkingEnabled()
+                    selectedEntries, provider, apiKeys, model, targetLanguage, customPrompt, baseUrl,
+                    reasoningLevel, settingsManager.isAiLocalTranslationThinkingEnabled()
                 )
-            }
-            .setNeutralButton("AI 设置") { _, _ ->
-                activity.startActivity(Intent(activity, AiSettingsActivity::class.java))
-            }
-            .setNegativeButton("取消", null)
-            .show()
+            },
+            onSecondary = { activity.startActivity(Intent(activity, AiSettingsActivity::class.java)) }
+        )
     }
 
     fun release() {
+        activeTranslationDialog?.dismiss()
         if (isTranslating) {
             userCancelledTranslation = false
             translateCancelled = true
@@ -174,7 +166,7 @@ internal class EditorTranslationController(
                         streamingProgressCount = completedBeforeRun + current
                         latestStreamPreview = ""
                         if (activeTranslationDialog === dialog && dialog.isShowing) {
-                            dialog.setMessage(
+                            dialog.updateMessage(
                                 translationProgressMessage(
                                     count = streamingProgressCount,
                                     total = totalCount,
@@ -191,7 +183,7 @@ internal class EditorTranslationController(
                         if (latestStreamPreview.isBlank()) return@translateSubtitles
                         activity.runOnUiThread {
                             if (activeTranslationDialog === dialog && dialog.isShowing) {
-                                dialog.setMessage(
+                                dialog.updateMessage(
                                     translationProgressMessage(
                                         count = streamingProgressCount,
                                         total = totalCount,
@@ -205,7 +197,7 @@ internal class EditorTranslationController(
                         streamingProgressCount = completedBeforeRun + current
                         activity.runOnUiThread {
                             if (activeTranslationDialog === dialog && dialog.isShowing) {
-                                dialog.setMessage(
+                                dialog.updateMessage(
                                     translationProgressMessage(
                                         count = streamingProgressCount,
                                         total = totalCount,
@@ -247,28 +239,19 @@ internal class EditorTranslationController(
         }
     }
 
-    private fun createTranslationDialog(totalCount: Int, completedCount: Int): AlertDialog =
-        AlertDialog.Builder(activity)
-            .setTitle("AI 翻译")
-            .setMessage("正在翻译 $completedCount/$totalCount 条")
-            .setNegativeButton("取消") { _, _ ->
-                userCancelledTranslation = true
-                translateCancelled = true
-                activeTranslationConversation?.cancel()
-            }
-            .setCancelable(false)
-            .create()
-            .also { dialog ->
-                activeTranslationDialog = dialog
-                dialog.show()
-            }
+    private fun createTranslationDialog(totalCount: Int, completedCount: Int): EditorTaskProgress =
+        EditorTaskProgress(activity, "AI 翻译", "正在翻译 $completedCount/$totalCount 条") {
+            userCancelledTranslation = true
+            translateCancelled = true
+            activeTranslationConversation?.cancel()
+        }.also { activeTranslationDialog = it }
 
     private fun handleTranslationCancellation(
         session: TranslationSession,
-        progressDialog: AlertDialog
+        progressDialog: EditorTaskProgress
     ) {
-        val shouldShowPartialResult =
-            userCancelledTranslation && session.translatedTexts.isNotEmpty()
+        val shouldShowPartialResult = userCancelledTranslation && session.translatedTexts.isNotEmpty() &&
+            !activity.isFinishing && !activity.isDestroyed
         finishTranslation(progressDialog)
         userCancelledTranslation = false
         if (shouldShowPartialResult) {
@@ -279,19 +262,13 @@ internal class EditorTranslationController(
     private fun showTranslationInterrupted(session: TranslationSession, errorMessage: String) {
         val completedCount = session.translatedTexts.size
         val totalCount = session.selectedEntries.size
-        AlertDialog.Builder(activity)
-            .setTitle("翻译中断")
-            .setMessage(
-                "已完成 $completedCount/$totalCount 条字幕。\n\n" +
-                    "失败原因：$errorMessage\n\n" +
-                    "可重试未完成部分，或点击「确定」预览并保留已完成结果。"
-            )
-            .setPositiveButton("确定") { _, _ ->
-                showTranslationResult(session.selectedEntries, session.translatedTexts)
-            }
-            .setNegativeButton("重试") { _, _ -> continueTranslation(session) }
-            .setCancelable(false)
-            .show()
+        activity.editorRetry(
+            "已完成 $completedCount/$totalCount 条字幕。\n\n" +
+                "失败原因：$errorMessage\n\n" +
+                "可重试未完成部分，或点击「确定」预览并保留已完成结果。",
+            onRetry = { continueTranslation(session) },
+            onPreview = { showTranslationResult(session.selectedEntries, session.translatedTexts) }
+        )
     }
 
     private fun showTranslationResult(
@@ -315,7 +292,7 @@ internal class EditorTranslationController(
         )
     }
 
-    private fun finishTranslation(progressDialog: AlertDialog) {
+    private fun finishTranslation(progressDialog: EditorTaskProgress) {
         if (progressDialog.isShowing) progressDialog.dismiss()
         if (activeTranslationDialog === progressDialog) activeTranslationDialog = null
         isTranslating = false
@@ -361,6 +338,7 @@ internal fun buildTranslationPreviewItems(
         originalText = entry.text,
         translatedText = translatedText.orEmpty(),
         apply = translatedText != null,
-        suspectedProblem = translatedText != null && translatedText.isBlank()
+        suspectedProblem = translatedText != null && translatedText.isBlank(),
+        sourceId = entry.stableId
     )
 }

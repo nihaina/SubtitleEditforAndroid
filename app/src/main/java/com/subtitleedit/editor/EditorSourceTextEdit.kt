@@ -57,7 +57,7 @@ internal data class EditorSourceTextEdit(
                 startOffset = safeOldStart + prefix,
                 deletedText = before.substring(safeOldStart + prefix, safeOldEnd - suffix),
                 insertedText = after.substring(safeNewStart + prefix, safeNewEnd - suffix),
-                lineNumber = lineNumber
+                lineNumber = lineNumber + countLineBreaks(before, safeOldStart + prefix, safeOldStart)
             )
         }
 
@@ -88,9 +88,9 @@ internal data class EditorSourceTextEdit(
             return source.substring(start, end).removeSuffix("\r")
         }
 
-        private fun countLineBreaks(source: String, end: Int): Int {
+        private fun countLineBreaks(source: String, end: Int, start: Int = 0): Int {
             var count = 0
-            var index = 0
+            var index = start
             while (index < end) {
                 when (source[index]) {
                     '\r' -> {

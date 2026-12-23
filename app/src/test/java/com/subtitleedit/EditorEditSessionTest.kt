@@ -274,6 +274,73 @@ class EditorEditSessionTest {
         assertEquals(1, (model.peekUndo() as EditorEditHistory.Operation.ListChange).updated.size)
     }
 
+    @Test fun indexedSrtPatchesMatchRawEditingAcrossRowsAndReversibleHistory() {
+        for (ending in listOf("\n", "\r\n", "\r")) {
+            val original = (1..40).joinToString(ending + ending) { index ->
+                "$index$ending" + "00:00:01,000 --> 00:00:02,000$ending" + "row $index"
+            }.let { "\uFEFF$it$ending" }
+            val model = loaded(original, "test.srt")
+            assertEquals(40, model.subtitleEntries.size)
+            val versions = mutableListOf(original)
+            repeat(80) { step ->
+                val position = (step * 13) % 40
+                val row = model.subtitleEntries[position]
+                val text = when (step % 5) {
+                    0 -> "中文 $step\nsecond line\nthird"
+                    1 -> "<b>hello $step</b>"
+                    2 -> "123$step"
+                    3 -> "short $step"
+                    else -> "emoji 🙃 $step"
+                }
+                val after = model.subtitleEntries.toMutableList()
+                after[position] = row.copy(text = text)
+                val expected = com.subtitleedit.util.SubtitleSourceSynchronizer.apply(
+                    versions.last(), SubtitleParser.SubtitleFormat.SRT, model.subtitleEntries, after
+                )
+                assertNotNull(model.commitSingleEdit(EditorEntryEdit.Text(row.stableId, text), emptySet()))
+                assertEquals(expected, model.originalFileContent)
+                val change = model.peekUndo() as EditorEditHistory.Operation.ListChange
+                assertEquals(1, change.updated.size)
+                assertEquals(expected, change.sourceEdit!!.applyTo(versions.last(), undo = false))
+                assertEquals(versions.last(), change.sourceEdit.applyTo(expected, undo = true))
+                assertFalse(change.description.contains("调整字幕顺序"))
+                versions += expected
+            }
+            for (i in versions.lastIndex downTo 1) {
+                assertTrue(undo(model))
+                assertEquals(versions[i - 1], model.originalFileContent)
+            }
+            for (i in 1..versions.lastIndex) {
+                assertTrue(redo(model))
+                assertEquals(versions[i], model.originalFileContent)
+            }
+        }
+    }
+
+    @Test fun changingSourcesWithTheSameSizeInvalidatesOffsetsAndKeepsSelections() {
+        val model = loaded(SRT, "sample.srt")
+        val selected = setOf(model.subtitleEntries.first().stableId)
+        model.commitSingleEdit(EditorEntryEdit.Text(selected.single(), "a\nlonger\ncaption"), selected)
+        val row = model.subtitleEntries.last()
+        model.commitSingleEdit(EditorEntryEdit.Time(row.stableId, startTime = 3333L), emptySet())
+        val change = model.peekUndo() as EditorEditHistory.Operation.ListChange
+        assertEquals(selected, change.deselected)
+        assertEquals(7, change.sourceEdit!!.lineNumber)
+        assertTrue(undo(model))
+        assertEquals(selected, model.historySelectionSnapshot)
+        assertTrue(undo(model))
+        assertEquals(SRT, model.originalFileContent)
+        model.commitSingleEdit(EditorEntryEdit.Text(row.stableId, "after undo"), emptySet())
+        assertEquals(SRT.replace("second", "after undo"), model.originalFileContent)
+        val next = SRT.replace("first", "third\nand fourth").replace("second", "fifth")
+        model.loadSubtitleContent(next, "other.srt")
+        model.setHistoryBaseline(EditorEditHistory.ListState(model.subtitleEntries, emptySet()), next, true)
+        model.commitSingleEdit(EditorEntryEdit.Text(model.subtitleEntries.last().stableId, "sixth"), emptySet())
+        assertEquals(next.replace("fifth", "sixth"), model.sourceViewContent)
+        assertTrue(undo(model))
+        assertEquals(next, model.sourceViewContent)
+    }
+
     private fun loaded(source: String, fileName: String) = EditorViewModel().apply {
         loadSubtitleContent(source, fileName)
         setHistoryBaseline(EditorEditHistory.ListState(subtitleEntries, emptySet()), source, true)

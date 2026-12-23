@@ -1,34 +1,44 @@
 package com.subtitleedit.editor
 
 import android.content.Context
-import android.text.Editable
-import android.text.TextWatcher
-import android.view.KeyEvent
-import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
-import androidx.core.view.isVisible
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.subtitleedit.R
 import com.subtitleedit.adapter.SubtitleAdapter
-import com.subtitleedit.databinding.ActivityEditorBinding
 import com.subtitleedit.model.SubtitleEntry
+import com.subtitleedit.usecase.SearchReplaceSubtitleUseCase
 import com.subtitleedit.util.OverwritingToast
-import com.subtitleedit.util.SearchResultRetention
 import com.subtitleedit.util.SearchReplaceEngine
 import com.subtitleedit.util.SearchReplaceOps
+import com.subtitleedit.util.SearchResultRetention
 import com.subtitleedit.util.SearchTextMatcher
 import com.subtitleedit.util.TimeUtils
-import com.subtitleedit.usecase.SearchReplaceSubtitleUseCase
+
+internal data class EditorSearchState(
+    val visible: Boolean = false,
+    val query: String = "",
+    val replacement: String = "",
+    val matchCase: Boolean = false,
+    val wholeWord: Boolean = false,
+    val resultText: String = ""
+)
+
+/** Only text, options and a position survive recreation. Matches belong to the active document. */
+internal data class EditorSearchSnapshot(val state: EditorSearchState, val position: Int?)
 
 /** Coordinates the editor search bar without owning the editor document. */
-class EditorSearchController(
+internal class EditorSearchController(
     private val context: Context,
-    private val binding: ActivityEditorBinding,
+    private val document: EditorDocumentViews,
     private val subtitleAdapter: SubtitleAdapter,
     private val isSourceViewMode: () -> Boolean,
     private val ignoreSourceChanges: () -> Boolean,
     private val entries: () -> List<SubtitleEntry>,
     private val replaceSourceContent: (String) -> Unit,
-    private val applyEntryUpdates: (List<com.subtitleedit.util.SearchReplaceOps.TextUpdate>) -> Int,
+    private val applyEntryUpdates: (List<SearchReplaceOps.TextUpdate>) -> Int,
     private val confirmReplaceAll: (matchCount: Int, onConfirm: () -> Unit) -> Unit,
     private val showMessage: (String) -> Unit
 ) {
@@ -37,9 +47,13 @@ class EditorSearchController(
     private var listResultEntries: List<SubtitleEntry> = emptyList()
     private var searchedEntries: List<SubtitleEntry>? = null
     private var searchedEntryCount = 0
-    private var listMatcher: Regex? = null
-    private var matchCase = false
-    private var wholeWord = false
+    private var listMatcher: ListMatcher? = null
+    var state by mutableStateOf(EditorSearchState())
+        private set
+    var focusRequest by mutableIntStateOf(0)
+        private set
+    private val matchCase get() = state.matchCase
+    private val wholeWord get() = state.wholeWord
     private var applyingSourceReplacement = false
     private var applyingEntryReplacement = false
 
@@ -49,31 +63,35 @@ class EditorSearchController(
     }
 
     init {
-        bindSearchBar()
         bindSourceChanges()
-        updateSearchOptionButtons()
         updateResultCount()
+    }
+
+    fun snapshot() = EditorSearchSnapshot(state, engine.currentResultPositionOrNull())
+
+    fun restore(snapshot: EditorSearchSnapshot) {
+        state = snapshot.state
+        engine.setQueryIfChanged(state.query)
+        when {
+            !state.visible || state.query.isEmpty() -> updateResultCount()
+            isSourceViewMode() -> searchInSourceView(snapshot.position, announce = false, scrollToCurrent = false)
+            else -> searchInListView(snapshot.position, announce = false, scrollToCurrent = false)
+        }
     }
 
     fun show() {
         clearSearchState()
-        binding.searchBar.isVisible = true
-        binding.etSearch.requestFocus()
-        binding.etSearch.text?.clear()
-        binding.etReplace.text?.clear()
-        inputMethodManager().showSoftInput(binding.etSearch, InputMethodManager.SHOW_IMPLICIT)
+        state = state.copy(visible = true, query = "", replacement = "")
+        focusRequest++
     }
 
     fun hide() {
-        binding.searchBar.isVisible = false
+        state = state.copy(visible = false, query = "", replacement = "")
         clearSearchState()
-        binding.etSearch.text?.clear()
-        binding.etReplace.text?.clear()
-        inputMethodManager().hideSoftInputFromWindow(binding.etSearch.windowToken, 0)
     }
 
     fun onEditorModeChanged() {
-        if (!isSearchVisible() || engine.query.isEmpty()) {
+        if (!state.visible || engine.query.isEmpty()) {
             clearHighlights()
             return
         }
@@ -81,7 +99,7 @@ class EditorSearchController(
     }
 
     fun onDocumentChanged(changedPositions: List<Int>? = null) {
-        if (applyingEntryReplacement || !isSearchVisible() || engine.query.isEmpty()) return
+        if (applyingEntryReplacement || !state.visible || engine.query.isEmpty()) return
         if (!isSourceViewMode() && changedPositions != null && updateListResults(changedPositions)) return
         performSearch(
             announce = false,
@@ -99,7 +117,7 @@ class EditorSearchController(
         for (position in changedPositions) {
             val entry = current.getOrNull(position) ?: return false
             val oldIndex = engine.results.binarySearch(position)
-            val matches = matchesListEntry(entry, matcher)
+            val matches = matcher.matches(entry)
             if (matches == (oldIndex >= 0) &&
                 (oldIndex < 0 || listResultEntries[oldIndex] === entry)) continue
 
@@ -128,73 +146,48 @@ class EditorSearchController(
         updateResultCount()
     }
 
-    private fun bindSearchBar() {
-        binding.etSearch.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-
-            override fun afterTextChanged(s: Editable?) {
-                val query = s?.toString().orEmpty()
-                if (!engine.setQueryIfChanged(query)) return
-                if (query.isEmpty()) {
-                    engine.clearResults()
-                    clearListSearch()
-                    clearHighlights()
-                    updateResultCount()
-                } else {
-                    performSearch()
-                }
-            }
-        })
-
-        binding.btnSearchPrevious.setOnClickListener { moveToPrevious() }
-        binding.btnSearchNext.setOnClickListener { moveToNext() }
-        binding.btnSearchClose.setOnClickListener { hide() }
-        binding.btnReplace.setOnClickListener { replaceOne() }
-        binding.btnReplaceAll.setOnClickListener { replaceAll() }
-        binding.btnSearchMatchCase.setOnClickListener {
-            matchCase = !matchCase
-            updateSearchOptionButtons()
-            showMessage(
-                context.getString(
-                    R.string.search_match_case_status,
-                    optionStateText(matchCase)
-                )
-            )
-            refreshSearchAfterOptionChanged()
-        }
-        binding.btnSearchWholeWord.setOnClickListener {
-            wholeWord = !wholeWord
-            updateSearchOptionButtons()
-            showMessage(
-                context.getString(
-                    R.string.search_whole_word_status,
-                    optionStateText(wholeWord)
-                )
-            )
-            refreshSearchAfterOptionChanged()
-        }
-        binding.etSearch.setOnKeyListener { _, keyCode, event ->
-            if (keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN) {
-                performSearch()
-                true
-            } else {
-                false
-            }
+    fun updateQuery(query: String) {
+        if (!engine.setQueryIfChanged(query)) return
+        state = state.copy(query = query)
+        if (query.isEmpty()) {
+            engine.clearResults()
+            clearListSearch()
+            clearHighlights()
+            updateResultCount()
+        } else {
+            performSearch()
         }
     }
 
+    fun updateReplacement(value: String) {
+        state = state.copy(replacement = value)
+    }
+
+    fun search() = performSearch()
+
+    fun toggleMatchCase() {
+        state = state.copy(matchCase = !matchCase)
+        showMessage(context.getString(R.string.search_match_case_status, optionStateText(matchCase)))
+        refreshSearchAfterOptionChanged()
+    }
+
+    fun toggleWholeWord() {
+        state = state.copy(wholeWord = !wholeWord)
+        showMessage(context.getString(R.string.search_whole_word_status, optionStateText(wholeWord)))
+        refreshSearchAfterOptionChanged()
+    }
+
     private fun bindSourceChanges() {
-        binding.etSourceView.addOnDocumentChangedListener {
+        document.source.addOnDocumentChangedListener {
             if (!applyingSourceReplacement && !ignoreSourceChanges() && isSourceViewMode() &&
-                isSearchVisible() && engine.query.isNotEmpty()
+                state.visible && engine.query.isNotEmpty()
             ) {
                 searchInSourceView(announce = false, scrollToCurrent = false)
             }
         }
     }
 
-    private fun replaceOne() {
+    fun replaceOne() {
         if (!engine.hasSearchContext()) {
             showMessage("请先搜索内容")
             return
@@ -203,7 +196,7 @@ class EditorSearchController(
     }
 
     private fun replaceOneInSourceView() {
-        val content = binding.etSourceView.getDocumentText()
+        val content = document.source.getDocumentText()
         val position = engine.currentResultPositionOrNull()
         val query = engine.query
         if (
@@ -219,8 +212,12 @@ class EditorSearchController(
             content = content,
             start = position,
             queryLength = query.length,
-            replacement = binding.etReplace.text?.toString().orEmpty()
+            replacement = state.replacement
         ) ?: return
+        if (newContent == content) {
+            moveToNext()
+            return
+        }
 
         applyingSourceReplacement = true
         try {
@@ -244,7 +241,7 @@ class EditorSearchController(
         val newText = searchReplaceSubtitle.replaceFirstText(
             originalText = entry.text,
             query = engine.query,
-            replacement = binding.etReplace.text?.toString().orEmpty(),
+            replacement = state.replacement,
             matchCase = matchCase,
             wholeWord = wholeWord
         )
@@ -272,7 +269,7 @@ class EditorSearchController(
         )
     }
 
-    private fun replaceAll() {
+    fun replaceAll() {
         val query = engine.query
         if (query.isEmpty()) {
             showMessage("请先搜索内容")
@@ -282,14 +279,15 @@ class EditorSearchController(
     }
 
     private fun replaceAllInSourceView(query: String) {
+        val content = document.source.getDocumentText()
         val result = searchReplaceSubtitle.replaceAllInContent(
-            content = binding.etSourceView.getDocumentText(),
+            content = content,
             query = query,
-            replacement = binding.etReplace.text?.toString().orEmpty(),
+            replacement = state.replacement,
             matchCase = matchCase,
             wholeWord = wholeWord
         )
-        if (result.matchCount == 0) {
+        if (result.matchCount == 0 || result.newContent == content) {
             showMessage("没有找到可替换的内容")
             return
         }
@@ -307,17 +305,13 @@ class EditorSearchController(
     }
 
     private fun replaceAllInListView(query: String) {
-        val texts = entries().map { it.text }
-        val updates = searchReplaceSubtitle.collectEntryUpdates(
+        val (updates, matchCount) = searchReplaceSubtitle.prepareEntryUpdates(
             entries = entries(),
             query = query,
-            replacement = binding.etReplace.text?.toString().orEmpty(),
+            replacement = state.replacement,
             matchCase = matchCase,
             wholeWord = wholeWord
         )
-        val matchCount = texts.sumOf {
-            searchReplaceSubtitle.countMatches(it, query, matchCase, wholeWord)
-        }
         if (updates.isEmpty() || matchCount == 0) {
             showMessage("没有找到可替换的内容")
             return
@@ -363,7 +357,7 @@ class EditorSearchController(
         announce: Boolean = true,
         scrollToCurrent: Boolean = true
     ) {
-        val content = binding.etSourceView.getDocumentText()
+        val content = document.source.getDocumentText()
         clearListSearch()
         if (engine.query.isEmpty() || content.isEmpty()) {
             engine.clearResults()
@@ -396,13 +390,13 @@ class EditorSearchController(
             return
         }
         val current = entries()
-        val matcher = SearchTextMatcher.literalRegex(query, matchCase, wholeWord) ?: return
+        val matcher = ListMatcher(query, matchCase, wholeWord)
         val previousResultEntries = listResultEntries
         val previousIndex = engine.currentIndex
         val results = ArrayList<Int>()
         val newResultEntries = ArrayList<SubtitleEntry>()
         current.forEachIndexed { index, entry ->
-            if (matchesListEntry(entry, matcher)) {
+            if (matcher.matches(entry)) {
                 results.add(index)
                 newResultEntries.add(entry)
             }
@@ -434,20 +428,31 @@ class EditorSearchController(
         }
     }
 
-    private fun matchesListEntry(entry: SubtitleEntry, matcher: Regex): Boolean =
-        matcher.containsMatchIn(entry.text) || matcher.containsMatchIn(TimeUtils.formatForDisplay(entry.startTime))
+    /** A literal query outside the displayed timestamp alphabet can only match subtitle text. */
+    private class ListMatcher(private val query: String, matchCase: Boolean, wholeWord: Boolean) {
+        private val searchTime = query.all { it in '0'..'9' || it == ':' || it == '.' || it == '-' }
+        private val matcher = if (!wholeWord && (matchCase || searchTime)) null
+            else SearchTextMatcher.literalRegex(query, matchCase, wholeWord)?.toPattern()?.matcher("")
+
+        private fun contains(text: String) = matcher?.reset(text)?.find() ?: text.contains(query)
+
+        fun matches(entry: SubtitleEntry): Boolean = contains(entry.text) ||
+            (searchTime && contains(TimeUtils.formatForDisplay(entry.startTime)))
+    }
 
     private fun highlightSourceResults(contentLength: Int, scrollToCurrent: Boolean) {
-        clearSourceHighlights()
         val query = engine.query
-        if (query.isEmpty() || engine.results.isEmpty()) return
+        if (query.isEmpty() || engine.results.isEmpty()) {
+            clearSourceHighlights()
+            return
+        }
 
         val current = engine.currentResultPositionOrNull()
         val positions = LinkedHashSet<Int>().apply {
             addAll(engine.results.take(MAX_SOURCE_HIGHLIGHT_SPANS))
             current?.let(::add)
         }
-        binding.etSourceView.setSearchHighlights(
+        document.source.setSearchHighlights(
             positions.map { start ->
                 com.subtitleedit.view.SourceEditorView.Highlight(
                     start = start,
@@ -460,7 +465,7 @@ class EditorSearchController(
     }
 
     private fun clearSourceHighlights() {
-        binding.etSourceView.clearSearchHighlights()
+        document.source.clearSearchHighlights()
     }
 
     private fun clearHighlights() {
@@ -469,17 +474,17 @@ class EditorSearchController(
     }
 
     private fun scrollSourceViewToOffset(offset: Int) {
-        binding.etSourceView.scrollToDocumentOffset(offset)
+        document.source.scrollToDocumentOffset(offset)
     }
 
-    private fun moveToPrevious() {
+    fun moveToPrevious() {
         if (engine.moveToPrevious() == null) return
         updateResultCount()
         announceResults()
         scrollToCurrentResult()
     }
 
-    private fun moveToNext() {
+    fun moveToNext() {
         if (engine.moveToNext() == null) return
         updateResultCount()
         announceResults()
@@ -489,9 +494,9 @@ class EditorSearchController(
     private fun scrollToCurrentResult() {
         val position = engine.currentResultPositionOrNull() ?: return
         if (isSourceViewMode()) {
-            highlightSourceResults(binding.etSourceView.getDocumentText().length, scrollToCurrent = true)
+            highlightSourceResults(document.source.getDocumentText().length, scrollToCurrent = true)
         } else {
-            binding.rvSubtitles.scrollToPosition(position)
+            document.list.scrollToPosition(position)
             subtitleAdapter.highlightSearchResult(
                 position,
                 engine.query,
@@ -532,11 +537,6 @@ class EditorSearchController(
         }
     }
 
-    private fun updateSearchOptionButtons() {
-        binding.btnSearchMatchCase.isChecked = matchCase
-        binding.btnSearchWholeWord.isChecked = wholeWord
-    }
-
     private fun optionStateText(enabled: Boolean): String = context.getString(
         if (enabled) R.string.search_option_on else R.string.search_option_off
     )
@@ -547,10 +547,8 @@ class EditorSearchController(
         } else {
             0
         }
-        binding.tvSearchResultCount.text = context.getString(
-            R.string.search_result_position,
-            current,
-            engine.results.size
+        state = state.copy(
+            resultText = context.getString(R.string.search_result_position, current, engine.results.size)
         )
     }
 
@@ -576,7 +574,7 @@ class EditorSearchController(
 
     private fun clearSearchInputAfterReplace() {
         clearSearchState()
-        binding.etSearch.text?.clear()
+        state = state.copy(query = "")
     }
 
     private fun clearSearchState() {
@@ -592,9 +590,4 @@ class EditorSearchController(
         listMatcher = null
         searchedEntryCount = 0
     }
-
-    private fun isSearchVisible(): Boolean = binding.searchBar.isVisible
-
-    private fun inputMethodManager(): InputMethodManager =
-        context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
 }

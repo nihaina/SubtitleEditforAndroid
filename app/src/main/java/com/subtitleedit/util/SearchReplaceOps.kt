@@ -1,12 +1,15 @@
 package com.subtitleedit.util
 
 import com.subtitleedit.model.SubtitleEntry
+import java.util.regex.Matcher
 
 object SearchReplaceOps {
     data class TextUpdate(
         val index: Int,
         val newText: String
     )
+
+    data class ReplacementPlan(val updates: List<TextUpdate>, val matchCount: Int)
 
     data class ReplaceAllInTextResult(
         val newContent: String,
@@ -64,22 +67,45 @@ object SearchReplaceOps {
         replacement: String,
         matchCase: Boolean = false,
         wholeWord: Boolean = false
-    ): List<TextUpdate> {
-        if (query.isEmpty()) return emptyList()
+    ): List<TextUpdate> = prepareTextUpdates(texts.asSequence(), query, replacement, matchCase, wholeWord).updates
+
+    /** Reuse one matcher across all rows, scoped to this replacement request. */
+    internal fun prepareTextUpdates(
+        texts: Sequence<String>,
+        query: String,
+        replacement: String,
+        matchCase: Boolean,
+        wholeWord: Boolean
+    ): ReplacementPlan {
+        val regex = SearchTextMatcher.literalRegex(query, matchCase, wholeWord)
+            ?: return ReplacementPlan(emptyList(), 0)
+        val matcher = regex.toPattern().matcher("")
         val updates = mutableListOf<TextUpdate>()
+        var matchCount = 0
         texts.forEachIndexed { index, text ->
-            val updated = replaceTextIfChanged(
-                originalText = text,
-                query = query,
-                replacement = replacement,
-                matchCase = matchCase,
-                wholeWord = wholeWord
-            )
-            if (updated != null) {
-                updates.add(TextUpdate(index, updated))
-            }
+            val result = replaceMatches(text, matcher.reset(text), replacement) ?: return@forEachIndexed
+            matchCount += result.matchCount
+            if (result.newContent != text) updates.add(TextUpdate(index, result.newContent))
         }
-        return updates
+        return ReplacementPlan(updates, matchCount)
+    }
+
+    // Append the replacement as plain text so backslashes and dollar signs stay literal.
+    // Unlike searching, replacing consumes a complete match before looking for the next one.
+    private fun replaceMatches(text: String, matcher: Matcher, replacement: String): ReplaceAllInTextResult? {
+        if (!matcher.find()) return null
+        var count = 0
+        var from = 0
+        val updated = buildString(text.length) {
+            do {
+                append(text, from, matcher.start())
+                append(replacement)
+                from = matcher.end()
+                count++
+            } while (matcher.find())
+            append(text, from, text.length)
+        }
+        return ReplaceAllInTextResult(updated, count)
     }
 
     fun applyEntryUpdates(
@@ -132,8 +158,7 @@ object SearchReplaceOps {
     ): ReplaceAllInTextResult {
         val regex = SearchTextMatcher.literalRegex(query, matchCase, wholeWord)
             ?: return ReplaceAllInTextResult(content, 0)
-        val matchCount = regex.findAll(content).count()
-        val newContent = content.replace(regex, Regex.escapeReplacement(replacement))
-        return ReplaceAllInTextResult(newContent, matchCount)
+        return replaceMatches(content, regex.toPattern().matcher(content), replacement)
+            ?: ReplaceAllInTextResult(content, 0)
     }
 }

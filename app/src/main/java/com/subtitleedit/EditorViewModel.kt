@@ -2,26 +2,28 @@ package com.subtitleedit
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
-import com.subtitleedit.editor.EditorMediaType
-import com.subtitleedit.model.SubtitleEntry
-import com.subtitleedit.editor.EditorSourceTextEdit
 import com.subtitleedit.editor.EditorHistoryDescriptionFormatter
-import com.subtitleedit.util.SubtitleParser
-import com.subtitleedit.util.subtitle.SubtitleDocument
+import com.subtitleedit.editor.EditorMediaType
+import com.subtitleedit.editor.EditorSearchSnapshot
+import com.subtitleedit.editor.EditorSourceTextEdit
+import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.repository.DefaultSubtitleRepository
 import com.subtitleedit.repository.SubtitleRepository
 import com.subtitleedit.usecase.ApplySubtitleEditUseCase
 import com.subtitleedit.usecase.LoadSubtitleDocumentUseCase
 import com.subtitleedit.usecase.SaveSubtitleDocumentUseCase
 import com.subtitleedit.usecase.SyncSourceDocumentUseCase
-import java.io.File
-import java.nio.charset.Charset
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.subtitleedit.util.SubtitleParser
+import com.subtitleedit.util.SubtitleSourceSynchronizer
+import com.subtitleedit.util.subtitle.SubtitleDocument
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
+import java.nio.charset.Charset
 
 internal class EditorViewModel(
     val subtitleRepository: SubtitleRepository = DefaultSubtitleRepository()
@@ -165,9 +167,6 @@ internal class EditorViewModel(
     var previousRequestedOrientation: Int
         get() = uiState.value.previousRequestedOrientation
         set(value) { onEvent(EditorEvent.SetPreviousRequestedOrientation(value)) }
-    var videoViewportInlineIndex: Int
-        get() = uiState.value.videoViewportInlineIndex
-        set(value) { onEvent(EditorEvent.SetVideoViewportInlineIndex(value)) }
     var selectedIndices: Set<Int>
         get() = uiState.value.selectedIndices
         set(value) { onEvent(EditorEvent.SetSelectedIndices(value)) }
@@ -180,6 +179,7 @@ internal class EditorViewModel(
     var selectedAudioStreamIndex: Int?
         get() = uiState.value.selectedAudioStreamIndex
         set(value) { onEvent(EditorEvent.SetSelectedAudioStreamIndex(value)) }
+    var savedSearch: EditorSearchSnapshot? = null
     val saveCoordinator = EditorSaveCoordinator()
     private val editHistory = EditorEditHistory()
     private val editHistoryController = EditorHistoryController(editHistory)
@@ -187,7 +187,7 @@ internal class EditorViewModel(
     private val saveSubtitleDocument = SaveSubtitleDocumentUseCase(subtitleRepository)
     private val applySubtitleEdit = ApplySubtitleEditUseCase()
     private val syncSourceDocument = SyncSourceDocumentUseCase()
-    private val editSession = EditorEditSession(documentState, ::recordCommittedListEdit)
+    private val editSession = EditorEditSession(documentState, editHistory)
     private val formatEditSession = EditorFormatEditSession(documentState, recordHistory = { history ->
         recordListHistory(
             history.before, history.after, history.description, history.beforeSource, history.afterSource,
@@ -369,6 +369,23 @@ internal class EditorViewModel(
         if (sourceMode && sourceText != null) documentState.sourceHistoryTextSnapshot = sourceText
     }
 
+    /** A selection callback only changes row IDs. The text, row baseline and dirty flag stay intact. */
+    fun recordSelection(selectedIds: Set<Long>) {
+        if (isSourceViewMode || !historyBaselineInitialized) return
+        val before = historySelectionSnapshot
+        if (before == selectedIds) return
+        val selected = selectedIds - before
+        val deselected = before - selectedIds
+        val difference = EditorEditHistory.ListDifference(
+            emptyList(), emptyList(), emptyList(), selected.toList(), deselected.toList(), false
+        )
+        editHistory.record(EditorEditHistory.Operation.ListChange(
+            selected = selected, deselected = deselected,
+            description = EditorHistoryDescriptionFormatter.describeListStateChange(difference)
+        ))
+        historySelectionSnapshot = selectedIds.toSet()
+    }
+
     fun recordListHistory(
         before: EditorEditHistory.ListState,
         after: EditorEditHistory.ListState,
@@ -423,7 +440,7 @@ internal class EditorViewModel(
             val old = previous[index]
             if (EditorEditHistory.hasEditableDifference(old, entry)) {
                 if (snapshot == null) snapshot = previous.toMutableList()
-                snapshot!![index] = entry.copy()
+                snapshot[index] = entry.copy()
             }
         }
         return snapshot ?: previous
@@ -463,7 +480,12 @@ internal class EditorViewModel(
     }
 
     /** Installs an already parsed document; parsing may run on a worker without mutating state. */
-    fun loadPreparedSubtitleContent(content: String, document: SubtitleDocument): SubtitleDocument {
+    fun loadPreparedSubtitleContent(
+        content: String,
+        document: SubtitleDocument,
+        srtIndex: SubtitleSourceSynchronizer.SrtIndex? = null
+    ): SubtitleDocument {
+        editSession.installIndex(srtIndex)
         timingDragSession.discardAll()
         documentState.replaceDocument(document)
         documentState.originalFileContent = content
@@ -664,8 +686,6 @@ internal class EditorViewModel(
                 }
             is EditorEvent.SetPreviousRequestedOrientation ->
                 updateUiState { copy(previousRequestedOrientation = event.value) }
-            is EditorEvent.SetVideoViewportInlineIndex ->
-                updateUiState { copy(videoViewportInlineIndex = event.value) }
             is EditorEvent.SetSelectedIndices -> updateUiState { copy(selectedIndices = event.value) }
             is EditorEvent.SetPlaybackPositionMs ->
                 updateUiState { copy(playbackPositionMs = event.value) }

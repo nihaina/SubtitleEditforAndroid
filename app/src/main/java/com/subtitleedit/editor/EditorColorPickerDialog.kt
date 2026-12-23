@@ -1,338 +1,191 @@
 package com.subtitleedit.editor
 
 import android.app.Activity
-import android.app.AlertDialog
-import android.content.Context
 import android.graphics.Color
-import android.graphics.Rect
-import android.text.Editable
-import android.text.InputFilter
-import android.text.InputType
-import android.text.TextWatcher
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
-import android.view.ViewTreeObserver
-import android.view.WindowManager
-import android.view.inputmethod.EditorInfo
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.subtitleedit.editor.ui.documentDialog
+import com.subtitleedit.editor.ui.EditorWindow
+import com.subtitleedit.editor.ui.EditorWindowButtons
 import com.subtitleedit.util.SubtitleColorOps
 import kotlin.math.roundToInt
 
-internal class EditorColorPickerDialog(private val context: Context) {
-    fun show(
-        initialColor: Int,
-        recentColors: List<Int>,
-        windowType: Int? = null,
-        title: CharSequence? = null,
-        onConfirm: (Int) -> Unit,
-    ): AlertDialog {
-        var selectedColor = initialColor
-        val hsv = FloatArray(3)
-        Color.colorToHSV(initialColor, hsv)
-        var updatingControls = false
-        var dialogShown = false
-        lateinit var dialog: AlertDialog
-        val wheel = ColorWheelView(context)
-        val preview = ColorPreviewView(context).apply { contentDescription = "当前颜色" }
-        val valueSlider = ColorGradientSliderView(context).apply { contentDescription = "明度" }
-        val channelSliders = List(4) { index ->
-            ColorGradientSliderView(context).apply { contentDescription = CHANNEL_NAMES[index] }
-        }
-        val channelInputs = List(4) { index ->
-            colorInput(CHANNEL_NAMES[index]).apply {
-                inputType = InputType.TYPE_CLASS_NUMBER
-                filters = arrayOf(InputFilter.LengthFilter(3))
+/** Compose owns the form and its validation. The drawing controls retain their gestures and keyboard handling. */
+internal class EditorColorPickerDialog(private val activity: Activity) {
+    fun show(initialColor: Int, recentColors: List<Int>, onConfirm: (Int) -> Unit) =
+        activity.documentDialog { dialog ->
+            val state = remember { ColorInput(initialColor) }
+            EditorWindow("选择颜色", dialog::dismiss, 640.dp, actions = {
+                EditorWindowButtons(dialog::dismiss, {
+                    dialog.dismiss()
+                    onConfirm(state.color)
+                }, state.valid)
+            }) {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val wide = maxWidth >= 500.dp
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        if (wide) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Wheel(state, Modifier.width(224.dp))
+                                Channels(state, Modifier.weight(1f))
+                            }
+                        } else {
+                            Wheel(state, Modifier.fillMaxWidth())
+                            Channels(state, Modifier.fillMaxWidth())
+                        }
+                        val columns = if (wide) 8 else 4
+                        recentColors.take(8).chunked(columns).forEach { colors ->
+                            Row {
+                                colors.forEach { argb ->
+                                    ColorSample(argb, "#${SubtitleColorOps.toArgbHex(argb)}",
+                                        Modifier.weight(1f).height(48.dp).clickable(role = Role.Button) { state.select(argb) })
+                                }
+                                repeat(columns - colors.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+                }
             }
         }
-        val hexInput = colorInput("HEX").apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or
-                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            filters = arrayOf(InputFilter.LengthFilter(9))
-        }
 
-        fun inputIsValid(): Boolean = channelInputs.all { parseChannel(it.text.toString()) != null } &&
-            SubtitleColorOps.parseArgb(hexInput.text.toString()) != null
-
-        fun refreshValidity() {
-            channelInputs.forEach { input ->
-                input.error = if (parseChannel(input.text.toString()) == null) "0-255" else null
+    @Composable
+    private fun Wheel(state: ColorInput, modifier: Modifier) {
+        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+            AndroidView(
+                factory = { ColorWheelView(it).apply { onColorSelected = state::wheel } },
+                modifier = Modifier.size(184.dp),
+                update = { it.setHsv(state.hue, state.saturation, state.brightness) }
+            )
+            ColorSample(state.color, "当前颜色", Modifier.fillMaxWidth().height(40.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("V", Modifier.width(24.dp))
+                AndroidView(
+                    factory = { ColorGradientSliderView(it).apply {
+                        contentDescription = "明度"
+                        onValueChanged = state::value
+                    } },
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    update = {
+                        it.setGradient(Color.BLACK, state.hsv(1f), state.brightness, state.hsv(state.brightness))
+                    }
+                )
             }
-            hexInput.error = if (SubtitleColorOps.parseArgb(hexInput.text.toString()) == null) "HEX" else null
-            if (dialogShown) dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = inputIsValid()
         }
+    }
 
-        fun refreshControls(source: EditText? = null) {
-            updatingControls = true
-            try {
-                val channels = channelsOf(selectedColor)
-                channels.forEachIndexed { index, channel ->
-                    if (channelInputs[index] !== source) setInputText(channelInputs[index], channel.toString())
-                    channelSliders[index].setGradient(
-                        replaceChannel(selectedColor, index, 0),
-                        replaceChannel(selectedColor, index, 255),
-                        channel / 255f,
-                        selectedColor
+    @Composable
+    private fun Channels(state: ColorInput, modifier: Modifier) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf("R", "G", "B", "A").forEachIndexed { index, label ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, Modifier.width(24.dp))
+                    AndroidView(
+                        factory = { ColorGradientSliderView(it).apply {
+                            contentDescription = label
+                            onValueChanged = { fraction -> state.select(state.withChannel(index, (fraction * 255).roundToInt())) }
+                        } },
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        update = {
+                            it.setGradient(state.withChannel(index, 0), state.withChannel(index, 255),
+                                state.channel(index) / 255f, state.color)
+                        }
+                    )
+                    val input = state.inputs[index]
+                    OutlinedTextField(
+                        input, { state.edit(index, it) },
+                        Modifier.width(88.dp).semantics { contentDescription = "$label 数值" },
+                        singleLine = true, isError = input.toIntOrNull()?.let { it in 0..255 } != true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                     )
                 }
-                if (hexInput !== source) setInputText(hexInput, "#${SubtitleColorOps.toArgbHex(selectedColor)}")
-                wheel.setHsv(hsv[0], hsv[1], hsv[2])
-                valueSlider.setGradient(
-                    Color.BLACK,
-                    Color.HSVToColor(floatArrayOf(hsv[0], hsv[1], 1f)),
-                    hsv[2],
-                    Color.HSVToColor(hsv)
-                )
-                preview.color = selectedColor
-            } finally {
-                updatingControls = false
             }
-            refreshValidity()
-        }
-
-        fun selectColor(color: Int, source: EditText? = null, deriveHsv: Boolean = true) {
-            selectedColor = color
-            if (deriveHsv) {
-                val next = FloatArray(3)
-                Color.colorToHSV(color, next)
-                // Black has no hue or saturation; keep the wheel's last chosen position.
-                if (next[2] > 0f && next[1] > 0f) {
-                    hsv[0] = next[0]
-                }
-                if (next[2] > 0f) {
-                    hsv[1] = next[1]
-                }
-                hsv[2] = next[2]
-            }
-            refreshControls(source)
-        }
-
-        wheel.onColorSelected = { hue, saturation ->
-            hsv[0] = hue
-            hsv[1] = saturation
-            if (hsv[2] == 0f) hsv[2] = 1f
-            selectColor(Color.HSVToColor(Color.alpha(selectedColor), hsv), deriveHsv = false)
-        }
-        valueSlider.onValueChanged = { value ->
-            hsv[2] = value
-            selectColor(Color.HSVToColor(Color.alpha(selectedColor), hsv), deriveHsv = false)
-        }
-        channelSliders.forEachIndexed { index, slider ->
-            slider.onValueChanged = { value ->
-                selectColor(replaceChannel(selectedColor, index, (value * 255f).roundToInt()))
-            }
-        }
-        channelInputs.forEachIndexed { index, input ->
-            input.addTextChangedListener(afterTextChanged {
-                if (!updatingControls) {
-                    val value = parseChannel(input.text.toString())
-                    if (value == null) refreshValidity()
-                    else selectColor(replaceChannel(selectedColor, index, value), source = input)
-                }
-            })
-        }
-        hexInput.addTextChangedListener(afterTextChanged {
-            if (!updatingControls) {
-                val color = SubtitleColorOps.parseArgb(hexInput.text.toString())
-                if (color == null) refreshValidity() else selectColor(color, source = hexInput)
-            }
-        })
-
-        val visibleFrame = Rect()
-        (context as? Activity)?.window?.decorView?.getWindowVisibleDisplayFrame(visibleFrame)
-        val availableWidth = visibleFrame.width().takeIf { it > 0 } ?: context.resources.displayMetrics.widthPixels
-        val dialogWidth = minOf((availableWidth - dp(16)).coerceAtLeast(dp(120)), dp(640))
-        val wide = dialogWidth - dp(48) >= dp(500)
-        val wheelSize = minOf(dp(208), dialogWidth - dp(64)).coerceAtLeast(dp(48))
-        val root = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(4), dp(12), dp(4))
-        }
-        val main = LinearLayout(context).apply {
-            orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-            gravity = Gravity.TOP
-        }
-        val wheelColumn = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            addView(wheel, LinearLayout.LayoutParams(wheelSize, wheelSize))
-            addView(preview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)))
-            addView(sliderRow("V", valueSlider), LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ))
-        }
-        val inputsColumn = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            channelSliders.forEachIndexed { index, slider ->
-                addView(sliderRow(CHANNEL_NAMES[index], slider, channelInputs[index]), LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ))
-            }
-            val hexRow = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                addView(label("HEX"), LinearLayout.LayoutParams(dp(40), ViewGroup.LayoutParams.WRAP_CONTENT))
-                addView(hexInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            }
-            addView(hexRow)
-        }
-        main.addView(wheelColumn, if (wide) {
-            LinearLayout.LayoutParams(dp(224), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(12) }
-        } else {
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        })
-        main.addView(inputsColumn, if (wide) {
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        } else {
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        })
-        root.addView(main)
-        val swatchesPerRow = if (wide) 8 else 4
-        recentColors.take(8).chunked(swatchesPerRow).forEach { rowColors ->
-            val row = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                rowColors.forEach { color ->
-                    addView(ColorPreviewView(context).apply {
-                        this.color = color
-                        contentDescription = "#${SubtitleColorOps.toArgbHex(color)}"
-                        isClickable = true
-                        isFocusable = true
-                        setOnClickListener { selectColor(color) }
-                    }, LinearLayout.LayoutParams(0, dp(48), 1f))
-                }
-                repeat(swatchesPerRow - rowColors.size) {
-                    addView(View(context), LinearLayout.LayoutParams(0, dp(48), 1f))
-                }
-            }
-            root.addView(row, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ))
-        }
-        val scroll = BoundedScrollView(context).apply {
-            isFillViewport = false
-            addView(root, ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ))
-        }
-        dialog = AlertDialog.Builder(context)
-            .setTitle(title ?: "选择颜色")
-            .setView(scroll)
-            .setPositiveButton("确定", null)
-            .setNegativeButton("取消", null)
-            .create()
-        windowType?.let { dialog.window?.setType(it) }
-        dialog.setOnShowListener {
-            dialogShown = true
-            dialog.window?.apply {
-                setLayout(dialogWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
-                setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
-                    WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
-            }
-            refreshControls()
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                if (inputIsValid()) {
-                    onConfirm(selectedColor)
-                    dialog.dismiss()
-                }
-            }
-        }
-        dialog.show()
-        val decor = dialog.window?.decorView
-        if (decor != null) {
-            val boundsListener = ViewTreeObserver.OnGlobalLayoutListener {
-                val frame = Rect()
-                decor.getWindowVisibleDisplayFrame(frame)
-                if (frame.height() > 0 && scroll.height > 0) {
-                    val chromeHeight = decor.height - scroll.height
-                    scroll.maximumHeight = (frame.height() - chromeHeight - dp(16)).coerceAtLeast(dp(48))
-                }
-            }
-            decor.viewTreeObserver.addOnGlobalLayoutListener(boundsListener)
-            dialog.setOnDismissListener {
-                if (decor.viewTreeObserver.isAlive) decor.viewTreeObserver.removeOnGlobalLayoutListener(boundsListener)
-            }
-        }
-        return dialog
-    }
-
-    private fun sliderRow(labelText: String, slider: ColorGradientSliderView, input: EditText? = null): LinearLayout =
-        LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(48)
-            addView(label(labelText), LinearLayout.LayoutParams(dp(24), ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(slider, LinearLayout.LayoutParams(0, dp(48), 1f))
-            if (input != null) addView(input, LinearLayout.LayoutParams(
-                maxOf(dp(56), input.paint.measureText("255").roundToInt() + input.paddingLeft + input.paddingRight + dp(8)),
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ))
-        }
-
-    private fun label(text: String): TextView = TextView(context).apply {
-        this.text = text
-        textSize = 15f
-        gravity = Gravity.CENTER_VERTICAL
-    }
-
-    private fun colorInput(description: String): EditText = EditText(context).apply {
-        contentDescription = description
-        textSize = 15f
-        isSingleLine = true
-        minimumHeight = dp(48)
-        setPadding(dp(4), 0, dp(4), 0)
-        imeOptions = EditorInfo.IME_ACTION_DONE
-        setSelectAllOnFocus(true)
-    }
-
-    private fun setInputText(input: EditText, text: String) {
-        if (input.text.toString() == text) return
-        val selection = input.selectionStart.coerceAtLeast(0)
-        input.setText(text)
-        if (input.hasFocus()) input.setSelection(selection.coerceAtMost(text.length))
-    }
-
-    private fun afterTextChanged(action: () -> Unit) = object : TextWatcher {
-        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-        override fun afterTextChanged(s: Editable?) = action()
-    }
-
-    private fun dp(value: Int) = (value * context.resources.displayMetrics.density + 0.5f).toInt()
-
-    private class BoundedScrollView(context: Context) : ScrollView(context) {
-        var maximumHeight = context.resources.displayMetrics.heightPixels
-            set(value) {
-                if (field != value) {
-                    field = value
-                    requestLayout()
-                }
-            }
-
-        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            val mode = MeasureSpec.getMode(heightMeasureSpec)
-            val parentHeight = if (mode == MeasureSpec.UNSPECIFIED) maximumHeight
-                else MeasureSpec.getSize(heightMeasureSpec)
-            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(
-                minOf(parentHeight, maximumHeight), MeasureSpec.AT_MOST
-            ))
+            OutlinedTextField(
+                state.hex, state::editHex, Modifier.fillMaxWidth(),
+                label = { Text("HEX") }, isError = SubtitleColorOps.parseArgb(state.hex) == null,
+                singleLine = true, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters)
+            )
         }
     }
 
-    private companion object {
-        val CHANNEL_NAMES = listOf("R", "G", "B", "A")
+    private class ColorInput(initial: Int) {
+        var color by mutableIntStateOf(initial)
+            private set
+        var hue by mutableFloatStateOf(0f)
+        var saturation by mutableFloatStateOf(0f)
+        var brightness by mutableFloatStateOf(1f)
+        var hex by mutableStateOf("")
+        val inputs = mutableStateListOf("", "", "", "")
+        val valid get() = inputs.all { it.toIntOrNull()?.let { n -> n in 0..255 } == true } &&
+            SubtitleColorOps.parseArgb(hex) != null
 
-        fun channelsOf(color: Int) = intArrayOf(Color.red(color), Color.green(color), Color.blue(color), Color.alpha(color))
+        init { select(initial) }
 
-        fun replaceChannel(color: Int, index: Int, value: Int): Int {
-            val channels = channelsOf(color)
-            channels[index] = value.coerceIn(0, 255)
-            return Color.argb(channels[3], channels[0], channels[1], channels[2])
+        private fun shift(index: Int) = (2 - index + 4) % 4 * 8
+        fun channel(index: Int) = color ushr shift(index) and 255
+        fun withChannel(index: Int, value: Int): Int {
+            val bit = shift(index)
+            return (color and (255 shl bit).inv()) or (value.coerceIn(0, 255) shl bit)
         }
 
-        fun parseChannel(text: String): Int? = text.toIntOrNull()?.takeIf { it in 0..255 }
+        fun edit(index: Int, input: String) {
+            if (input.length > 3 || !input.all(Char::isDigit)) return
+            inputs[index] = input
+            val channel = input.toIntOrNull()?.takeIf { it in 0..255 } ?: return
+            select(withChannel(index, channel), index)
+        }
 
+        fun editHex(input: String) {
+            if (input.length > 9) return
+            hex = input
+            SubtitleColorOps.parseArgb(input)?.let { select(it, preserveHex = true) }
+        }
+
+        fun hsv(value: Float) = Color.HSVToColor(floatArrayOf(hue, saturation, value))
+
+        fun wheel(h: Float, s: Float) {
+            hue = h
+            saturation = s
+            value(brightness.takeIf { it > 0f } ?: 1f)
+        }
+
+        fun value(v: Float) {
+            brightness = v
+            select(Color.HSVToColor(Color.alpha(color), floatArrayOf(hue, saturation, v)), derive = false)
+        }
+
+        fun select(argb: Int, preserve: Int = -1, preserveHex: Boolean = false, derive: Boolean = true) {
+            color = argb
+            if (derive) {
+                val hsv = FloatArray(3)
+                Color.colorToHSV(argb, hsv)
+                // Keep the wheel position while dimming a colour to black.
+                if (hsv[2] > 0f && hsv[1] > 0f) hue = hsv[0]
+                if (hsv[2] > 0f) saturation = hsv[1]
+                brightness = hsv[2]
+            }
+            for (index in inputs.indices) if (index != preserve) inputs[index] = channel(index).toString()
+            if (!preserveHex) hex = "#${SubtitleColorOps.toArgbHex(color)}"
+        }
     }
+}
+
+@Composable
+internal fun ColorSample(argb: Int, label: String, modifier: Modifier) {
+    AndroidView(
+        factory = { ColorPreviewView(it) },
+        modifier = modifier.semantics { contentDescription = label },
+        update = { it.color = argb }
+    )
 }

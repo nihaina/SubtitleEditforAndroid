@@ -26,6 +26,18 @@ class EditorHistoryDescriptionFormatterTest {
     }
 
     @Test
+    fun sharedMultilinePrefixAdvancesThePhysicalHistoryLine() {
+        val before = "a\r\nb\nc\rd\u2028old"
+        val after = before.replace("old", "new")
+        val edit = EditorSourceTextEdit.fromRanges(
+            before, after, 0, before.length, 0, after.length, 0
+        )
+        assertEquals(4, edit.lineNumber)
+        assertEquals("old", edit.deletedText)
+        assertEquals(before, edit.applyTo(after, undo = true))
+    }
+
+    @Test
     fun largeListChangeKeepsHistoryDescriptionBounded() {
         val deleted = (0 until 2_000).map { index ->
             SubtitleEntry(index = index + 1, text = "x".repeat(1_000))

@@ -1,23 +1,20 @@
 package com.subtitleedit.editor
 
-import android.graphics.Color
 import android.media.MediaMetadataRetriever
-import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.TextView
-import androidx.coordinatorlayout.widget.CoordinatorLayout
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.view.doOnLayout
 import com.subtitleedit.EditorCoordinatePreview
 import com.subtitleedit.EditorViewModel
-import com.subtitleedit.databinding.ActivityEditorBinding
 import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.util.SubtitleCoordinate
 
 /** 坐标只作用于视频预览，回到对齐弹窗并确认后才修改字幕。 */
 internal class EditorCoordinatePickerController(
-    private val binding: ActivityEditorBinding,
+    private val viewport: FrameLayout,
     private val stateModel: EditorViewModel,
     private val playbackController: EditorPlaybackController,
     private val subtitlePreviewController: EditorSubtitlePreviewController,
@@ -35,15 +32,13 @@ internal class EditorCoordinatePickerController(
         val mixed: Boolean,
         val fullscreen: Boolean,
         val playing: Boolean,
-        val overlayVisibility: Int,
-        val overlayAlpha: Float,
+        val controlsVisible: Boolean
     )
 
     private var session: Session? = null
-    private var pickerView: EditorCoordinatePickerView? = null
-    private var bottomBar: LinearLayout? = null
-    private val context get() = binding.root.context
-    private fun menuDp(value: Int) = (value * context.resources.displayMetrics.density + 0.5f).toInt()
+    private var pickerView: EditorCoordinatePickerView? by mutableStateOf(null)
+    val active get() = pickerView != null
+    private val context get() = viewport.context
 
     fun begin(
         positions: Set<Int>,
@@ -62,7 +57,7 @@ internal class EditorCoordinatePickerController(
             EditorCoordinatePreview(stateModel.subtitleEntries, stateModel.currentFormat, positions, stateModel.document.value),
             initialAlignment, initialCoordinate, initialCoordinateEnabled,
             stateModel.isVideoMixed, stateModel.isVideoFullscreen, playbackController.isCurrentlyPlaying,
-            binding.videoControlsOverlay.visibility, binding.videoControlsOverlay.alpha,
+            playbackController.videoControlsVisible,
         )
         session = current
         fullscreen()?.let { video ->
@@ -75,15 +70,11 @@ internal class EditorCoordinatePickerController(
 
     private fun attachWhenReady(current: Session) {
         if (session !== current) return
-        val viewport = binding.videoViewportContainer
         if (viewport.width <= 0 || viewport.height <= 0) {
-            viewport.post { attachWhenReady(current) }
+            viewport.doOnLayout { if (it.width > 0 && it.height > 0) attachWhenReady(current) }
             return
         }
         playbackController.pauseForLifecycle()
-        binding.videoControlsOverlay.animate().cancel()
-        binding.videoControlsOverlay.alpha = 0f
-        binding.videoControlsOverlay.visibility = View.GONE
 
         val picker = EditorCoordinatePickerView(
             context = context,
@@ -100,12 +91,6 @@ internal class EditorCoordinatePickerController(
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         )
-        bottomBar = createCoordinatePickerBottomBar()
-        val params = CoordinatorLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            menuDp(56)
-        ).apply { gravity = Gravity.BOTTOM }
-        binding.editorRoot.addView(bottomBar, params)
         updateCoordinatePickerPreview(current.coordinate)
     }
 
@@ -133,27 +118,6 @@ internal class EditorCoordinatePickerController(
         } finally {
             runCatching { retriever.release() }
         }
-    }
-
-    private fun createCoordinatePickerBottomBar(): LinearLayout = LinearLayout(context).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(menuDp(16), menuDp(6), menuDp(16), menuDp(6))
-        setBackgroundColor(Color.argb(230, 20, 20, 20))
-        elevation = menuDp(4).toFloat()
-        addView(TextView(context).apply {
-            text = "拖动绿色十字调整字幕位置"
-            textSize = 14f
-            setTextColor(Color.WHITE)
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        addView(android.widget.Button(context).apply {
-            text = "取消"
-            setOnClickListener { finishCoordinatePicker(confirm = false) }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, menuDp(48)))
-        addView(android.widget.Button(context).apply {
-            text = "确定"
-            setOnClickListener { finishCoordinatePicker(confirm = true) }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, menuDp(48)))
     }
 
     fun previewEntries(): List<SubtitleEntry>? {
@@ -186,7 +150,7 @@ internal class EditorCoordinatePickerController(
         return true
     }
 
-    private fun finishCoordinatePicker(confirm: Boolean) {
+    fun finishCoordinatePicker(confirm: Boolean) {
         val current = session ?: return
         val picker = pickerView
         val coordinate = if (confirm && picker != null) picker.coordinate() else current.coordinate
@@ -196,9 +160,7 @@ internal class EditorCoordinatePickerController(
         close()
         if (picker != null) {
             scheduleSubtitlePreview()
-            binding.videoControlsOverlay.animate().cancel()
-            binding.videoControlsOverlay.alpha = current.overlayAlpha
-            binding.videoControlsOverlay.visibility = current.overlayVisibility
+            if (!current.controlsVisible) playbackController.hideVideoControls()
             playbackController.resumeAfterTransientOverlay(current.playing)
         }
         if (current.mixed) fullscreen()?.setMixedDisplay(true)
@@ -209,8 +171,6 @@ internal class EditorCoordinatePickerController(
     /** 销毁界面时丢弃待布局请求，避免重新打开弹窗或启动播放。 */
     fun close() {
         session = null
-        bottomBar?.let { (it.parent as? ViewGroup)?.removeView(it) }
-        bottomBar = null
         pickerView?.let { (it.parent as? ViewGroup)?.removeView(it) }
         pickerView = null
     }

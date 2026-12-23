@@ -13,7 +13,6 @@ internal data class EditorUiState(
     val isVideoCollapsed: Boolean = false,
     val isVideoMixed: Boolean = false,
     val previousRequestedOrientation: Int = -1,
-    val videoViewportInlineIndex: Int = 0,
     val selectedIndices: Set<Int> = emptySet(),
     val playbackPositionMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,

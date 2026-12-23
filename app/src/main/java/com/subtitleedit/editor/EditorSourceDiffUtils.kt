@@ -27,6 +27,7 @@ internal object EditorSourceDiffUtils {
         format: SubtitleParser.SubtitleFormat
     ): Pair<Int, Int>? {
         if (deleted.isEmpty() || deleted.size > entries.size) return null
+        var match: Pair<Int, Int>? = null
         for (start in 0..entries.size - deleted.size) {
             val matches = deleted.indices.all { offset ->
                 val current = entries[start + offset]
@@ -39,8 +40,11 @@ internal object EditorSourceDiffUtils {
                 }
                 timingMatches && current.text == removed.text
             }
-            if (matches) return start to deleted.size
+            if (matches) {
+                if (match != null) return null // Same text and time can occur on multiple rows.
+                match = start to deleted.size
+            }
         }
-        return null
+        return match
     }
 }

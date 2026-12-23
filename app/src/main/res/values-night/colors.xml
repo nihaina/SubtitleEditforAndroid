@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="primary">#B0C6FF</color>
+    <color name="editor_index_text">#002D6F</color>
     <color name="primary_dark">#64B5F6</color>
     <color name="primary_container">#00419C</color>
     <color name="on_primary_container">#D9E2FF</color>
