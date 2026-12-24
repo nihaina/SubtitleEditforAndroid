@@ -173,7 +173,29 @@ class EditorMediaComposeTest {
 
     @Test fun collapseAndResumeRetainSpectrogramAndSeekControls() = withMedia(false) { scenario ->
         lateinit var timeline: WaveformTimelineView
-        scenario.onActivity { timeline = surfaces(it).timeline }
+        scenario.await { it.findViewById<RecyclerView>(R.id.rvSubtitles).findViewHolderForAdapterPosition(0) != null }
+        val seek = compose.onNodeWithContentDescription("播放进度").fetchSemanticsNode().boundsInRoot
+        val play = compose.onNodeWithContentDescription(context.getString(R.string.activity_editor_contentdescription_08))
+            .fetchSemanticsNode().boundsInRoot
+        val speed = compose.onNodeWithContentDescription("播放速度").fetchSemanticsNode().boundsInRoot
+        val controlsHeight = seek.height + maxOf(play.height, speed.height)
+        scenario.onActivity { activity ->
+            timeline = surfaces(activity).timeline
+            val list = activity.findViewById<RecyclerView>(R.id.rvSubtitles)
+            val first = list.findViewHolderForAdapterPosition(0)!!.itemView
+            val waveBounds = Rect()
+            val rowBounds = Rect()
+            assertTrue(timeline.getGlobalVisibleRect(waveBounds))
+            assertTrue(first.getGlobalVisibleRect(rowBounds))
+            // The two gutters are measured independently by Compose and RecyclerView.
+            assertEquals(rowBounds.left.toDouble(), waveBounds.left.toDouble(), 1.0)
+            assertEquals(rowBounds.right.toDouble(), waveBounds.right.toDouble(), 1.0)
+            val density = activity.resources.displayMetrics.density
+            assertTrue("Keep the seek target", seek.height >= 28 * density - 1)
+            assertTrue("Keep the play target", play.height >= 32 * density - 1)
+            val gapDp = (rowBounds.top - waveBounds.bottom - controlsHeight) / density
+            assertTrue("Space outside the playback controls was $gapDp dp", gapDp in 0f..14f)
+        }
         clickIcon(R.string.activity_editor_contentdescription_05)
         scenario.await { timeline.getDisplayMode() == WaveformTimelineView.DisplayMode.SPECTROGRAM }
         clickIcon(R.string.activity_editor_contentdescription_02)

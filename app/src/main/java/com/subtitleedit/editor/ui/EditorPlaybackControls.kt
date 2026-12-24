@@ -41,13 +41,17 @@ import com.subtitleedit.editor.EditorVideoFullscreenController
 import com.subtitleedit.ui.components.AppDialog
 import com.subtitleedit.util.TimeUtils
 
+private val AudioSeekHeight = 28.dp
+private val ControlSize = 32.dp
+internal val AudioControlsHeight = AudioSeekHeight + ControlSize
+
 @Composable
 internal fun EditorAudioControls(playback: EditorPlaybackController) {
-    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-        PlaybackSeekBar(playback, Modifier.fillMaxWidth().height(28.dp).padding(horizontal = 2.dp),
+    Column(Modifier.fillMaxWidth()) {
+        PlaybackSeekBar(playback, Modifier.fillMaxWidth().height(AudioSeekHeight),
             MaterialTheme.colorScheme.primary)
         Row(
-            Modifier.fillMaxWidth().padding(top = 2.dp),
+            Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             PlayButton(playback, video = false)
@@ -167,7 +171,7 @@ private fun PlayButton(playback: EditorPlaybackController, video: Boolean) {
 private fun ControlIcon(
     icon: Int, label: Int, color: Color = Color.White, enabled: Boolean = true, onClick: () -> Unit
 ) {
-    Box(Modifier.size(32.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+    Box(Modifier.size(ControlSize).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center) {
         Icon(painterResource(icon), stringResource(label), Modifier.size(22.dp),
             tint = if (enabled) color else color.copy(alpha = .38f))

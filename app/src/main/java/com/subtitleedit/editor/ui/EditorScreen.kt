@@ -43,6 +43,7 @@ internal fun EditorScreen(
     navigateUp: () -> Unit
 ) {
     val session by model.uiState.collectAsStateWithLifecycle()
+    val hasMedia = playback.mediaType.hasPlayableMedia
     val fullscreen = session.isVideoFullscreen && playback.mediaType == EditorMediaType.VIDEO
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box {
@@ -51,7 +52,7 @@ internal fun EditorScreen(
                     EditorTopBar(menu, navigateUp)
                     EditorSearchBar(search)
                 }
-                if (playback.mediaType.hasPlayableMedia) {
+                if (hasMedia) {
                     EditorMediaPanel(
                         surfaces, playback, waveform, video, actions,
                         fullscreen, session.isVideoCollapsed, session.isVideoMixed, coordinatePicker.active
@@ -62,6 +63,7 @@ internal fun EditorScreen(
                     factory = { document },
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     update = {
+                        it.updateListInset(hasMedia)
                         it.importantForAccessibility = if (fullscreen) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                             else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                     }

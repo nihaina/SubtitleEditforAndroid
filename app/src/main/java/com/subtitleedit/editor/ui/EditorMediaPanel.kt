@@ -24,9 +24,10 @@ import com.subtitleedit.R
 import com.subtitleedit.editor.*
 import com.subtitleedit.view.WaveformTimelineView
 
-private val VideoGap = 4.dp
+private val VideoGap = 2.dp
 private val WaveBarHeight = 32.dp
-private val TimelineShape = RoundedCornerShape(4.dp)
+private val WaveCorner = 4.dp
+private val TimelineShape = RoundedCornerShape(bottomStart = WaveCorner, bottomEnd = WaveCorner)
 
 @Composable
 internal fun EditorMediaPanel(
@@ -41,35 +42,38 @@ internal fun EditorMediaPanel(
     picking: Boolean
 ) {
     val isVideo = playback.mediaType == EditorMediaType.VIDEO
-    val margin = if (fullscreen) 0.dp else 8.dp
+    // The 8dp gutter plus 4dp inset aligns the timeline with the subtitle cards.
+    val panel = if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth()
+        .padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 4.dp)
     Surface(
-        Modifier.fillMaxWidth().padding(margin),
-        shape = RoundedCornerShape(margin),
+        modifier = panel,
+        shape = RoundedCornerShape(if (fullscreen) 0.dp else 8.dp),
         color = if (fullscreen) Color.Black else MaterialTheme.colorScheme.surfaceContainerLow,
         shadowElevation = if (fullscreen) 0.dp else 2.dp
     ) {
         // Shrink the graphics first in landscape, split screen and while the IME is open.
         // Leave enough room for the two control rows and at least one editable cue.
-        BoxWithConstraints(Modifier.padding(if (fullscreen) 0.dp else 12.dp)) {
+        BoxWithConstraints(Modifier.padding(if (fullscreen) 0.dp else 4.dp)) {
             val controls = dimensionResource(R.dimen.editor_video_controls_height)
             val videoHeight = when {
                 !isVideo -> 0.dp
                 collapsed -> controls * 2
                 else -> dimensionResource(R.dimen.editor_video_height)
             }
-            val reserved = if (isVideo) VideoGap + WaveBarHeight else 98.dp
+            val reserved = WaveBarHeight + if (isVideo) VideoGap else AudioControlsHeight
             val budget = (maxHeight - reserved - 84.dp).coerceAtLeast(0.dp)
             val viewportHeight = if (!isVideo) 0.dp else {
                 val cap = if (waveform.expanded) budget * 0.5f else budget
                 videoHeight.coerceAtMost(cap.coerceAtLeast(controls * 2))
             }
             val timelineHeight = (budget - viewportHeight).coerceIn(0.dp, 185.dp)
+            val showTimeline = waveform.expanded && timelineHeight > 0.dp
             val videoBounds = if (fullscreen) Modifier.fillMaxSize()
                 else Modifier.fillMaxWidth().height(viewportHeight)
             if (isVideo) {
                 // The same AndroidView stays attached through mixed, inline and fullscreen modes.
                 // Only its bounds change. The waveform and its controls receive touches above it.
-                val bounds = if (mixed && !fullscreen && waveform.expanded && timelineHeight > 0.dp) {
+                val bounds = if (mixed && !fullscreen && showTimeline) {
                     Modifier.fillMaxWidth().offset(y = viewportHeight + VideoGap + WaveBarHeight)
                         .height(timelineHeight).clip(TimelineShape)
                 } else videoBounds
@@ -83,8 +87,8 @@ internal fun EditorMediaPanel(
                     if (!fullscreen) Spacer(Modifier.height(VideoGap))
                 }
                 if (!fullscreen) {
-                    WaveformBar(waveform, actions)
-                    if (waveform.expanded && timelineHeight > 0.dp) {
+                    WaveformBar(waveform, actions, showTimeline)
+                    if (showTimeline) {
                         Box(
                             Modifier.fillMaxWidth().height(timelineHeight).clip(TimelineShape),
                             contentAlignment = Alignment.Center
@@ -107,11 +111,13 @@ internal fun EditorMediaPanel(
 private val WaveColor = Color(0xFFCCCCCC)
 
 @Composable
-private fun WaveformBar(controller: EditorWaveformController, actions: EditorMediaActions) {
+private fun WaveformBar(controller: EditorWaveformController, actions: EditorMediaActions, showTimeline: Boolean) {
+    val shape = if (showTimeline) RoundedCornerShape(topStart = WaveCorner, topEnd = WaveCorner)
+        else RoundedCornerShape(WaveCorner)
     val spectrogram = controller.currentDisplayMode == WaveformTimelineView.DisplayMode.SPECTROGRAM
     val canScale = controller.expanded && !spectrogram
     BoxWithConstraints(
-        Modifier.fillMaxWidth().height(WaveBarHeight).background(colorResource(R.color.waveform_toolbar_bg))
+        Modifier.fillMaxWidth().height(WaveBarHeight).clip(shape).background(colorResource(R.color.waveform_toolbar_bg))
     ) {
         Row(
             Modifier.horizontalScroll(rememberScrollState()).widthIn(min = maxWidth)
