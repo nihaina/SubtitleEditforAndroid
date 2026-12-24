@@ -1,0 +1,204 @@
+package com.subtitleedit
+
+import android.os.Bundle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.subtitleedit.ui.components.AppDialog
+import com.subtitleedit.ui.components.AppOption
+import com.subtitleedit.ui.components.AppToolScaffold
+import com.subtitleedit.ui.components.SectionHeader
+import com.subtitleedit.ui.settings.ChoiceDialog
+import com.subtitleedit.ui.settings.SettingsPageRow
+import com.subtitleedit.ui.settings.SettingsPageSwitchRow
+import com.subtitleedit.ui.settings.settingsGroupItems
+import com.subtitleedit.ui.settings.settingsPageBackground
+import com.subtitleedit.ui.theme.AppSpacing
+import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
+import com.subtitleedit.util.DraftManager
+import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.settings.EditorGeneralSettings
+import com.subtitleedit.util.settings.SaveAsName
+
+class EditorSettingsActivity : AppComposeActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val manager = SettingsManager.getInstance(this)
+        setContent {
+            SubtitleEditComposeTheme {
+                var settings by remember { mutableStateOf(manager.editorGeneral) }
+                EditorSettingsPage(settings, onBack = ::navigateBack) {
+                    manager.editorGeneral = it
+                    if (settings.retentionMinutes != it.retentionMinutes || settings.autoBackup != it.autoBackup) {
+                        DraftManager.scheduleCleanup(this)
+                    }
+                    settings = it
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun EditorSettingsPage(
+    settings: EditorGeneralSettings,
+    onBack: () -> Unit,
+    update: (EditorGeneralSettings) -> Unit
+) {
+    var general by rememberSaveable { mutableStateOf(false) }
+    var dialog by rememberSaveable { mutableStateOf<Int?>(null) }
+    BackHandler(enabled = general) { general = false }
+    val background = settingsPageBackground()
+    val names = listOf(
+        AppOption(SaveAsName.SUBTITLE, stringResource(R.string.editor_name_subtitle)),
+        AppOption(SaveAsName.VIDEO, stringResource(R.string.editor_name_video)),
+        AppOption(SaveAsName.TIME, stringResource(R.string.editor_name_time))
+    )
+    AppToolScaffold(
+        title = stringResource(if (general) R.string.editor_general else R.string.editor_settings),
+        onBack = { if (general) general = false else onBack() },
+        scrollable = false,
+        contentPadding = PaddingValues(0.dp),
+        contentBackground = background,
+        topBarContainerColor = background,
+        topBarScrolledContainerColor = background
+    ) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(AppSpacing.Page)) {
+            if (!general) {
+                settingsGroupItems("categories", 1, true) {
+                    SettingsPageRow(true, stringResource(R.string.editor_general), R.drawable.ic_settings) {
+                        general = true
+                    }
+                }
+                return@LazyColumn
+            }
+            item { SectionHeader(stringResource(R.string.editor_editing), Modifier.padding(bottom = AppSpacing.CardGap)) }
+            settingsGroupItems("editing", 6, true) { index ->
+                when (index) {
+                    0 -> SettingsPageRow(true, stringResource(R.string.editor_new_duration),
+                        value = settings.newDurationMs.toString()) { dialog = R.string.editor_new_duration }
+                    1 -> SettingsPageRow(true, stringResource(R.string.editor_insert_duration),
+                        value = settings.insertDurationMs.toString()) { dialog = R.string.editor_insert_duration }
+                    2 -> SettingsPageSwitchRow(true, stringResource(R.string.editor_trim_neighbors),
+                        checked = settings.trimNeighbors) { update(settings.copy(trimNeighbors = it)) }
+                    3 -> SettingsPageSwitchRow(true, stringResource(R.string.editor_confirm_delete),
+                        checked = settings.confirmDelete) { update(settings.copy(confirmDelete = it)) }
+                    4 -> SettingsPageSwitchRow(true, stringResource(R.string.editor_remove_blanks),
+                        checked = settings.removeBlanks) { update(settings.copy(removeBlanks = it)) }
+                    5 -> SettingsPageSwitchRow(true, stringResource(R.string.editor_auto_open_video),
+                        stringResource(R.string.editor_auto_open_video_hint), settings.autoOpenVideo) {
+                        update(settings.copy(autoOpenVideo = it))
+                    }
+                }
+            }
+            item { SectionHeader(stringResource(R.string.activity_settings_text_09),
+                Modifier.padding(top = 20.dp, bottom = AppSpacing.CardGap)) }
+            settingsGroupItems("playback", 3, true) { index ->
+                when (index) {
+                    0 -> SettingsPageSwitchRow(true, stringResource(R.string.activity_settings_text_10),
+                        stringResource(R.string.activity_settings_text_11), settings.loopSelected) {
+                        update(settings.copy(loopSelected = it))
+                    }
+                    1 -> SettingsPageSwitchRow(true, stringResource(R.string.activity_settings_text_19),
+                        stringResource(R.string.activity_settings_text_20), settings.selectPlaying) {
+                        update(settings.copy(selectPlaying = it))
+                    }
+                    2 -> SettingsPageSwitchRow(true, stringResource(R.string.settings_hardware_decoding),
+                        checked = settings.hardwareDecoding) { update(settings.copy(hardwareDecoding = it)) }
+                }
+            }
+            item { SectionHeader(stringResource(R.string.editor_saving),
+                Modifier.padding(top = 20.dp, bottom = AppSpacing.CardGap)) }
+            settingsGroupItems("saving", if (settings.autoBackup) 5 else 3, true) { index ->
+                when (index) {
+                    0 -> SettingsPageRow(true, stringResource(R.string.editor_save_as_name),
+                        value = names.first { it.id == settings.saveAsName }.label) { dialog = R.string.editor_save_as_name }
+                    1 -> SettingsPageSwitchRow(true, stringResource(R.string.editor_auto_save),
+                        stringResource(R.string.editor_auto_save_description), settings.autoSave) {
+                        update(settings.copy(autoSave = it))
+                    }
+                    2 -> SettingsPageSwitchRow(true, stringResource(R.string.editor_auto_backup),
+                        checked = settings.autoBackup) { update(settings.copy(autoBackup = it)) }
+                    3 -> SettingsPageRow(true, stringResource(R.string.editor_backup_interval),
+                        value = settings.backupIntervalMinutes.toString()) { dialog = R.string.editor_backup_interval }
+                    4 -> SettingsPageRow(true, stringResource(R.string.editor_backup_retention),
+                        value = if (settings.retentionMinutes == 0) stringResource(R.string.editor_backup_keep)
+                            else settings.retentionMinutes.toString()) { dialog = R.string.editor_backup_retention }
+                }
+            }
+        }
+    }
+    val field = dialog ?: return
+    if (field == R.string.editor_save_as_name) {
+        ChoiceDialog(stringResource(field), names, settings.saveAsName, true, onDismiss = { dialog = null }) {
+            update(settings.copy(saveAsName = it))
+            dialog = null
+        }
+    } else {
+        val value = when (field) {
+            R.string.editor_new_duration -> settings.newDurationMs
+            R.string.editor_insert_duration -> settings.insertDurationMs
+            R.string.editor_backup_interval -> settings.backupIntervalMinutes
+            else -> settings.retentionMinutes
+        }
+        EditorNumberDialog(field, value, onDismiss = { dialog = null }) {
+            update(when (field) {
+                R.string.editor_new_duration -> settings.copy(newDurationMs = it)
+                R.string.editor_insert_duration -> settings.copy(insertDurationMs = it)
+                R.string.editor_backup_interval -> settings.copy(backupIntervalMinutes = it)
+                else -> settings.copy(retentionMinutes = it)
+            })
+            dialog = null
+        }
+    }
+}
+
+@Composable
+private fun EditorNumberDialog(field: Int, initial: Int, onDismiss: () -> Unit, onSave: (Int) -> Unit) {
+    var text by rememberSaveable(field) { mutableStateOf(initial.toString()) }
+    val allowZero = field == R.string.editor_backup_retention
+    val number = text.toIntOrNull()?.takeIf { it > 0 || (allowZero && it == 0) }
+    AppDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(field)) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                isError = number == null,
+                supportingText = {
+                    if (number == null) Text(stringResource(if (allowZero) R.string.editor_nonnegative_number
+                        else R.string.editor_positive_number))
+                    else if (allowZero) Text(stringResource(R.string.editor_backup_retention_hint))
+                }
+            )
+        },
+        confirmButton = {
+            TextButton(enabled = number != null, onClick = { number?.let(onSave) }) {
+                Text(stringResource(R.string.confirm))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } }
+    )
+}

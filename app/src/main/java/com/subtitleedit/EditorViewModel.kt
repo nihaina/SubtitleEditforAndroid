@@ -230,19 +230,22 @@ internal class EditorViewModel(
         )
     }
 
-    fun beginWaveformDrag(key: Long, stableId: Long, selectedIds: Set<Long>): Boolean =
-        !isSourceViewTransitioning && timingDragSession.begin(key, stableId, isSourceViewMode, selectedIds)
+    val waveformDragging get() = timingDragSession.dragging
+
+    fun beginWaveformDrag(key: Long, stableId: Long, selectedIds: Set<Long>, trimNeighbors: Boolean = false): Boolean =
+        !isSourceViewTransitioning && timingDragSession.begin(key, stableId, isSourceViewMode, selectedIds, trimNeighbors)
 
     fun waveformDrag(key: Long): EditorTimingDrag? = timingDragSession.current(key)
 
     fun isCurrentWaveformDrag(drag: EditorTimingDrag): Boolean =
         drag.sourceMode == isSourceViewMode && timingDragSession.isCurrent(drag)
 
-    fun updateWaveformDrag(key: Long, range: EditorTimingRange): EditorEntryChange? = timingDragSession.update(key, range)
+    fun updateWaveformDrag(key: Long, range: EditorTimingRange, desiredMoveStart: Long? = null): EditorEntryChange? =
+        timingDragSession.update(key, range, desiredMoveStart)
 
     fun finishWaveformDrag(key: Long, selectedIds: Set<Long>): EditorTimingDragEnd? =
         timingDragSession.finish(key, selectedIds)?.also { ended ->
-            ended.change?.let { publishChangedDocument(setOf(it.position)) }
+            ended.change?.let { publishChangedDocument(ended.drag.affectedPositions.toSet()) }
         }
 
     fun applyWaveformSource(drag: EditorTimingDrag, base: String, source: String, final: Boolean): Boolean {

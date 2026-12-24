@@ -4,6 +4,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.subtitleedit.editor.EditorMediaType
 import com.subtitleedit.util.FileUtils
+import com.subtitleedit.util.SettingsManager
 import java.io.File
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
@@ -34,9 +35,10 @@ internal class MediaOpenController(
 }
 
 internal suspend fun AppCompatActivity.chooseMatchingFile(file: File, type: EditorMediaType): File? {
+    val includeVideo = !type.hasPlayableMedia && SettingsManager.getInstance(this).editorGeneral.autoOpenVideo
     val matches = withContext(Dispatchers.IO) {
         if (type.hasPlayableMedia) FileUtils.getPossibleSubtitleFiles(file)
-        else FileUtils.getPossibleMediaFiles(file)
+        else FileUtils.getPossibleMediaFiles(file, includeVideo = includeVideo)
     }
     if (matches.size <= 1) return matches.firstOrNull()
 
@@ -53,7 +55,11 @@ internal suspend fun AppCompatActivity.chooseMatchingFile(file: File, type: Edit
             MatchingFilePickerDialog(
                 sourceLabel = sourceLabel,
                 sourceFileName = file.name,
-                targetLabel = if (type.hasPlayableMedia) "字幕" else "音视频",
+                targetLabel = when {
+                    type.hasPlayableMedia -> "字幕"
+                    includeVideo -> "音视频"
+                    else -> "音频"
+                },
                 fileNames = fileNames,
                 onDismiss = { continuation.cancel() },
                 onSelect = { which ->

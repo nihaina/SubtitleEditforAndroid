@@ -272,6 +272,45 @@ class EditorTimingDragSessionTest {
         assertNull(model.peekUndo())
     }
 
+    @Test fun movingIntoNeighborTrimsItAndUndoRestoresBothTimings() {
+        val model = loaded()
+        val first = model.subtitleEntries.first()
+        val original = EditorTimingRange.of(first)
+        assertTrue(model.beginWaveformDrag(22L, first.stableId, emptySet(), trimNeighbors = true))
+        model.updateWaveformDrag(22L, original, desiredMoveStart = 2_500L)
+        assertEquals(3_500L, model.subtitleEntries[1].startTime)
+        model.updateWaveformDrag(22L, original, desiredMoveStart = 1_000L)
+        assertEquals(3_000L, model.subtitleEntries[1].startTime)
+        model.updateWaveformDrag(22L, original, desiredMoveStart = 8_000L)
+        model.finishWaveformDrag(22L, emptySet())
+        assertEquals(2_900L, first.startTime)
+        assertEquals(3_900L, first.endTime)
+        assertEquals(3_900L, model.document.value.entries[1].startTime)
+        assertTrue(model.sourceViewContent.contains("00:00:03,900 --> 00:00:04,000"))
+        assertTrue(undo(model))
+        assertEquals(SRT, model.sourceViewContent)
+        assertEquals(3_000L, model.subtitleEntries[1].startTime)
+        assertNull(model.peekUndo())
+        assertTrue(redo(model))
+        assertEquals(3_900L, model.subtitleEntries[1].startTime)
+    }
+
+    @Test fun sourcePreviewShrinksPreviousRowFromTheOriginalRange() {
+        val model = loaded()
+        model.isSourceViewMode = true
+        val second = model.subtitleEntries[1]
+        assertTrue(model.beginWaveformDrag(23L, second.stableId, emptySet(), trimNeighbors = true))
+        model.updateWaveformDrag(23L, EditorTimingRange.of(second), desiredMoveStart = 1_500L)
+        val drag = model.waveformDrag(23L)!!
+        val preview = EditorTimingDragSession.sourceFor(drag, drag.range, SRT)
+        assertTrue(preview.contains("00:00:01,000 --> 00:00:01,500"))
+        assertTrue(preview.contains("00:00:01,500 --> 00:00:02,500"))
+        assertEquals(1_500L, model.subtitleEntries.first().endTime)
+        model.finishWaveformDrag(23L, emptySet())
+        assertTrue(model.applyWaveformSource(drag, SRT, preview, true))
+        assertEquals(preview, model.sourceViewContent)
+    }
+
     private fun loaded(source: String = SRT) = EditorViewModel().apply {
         loadSubtitleContent(source, "sample.srt")
         setHistoryBaseline(EditorEditHistory.ListState(subtitleEntries, emptySet()), source, true)

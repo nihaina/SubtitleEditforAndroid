@@ -15,6 +15,8 @@ import com.subtitleedit.editor.ui.editorDecision
 import com.subtitleedit.editor.ui.editorProgress
 import com.subtitleedit.util.DraftManager
 import com.subtitleedit.util.FileUtils
+import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.usecase.LoadSubtitleDocumentUseCase
 import com.subtitleedit.util.PickedUriAccess
 import com.subtitleedit.util.SubtitleFormatPolicy
 import com.subtitleedit.util.SubtitleParser
@@ -23,6 +25,7 @@ import com.subtitleedit.util.SubtitleSourceSynchronizer
 import com.subtitleedit.util.subtitle.SubtitleDocument
 import com.subtitleedit.view.SourceEditorView
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.nio.charset.Charset
 
@@ -39,9 +42,20 @@ internal class EditorDocumentController(
     private val canSave: () -> Boolean,
     private val showMessage: (String) -> Unit
 ) {
+    private val settings = SettingsManager.getInstance(activity)
+    private val loader = LoadSubtitleDocumentUseCase(stateModel.subtitleRepository)
     private val lifecycleScope get() = activity.lifecycleScope
     private val fileSessionController = EditorFileSessionController(activity, stateModel.subtitleRepository)
     private val saveSessionController = EditorSaveSessionController(activity, stateModel.subtitleRepository)
+    private val automatic = EditorAutomaticSave(
+        activity.applicationContext, lifecycleScope, stateModel, saveSessionController,
+        ready = { canSave() && !opening && !saving },
+        showMessage = showMessage
+    )
+
+    fun onStart() = automatic.start()
+    fun onStop() = automatic.stop(flush = !activity.isFinishing)
+
     private var openJob: Job? = null
     private var saveJob: Job? = null
     private var documentId = 0L
@@ -50,7 +64,8 @@ internal class EditorDocumentController(
     data class Prepared(
         val document: SubtitleDocument,
         val source: SourceEditorView.PreparedDocument?,
-        val index: SubtitleSourceSynchronizer.SrtIndex?
+        val index: SubtitleSourceSynchronizer.SrtIndex?,
+        val showBlankLyrics: Boolean = false
     )
 
     fun cancelOpen() {
@@ -61,6 +76,7 @@ internal class EditorDocumentController(
     /** Identify a document independently of its rows: creating a new file may reuse the list. */
     fun documentReplaced() {
         documentId++
+        automatic.documentReplaced()
         stateModel.saveCoordinator.cancel()
     }
 
@@ -108,14 +124,15 @@ internal class EditorDocumentController(
         }
     }
 
-    private suspend fun prepare(content: String, name: String) = withContext(parseDispatcher) {
-        val document = stateModel.subtitleRepository.loadForEditing(content, name)
+    private suspend fun prepare(raw: String, name: String) = withContext(parseDispatcher) {
+        val removeBlanks = settings.editorGeneral.removeBlanks
+        val (content, document) = loader.open(raw, name, removeBlanks)
         ensureActive()
         val index = if (document.format == SubtitleParser.SubtitleFormat.SRT) {
             SubtitleSourceSynchronizer.SrtIndex().takeIf { it.prepare(content, document.entries.size) }
         } else null
         val source = if (document.format.isSourceOnly) SourceEditorView.prepareDocumentText(content) else null
-        Prepared(document, source, index)
+        content to Prepared(document, source, index, showBlankLyrics = !removeBlanks)
     }
 
     fun loadFile(file: File?, companion: Boolean = false) {
@@ -130,10 +147,10 @@ internal class EditorDocumentController(
                 val charset = fileSessionController.charsetFor(file)
                 charset to fileSessionController.readFile(file, charset)
             }
-            val prepared = prepare(content, file.name)
+            val (sourceText, prepared) = prepare(content, file.name)
             if (!canReplace()) return@open
             stateModel.currentCharset = charset
-            install(content, prepared)
+            install(sourceText, prepared)
             stateModel.isNewFile = false
         }
     }
@@ -144,7 +161,7 @@ internal class EditorDocumentController(
             when (val opened = fileSessionController.prepareOpen(uri)) {
                 is EditorFileSessionController.Opened.Subtitle -> {
                     val (fileName, charset, content) = opened
-                    val prepared = prepare(content, fileName)
+                    val (sourceText, prepared) = prepare(content, fileName)
                     if (!canReplace()) return@open
                     stateModel.currentCharset = charset
                     val mediaTitle = stateModel.documentTitle.takeIf {
@@ -153,7 +170,7 @@ internal class EditorDocumentController(
                     stateModel.openUriSubtitleDocument(uri.toString(), fileName)
                     setTitle(mediaTitle ?: stateModel.documentTitle)
                     takePersistableWritePermission(uri)
-                    install(content, prepared)
+                    install(sourceText, prepared)
                     stateModel.hasUnsavedChanges = false
                     stateModel.documentLoaded = true
                     showMessage("文件已打开：$fileName")
@@ -178,6 +195,7 @@ internal class EditorDocumentController(
                         }
                     }
                     attachMedia(mediaFile, openedType, inspectMp3)
+                    stateModel.documentState.mediaDisplayName = fileName
                     setTitle(fileName)
                     stateModel.documentLoaded = true
                     showMessage("文件已打开：$fileName")
@@ -206,10 +224,10 @@ internal class EditorDocumentController(
                 if (uri != null) fileSessionController.fileName(uri) to fileSessionController.readUri(uri, charset)
                 else requireNotNull(file).name to fileSessionController.readFile(file, charset)
             }
-            val prepared = prepare(content, name)
+            val (sourceText, prepared) = prepare(content, name)
             if (!canReplace()) return@open
             stateModel.currentCharset = charset
-            install(content, prepared)
+            install(sourceText, prepared)
             val label = FileUtils.SUPPORTED_ENCODINGS.firstOrNull { !it.isAuto && it.charset == charset }
             showMessage("已切换编码为：" + (label?.displayName ?: charset.name()))
         }
@@ -224,8 +242,11 @@ internal class EditorDocumentController(
         val target = subtitleFile
         val chooseDestination = saveAs || (uri == null && (stateModel.isNewFile || target == null))
         stateModel.saveCoordinator.begin(continuation, chooseDestination)
-        if (chooseDestination) pickDestination("subtitle." + SubtitleFormatPolicy.extension(stateModel.currentFormat))
-        else persist(uri, target)
+        if (chooseDestination) {
+            val document = stateModel.documentState
+            pickDestination(editorSaveFileName(settings.editorGeneral.saveAsName, document.subtitleName,
+                document.mediaName, stateModel.currentFormat))
+        } else persist(uri, target)
     }
 
     fun onDestination(uri: Uri?) {
@@ -243,8 +264,10 @@ internal class EditorDocumentController(
         val charset = stateModel.currentCharset
         val revision = Revision()
         saveJob = lifecycleScope.launch {
-            val result = if (uri != null) saveSessionController.saveUri(uri, content, charset)
+            val result = stateModel.saveCoordinator.writes.withLock {
+                if (uri != null) saveSessionController.saveUri(uri, content, charset)
                 else saveSessionController.saveFile(requireNotNull(file), content, charset)
+            }
             ensureActive()
             val name = if (result.success && uri != null) {
                 withContext(Dispatchers.IO) { fileSessionController.fileName(uri) }
@@ -357,12 +380,12 @@ internal class EditorDocumentController(
         val loading = activity.editorProgress("正在加载草稿…")
         openJob = lifecycleScope.launch {
             try {
-                val prepared = prepare(content, draftFileName)
+                val (sourceText, prepared) = prepare(content, draftFileName)
                 if (!revision.unchanged || stateModel.filePath != filePath) {
                     showMessage("编辑内容已变化，请重新应用草稿")
                     return@launch
                 }
-                install(content, prepared)
+                install(sourceText, prepared)
                 stateModel.hasUnsavedChanges = true
                 showMessage("已加载草稿：$draftFileName")
             } catch (cancelled: CancellationException) {

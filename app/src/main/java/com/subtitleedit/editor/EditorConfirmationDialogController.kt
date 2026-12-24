@@ -1,6 +1,7 @@
 package com.subtitleedit.editor
 
 import android.app.Activity
+import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.editor.ui.editorConfirm
 
 /** Centralizes confirmation dialogs used by the editor's destructive or replacing actions. */
@@ -23,6 +24,8 @@ internal class EditorConfirmationDialogController(
     }
 
     fun showDelete(message: String, onConfirm: () -> Unit) {
-        show("删除", message, onConfirm = onConfirm)
+        if (SettingsManager.getInstance(activity).editorGeneral.confirmDelete) {
+            show("删除", message, onConfirm = onConfirm)
+        } else onConfirm()
     }
 }

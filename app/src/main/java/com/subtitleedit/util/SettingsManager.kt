@@ -144,6 +144,8 @@ class SettingsManager private constructor(context: Context) {
     // 编辑器与播放
     fun getWaveformCacheLocation() = editor.getWaveformCacheLocation()
     fun setWaveformCacheLocation(location: String) = editor.setWaveformCacheLocation(location)
+    internal var editorGeneral by editor::general
+
     fun isLoopSelectedSubtitleEnabled() = editor.isLoopSelectedSubtitleEnabled()
     fun setLoopSelectedSubtitleEnabled(enabled: Boolean) = editor.setLoopSelectedSubtitleEnabled(enabled)
     fun isSelectPlayingSubtitleEnabled() = editor.isSelectPlayingSubtitleEnabled()

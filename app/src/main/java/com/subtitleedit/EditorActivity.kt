@@ -672,15 +672,16 @@ class EditorActivity : AppCompatActivity() {
                 false
             } else {
                 if (stateModel.isSourceViewMode) source.cancelSourcePreview()
-                stateModel.beginWaveformDrag(event.key, event.stableId, selectedSubtitleIds())
+                stateModel.beginWaveformDrag(event.key, event.stableId, selectedSubtitleIds(),
+                    trimNeighbors = event.moving && SettingsManager.getInstance(this).editorGeneral.trimNeighbors)
             }
         }
         is EditorWaveformDragEvent.Update -> {
             val drag = stateModel.waveformDrag(event.key)
-            val change = stateModel.updateWaveformDrag(event.key, event.range)
+            val change = stateModel.updateWaveformDrag(event.key, event.range, event.desiredMoveStart)
             if (drag == null || change == null) false else {
                 if (drag.sourceMode) sourceWaveformSyncController.preview(drag, drag.range)
-                else renderer.notifyEntriesChanged(listOf(change.position), syncWaveform = false)
+                else renderer.notifyEntriesChanged(drag.affectedPositions, syncWaveform = false)
                 true
             }
         }
@@ -689,7 +690,7 @@ class EditorActivity : AppCompatActivity() {
             if (ended == null) false else {
                 if (ended.drag.sourceMode) sourceWaveformSyncController.commit(ended.drag)
                 else if (ended.change != null) {
-                    renderer.notifyEntriesChanged(listOf(ended.change.position), syncWaveform = false)
+                    renderer.notifyEntriesChanged(ended.drag.affectedPositions, syncWaveform = false)
                     refreshMenu()
                 }
                 true
@@ -840,6 +841,7 @@ class EditorActivity : AppCompatActivity() {
     private fun attachMedia(file: File, type: EditorMediaType, inspectMp3: Boolean? = null) {
         stateModel.filePath = file.absolutePath
         stateModel.currentFile = file
+        stateModel.documentState.mediaDisplayName = file.name
         switchMediaType(type)
         loadMediaFile(stateModel.subtitleFilePath, restoreDocument = true, inspectMp3 = inspectMp3)
     }
@@ -869,6 +871,7 @@ class EditorActivity : AppCompatActivity() {
         // rows are installed. Otherwise an already-running build could replace the new video's
         // track after this parse completes.
         subtitlePreviewController.cancelPending()
+        stateModel.documentState.showBlankLyrics = prepared.showBlankLyrics
         stateModel.loadPreparedSubtitleContent(content, prepared.document, prepared.index)
 
         if (stateModel.currentFormat.isSourceOnly) {
@@ -1130,11 +1133,10 @@ class EditorActivity : AppCompatActivity() {
         resetDocumentSession()
         stateModel.startNewSubtitleDocument()
         clearSubtitleEntries()
-        // 添加默认字幕行：3秒时长，文本"请输入文本"
         EditorDocumentOperations.addAt(stateModel.subtitleEntries, stateModel.subtitleEntries.size, SubtitleEntry(
             index = 1,
             startTime = 0L,
-            endTime = 3000L,
+            endTime = SettingsManager.getInstance(this).editorGeneral.newDurationMs.toLong(),
             text = "请输入文本"
         ))
         // The initial row is already a document. Establish its raw-source baseline
@@ -1271,12 +1273,14 @@ class EditorActivity : AppCompatActivity() {
     override fun onStop() {
         stateModel.savedSearch = searchController.snapshot()
         editorCoordinator.onStop()
+        documents.onStop()
         super.onStop()
     }
 
     override fun onStart() {
         super.onStart()
         editorCoordinator.onStart()
+        documents.onStart()
     }
 
     override fun onDestroy() {
@@ -1338,7 +1342,7 @@ class EditorActivity : AppCompatActivity() {
             return
         }
 
-        setDocumentTitle(originalFile.name)
+        setDocumentTitle(stateModel.documentState.mediaName ?: originalFile.name)
 
         if (stateModel.mediaType == EditorMediaType.VIDEO) {
             doLoadMediaFile(

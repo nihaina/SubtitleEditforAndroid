@@ -1,6 +1,13 @@
 package com.subtitleedit.util
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import java.io.File
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
@@ -25,6 +32,9 @@ import java.util.*
 object DraftManager {
     
     private const val DRAFTS_DIR = "drafts"
+    private const val AUTO_MARKERS = ".auto"
+    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var cleanupJob: Job? = null
     private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
     
     /**
@@ -85,6 +95,61 @@ object DraftManager {
             throw error
         } finally {
             temporary.delete()
+        }
+    }
+
+    /** Mark ownership separately. A manual draft can have any name, including the same prefix. */
+    @Synchronized
+    internal fun saveAutoDraft(
+        draftsDir: File,
+        folderName: String,
+        subtitleName: String,
+        content: String
+    ): String {
+        val time = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
+        val stem = subtitleName.substringBeforeLast('.').take(64)
+        val name = saveDraft(draftsDir, folderName, "【自动备份】${time}_$stem.${subtitleName.substringAfterLast('.')}", content)
+        val markers = File(File(draftsDir, folderName), AUTO_MARKERS)
+        markers.mkdirs()
+        File(markers, name).createNewFile()
+        return name
+    }
+
+    /** Returns the delay to the next expiry. Only files with a private marker may expire. */
+    @Synchronized
+    internal fun pruneAutoDrafts(draftsDir: File, minutes: Int, now: Long = System.currentTimeMillis()): Long? {
+        if (minutes <= 0) return null
+        var next = Long.MAX_VALUE
+        for (folder in draftsDir.listFiles().orEmpty()) {
+            val markers = File(folder, AUTO_MARKERS)
+            if (!markers.isDirectory) continue
+            for (marker in markers.listFiles().orEmpty()) {
+                val draft = File(folder, marker.name)
+                val remaining = draft.lastModified() + minutes * 60_000L - now
+                when {
+                    !draft.exists() -> marker.delete()
+                    remaining > 0 -> next = minOf(next, remaining)
+                    draft.isFile && draft.delete() -> marker.delete()
+                    else -> next = minOf(next, 60_000L)
+                }
+            }
+            if (markers.delete()) folder.delete()
+        }
+        return next.takeUnless { it == Long.MAX_VALUE }
+    }
+
+    /** Resume the expiry timer after process restart, a settings change or a new backup. */
+    @Synchronized
+    internal fun scheduleCleanup(context: Context) {
+        val app = context.applicationContext
+        cleanupJob?.cancel()
+        cleanupJob = cleanupScope.launch {
+            while (isActive) {
+                val settings = SettingsManager.getInstance(app).editorGeneral
+                if (!settings.autoBackup || settings.retentionMinutes == 0) break
+                val next = pruneAutoDrafts(getDraftsDir(app), settings.retentionMinutes) ?: break
+                delay(next)
+            }
         }
     }
 
@@ -166,11 +231,15 @@ object DraftManager {
     /**
      * 删除草稿文件
      */
+    @Synchronized
     fun deleteDraft(context: Context, folderName: String, fileName: String): Boolean {
         val draftFile = getDraftFile(context, folderName, fileName)
         return if (draftFile.exists()) {
             val deleted = draftFile.delete()
             if (deleted) draftFile.parentFile?.let { parent ->
+                val markers = File(parent, AUTO_MARKERS)
+                File(markers, fileName).delete()
+                markers.delete()
                 if (parent.listFiles().orEmpty().isEmpty()) parent.delete()
             }
             deleted

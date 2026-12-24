@@ -42,6 +42,32 @@ class SettingsModulesTest {
         context.deleteSharedPreferences("$name-credentials")
     }
 
+    @Test fun editorGeneralDefaultsAndSettingsRoundTrip() {
+        val defaults = EditorGeneralSettings()
+        assertEquals(defaults, editor.general)
+        assertTrue(editor.general.autoOpenVideo)
+        val configured = EditorGeneralSettings(
+            newDurationMs = 4200, insertDurationMs = 1250, loopSelected = true, selectPlaying = true,
+            hardwareDecoding = false, trimNeighbors = true, confirmDelete = false, removeBlanks = true,
+            autoOpenVideo = false,
+            saveAsName = SaveAsName.VIDEO, autoSave = true, autoBackup = false,
+            backupIntervalMinutes = 7, retentionMinutes = 0
+        )
+        editor.general = configured
+        val snapshot = snapshots.exportSettingsSnapshot().filterKeys {
+            it.startsWith("editor_") || it in setOf("loop_selected_subtitle", "select_playing_subtitle", "hardware_decoding_enabled")
+        }
+        snapshots.resetToDefaults()
+        assertEquals(defaults, editor.general)
+        assertEquals(0, snapshots.restoreSettingsSnapshot(snapshot))
+        assertEquals(configured, editor.general)
+        assertEquals(5, snapshots.restoreSettingsSnapshot(mapOf(
+            "editor_backup_interval_minutes" to 0, "editor_backup_retention_minutes" to -1,
+            "editor_save_as_name" to "other", "editor_new_duration_ms" to -1, "editor_insert_duration_ms" to 0
+        )))
+        assertEquals(configured, editor.general)
+    }
+
     @Test
     fun eightSecondNpuSelectionSurvivesBackupAndRejectsInvalidDurations() {
         val key = "sensevoice_npu_duration_seconds"

@@ -64,6 +64,23 @@ class DraftManagerFileNameTest {
         }
     }
 
+    @Test fun retentionOnlyRemovesMarkedDraftsAndZeroDisablesExpiry() {
+        val root = temporaryFolder.root
+        val folder = File(root, "audio.wav")
+        val auto = DraftManager.saveAutoDraft(root, folder.name, "lyrics.lrc", "automatic")
+        val manual = DraftManager.saveDraft(root, folder.name, auto, "manual")
+        val now = System.currentTimeMillis()
+        val automatic = File(folder, auto)
+        automatic.setLastModified(now - 91L * 60_000)
+        File(folder, manual).setLastModified(now - 91L * 60_000)
+        DraftManager.pruneAutoDrafts(root, 0, now)
+        assertEquals("automatic", automatic.readText())
+        DraftManager.pruneAutoDrafts(root, 90, now)
+        assertEquals(false, automatic.exists())
+        assertEquals("manual", File(folder, manual).readText())
+        assertEquals(listOf(manual), folder.list()?.toList())
+    }
+
     @Test
     fun emptyDraftFoldersAreRemovedWhenListingOrDeletingLastFile() {
         val root = temporaryFolder.root

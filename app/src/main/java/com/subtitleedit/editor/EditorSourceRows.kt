@@ -23,7 +23,8 @@ internal class EditorSourceRows(
         lineCount = source::getDocumentLineCount,
         lineText = source::getDocumentLineText,
         currentFormat = { stateModel.currentFormat },
-        entries = { stateModel.subtitleEntries }
+        entries = { stateModel.subtitleEntries },
+        showBlankLyrics = { stateModel.documentState.showBlankLyrics }
     )
 
     /**

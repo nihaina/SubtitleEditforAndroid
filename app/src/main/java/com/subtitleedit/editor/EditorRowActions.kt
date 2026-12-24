@@ -10,6 +10,7 @@ import com.subtitleedit.editor.ui.editorMergeGap
 import com.subtitleedit.editor.ui.editorOffset
 import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.util.CutPasteController
+import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.SubtitleTextSplitOps
 
 /** Row actions resolve the current selection and clipboard before submitting an edit. */
@@ -194,7 +195,8 @@ internal class EditorRowActions(
         if (pasteAfterInsert && !performCutDelete()) return
         val change = edits.commitListEdit(
             listOperationsController.insertCommand(
-                stateModel.subtitleEntries, anchor, after, stateModel.clipboardTexts.takeIf { pasteAfterInsert }
+                stateModel.subtitleEntries, anchor, after, stateModel.clipboardTexts.takeIf { pasteAfterInsert },
+                durationMs = SettingsManager.getInstance(activity).editorGeneral.insertDurationMs.toLong()
             )
         ) ?: return
         renderer.render(change)

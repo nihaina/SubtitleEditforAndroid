@@ -28,6 +28,7 @@ import com.subtitleedit.editor.EditorCoordinatePickerController
 import com.subtitleedit.editor.EditorFileSessionController
 import com.subtitleedit.editor.EditorMediaType
 import com.subtitleedit.editor.EditorMergeController
+import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.SubtitleConversionOptions
 import com.subtitleedit.util.SubtitleCoordinate
 import com.subtitleedit.util.SubtitleFormatConverter
@@ -242,6 +243,42 @@ class ActivityBusinessControllersTest {
             compose.onAllNodesWithText(name, substring = true).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText(name, substring = true).performClick()
+    }
+
+    @Test fun autoOpenVideoAffectsBothSubtitleEntryPointsOnly() = withFiles { root ->
+        val settings = SettingsManager.getInstance(app)
+        val initial = settings.editorGeneral
+        val captions = File(root, "clip.srt").apply { writeText(subtitle) }
+        val video = File(root, "clip.mp4").apply { createNewFile() }
+        val opened = LinkedBlockingQueue<Triple<File, EditorMediaType, File?>>()
+        try {
+            settings.editorGeneral = initial.copy(autoOpenVideo = false)
+            withEditor { scenario ->
+                lateinit var controller: MediaOpenController
+                scenario.onActivity { host ->
+                    controller = MediaOpenController(host) { file, type, paired -> opened.add(Triple(file, type, paired)) }
+                    controller.open(captions)
+                }
+                assertEquals(Triple(captions, EditorMediaType.SUBTITLE_ONLY, null), opened.poll(5, TimeUnit.SECONDS))
+                scenario.onActivity { it.documents.openUri(Uri.fromFile(captions)) }
+                compose.waitUntil(10_000) {
+                    var loaded = false
+                    scenario.onActivity {
+                        val model = ViewModelProvider(it)[EditorViewModel::class.java]
+                        loaded = model.documentUri == Uri.fromFile(captions).toString() && !it.documents.opening
+                        if (loaded) assertEquals(EditorMediaType.SUBTITLE_ONLY, model.mediaType)
+                    }
+                    loaded
+                }
+                scenario.onActivity { controller.open(video) }
+                assertEquals(Triple(video, EditorMediaType.VIDEO, captions), opened.poll(5, TimeUnit.SECONDS))
+                settings.editorGeneral = initial.copy(autoOpenVideo = true)
+                scenario.onActivity { controller.open(captions) }
+                assertEquals(Triple(video, EditorMediaType.VIDEO, captions), opened.poll(5, TimeUnit.SECONDS))
+            }
+        } finally {
+            settings.editorGeneral = initial
+        }
     }
 
     @Test fun matchingFilesKeepTheExplicitSelectionInBothDirections() = withFiles { root ->

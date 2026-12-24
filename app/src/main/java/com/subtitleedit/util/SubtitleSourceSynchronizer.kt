@@ -1213,13 +1213,15 @@ object SubtitleSourceSynchronizer {
         val tagPattern = Regex("\\[-?\\d{1,4}:\\d{1,2}(?:[.:]\\d{1,3})?]")
         val cues = mutableListOf<LrcCue>()
         var entryIndex = 0
+        // A visible timestamp-only line has its own stable ID and can be edited or deleted.
+        val visibleBlankLyrics = oldEntries.any { it.text.isBlank() }
         var previousCue: LrcCue? = null
         lines.forEachIndexed { lineIndex, line ->
             val tags = parseLeadingLrcTags(line.text, tagPattern)
             if (tags.isEmpty()) return@forEachIndexed
 
             val text = line.text.substring(tags.last().range.last + 1).trim()
-            if (text.isEmpty()) {
+            if (text.isEmpty() && !visibleBlankLyrics) {
                 // Empty timed lines terminate the preceding cue. Keep the first one;
                 // duplicate terminators are left untouched as unrelated source text.
                 if (previousCue?.terminatorLineIndex == null) {
@@ -1433,6 +1435,7 @@ object SubtitleSourceSynchronizer {
             val hasTerminator = cue.terminatorLineIndex != null
             val shouldHaveTerminator = when {
                 !timingChanged -> hasTerminator
+                oldNext?.text?.isBlank() == true && oldNext.stableId !in newIndexById -> false
                 else -> lrcNeedsTerminator(newEnd, newNext, lrcVariant)
             }
             if (shouldHaveTerminator) {
@@ -1583,7 +1586,7 @@ object SubtitleSourceSynchronizer {
         next: SubtitleEntry?,
         lrcVariant: LrcVariant = LrcVariant.CENTISECONDS
     ): Boolean {
-        if (lrcVariant == LrcVariant.NO_END_TIME) return false
+        if (lrcVariant == LrcVariant.NO_END_TIME || entry.text.isBlank()) return false
         if (next == null) return true
         return !lrcTimesEquivalent(entry.endTime, next.startTime, lrcVariant)
     }

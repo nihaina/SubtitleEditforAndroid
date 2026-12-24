@@ -1276,8 +1276,12 @@ class WaveformTimelineView @JvmOverloads constructor(
                 if (changed) {
                     val accepted = onSubtitleDragListener?.invoke(EditorWaveformDragEvent.Update(
                         currentSubtitleDragKey,
-                        EditorTimingRange(s.startTime, s.endTime, s.endTimeModified)
+                        EditorTimingRange(s.startTime, s.endTime, s.endTimeModified),
+                        desiredMoveStart = if (dragMode == DragMode.MOVE) dragStartStartTime + dt else null
                     )) ?: false
+                    if (accepted && dragMode == DragMode.MOVE) {
+                        draggedSourceEntry?.let { EditorTimingRange.of(it).applyTo(s) }
+                    }
                     if (!accepted) {
                         // The host can reject a stale gesture after a document or mode change.
                         // Restore the last authoritative row, never leave the private preview
@@ -1311,7 +1315,8 @@ class WaveformTimelineView @JvmOverloads constructor(
         val source = currentSubtitle ?: return false
         val index = currentSubtitleIndex
         val key = nextSubtitleDragKey.getAndIncrement()
-        if (onSubtitleDragListener?.invoke(EditorWaveformDragEvent.Begin(key, source.stableId)) != true) {
+        val moving = detectDragMode(dragStartX, source) == DragMode.MOVE
+        if (onSubtitleDragListener?.invoke(EditorWaveformDragEvent.Begin(key, source.stableId, moving)) != true) {
             downOnSelectedSubtitle = false
             currentSubtitle = null
             currentSubtitleIndex = -1

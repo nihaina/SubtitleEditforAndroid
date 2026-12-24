@@ -55,14 +55,16 @@ object SubtitleParser {
     internal fun parseEditorDocument(
         content: String,
         fileName: String? = null,
-        format: SubtitleFormat? = null
-    ): SubtitleDocument = parseDocument(content, fileName, format, forEditing = true)
+        format: SubtitleFormat? = null,
+        showBlankLyrics: Boolean = false
+    ): SubtitleDocument = parseDocument(content, fileName, format, forEditing = true, showBlankLyrics = showBlankLyrics)
 
     private fun parseDocument(
         content: String,
         fileName: String?,
         format: SubtitleFormat?,
-        forEditing: Boolean
+        forEditing: Boolean,
+        showBlankLyrics: Boolean = false
     ): SubtitleDocument {
         val lines = content.toSubtitleLines()
         // Reuse the line list already required by the selected handler.  Calling the public
@@ -71,14 +73,17 @@ object SubtitleParser {
         // SRT detection itself parses the document. Keep that verified parse for loading.
         var parsedSrt: SubtitleDocument? = null
         val selectedFormat = format ?: detectFormat(content, fileName) { handler ->
-            if (handler === SrtSubtitleFormatHandler) {
+            if (forEditing && handler === LrcSubtitleFormatHandler && fileName?.endsWith(".lrc", true) == true) {
+                lines.any { LrcSubtitleFormatHandler.lyricCueCount(it, includeBlank = true) > 0 } ||
+                    handler.isMine(lines, fileName)
+            } else if (handler === SrtSubtitleFormatHandler) {
                 parsedSrt = SrtSubtitleFormatHandler.loadIfRecognized(lines, fileName)
                 parsedSrt != null
             } else handler.isMine(lines, fileName)
         }
         parsedSrt?.let { return it }
         if (forEditing && selectedFormat == SubtitleFormat.LRC) {
-            return LrcSubtitleFormatHandler.loadForEditing(lines)
+            return LrcSubtitleFormatHandler.loadForEditing(lines, showBlankLyrics)
         }
         val handler = handlerFor(selectedFormat)
         if (handler != null) return handler.load(lines, fileName)

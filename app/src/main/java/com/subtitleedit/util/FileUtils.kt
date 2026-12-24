@@ -337,14 +337,14 @@ object FileUtils {
     }
 
     /** Only exact stems qualify for automatic pairing. Keep the actual extension and its case. */
-    internal fun getPossibleMediaFiles(subtitleFile: File): List<File> {
+    internal fun getPossibleMediaFiles(subtitleFile: File, includeVideo: Boolean = true): List<File> {
         if (!isSubtitleFile(subtitleFile)) return emptyList()
         val directory = subtitleFile.parentFile ?: return emptyList()
         val stem = subtitleFile.nameWithoutExtension
         return directory.listDirectoryEntries().orEmpty()
             .filter { file ->
                 file.nameWithoutExtension == stem &&
-                    (isAudioFile(file) || FileTypePolicy.isVideo(file)) &&
+                    (isAudioFile(file) || (includeVideo && FileTypePolicy.isVideo(file))) &&
                     directoryReadOrNull { file.isFile && file.canRead() } == true
             }
             .sortedBy { it.name.lowercase() }

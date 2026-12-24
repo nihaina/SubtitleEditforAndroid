@@ -57,10 +57,11 @@ internal class EditorListOperationsController {
         entries: List<SubtitleEntry>,
         anchor: Anchor,
         after: Boolean,
-        clipboard: List<String>?
+        clipboard: List<String>?,
+        durationMs: Long = SubtitleEntryOps.DEFAULT_NEW_SUBTITLE_DURATION_MS
     ): EditorCommand.Insert {
         val position = anchor.position.coerceIn(0, entries.size)
-        val duration = if (clipboard == null) SubtitleEntryOps.DEFAULT_NEW_SUBTITLE_DURATION_MS
+        val duration = if (clipboard == null) durationMs
             else SubtitleEntryOps.DEFAULT_INSERT_DURATION_MS
         val inserted = createInserted(
             after, anchor.entry, entries.getOrNull(position - 1), entries.getOrNull(position),

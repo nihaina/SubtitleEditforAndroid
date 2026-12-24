@@ -13,8 +13,15 @@ internal class EditorSourceLineEditController(
     private val lineCount: () -> Int,
     private val lineText: (Int) -> String,
     private val currentFormat: () -> SubtitleParser.SubtitleFormat,
-    private val entries: () -> List<SubtitleEntry>
+    private val entries: () -> List<SubtitleEntry>,
+    private val showBlankLyrics: () -> Boolean = { false }
 ) {
+    private fun parseBlock(content: String, format: SubtitleParser.SubtitleFormat) =
+        SubtitleParser.parseEditorDocument(content, format = format, showBlankLyrics = showBlankLyrics())
+
+    private fun cueCount(line: String, format: SubtitleParser.SubtitleFormat) =
+        cueCount(line, format, showBlankLyrics())
+
     data class Update(val entryIndex: Int, val entry: SubtitleEntry)
 
     /** Parsed replacement for the smallest source block touched by one editor operation. */
@@ -212,7 +219,7 @@ internal class EditorSourceLineEditController(
             val currentEntries = entries()
             val index = cueIndexBeforeLine(startLine)
             val current = currentEntries.getOrNull(index) ?: return null
-            val parsed = SubtitleParser.parseEditorDocument(lineText(startLine), format = currentFormat())
+            val parsed = parseBlock(lineText(startLine), format = currentFormat())
                 .entries.singleOrNull() ?: return null
             if (parsed.startTime != current.startTime) return null
             if (index < currentEntries.lastIndex || current.endTimeModified) {
@@ -231,7 +238,7 @@ internal class EditorSourceLineEditController(
                 append(lineText(line))
             }
         }
-        val parsed = SubtitleParser.parseEditorDocument(block, format = currentFormat()).entries
+        val parsed = parseBlock(block, format = currentFormat()).entries
         if (parsed.size != 1) return null
 
         val index = cueIndexBeforeLine(blockStart)
@@ -273,8 +280,8 @@ internal class EditorSourceLineEditController(
             }
             val oldBlock = blockTextAtOffset(before, oldStartOffset, oldLineCount, format, hint)
             val newBlock = blockTextAtOffset(after, newStartOffset, newLineCount, format, hint)
-            val oldParsed = SubtitleParser.parseEditorDocument(oldBlock.text, format = format).entries
-            val newParsed = SubtitleParser.parseEditorDocument(newBlock.text, format = format).entries
+            val oldParsed = parseBlock(oldBlock.text, format = format).entries
+            val newParsed = parseBlock(newBlock.text, format = format).entries
             // After a list-mode undo the hidden editor can be several revisions behind.
             val entryIndex = if (liveSource) cueIndexBeforeLine(newBlock.startLine) else
                 countCuesBeforeOffset(after, newBlock.startOffset, format)
@@ -295,8 +302,8 @@ internal class EditorSourceLineEditController(
         val newBounds = blockBounds(newLines, startLine, newLineCount, format)
         val oldBlock = slice(before, oldLines, oldBounds, format)
         val newBlock = slice(after, newLines, newBounds, format)
-        val oldParsed = SubtitleParser.parseEditorDocument(oldBlock, format = format).entries
-        val newParsed = SubtitleParser.parseEditorDocument(newBlock, format = format).entries
+        val oldParsed = parseBlock(oldBlock, format = format).entries
+        val newParsed = parseBlock(newBlock, format = format).entries
         val entryIndex = countEntriesBefore(oldLines, oldBounds.first, format)
         val currentEntries = entries()
         if (entryIndex < 0 || entryIndex + oldParsed.size > currentEntries.size) return null
@@ -649,22 +656,22 @@ internal class EditorSourceLineEditController(
 
     companion object {
         /** Prepared alongside the native source rows, before publishing either to the UI. */
-        fun prepareCuePrefix(format: SubtitleParser.SubtitleFormat, size: Int, textAt: (Int) -> String): IntArray {
+        fun prepareCuePrefix(format: SubtitleParser.SubtitleFormat, size: Int, textAt: (Int) -> String, showBlankLyrics: Boolean = false): IntArray {
             val prefix = IntArray(size + 1)
-            for (line in 0 until size) prefix[line + 1] = prefix[line] + cueCount(textAt(line), format)
+            for (line in 0 until size) prefix[line + 1] = prefix[line] + cueCount(textAt(line), format, showBlankLyrics)
             return prefix
         }
 
         // Caption text can contain arrows. Count only timelines accepted by the format,
         // including non-canonical arrows supported by the SRT parser.
-        private fun cueCount(line: String, format: SubtitleParser.SubtitleFormat): Int = when (format) {
+        private fun cueCount(line: String, format: SubtitleParser.SubtitleFormat, showBlankLyrics: Boolean): Int = when (format) {
             SubtitleParser.SubtitleFormat.SRT -> if ('>' in line &&
                 (isCanonicalCueTimeline(line, vtt = false) || SrtSubtitleFormatHandler.parseTimeLine(line) != null)
             ) 1 else 0
             SubtitleParser.SubtitleFormat.VTT -> if ("-->" in line &&
                 (isCanonicalCueTimeline(line, vtt = true) || WebVttSubtitleFormatHandler.parseTimeLine(line) != null)
             ) 1 else 0
-            SubtitleParser.SubtitleFormat.LRC -> LrcSubtitleFormatHandler.lyricCueCount(line)
+            SubtitleParser.SubtitleFormat.LRC -> LrcSubtitleFormatHandler.lyricCueCount(line, showBlankLyrics)
             SubtitleParser.SubtitleFormat.TXT -> if (line.isNotBlank()) 1 else 0
             else -> 0
         }

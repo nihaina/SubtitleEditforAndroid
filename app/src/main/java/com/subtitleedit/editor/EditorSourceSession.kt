@@ -88,8 +88,13 @@ internal class EditorSourceSession(
         editGeneration = { stateModel.documentState.sourceViewEditGeneration },
         currentFormat = { stateModel.currentFormat },
         snapshotContent = ::snapshotSourceViewContentIfNeeded,
+        parseDocument = ::parseSource,
         onParsed = ::applySourcePreview
     )
+
+    private fun parseSource(content: String, format: SubtitleParser.SubtitleFormat) =
+        SubtitleParser.parseEditorDocument(content, format = format,
+            showBlankLyrics = stateModel.documentState.showBlankLyrics)
 
     private fun scheduleSubtitlePreview(debounceMs: Long = 300L) = schedulePreviewAfter(debounceMs)
 
@@ -496,9 +501,9 @@ internal class EditorSourceSession(
                     withContext(Dispatchers.Default) {
                         val source = SourceEditorView.prepareDocumentText(freshContent)
                         ensureActive()
-                        val prefix = EditorSourceLineEditController.prepareCuePrefix(format, source.lines.size) {
-                            source.lines[it].text
-                        }
+                        val prefix = EditorSourceLineEditController.prepareCuePrefix(
+                            format, source.lines.size, { source.lines[it].text }, stateModel.documentState.showBlankLyrics
+                        )
                         source to prefix
                     }
                 } else null
@@ -555,10 +560,7 @@ internal class EditorSourceSession(
                         // timestamp edits, and malformed-then-repaired cues, so parse the current
                         // source before exposing list view.
                         val parsed = withContext(Dispatchers.Default) {
-                            SubtitleParser.parseEditorDocument(
-                                editedContent,
-                                format = stateModel.currentFormat
-                            )
+                            parseSource(editedContent, stateModel.currentFormat)
                         }
                         if (parsed.entries.isEmpty() && rows.sourceContainsSubtitleMarker(editedContent)) {
                             error("字幕内容尚未完整")
@@ -616,7 +618,7 @@ internal class EditorSourceSession(
         sourceListParseJob = lifecycleScope.launch {
             try {
                 val document = withContext(Dispatchers.Default) {
-                    SubtitleParser.parseEditorDocument(content, format = format)
+                    parseSource(content, format)
                 }
                 if (!isActive || stateModel.isSourceViewMode ||
                     stateModel.sourceViewContent != content ||

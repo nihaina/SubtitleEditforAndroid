@@ -1,15 +1,21 @@
 package com.subtitleedit
 
+import kotlinx.coroutines.sync.Mutex
+
 internal enum class SaveContinuation {
     NONE,
     FINISH
 }
 
 internal class EditorSaveCoordinator {
+    // A manual save can arrive during an automatic write, even across activity recreation.
+    val writes = Mutex()
+
     var pending: SaveContinuation = SaveContinuation.NONE
         private set
 
-    private var awaitingDestination = false
+    var awaitingDestination = false
+        private set
 
     fun begin(continuation: SaveContinuation, chooseDestination: Boolean = false) {
         pending = continuation

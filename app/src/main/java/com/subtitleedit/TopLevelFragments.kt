@@ -513,14 +513,7 @@ internal fun MainTopLevelPages(
                 state.settingsPage = state.settingsPage.copy(preserveOutputDirectories = enabled)
                 settings.setOutputDirectoryPersistenceEnabled(enabled)
             },
-            onLoopSelectedChanged = { enabled ->
-                state.settingsPage = state.settingsPage.copy(loopSelectedSubtitle = enabled)
-                settings.setLoopSelectedSubtitleEnabled(enabled)
-            },
-            onSelectPlayingChanged = { enabled ->
-                state.settingsPage = state.settingsPage.copy(selectPlayingSubtitle = enabled)
-                settings.setSelectPlayingSubtitleEnabled(enabled)
-            },
+            onOpenEditorSettings = { context.openActivity(EditorSettingsActivity::class.java) },
             onHardwareDecodingChanged = { enabled ->
                 state.settingsPage = state.settingsPage.copy(hardwareDecodingEnabled = enabled)
                 settings.setHardwareDecodingEnabled(enabled)
@@ -666,8 +659,6 @@ private fun loadSettingsPage(
         cacheSize = if (cacheSize > 0) formatTopLevelSize(cacheSize) else "",
         checkUpdatesOnStartup = settings.shouldCheckUpdatesOnStartup(),
         preserveOutputDirectories = settings.isOutputDirectoryPersistenceEnabled(),
-        loopSelectedSubtitle = settings.isLoopSelectedSubtitleEnabled(),
-        selectPlayingSubtitle = settings.isSelectPlayingSubtitleEnabled(),
         hardwareDecodingEnabled = settings.isHardwareDecodingEnabled(),
         allowConcurrentPlayback = PlayerPreferences.getInstance(context).allowConcurrentPlayback,
         cacheItems = cacheItems

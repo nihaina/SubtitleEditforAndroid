@@ -28,6 +28,18 @@ class MatchingMediaFilesTest {
         assertEquals(EditorMediaType.VIDEO, EditorMediaType.fromFile(video))
     }
 
+    @Test fun disablingVideoMatchingKeepsAudioAndExplicitVideoOpening() {
+        val subtitle = folder.newFile("episode.srt")
+        val video = folder.newFile("episode.MP4")
+        assertEquals(listOf(video), FileUtils.getPossibleMediaFiles(subtitle))
+        assertTrue(FileUtils.getPossibleMediaFiles(subtitle, includeVideo = false).isEmpty())
+        folder.newFile("episode.mkv")
+        assertTrue(FileUtils.getPossibleMediaFiles(subtitle, includeVideo = false).isEmpty())
+        val audio = folder.newFile("episode.wav")
+        assertEquals(listOf(audio), FileUtils.getPossibleMediaFiles(subtitle, includeVideo = false))
+        assertEquals(listOf(subtitle), FileUtils.getPossibleSubtitleFiles(video))
+    }
+
     @Test fun pairsAllSupportedSubtitleFormatsButLeavesOtherTextFilesAlone() {
         val audio = folder.newFile("song.mp3")
         for (extension in FileUtils.SUBTITLE_EXTENSIONS) {

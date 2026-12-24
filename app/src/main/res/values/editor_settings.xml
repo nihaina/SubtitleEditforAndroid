@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="editor_settings">编辑器设置</string>
+    <string name="editor_general">常规</string>
+    <string name="editor_editing">字幕编辑</string>
+    <string name="editor_new_duration">默认新建字幕时长（毫秒）</string>
+    <string name="editor_insert_duration">默认插入字幕时长（毫秒）</string>
+    <string name="editor_trim_neighbors">移动字幕块时缩短前后字幕块而不重叠</string>
+    <string name="editor_confirm_delete">删除前提示确认</string>
+    <string name="editor_remove_blanks">打开字幕时移除空白行</string>
+    <string name="editor_auto_open_video">打开字幕时自动打开视频文件</string>
+    <string name="editor_auto_open_video_hint">在同一目录中查找同名视频，关闭后仍会匹配同名音频</string>
+    <string name="editor_saving">保存与备份</string>
+    <string name="editor_save_as_name">“另存为”行为</string>
+    <string name="editor_name_subtitle">使用字幕文件名</string>
+    <string name="editor_name_video">使用视频文件名</string>
+    <string name="editor_name_time">使用时间做文件名</string>
+    <string name="editor_auto_save">自动保存</string>
+    <string name="editor_auto_save_description">编辑时自动保存到当前打开的字幕文件</string>
+    <string name="editor_auto_backup">自动备份到草稿</string>
+    <string name="editor_backup_interval">自动备份间隔（分钟）</string>
+    <string name="editor_backup_retention">超过此时间后删除（分钟）</string>
+    <string name="editor_backup_retention_hint">仅清理自动备份的草稿，设为 0 时不删除</string>
+    <string name="editor_backup_keep">0（不删除）</string>
+    <string name="editor_positive_number">请输入大于 0 的整数</string>
+    <string name="editor_nonnegative_number">请输入不小于 0 的整数</string>
+</resources>

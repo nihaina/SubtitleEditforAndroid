@@ -15,6 +15,7 @@ class SubtitleEditApplication : Application() {
         com.subtitleedit.player.PlayerOutputHandoff.install(this)
         AppThemeMode.apply(this, SettingsManager.getInstance(this).getThemeMode())
         RuntimeLogManager.install(this)
+        com.subtitleedit.util.DraftManager.scheduleCleanup(this)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

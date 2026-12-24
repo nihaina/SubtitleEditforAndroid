@@ -62,8 +62,6 @@ internal class SettingsViewModel(
                 cacheSize = if (totalCacheSize > 0) formatSize(totalCacheSize) else "",
                 checkUpdatesOnStartup = settingsManager.shouldCheckUpdatesOnStartup(),
                 preserveOutputDirectories = settingsManager.isOutputDirectoryPersistenceEnabled(),
-                loopSelectedSubtitle = settingsManager.isLoopSelectedSubtitleEnabled(),
-                selectPlayingSubtitle = settingsManager.isSelectPlayingSubtitleEnabled(),
                 hardwareDecodingEnabled = settingsManager.isHardwareDecodingEnabled(),
                 allowConcurrentPlayback = playerPreferences.allowConcurrentPlayback,
                 cacheItems = cacheItems
@@ -91,16 +89,6 @@ internal class SettingsViewModel(
     fun setPreserveOutputDirectories(enabled: Boolean) {
         setState { copy(preserveOutputDirectories = enabled) }
         settingsManager.setOutputDirectoryPersistenceEnabled(enabled)
-    }
-
-    fun setLoopSelectedSubtitle(enabled: Boolean) {
-        setState { copy(loopSelectedSubtitle = enabled) }
-        settingsManager.setLoopSelectedSubtitleEnabled(enabled)
-    }
-
-    fun setSelectPlayingSubtitle(enabled: Boolean) {
-        setState { copy(selectPlayingSubtitle = enabled) }
-        settingsManager.setSelectPlayingSubtitleEnabled(enabled)
     }
 
     fun setHardwareDecodingEnabled(enabled: Boolean) {

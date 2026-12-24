@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -64,11 +65,15 @@ class LrcEditorWaveformTest {
             compose.onNodeWithContentDescription(context.getString(R.string.menu_file)).performClick()
             compose.onNodeWithText(context.getString(R.string.menu_save)).performClick()
             compose.waitUntil(10_000L) { marker.trim() !in lyrics.readText() && "[00:02.00]" !in lyrics.readText() }
+            scenario.onActivity { it.finish() }
+            compose.waitUntil(5000) { scenario.state == Lifecycle.State.DESTROYED }
         }
 
         ActivityScenario.launch<EditorActivity>(intent).use { scenario ->
             awaitEditor(scenario) { waveform(it).getSubtitles().size == 3 }
             scenario.onActivity { assertEquals(listOf(3_000L, 5_000L), waveformEnds(it)) }
+            scenario.onActivity { it.finish() }
+            compose.waitUntil(5000) { scenario.state == Lifecycle.State.DESTROYED }
         }
     }
 
@@ -90,10 +95,15 @@ class LrcEditorWaveformTest {
         target.javaClass.getDeclaredMethod(name, *types).apply { isAccessible = true }.invoke(target, *args)
 
     private fun withFixture(run: (File) -> Unit) {
+        val settings = com.subtitleedit.util.SettingsManager.getInstance(context)
+        val original = settings.editorGeneral
         val root = File(context.cacheDir, "lrc-conversion-" + System.nanoTime()).apply { check(mkdirs()) }
         try {
+            // Exercise the legacy end-marker-only interpretation when blank cues are hidden.
+            settings.editorGeneral = original.copy(removeBlanks = true)
             run(root)
         } finally {
+            settings.editorGeneral = original
             root.deleteRecursively()
         }
     }

@@ -52,12 +52,13 @@ object LrcSubtitleFormatHandler : SubtitleFormatHandler {
     override fun load(lines: List<String>, fileName: String?): SubtitleDocument =
         load(lines, implicitGapMs = MINIMUM_GAP_MS)
 
-    internal fun loadForEditing(lines: List<String>): SubtitleDocument = load(lines, implicitGapMs = 0L)
+    internal fun loadForEditing(lines: List<String>, includeBlank: Boolean = false): SubtitleDocument =
+        load(lines, implicitGapMs = 0L, includeBlank = includeBlank)
 
-    internal fun lyricCueCount(line: String): Int =
-        parseLeadingTags(line.trimStart('\uFEFF'))?.takeIf { it.text.isNotEmpty() }?.tags?.size ?: 0
+    internal fun lyricCueCount(line: String, includeBlank: Boolean = false): Int =
+        parseLeadingTags(line.trimStart('\uFEFF'))?.takeIf { includeBlank || it.text.isNotEmpty() }?.tags?.size ?: 0
 
-    private fun load(lines: List<String>, implicitGapMs: Long): SubtitleDocument {
+    private fun load(lines: List<String>, implicitGapMs: Long, includeBlank: Boolean = false): SubtitleDocument {
         val metadata = mutableListOf<String>()
         val timedTexts = mutableListOf<TimedText>()
         var sawThreeDigitFraction = false
@@ -94,7 +95,7 @@ object LrcSubtitleFormatHandler : SubtitleFormatHandler {
         val entries = mutableListOf<SubtitleEntry>()
         val noEndTime = isNoEndTimeHeader(metadata)
         sortedTimedTexts.forEachIndexed { index, timedText ->
-            if (timedText.text.isEmpty()) return@forEachIndexed
+            if (!includeBlank && timedText.text.isEmpty()) return@forEachIndexed
 
             val next = sortedTimedTexts.getOrNull(index + 1)
             val explicitEndTime = next?.takeIf { it.text.isEmpty() }?.timeMs
@@ -158,7 +159,7 @@ object LrcSubtitleFormatHandler : SubtitleFormatHandler {
         val variant = document.lrcVariant
         document.entries.forEachIndexed { index, entry ->
             appendLine(formatLrcTag(entry.startTime, variant) + normalizeLrcText(entry.text))
-            if (variant == LrcVariant.NO_END_TIME) return@forEachIndexed
+            if (variant == LrcVariant.NO_END_TIME || entry.text.isBlank()) return@forEachIndexed
 
             val next = document.entries.getOrNull(index + 1)
             // Subtitle Edit does not emit an explicit end marker when the next cue is within

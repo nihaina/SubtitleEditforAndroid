@@ -84,8 +84,6 @@ data class SettingsPageState(
     val cacheSize: String = "",
     val checkUpdatesOnStartup: Boolean = false,
     val preserveOutputDirectories: Boolean = true,
-    val loopSelectedSubtitle: Boolean = false,
-    val selectPlayingSubtitle: Boolean = false,
     val cacheItems: List<SettingsCacheItem> = emptyList(),
     val hardwareDecodingEnabled: Boolean = true,
     val allowConcurrentPlayback: Boolean = false
@@ -119,8 +117,7 @@ fun SettingsScreen(
     onThemeSelected: (String) -> Unit,
     onCheckUpdatesChanged: (Boolean) -> Unit,
     onPreserveDirectoriesChanged: (Boolean) -> Unit,
-    onLoopSelectedChanged: (Boolean) -> Unit,
-    onSelectPlayingChanged: (Boolean) -> Unit,
+    onOpenEditorSettings: () -> Unit,
     onHardwareDecodingChanged: (Boolean) -> Unit,
     onOpenAiSettings: () -> Unit,
     onOpenModelManagement: () -> Unit,
@@ -154,32 +151,18 @@ fun SettingsScreen(
         }
         settingsGroupItems("editor", 3, useMaterial3Visuals) { index ->
             when {
-                isPlayerSettings && index == 2 -> UsbExclusiveSettingsRow(useMaterial3Visuals, onOpenPlayerUsbSettings)
-                isPlayerSettings && index == 1 -> SettingsPageSwitchRow(
+                index == 2 -> UsbExclusiveSettingsRow(useMaterial3Visuals, onOpenPlayerUsbSettings)
+                index == 1 -> SettingsPageSwitchRow(
                     useMaterial3Visuals = useMaterial3Visuals,
                     title = stringResource(R.string.player_allow_concurrent_playback),
                     checked = state.allowConcurrentPlayback,
                     onCheckedChange = onAllowConcurrentPlaybackChanged
                 )
-                isPlayerSettings || index == 2 -> SettingsPageSwitchRow(
+                else -> SettingsPageSwitchRow(
                     useMaterial3Visuals = useMaterial3Visuals,
                     title = stringResource(R.string.settings_hardware_decoding),
                     checked = state.hardwareDecodingEnabled,
                     onCheckedChange = onHardwareDecodingChanged
-                )
-                index == 0 -> SettingsPageSwitchRow(
-                    useMaterial3Visuals = useMaterial3Visuals,
-                    title = stringResource(R.string.activity_settings_text_10),
-                    description = stringResource(R.string.activity_settings_text_11),
-                    checked = state.loopSelectedSubtitle,
-                    onCheckedChange = onLoopSelectedChanged
-                )
-                else -> SettingsPageSwitchRow(
-                    useMaterial3Visuals = useMaterial3Visuals,
-                    title = stringResource(R.string.activity_settings_text_19),
-                    description = stringResource(R.string.activity_settings_text_20),
-                    checked = state.selectPlayingSubtitle,
-                    onCheckedChange = onSelectPlayingChanged
                 )
             }
         }
@@ -238,7 +221,7 @@ fun SettingsScreen(
                 playbackSettings()
                 return@LazyColumn
             }
-            settingsGroupItems("general", 9, useMaterial3Visuals) { index ->
+            settingsGroupItems("general", 10, useMaterial3Visuals) { index ->
                 when (index) {
                     0 -> SettingsPageRow(
                         useMaterial3Visuals = useMaterial3Visuals,
@@ -267,25 +250,32 @@ fun SettingsScreen(
                     )
                     4 -> SettingsPageRow(
                         useMaterial3Visuals = useMaterial3Visuals,
+                        title = stringResource(R.string.editor_settings),
+                        iconRes = R.drawable.ic_subtitle_format,
+                        showArrow = true,
+                        onClick = onOpenEditorSettings
+                    )
+                    5 -> SettingsPageRow(
+                        useMaterial3Visuals = useMaterial3Visuals,
                         title = stringResource(R.string.activity_settings_text_05),
                         value = state.cacheSize,
                         iconRes = R.drawable.ic_delete_normal,
                         onClick = { showCacheDialog = true }
                     )
-                    5 -> SettingsPageRow(
+                    6 -> SettingsPageRow(
                         useMaterial3Visuals = useMaterial3Visuals,
                         title = stringResource(R.string.activity_settings_text_06),
                         iconRes = R.drawable.ic_document,
                         onClick = onOpenLogs
                     )
-                    6 -> SettingsPageRow(
+                    7 -> SettingsPageRow(
                         useMaterial3Visuals = useMaterial3Visuals,
                         title = stringResource(R.string.about),
                         iconRes = R.drawable.ic_info,
                         showArrow = true,
                         onClick = onOpenAbout
                     )
-                    7 -> SettingsPageRow(
+                    8 -> SettingsPageRow(
                         useMaterial3Visuals = useMaterial3Visuals,
                         title = stringResource(R.string.activity_settings_software_directory),
                         value = state.softwareDirectory.ifBlank {
@@ -296,7 +286,7 @@ fun SettingsScreen(
                         showArrow = true,
                         onClick = onSelectSoftwareDirectory
                     )
-                    8 -> SettingsPageSwitchRow(
+                    9 -> SettingsPageSwitchRow(
                         useMaterial3Visuals = useMaterial3Visuals,
                         title = stringResource(R.string.activity_settings_text_07),
                         description = stringResource(R.string.activity_settings_text_08),
@@ -321,10 +311,6 @@ fun SettingsScreen(
             }
             item(key = "directories-gap", contentType = "group-gap") {
                 Spacer(Modifier.height(AppSpacing.CardGap * 2 + if (useMaterial3Visuals) 8.dp else 20.dp))
-            }
-            playbackSettings()
-            item(key = "editor-gap", contentType = "group-gap") {
-                Spacer(Modifier.height(16.dp))
             }
             item(key = "backup") {
                 SettingsBackupActions(
@@ -521,7 +507,7 @@ private fun UsbExclusiveSettingsRow(useMaterial3Visuals: Boolean, onClick: () ->
 }
 
 @Composable
-private fun SettingsPageRow(
+internal fun SettingsPageRow(
     useMaterial3Visuals: Boolean,
     title: String,
     iconRes: Int? = null,
@@ -578,7 +564,7 @@ private fun SettingsPageRow(
 }
 
 @Composable
-private fun SettingsPageSwitchRow(
+internal fun SettingsPageSwitchRow(
     useMaterial3Visuals: Boolean,
     title: String,
     description: String = "",
@@ -666,7 +652,7 @@ private fun SettingsBackupActions(
 }
 
 @Composable
-private fun <T> ChoiceDialog(
+internal fun <T> ChoiceDialog(
     title: String,
     choices: List<AppOption<T>>,
     selected: T,

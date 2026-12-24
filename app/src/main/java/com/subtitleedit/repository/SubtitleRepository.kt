@@ -10,7 +10,9 @@ import java.nio.charset.Charset
 internal interface SubtitleRepository {
     fun load(content: String, fileName: String? = null): SubtitleDocument
 
-    fun loadForEditing(content: String, fileName: String? = null): SubtitleDocument = load(content, fileName)
+    fun loadForEditing(
+        content: String, fileName: String? = null, showBlankLyrics: Boolean = false
+    ): SubtitleDocument = load(content, fileName)
 
     fun save(document: SubtitleDocument): String
 

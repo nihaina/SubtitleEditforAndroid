@@ -25,6 +25,12 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.subtitleedit.R
+import com.subtitleedit.EditorSettingsPage
+import com.subtitleedit.util.settings.EditorGeneralSettings
+import com.subtitleedit.util.settings.SaveAsName
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.assertIsNotEnabled
 import com.subtitleedit.player.PlayerPreferences
 import com.subtitleedit.player.PlayerUsbBitDepth
 import com.subtitleedit.player.PlayerUsbDiagnostics
@@ -49,6 +55,53 @@ class SettingsPageLayoutTest {
     @Test fun materialSettingsKeepBottomActionsAndScrollAfterStateRestoration() = checkLayout(true)
 
     @Test fun legacySettingsKeepBottomActionsAndScrollAfterStateRestoration() = checkLayout(false)
+
+    @Test fun editorGeneralHasSeparateDurationsPlaybackAndConditionalBackupOptions() {
+        val settings = mutableStateOf(EditorGeneralSettings())
+        compose.setContent {
+            SubtitleEditComposeTheme { EditorSettingsPage(settings.value, {}) { settings.value = it } }
+        }
+        fun row(id: Int) = compose.onNodeWithText(compose.activity.getString(id))
+        fun scroll(id: Int) {
+            compose.onNode(hasScrollAction()).performScrollToNode(hasText(compose.activity.getString(id)))
+        }
+        row(R.string.editor_general).performClick()
+        row(R.string.editor_new_duration).performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement("4200")
+        row(R.string.confirm).performClick()
+        row(R.string.editor_insert_duration).performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement("1200")
+        row(R.string.confirm).performClick()
+        row(R.string.editor_trim_neighbors).assertIsOff().performClick()
+        row(R.string.editor_confirm_delete).assertIsOn()
+        scroll(R.string.editor_remove_blanks)
+        row(R.string.editor_remove_blanks).assertIsOff()
+        scroll(R.string.editor_auto_open_video)
+        row(R.string.editor_auto_open_video).assertIsOn().performClick().assertIsOff()
+        scroll(R.string.settings_hardware_decoding)
+        checkHardwareDecodingSwitch()
+        scroll(R.string.editor_save_as_name)
+        row(R.string.editor_save_as_name).performClick()
+        row(R.string.editor_name_video).performClick()
+        scroll(R.string.editor_backup_retention)
+        row(R.string.editor_auto_save).assertIsOff()
+        row(R.string.editor_auto_backup).assertIsOn().performClick()
+        row(R.string.editor_backup_interval).assertDoesNotExist()
+        row(R.string.editor_backup_retention).assertDoesNotExist()
+        row(R.string.editor_auto_backup).performClick()
+        scroll(R.string.editor_backup_retention)
+        row(R.string.editor_backup_interval).performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement("0")
+        row(R.string.confirm).assertIsNotEnabled()
+        row(R.string.cancel).performClick()
+        row(R.string.editor_backup_retention).performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement("0")
+        row(R.string.confirm).performClick()
+        compose.runOnIdle {
+            assertEquals(EditorGeneralSettings(newDurationMs = 4200, insertDurationMs = 1200, trimNeighbors = true,
+                autoOpenVideo = false, saveAsName = SaveAsName.VIDEO, retentionMinutes = 0), settings.value)
+        }
+    }
 
     @Test fun audioModeShowsAppearanceSubtitleAndPlaybackSettings() {
         var subtitleSettingsOpened = 0
@@ -169,9 +222,9 @@ class SettingsPageLayoutTest {
         val translation = compose.activity.getString(R.string.page_translation)
         compose.onNode(hasScrollAction()).performScrollToNode(hasText(translation))
         compose.onNodeWithText(translation).assertIsDisplayed().performClick()
-        val hardwareDecoding = compose.activity.getString(R.string.settings_hardware_decoding)
-        compose.onNode(hasScrollAction()).performScrollToNode(hasText(hardwareDecoding))
-        checkHardwareDecodingSwitch()
+        val editor = compose.activity.getString(R.string.editor_settings)
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText(editor))
+        compose.onNodeWithText(editor).assertIsDisplayed().performClick()
         compose.onNodeWithText(compose.activity.getString(R.string.player_allow_concurrent_playback)).assertDoesNotExist()
         compose.onNodeWithText(compose.activity.getString(R.string.player_usb_exclusive_title)).assertDoesNotExist()
         compose.onNodeWithText(compose.activity.getString(R.string.player_swipe_controls_title)).assertDoesNotExist()
@@ -196,10 +249,10 @@ class SettingsPageLayoutTest {
         compose.onNodeWithText(restore).assertIsDisplayed().performClick()
         reset.assertIsDisplayed().performClick()
         compose.onNodeWithText(compose.activity.getString(R.string.cancel)).performClick()
-        compose.runOnIdle { assertEquals(listOf("translation", "backup", "restore"), actions) }
+        compose.runOnIdle { assertEquals(listOf("translation", "editor", "backup", "restore"), actions) }
         reset.performClick()
         compose.onNodeWithText(compose.activity.getString(R.string.settings_reset_confirm)).performClick()
-        compose.runOnIdle { assertEquals(listOf("translation", "backup", "restore", "reset"), actions) }
+        compose.runOnIdle { assertEquals(listOf("translation", "editor", "backup", "restore", "reset"), actions) }
     }
 
     private fun checkHardwareDecodingSwitch() {
@@ -225,7 +278,7 @@ class SettingsPageLayoutTest {
                         showTopBar = false, useMaterial3Visuals = material,
                         onBack = {}, onEncodingSelected = {}, onThemeSelected = {},
                         onCheckUpdatesChanged = {}, onPreserveDirectoriesChanged = {},
-                        onLoopSelectedChanged = {}, onSelectPlayingChanged = {},
+                        onOpenEditorSettings = { actions += "editor" },
                         onHardwareDecodingChanged = { state.value = state.value.copy(hardwareDecodingEnabled = it) },
                         onAllowConcurrentPlaybackChanged = { state.value = state.value.copy(allowConcurrentPlayback = it) },
                         onOpenPlayerUsbSettings = onOpenPlayerUsbSettings,
