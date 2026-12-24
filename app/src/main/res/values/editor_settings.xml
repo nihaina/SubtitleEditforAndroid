@@ -24,4 +24,24 @@
     <string name="editor_backup_keep">0（不删除）</string>
     <string name="editor_positive_number">请输入大于 0 的整数</string>
     <string name="editor_nonnegative_number">请输入不小于 0 的整数</string>
+    <string name="editor_waveform">波形图/频谱图</string>
+    <string name="waveform_interaction">操作与显示</string>
+    <string name="waveform_auto_generate">自动生成音频波形/频谱</string>
+    <string name="waveform_overlap">允许重叠（移动/调整大小时）</string>
+    <string name="waveform_tap_action">波形单击操作</string>
+    <string name="waveform_seek">跳转进度</string>
+    <string name="waveform_pause">跳转进度并暂停</string>
+    <string name="waveform_center">跳转进度并居中视图</string>
+    <string name="waveform_pause_center">跳转进度、暂停并居中视图</string>
+    <string name="waveform_pause_select">跳转进度、暂停并选择字幕</string>
+    <string name="waveform_pause_select_center">跳转进度、暂停、选择字幕并居中视图</string>
+    <string name="waveform_font_size">字幕块字体大小</string>
+    <string name="waveform_font_hint">请输入 %1$d 到 %2$d 之间的整数（像素）</string>
+    <string name="waveform_seek_on_drag">拖动视图时跳转播放位置</string>
+    <string name="waveform_grid">显示网格线</string>
+    <string name="waveform_audio">提取音频</string>
+    <string name="waveform_audio_format">提取音频格式</string>
+    <string name="waveform_audio_rate">提取音频采样率</string>
+    <string name="waveform_audio_bitrate">提取音频比特率（MP3/M4A）</string>
+    <string name="waveform_original">原始</string>
 </resources>

@@ -15,7 +15,7 @@ import com.subtitleedit.ui.settings.SettingsScreen
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 import com.subtitleedit.util.FileUtils
 
-/** Settings screen host. Settings and cache operations live in [SettingsViewModel]. */
+/** Settings screen host. Settings operations live in [SettingsViewModel]. */
 class SettingsActivity : AppComposeActivity() {
     private val viewModel: SettingsViewModel by viewModels()
     private var softwareDirectoryPickerActive = false
@@ -59,8 +59,6 @@ class SettingsActivity : AppComposeActivity() {
                     },
                     onConfirmSoftwareDirectory = viewModel::confirmSoftwareDirectory,
                     onCancelSoftwareDirectory = viewModel::cancelSoftwareDirectory,
-                    onCacheClear = viewModel::clearCache,
-                    onEmptyCacheClear = viewModel::onEmptyCacheClear,
                     onBackup = { backupExporter.launch(getString(R.string.app_name) + ".json") },
                     onRestore = { backupImporter.launch(arrayOf("application/json", "text/plain", "*/*")) },
                     onResetDefaults = viewModel::resetToDefaults,

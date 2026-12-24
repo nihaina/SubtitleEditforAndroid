@@ -44,7 +44,6 @@ import com.subtitleedit.R
 import com.subtitleedit.ui.components.AppDialog
 import com.subtitleedit.ui.components.AppInputDialog
 import com.subtitleedit.ui.components.AppOption
-import com.subtitleedit.ui.settings.SettingsCacheItem
 import com.subtitleedit.util.ArchiveManager
 import com.subtitleedit.util.BatchRename
 import com.subtitleedit.util.SubtitleConversionOptions
@@ -55,8 +54,6 @@ internal sealed interface MainActivityDialogUi {
     data object PermissionDenied : MainActivityDialogUi
     data class Rename(val initialName: String) : MainActivityDialogUi
     data class DeleteConfirmation(val selectedCount: Int) : MainActivityDialogUi
-    data class CacheSelection(val items: List<SettingsCacheItem>) : MainActivityDialogUi
-    data class CacheConfirmation(val item: SettingsCacheItem) : MainActivityDialogUi
 }
 
 internal data class SubtitleConversionDialogUi(
@@ -122,8 +119,6 @@ internal fun MainFileOperationDialogs(
     onBatchRenameOrderChanged: (List<File>) -> Unit,
     onDeleteBatchRenameHistory: (String) -> Unit,
     onDeleteConfirm: () -> Unit,
-    onCacheItemSelected: (SettingsCacheItem) -> Unit,
-    onCacheClearConfirm: (SettingsCacheItem) -> Unit
 ) {
     batchRename?.let { dialog ->
         BatchRenameDialog(
@@ -180,8 +175,6 @@ internal fun MainFileOperationDialogs(
             onPermissionConfirm = onPermissionDialogConfirm,
             onRenameConfirm = onRenameConfirm,
             onDeleteConfirm = onDeleteConfirm,
-            onCacheItemSelected = onCacheItemSelected,
-            onCacheClearConfirm = onCacheClearConfirm
         )
     }
 }
@@ -193,8 +186,6 @@ private fun MainActivityDialog(
     onPermissionConfirm: () -> Unit,
     onRenameConfirm: (String) -> Unit,
     onDeleteConfirm: () -> Unit,
-    onCacheItemSelected: (SettingsCacheItem) -> Unit,
-    onCacheClearConfirm: (SettingsCacheItem) -> Unit
 ) {
     when (dialog) {
         is MainActivityDialogUi.Message -> AppDialog(
@@ -227,46 +218,6 @@ private fun MainActivityDialog(
             text = { Text(stringResource(R.string.file_op_delete_message, dialog.selectedCount)) },
             confirmButton = {
                 Button(onClick = onDeleteConfirm) { Text(stringResource(R.string.delete)) }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-            }
-        )
-        is MainActivityDialogUi.CacheSelection -> AppDialog(
-            onDismissRequest = onDismiss,
-            title = { Text(stringResource(R.string.clear_cache)) },
-            text = {
-                Column {
-                    dialog.items.forEach { item ->
-                        TextButton(
-                            onClick = { onCacheItemSelected(item) },
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 12.dp)
-                        ) {
-                            Text(
-                                stringResource(
-                                    R.string.settings_cache_item_with_size,
-                                    item.label,
-                                    item.displaySize()
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-            }
-        )
-        is MainActivityDialogUi.CacheConfirmation -> AppDialog(
-            onDismissRequest = onDismiss,
-            title = { Text(stringResource(R.string.clear_cache_item, dialog.item.label)) },
-            text = { Text(dialog.item.confirmationMessage) },
-            confirmButton = {
-                TextButton(onClick = { onCacheClearConfirm(dialog.item) }) {
-                    Text(stringResource(R.string.clear))
-                }
             },
             dismissButton = {
                 TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }

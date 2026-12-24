@@ -63,6 +63,7 @@ import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.repository.MediaRepository
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.settings.WaveformCollision
 import com.subtitleedit.util.SubtitleCoordinate
 import com.subtitleedit.util.SubtitleFontManager
 import com.subtitleedit.util.SubtitleFormatPolicy
@@ -673,7 +674,7 @@ class EditorActivity : AppCompatActivity() {
             } else {
                 if (stateModel.isSourceViewMode) source.cancelSourcePreview()
                 stateModel.beginWaveformDrag(event.key, event.stableId, selectedSubtitleIds(),
-                    trimNeighbors = event.moving && SettingsManager.getInstance(this).editorGeneral.trimNeighbors)
+                    trimNeighbors = event.moving && mediaViews.timeline.options.collision == WaveformCollision.TRIM)
             }
         }
         is EditorWaveformDragEvent.Update -> {
@@ -1280,6 +1281,7 @@ class EditorActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         editorCoordinator.onStart()
+        waveformController.refreshSettings()
         documents.onStart()
     }
 

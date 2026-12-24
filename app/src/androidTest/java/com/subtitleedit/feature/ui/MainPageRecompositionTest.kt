@@ -149,7 +149,7 @@ class MainPageRecompositionTest {
                         onOpenFileManagementSettings = {}, onSelectAll = {}, onSelectRange = {}, onToolbarBack = {},
                         onDirectoryBreadcrumbClick = { false }, onFileClick = {}, onFileLongClick = {},
                         onCopy = {}, onMove = {}, onRename = {}, onDelete = {}, onConvertSelection = {},
-                        onCompressSelection = {}, onEditTagsSelection = {}, onClearCacheSelection = {},
+                        onCompressSelection = {}, onEditTagsSelection = {},
                         onShowSelectionProperties = {}, onConfirmDestination = {}, onCancelDestination = {},
                         subtitleConversion = null, subtitleConversionResult = null, archiveCreation = null,
                         onDismissSubtitleConversion = {}, onConvertSubtitle = { _, _, _, _ -> false },
@@ -157,7 +157,7 @@ class MainPageRecompositionTest {
                         onLoadArchivePasswords = { emptyList() }, onSaveArchivePassword = {}, onClearArchivePasswordBook = {},
                         mainDialog = null, onDismissMainDialog = {}, onPermissionDialogConfirm = {}, onRenameConfirm = {},
                         batchRename = null, onDismissBatchRename = {}, onBatchRenameConfirm = {}, onBatchRenameOrderChanged = {},
-                        onDeleteBatchRenameHistory = {}, onDeleteConfirm = {}, onCacheItemSelected = {}, onCacheClearConfirm = {},
+                        onDeleteBatchRenameHistory = {}, onDeleteConfirm = {},
                         onOpenPageTranslation = if (withTranslation) ({}) else null,
                     )
                 }

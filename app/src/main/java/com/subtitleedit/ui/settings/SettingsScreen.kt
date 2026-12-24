@@ -71,7 +71,6 @@ import com.subtitleedit.ui.theme.AppSpacing
 import com.subtitleedit.ui.components.AppOption
 import com.subtitleedit.ui.components.SettingsRow as SharedSettingsRow
 import com.subtitleedit.ui.components.SettingsSwitchRow as SharedSettingsSwitchRow
-import java.util.Locale
 
 data class SettingsPageState(
     val encoding: String = "",
@@ -81,28 +80,11 @@ data class SettingsPageState(
     val pendingSoftwareDirectory: String? = null,
     val pendingSoftwareDirectoryModelCount: Int = 0,
     val isMigratingSoftwareDirectory: Boolean = false,
-    val cacheSize: String = "",
     val checkUpdatesOnStartup: Boolean = false,
     val preserveOutputDirectories: Boolean = true,
-    val cacheItems: List<SettingsCacheItem> = emptyList(),
     val hardwareDecodingEnabled: Boolean = true,
     val allowConcurrentPlayback: Boolean = false
 )
-
-data class SettingsCacheItem(
-    val key: String,
-    val label: String,
-    val sizeBytes: Long,
-    val emptyMessage: String,
-    val confirmationMessage: String,
-    val fileCount: Int = 0
-) {
-    fun displaySize(): String = when {
-        sizeBytes < 1024L -> "$sizeBytes B"
-        sizeBytes < 1024L * 1024 -> "${"%.1f".format(Locale.getDefault(), sizeBytes / 1024.0)} KB"
-        else -> "${"%.2f".format(Locale.getDefault(), sizeBytes / 1024.0 / 1024.0)} MB"
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -110,7 +92,6 @@ fun SettingsScreen(
     state: SettingsPageState,
     encodings: List<FileUtils.EncodingInfo>,
     showTopBar: Boolean = true,
-    confirmCacheClear: Boolean = true,
     useMaterial3Visuals: Boolean = false,
     onBack: () -> Unit,
     onEncodingSelected: (FileUtils.EncodingInfo) -> Unit,
@@ -128,8 +109,6 @@ fun SettingsScreen(
     onSelectSoftwareDirectory: () -> Unit,
     onConfirmSoftwareDirectory: () -> Unit,
     onCancelSoftwareDirectory: () -> Unit,
-    onCacheClear: (SettingsCacheItem) -> Unit,
-    onEmptyCacheClear: (SettingsCacheItem) -> Unit,
     onBackup: () -> Unit,
     onRestore: () -> Unit,
     onResetDefaults: () -> Unit,
@@ -140,10 +119,8 @@ fun SettingsScreen(
     val isPlayerSettings = onOpenPlayerSubtitleSettings != null
     var showEncodingDialog by rememberSaveable { mutableStateOf(false) }
     var showThemeDialog by rememberSaveable { mutableStateOf(false) }
-    var showCacheDialog by rememberSaveable { mutableStateOf(false) }
     var showBackupWarning by rememberSaveable { mutableStateOf(false) }
     var showResetConfirmation by rememberSaveable { mutableStateOf(false) }
-    var pendingCacheKey by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun LazyListScope.playbackSettings() {
         item(key = "editor-heading", contentType = "heading") {
@@ -221,7 +198,7 @@ fun SettingsScreen(
                 playbackSettings()
                 return@LazyColumn
             }
-            settingsGroupItems("general", 10, useMaterial3Visuals) { index ->
+            settingsGroupItems("general", 9, useMaterial3Visuals) { index ->
                 when (index) {
                     0 -> SettingsPageRow(
                         useMaterial3Visuals = useMaterial3Visuals,
@@ -257,25 +234,18 @@ fun SettingsScreen(
                     )
                     5 -> SettingsPageRow(
                         useMaterial3Visuals = useMaterial3Visuals,
-                        title = stringResource(R.string.activity_settings_text_05),
-                        value = state.cacheSize,
-                        iconRes = R.drawable.ic_delete_normal,
-                        onClick = { showCacheDialog = true }
-                    )
-                    6 -> SettingsPageRow(
-                        useMaterial3Visuals = useMaterial3Visuals,
                         title = stringResource(R.string.activity_settings_text_06),
                         iconRes = R.drawable.ic_document,
                         onClick = onOpenLogs
                     )
-                    7 -> SettingsPageRow(
+                    6 -> SettingsPageRow(
                         useMaterial3Visuals = useMaterial3Visuals,
                         title = stringResource(R.string.about),
                         iconRes = R.drawable.ic_info,
                         showArrow = true,
                         onClick = onOpenAbout
                     )
-                    8 -> SettingsPageRow(
+                    7 -> SettingsPageRow(
                         useMaterial3Visuals = useMaterial3Visuals,
                         title = stringResource(R.string.activity_settings_software_directory),
                         value = state.softwareDirectory.ifBlank {
@@ -286,7 +256,7 @@ fun SettingsScreen(
                         showArrow = true,
                         onClick = onSelectSoftwareDirectory
                     )
-                    9 -> SettingsPageSwitchRow(
+                    8 -> SettingsPageSwitchRow(
                         useMaterial3Visuals = useMaterial3Visuals,
                         title = stringResource(R.string.activity_settings_text_07),
                         description = stringResource(R.string.activity_settings_text_08),
@@ -397,39 +367,6 @@ fun SettingsScreen(
 
     if (isPlayerSettings) return
 
-    if (showCacheDialog) {
-        AppDialog(
-            onDismissRequest = { showCacheDialog = false },
-            title = { Text(stringResource(R.string.clear_cache)) },
-            text = {
-                Column {
-                    state.cacheItems.forEach { item ->
-                        TextButton(
-                            onClick = {
-                                showCacheDialog = false
-                                if (item.sizeBytes == 0L) onEmptyCacheClear(item)
-                                else if (!confirmCacheClear) onCacheClear(item)
-                                else pendingCacheKey = item.key
-                            },
-                            contentPadding = PaddingValues(vertical = 12.dp)
-                        ) {
-                            Text(
-                                stringResource(R.string.settings_cache_item_with_size, item.label, item.displaySize()),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showCacheDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
-        )
-    }
-
     state.pendingSoftwareDirectory?.let { target ->
         AppDialog(
             onDismissRequest = onCancelSoftwareDirectory,
@@ -458,27 +395,6 @@ fun SettingsScreen(
                     onClick = onCancelSoftwareDirectory,
                     enabled = !state.isMigratingSoftwareDirectory
                 ) { Text(stringResource(R.string.cancel)) }
-            }
-        )
-    }
-
-    state.cacheItems.firstOrNull { it.key == pendingCacheKey }?.let { item ->
-        AppDialog(
-            onDismissRequest = { pendingCacheKey = null },
-            title = { Text(stringResource(R.string.clear_cache_item, item.label)) },
-            text = { Text(item.confirmationMessage) },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingCacheKey = null
-                    onCacheClear(item)
-                }) {
-                    Text(stringResource(R.string.clear))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingCacheKey = null }) {
-                    Text(stringResource(R.string.cancel))
-                }
             }
         )
     }
@@ -514,6 +430,7 @@ internal fun SettingsPageRow(
     value: String? = null,
     valueBelow: Boolean = false,
     showArrow: Boolean = false,
+    iconBackground: Color? = null,
     onClick: () -> Unit
 ) {
     if (!useMaterial3Visuals) {
@@ -535,10 +452,12 @@ internal fun SettingsPageRow(
     ) {
         if (iconRes != null) {
             Box(
-                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(if (light) Color(0xFFE2EAFA) else colors.primaryContainer),
+                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
+                    .background(iconBackground ?: if (light) Color(0xFFE2EAFA) else colors.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(painter = painterResource(iconRes), contentDescription = null, modifier = Modifier.size(24.dp), tint = if (light) Color(0xFF303139) else colors.onPrimaryContainer)
+                Icon(painter = painterResource(iconRes), contentDescription = null, modifier = Modifier.size(24.dp),
+                    tint = if (iconBackground != null) Color.White else if (light) Color(0xFF303139) else colors.onPrimaryContainer)
             }
             Spacer(Modifier.width(16.dp))
         }

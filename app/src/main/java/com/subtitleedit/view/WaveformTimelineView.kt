@@ -19,6 +19,8 @@ import com.subtitleedit.EditorWaveformDragEvent
 import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.util.SubtitleEntryOps
 import com.subtitleedit.util.SubtitleFormattingTagOps
+import com.subtitleedit.util.settings.WaveformCollision
+import com.subtitleedit.util.settings.WaveformSettings
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
@@ -123,6 +125,15 @@ class WaveformTimelineView @JvmOverloads constructor(
 
     private var isInitialized = false
     private var currentPosition = 0f
+    private var browsingAway = false
+    internal var options = WaveformSettings()
+        set(value) {
+            field = value
+            textPaint.textSize = value.fontSizePx.toFloat()
+            if (value.seekOnDrag) browsingAway = false
+            invalidate()
+        }
+    internal var onWaveformTap: ((timeMs: Long, pause: Boolean) -> Unit)? = null
 
     // ==================== 拖拽 ====================
 
@@ -247,6 +258,11 @@ class WaveformTimelineView @JvmOverloads constructor(
         color = Color.parseColor("#3A3A3A")
         strokeWidth = 1f
         style = Paint.Style.STROKE
+    }
+
+    private val gridPaint = Paint().apply {
+        color = 0x38FFFFFF
+        strokeWidth = 1f
     }
 
     private val timeRulerPaint = Paint().apply {
@@ -549,6 +565,7 @@ class WaveformTimelineView @JvmOverloads constructor(
             DisplayMode.WAVEFORM    -> drawWaveform(canvas, rulerH, waveH)
             DisplayMode.SPECTROGRAM -> drawSpectrogram(canvas, rulerH, waveH)
         }
+        if (options.showGrid) drawGrid(canvas, rulerH, waveH)
         drawSubtitles(canvas, rulerH + waveH, subH)
         // 字幕边界虚线：独立 pass，不受 subtitle clipRect 限制，可穿入波形区
         drawSubtitleEdgeLines(canvas, rulerH, waveH + subH)
@@ -561,6 +578,20 @@ class WaveformTimelineView @JvmOverloads constructor(
     }
 
     // ---------- 时间刻度 ----------
+
+    private fun drawGrid(canvas: Canvas, top: Float, waveHeight: Float) {
+        val interval = pickNiceInterval(visibleDurationMs)
+        var time = ((visibleStartMs + interval - 1) / interval) * interval
+        while (time <= visibleStartMs + visibleDurationMs) {
+            val x = timeToX(time)
+            canvas.drawLine(x, top, x, top + waveHeight, gridPaint)
+            time += interval
+        }
+        for (line in 1..3) {
+            val y = top + waveHeight * line / 4f
+            canvas.drawLine(0f, y, width.toFloat(), y, gridPaint)
+        }
+    }
 
     private fun drawTimeRuler(canvas: Canvas, rulerH: Float) {
         canvas.save()
@@ -837,6 +868,7 @@ class WaveformTimelineView @JvmOverloads constructor(
         val boxBot = yOffset + trackH * 0.90f
         val boxH   = boxBot - boxTop
         val iconY  = boxTop + boxH / 2f + 8f
+        val textY = boxTop + (boxH - textPaint.ascent() - textPaint.descent()) / 2f
 
         val visibleStartIndex = firstVisibleSubtitleIndex()
         val visibleEndIndex = visibleSubtitleEndExclusive()
@@ -866,7 +898,7 @@ class WaveformTimelineView @JvmOverloads constructor(
             if (displayText.isNotEmpty()) {
                 val availW = rw - 20f
                 if (availW > 12f) {
-                    canvas.drawText(clipText(displayText, availW), x1 + 10f, boxTop + boxH / 2f + 8f, textPaint)
+                    canvas.drawText(clipText(displayText, availW), x1 + 10f, textY, textPaint)
                 }
             }
             index++
@@ -917,7 +949,7 @@ class WaveformTimelineView @JvmOverloads constructor(
                 val textStartX = moveZoneLeft + 4f
                 val availW = moveZoneRight - textStartX - 4f
                 if (availW > 12f) {
-                    canvas.drawText(clipText(displayText, availW), textStartX, boxTop + boxH / 2f + 8f, textPaint)
+                    canvas.drawText(clipText(displayText, availW), textStartX, textY, textPaint)
                 }
             }
             index++
@@ -1000,7 +1032,8 @@ class WaveformTimelineView @JvmOverloads constructor(
 
     private fun drawPlayhead(canvas: Canvas, viewH: Float) {
         if (durationMs <= 0) return
-        val x = timeToX((durationMs * currentPosition).toLong())
+        val x = timeToXUnclamped((durationMs * currentPosition).toLong())
+        if (x < 0 || x > width) return
         canvas.drawLine(x, 0f, x, viewH, playheadPaint)
         canvas.drawLine(x - 8f, 0f, x, 8f, playheadPaint)
         canvas.drawLine(x + 8f, 0f, x, 8f, playheadPaint)
@@ -1028,7 +1061,7 @@ class WaveformTimelineView @JvmOverloads constructor(
 
     private fun isNearPlayhead(x: Float): Boolean {
         if (durationMs <= 0L || width <= 0) return false
-        val playheadX = timeToX((durationMs * currentPosition).toLong())
+        val playheadX = timeToXUnclamped((durationMs * currentPosition).toLong())
         val tolerance = PLAYHEAD_TOUCH_TOLERANCE_DP * resources.displayMetrics.density
         return abs(x - playheadX) <= tolerance
     }
@@ -1206,7 +1239,8 @@ class WaveformTimelineView @JvmOverloads constructor(
                         .coerceIn(0L, max(0L, durationMs - visibleDurationMs))
                     if (newStart != visibleStartMs) {
                         visibleStartMs = newStart
-                        correctPlayheadAfterViewportDrag()
+                        if (options.seekOnDrag) correctPlayheadAfterViewportDrag()
+                        else browsingAway = true
                         notifyIfLimitedPlaybackRangeOutOfView()
                         invalidateCache()
                         requestVisibleChunks()
@@ -1229,7 +1263,9 @@ class WaveformTimelineView @JvmOverloads constructor(
                 if (dragMode == DragMode.NONE || currentSubtitle == null) return true
                 val s = currentSubtitle!!
                 val dt = xToTime(touchX) - xToTime(dragStartX)
-                val bounds = SubtitleEntryOps.dragNeighborBounds(
+                val bounds = if (options.collision == WaveformCollision.ALLOW) {
+                    SubtitleEntryOps.DragNeighborBounds(null, durationMs)
+                } else SubtitleEntryOps.dragNeighborBounds(
                     currentStartTime = s.startTime,
                     currentEndTime = s.endTime,
                     entries = subtitles,
@@ -1489,12 +1525,28 @@ class WaveformTimelineView @JvmOverloads constructor(
                 if (subtitleIndex in selectedIndices) clearSelection() else selectSubtitle(subtitleIndex)
             } else {
                 if (isInSubtitleArea(y)) clearSelection()
-                val t = xToTime(x)
-                onTimelineClickListener?.invoke(t.toFloat() / durationMs)
+                performWaveformTap(x)
             }
         }
         pendingSingleTapSelection = action
         postDelayed(action, SINGLE_TAP_SELECTION_DELAY_MS)
+    }
+
+    internal fun performWaveformTap(x: Float) {
+        if (durationMs <= 0 || width <= 0) return
+        val target = xToTime(x)
+        val action = options.tapAction
+        if (action.select) {
+            val index = findSubtitleIndexAtX(x)
+            if (index >= 0) selectSubtitleIndex(index) else clearSelection()
+        }
+        browsingAway = false
+        onWaveformTap?.invoke(target, action.pause) ?: onTimelineClickListener?.invoke(target.toFloat() / durationMs)
+        if (action.center) scrollToTime(target - visibleDurationMs / 2)
+    }
+
+    internal fun resumeFollowingPlayhead() {
+        browsingAway = false
     }
 
     private fun cancelPendingSingleTap() {
@@ -1523,7 +1575,7 @@ class WaveformTimelineView @JvmOverloads constructor(
                 continue
             }
             val subtitle = subtitles[index]
-            if (x in timeToX(subtitle.startTime)..timeToX(subtitle.endTime)) return index
+            if (x in timeToXUnclamped(subtitle.startTime)..timeToXUnclamped(subtitle.endTime)) return index
             index--
         }
         return -1
@@ -1551,6 +1603,8 @@ class WaveformTimelineView @JvmOverloads constructor(
      */
     fun initialize(durationMs: Long, subtitles: List<SubtitleEntry>) {
         finishSubtitleDrag()
+        cancelPendingSingleTap()
+        browsingAway = false
         this.durationMs = durationMs
         this.subtitles = subtitles.toMutableList()
         this.limitedPlaybackIndex = null
@@ -1610,6 +1664,8 @@ class WaveformTimelineView @JvmOverloads constructor(
                 (pt - visibleStartMs).toFloat() / visibleDurationMs
             } else 0f
             
+            if (ratio in 0f..1f) browsingAway = false
+            if (browsingAway) return
             if (ratio > 1f || ratio < 0f) {
                 visibleStartMs = pt.coerceIn(0L, max(0L, durationMs - visibleDurationMs))
                 invalidateCache()
@@ -1647,6 +1703,7 @@ class WaveformTimelineView @JvmOverloads constructor(
      * 视口贴左对齐到 timeMs，优先加载该位置附近的 chunk。
      */
     fun seekToTime(timeMs: Long) {
+        browsingAway = false
         visibleStartMs = timeMs.coerceIn(0L, max(0L, durationMs - visibleDurationMs))
         invalidateCache()
         requestChunksAroundTime(timeMs)
@@ -1785,6 +1842,8 @@ class WaveformTimelineView @JvmOverloads constructor(
     }
 
     private fun firstVisibleSubtitleIndex(): Int {
+        // Free dragging can move a row past another without changing list order.
+        if (options.collision == WaveformCollision.ALLOW) return 0
         var low = 0
         var high = subtitles.size
         while (low < high) {
@@ -1795,6 +1854,7 @@ class WaveformTimelineView @JvmOverloads constructor(
     }
 
     private fun visibleSubtitleEndExclusive(): Int {
+        if (options.collision == WaveformCollision.ALLOW) return subtitles.size
         val visibleEndMs = visibleStartMs + visibleDurationMs
         var low = 0
         var high = subtitles.size

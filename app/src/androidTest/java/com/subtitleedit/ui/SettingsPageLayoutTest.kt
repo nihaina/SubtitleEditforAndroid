@@ -28,6 +28,10 @@ import com.subtitleedit.R
 import com.subtitleedit.EditorSettingsPage
 import com.subtitleedit.util.settings.EditorGeneralSettings
 import com.subtitleedit.util.settings.SaveAsName
+import com.subtitleedit.util.settings.WaveformSettings
+import com.subtitleedit.util.settings.WaveformCollision
+import com.subtitleedit.util.settings.WaveformTapAction
+import com.subtitleedit.util.settings.ExtractAudioFormat
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -59,7 +63,7 @@ class SettingsPageLayoutTest {
     @Test fun editorGeneralHasSeparateDurationsPlaybackAndConditionalBackupOptions() {
         val settings = mutableStateOf(EditorGeneralSettings())
         compose.setContent {
-            SubtitleEditComposeTheme { EditorSettingsPage(settings.value, {}) { settings.value = it } }
+            SubtitleEditComposeTheme { EditorSettingsPage(settings.value, {}, WaveformSettings(), {}) { settings.value = it } }
         }
         fun row(id: Int) = compose.onNodeWithText(compose.activity.getString(id))
         fun scroll(id: Int) {
@@ -72,10 +76,10 @@ class SettingsPageLayoutTest {
         row(R.string.editor_insert_duration).performClick()
         compose.onNode(hasSetTextAction()).performTextReplacement("1200")
         row(R.string.confirm).performClick()
-        row(R.string.editor_trim_neighbors).assertIsOff().performClick()
+        row(R.string.editor_trim_neighbors).assertDoesNotExist()
         row(R.string.editor_confirm_delete).assertIsOn()
         scroll(R.string.editor_remove_blanks)
-        row(R.string.editor_remove_blanks).assertIsOff()
+        row(R.string.editor_remove_blanks).assertIsOn()
         scroll(R.string.editor_auto_open_video)
         row(R.string.editor_auto_open_video).assertIsOn().performClick().assertIsOff()
         scroll(R.string.settings_hardware_decoding)
@@ -98,8 +102,51 @@ class SettingsPageLayoutTest {
         compose.onNode(hasSetTextAction()).performTextReplacement("0")
         row(R.string.confirm).performClick()
         compose.runOnIdle {
-            assertEquals(EditorGeneralSettings(newDurationMs = 4200, insertDurationMs = 1200, trimNeighbors = true,
+            assertEquals(EditorGeneralSettings(newDurationMs = 4200, insertDurationMs = 1200,
                 autoOpenVideo = false, saveAsName = SaveAsName.VIDEO, retentionMinutes = 0), settings.value)
+        }
+    }
+
+    @Test fun waveformOptionsAreExclusiveAndOnlyLossyAudioShowsBitrate() {
+        val settings = mutableStateOf(WaveformSettings())
+        compose.setContent {
+            SubtitleEditComposeTheme {
+                EditorSettingsPage(EditorGeneralSettings(), {}, settings.value, { settings.value = it }) {}
+            }
+        }
+        fun row(id: Int) = compose.onNodeWithText(compose.activity.getString(id))
+        fun scroll(id: Int) {
+            compose.onNode(hasScrollAction()).performScrollToNode(hasText(compose.activity.getString(id)))
+        }
+        row(R.string.editor_waveform).performClick()
+        row(R.string.waveform_auto_generate).assertIsOn().performClick()
+        row(R.string.waveform_overlap).assertIsOff().performClick()
+        row(R.string.editor_trim_neighbors).assertIsOff().performClick()
+        row(R.string.waveform_overlap).assertIsOff().performClick()
+        row(R.string.editor_trim_neighbors).assertIsOff()
+        row(R.string.waveform_tap_action).performClick()
+        row(R.string.waveform_pause_select_center).performScrollTo().performClick()
+        scroll(R.string.waveform_font_size)
+        row(R.string.waveform_font_size).performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement("34")
+        row(R.string.confirm).performClick()
+        scroll(R.string.waveform_grid)
+        row(R.string.waveform_seek_on_drag).assertIsOn().performClick()
+        row(R.string.waveform_grid).assertIsOff().performClick()
+        scroll(R.string.waveform_audio_rate)
+        row(R.string.waveform_audio_bitrate).assertDoesNotExist()
+        row(R.string.waveform_audio_format).performClick()
+        compose.onNodeWithText("M4A（AAC）").performClick()
+        scroll(R.string.waveform_audio_bitrate)
+        row(R.string.waveform_audio_bitrate).performClick()
+        compose.onNodeWithText("256k").performClick()
+        row(R.string.waveform_audio_rate).performClick()
+        compose.onNodeWithText("48000 Hz").performClick()
+        compose.runOnIdle {
+            assertEquals(WaveformSettings(autoGenerate = false, collision = WaveformCollision.ALLOW,
+                tapAction = WaveformTapAction.PAUSE_SELECT_CENTER, fontSizePx = 34,
+                audioFormat = ExtractAudioFormat.M4A, sampleRate = 48000, bitrateKbps = 256,
+                seekOnDrag = false, showGrid = true), settings.value)
         }
     }
 
@@ -231,7 +278,7 @@ class SettingsPageLayoutTest {
         compose.onNode(hasScrollAction()).performScrollToNode(hasText(backup))
         val row = compose.onNodeWithText(backup)
         val before = row.fetchSemanticsNode().boundsInRoot
-        compose.runOnIdle { state.value = state.value.copy(cacheSize = "1 MB") }
+        compose.runOnIdle { state.value = state.value.copy(checkUpdatesOnStartup = true) }
         restoration.emulateSavedInstanceStateRestore()
         row.assertIsDisplayed()
         assertEquals(before, row.fetchSemanticsNode().boundsInRoot)
@@ -286,7 +333,6 @@ class SettingsPageLayoutTest {
                         onOpenPageTranslation = { actions += "translation" },
                         onOpenLogs = {}, onOpenAbout = {}, onSelectSoftwareDirectory = {},
                         onConfirmSoftwareDirectory = {}, onCancelSoftwareDirectory = {},
-                        onCacheClear = {}, onEmptyCacheClear = {},
                         onBackup = { actions += "backup" }, onRestore = { actions += "restore" },
                         onResetDefaults = { actions += "reset" },
                         onOpenPlayerSubtitleSettings = onOpenPlayerSubtitleSettings,

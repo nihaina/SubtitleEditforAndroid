@@ -402,7 +402,6 @@ class MainActivity : AppComposeActivity() {
                         onCompressSelection = archives::showCreateArchiveDialog,
                         onEditTagsSelection = mediaActions::editSelectedMediaTags,
                         onProcessMediaSelection = mediaActions::processSelectedMedia,
-                        onClearCacheSelection = mediaActions::showSelectedMediaCacheDialog,
                         onShowSelectionProperties = ::showSelectedProperties,
                         onConfirmDestination = ::completeDestinationOperation,
                         onCancelDestination = ::cancelDestinationSelection,
@@ -427,8 +426,6 @@ class MainActivity : AppComposeActivity() {
                         onBatchRenameOrderChanged = renames::changeBatchRenameOrder,
                         onDeleteBatchRenameHistory = renames::deleteBatchRenameHistory,
                         onDeleteConfirm = deletions::deleteConfirmedSelection,
-                        onCacheItemSelected = mediaActions::confirmSelectedMediaCacheClear,
-                        onCacheClearConfirm = mediaActions::clearSelectedMediaCache,
                         miniPlayerSlot = miniPlayerSlot,
                         categoryRevealRequest = categoryRevealRequest,
                         onDirectoryRevealFinished = { token ->
@@ -643,9 +640,6 @@ class MainActivity : AppComposeActivity() {
         val canConvertSelected = selectedFiles.isNotEmpty() && selectedFiles.all {
             it.isFile && FileUtils.isSubtitleFile(it)
         }
-        val canClearCacheSelected = selectedFiles.isNotEmpty() && selectedFiles.all {
-            it.isFile && (FileUtils.isAudioFile(it) || FileTypePolicy.isVideo(it))
-        }
         val canEditTagsSelected = selectedFiles.size == document.selectedPaths.size &&
             MediaTagFileSelectionPolicy.fromFiles(selectedFiles, ::isAudioOrVideoFile) != null
         val canProcessMediaSelected = selectedFiles.size == document.selectedPaths.size &&
@@ -687,7 +681,6 @@ class MainActivity : AppComposeActivity() {
             canCompressSelected = !isFileSearchQueryActive(),
             canEditTagsSelected = canEditTagsSelected,
             canProcessMediaSelected = canProcessMediaSelected,
-            canClearCacheSelected = canClearCacheSelected
         )
     }
 
@@ -839,7 +832,6 @@ class MainActivity : AppComposeActivity() {
         mainDialog = null
         renames.dismissPending()
         deletions.dismissPending()
-        mediaActions.dismissPending()
     }
 
     private fun confirmPermissionDialog() {

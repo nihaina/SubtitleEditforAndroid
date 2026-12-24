@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -37,6 +38,7 @@ import com.subtitleedit.util.DraftManager
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.settings.EditorGeneralSettings
 import com.subtitleedit.util.settings.SaveAsName
+import com.subtitleedit.util.settings.WaveformSettings
 
 class EditorSettingsActivity : AppComposeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -45,7 +47,11 @@ class EditorSettingsActivity : AppComposeActivity() {
         setContent {
             SubtitleEditComposeTheme {
                 var settings by remember { mutableStateOf(manager.editorGeneral) }
-                EditorSettingsPage(settings, onBack = ::navigateBack) {
+                var waveform by remember { mutableStateOf(manager.editorWaveform) }
+                EditorSettingsPage(settings, onBack = ::navigateBack, waveform = waveform, updateWaveform = {
+                    manager.editorWaveform = it
+                    waveform = it
+                }) {
                     manager.editorGeneral = it
                     if (settings.retentionMinutes != it.retentionMinutes || settings.autoBackup != it.autoBackup) {
                         DraftManager.scheduleCleanup(this)
@@ -61,11 +67,16 @@ class EditorSettingsActivity : AppComposeActivity() {
 internal fun EditorSettingsPage(
     settings: EditorGeneralSettings,
     onBack: () -> Unit,
+    waveform: WaveformSettings,
+    updateWaveform: (WaveformSettings) -> Unit,
     update: (EditorGeneralSettings) -> Unit
 ) {
-    var general by rememberSaveable { mutableStateOf(false) }
+    var page by rememberSaveable { mutableStateOf(R.string.editor_settings) }
     var dialog by rememberSaveable { mutableStateOf<Int?>(null) }
-    BackHandler(enabled = general) { general = false }
+    fun back() {
+        if (page == R.string.editor_settings) onBack() else page = R.string.editor_settings
+    }
+    BackHandler(enabled = page != R.string.editor_settings) { back() }
     val background = settingsPageBackground()
     val names = listOf(
         AppOption(SaveAsName.SUBTITLE, stringResource(R.string.editor_name_subtitle)),
@@ -73,37 +84,43 @@ internal fun EditorSettingsPage(
         AppOption(SaveAsName.TIME, stringResource(R.string.editor_name_time))
     )
     AppToolScaffold(
-        title = stringResource(if (general) R.string.editor_general else R.string.editor_settings),
-        onBack = { if (general) general = false else onBack() },
+        title = stringResource(page),
+        onBack = ::back,
         scrollable = false,
         contentPadding = PaddingValues(0.dp),
         contentBackground = background,
         topBarContainerColor = background,
         topBarScrolledContainerColor = background
     ) {
+        if (page == R.string.editor_waveform) {
+            WaveformSettingsPage(waveform, updateWaveform)
+            return@AppToolScaffold
+        }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(AppSpacing.Page)) {
-            if (!general) {
-                settingsGroupItems("categories", 1, true) {
-                    SettingsPageRow(true, stringResource(R.string.editor_general), R.drawable.ic_settings) {
-                        general = true
+            if (page == R.string.editor_settings) {
+                settingsGroupItems("categories", 2, true) { index ->
+                    if (index == 0) {
+                        SettingsPageRow(true, stringResource(R.string.editor_general), R.drawable.ic_editor_gears,
+                            iconBackground = Color(0xFF8496A9)) { page = R.string.editor_general }
+                    } else {
+                        SettingsPageRow(true, stringResource(R.string.editor_waveform), R.drawable.ic_editor_waveform,
+                            iconBackground = Color(0xFFF4B728)) { page = R.string.editor_waveform }
                     }
                 }
                 return@LazyColumn
             }
             item { SectionHeader(stringResource(R.string.editor_editing), Modifier.padding(bottom = AppSpacing.CardGap)) }
-            settingsGroupItems("editing", 6, true) { index ->
+            settingsGroupItems("editing", 5, true) { index ->
                 when (index) {
                     0 -> SettingsPageRow(true, stringResource(R.string.editor_new_duration),
                         value = settings.newDurationMs.toString()) { dialog = R.string.editor_new_duration }
                     1 -> SettingsPageRow(true, stringResource(R.string.editor_insert_duration),
                         value = settings.insertDurationMs.toString()) { dialog = R.string.editor_insert_duration }
-                    2 -> SettingsPageSwitchRow(true, stringResource(R.string.editor_trim_neighbors),
-                        checked = settings.trimNeighbors) { update(settings.copy(trimNeighbors = it)) }
-                    3 -> SettingsPageSwitchRow(true, stringResource(R.string.editor_confirm_delete),
+                    2 -> SettingsPageSwitchRow(true, stringResource(R.string.editor_confirm_delete),
                         checked = settings.confirmDelete) { update(settings.copy(confirmDelete = it)) }
-                    4 -> SettingsPageSwitchRow(true, stringResource(R.string.editor_remove_blanks),
+                    3 -> SettingsPageSwitchRow(true, stringResource(R.string.editor_remove_blanks),
                         checked = settings.removeBlanks) { update(settings.copy(removeBlanks = it)) }
-                    5 -> SettingsPageSwitchRow(true, stringResource(R.string.editor_auto_open_video),
+                    4 -> SettingsPageSwitchRow(true, stringResource(R.string.editor_auto_open_video),
                         stringResource(R.string.editor_auto_open_video_hint), settings.autoOpenVideo) {
                         update(settings.copy(autoOpenVideo = it))
                     }
@@ -172,10 +189,16 @@ internal fun EditorSettingsPage(
 }
 
 @Composable
-private fun EditorNumberDialog(field: Int, initial: Int, onDismiss: () -> Unit, onSave: (Int) -> Unit) {
+internal fun EditorNumberDialog(field: Int, initial: Int, onDismiss: () -> Unit, onSave: (Int) -> Unit) {
     var text by rememberSaveable(field) { mutableStateOf(initial.toString()) }
     val allowZero = field == R.string.editor_backup_retention
-    val number = text.toIntOrNull()?.takeIf { it > 0 || (allowZero && it == 0) }
+    val font = field == R.string.waveform_font_size
+    val range = when {
+        font -> WaveformSettings.FONT_SIZES
+        allowZero -> 0..Int.MAX_VALUE
+        else -> 1..Int.MAX_VALUE
+    }
+    val number = text.toIntOrNull()?.takeIf { it in range }
     AppDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(field)) },
@@ -188,7 +211,8 @@ private fun EditorNumberDialog(field: Int, initial: Int, onDismiss: () -> Unit, 
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 isError = number == null,
                 supportingText = {
-                    if (number == null) Text(stringResource(if (allowZero) R.string.editor_nonnegative_number
+                    if (font) Text(stringResource(R.string.waveform_font_hint, range.first, range.last))
+                    else if (number == null) Text(stringResource(if (allowZero) R.string.editor_nonnegative_number
                         else R.string.editor_positive_number))
                     else if (allowZero) Text(stringResource(R.string.editor_backup_retention_hint))
                 }

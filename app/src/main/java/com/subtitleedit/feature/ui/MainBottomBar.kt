@@ -27,13 +27,12 @@ internal data class MainBottomBarState(
     val canConvertSelected: Boolean,
     val canCompressSelected: Boolean,
     val canEditTagsSelected: Boolean,
-    val canClearCacheSelected: Boolean,
     val canProcessMediaSelected: Boolean,
 )
 
 internal fun MainActivityScreenState.bottomBarState() = MainBottomBarState(
     selectedTopLevelItem, playerModeEnabled, selectedPaths.size, pendingOperation,
-    canConvertSelected, canCompressSelected, canEditTagsSelected, canClearCacheSelected, canProcessMediaSelected,
+    canConvertSelected, canCompressSelected, canEditTagsSelected, canProcessMediaSelected,
 )
 
 @Composable
@@ -47,7 +46,6 @@ internal fun MainBottomBar(
     onConvertSelection: () -> Unit,
     onCompressSelection: () -> Unit,
     onEditTagsSelection: () -> Unit,
-    onClearCacheSelection: () -> Unit,
     onShowSelectionProperties: () -> Unit,
     onConfirmDestination: () -> Unit,
     onCancelDestination: () -> Unit,
@@ -69,11 +67,9 @@ internal fun MainBottomBar(
             canConvert = state.canConvertSelected,
             canCompress = state.canCompressSelected,
             canEditTags = state.canEditTagsSelected,
-            canClearCache = state.canClearCacheSelected,
             onConvert = onConvertSelection,
             onCompress = onCompressSelection,
             onEditTags = onEditTagsSelection,
-            onClearCache = onClearCacheSelection,
             onProperties = onShowSelectionProperties,
             onConfirmDestination = onConfirmDestination,
             onCancelDestination = onCancelDestination,

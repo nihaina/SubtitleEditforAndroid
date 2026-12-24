@@ -28,7 +28,6 @@ internal class MainViewModel : ViewModel() {
     val directoryCache = SharedFileCache.directories
     var fileCopyJob: Job? = null
     val fileProgress = mutableStateListOf<ArchiveProgressDialogController.ProgressUi>()
-    var pendingMediaCacheFiles: List<File>? = null
     var batchRenameDialog by mutableStateOf<BatchRenameDialogUi?>(null)
     var imagePreviewFile by mutableStateOf<File?>(null)
 

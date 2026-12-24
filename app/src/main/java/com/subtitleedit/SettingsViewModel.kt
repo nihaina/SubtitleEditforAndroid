@@ -7,7 +7,6 @@ import com.subtitleedit.util.RestoreIssue
 import android.app.Application
 import android.net.Uri
 import com.subtitleedit.player.PlayerPreferences
-import com.subtitleedit.ui.settings.SettingsCacheItem
 import com.subtitleedit.ui.settings.SettingsPageState
 import com.subtitleedit.util.AppThemeMode
 import com.subtitleedit.util.DirectoryDisplayPath
@@ -22,7 +21,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.Locale
 
 /** Keeps settings state across Activity configuration changes. */
 internal class SettingsViewModel(
@@ -40,7 +38,7 @@ internal class SettingsViewModel(
         refresh()
     }
 
-    /** Re-reads settings and cache sizes; called on every resume. */
+    /** Re-reads settings; called on every resume. */
     fun refresh() {
         val encoding = if (settingsManager.isDefaultEncodingAutomatic()) {
             SettingsManager.AUTO_ENCODING
@@ -48,8 +46,6 @@ internal class SettingsViewModel(
             settingsManager.getDefaultEncoding().name()
         }
         val themeMode = settingsManager.getThemeMode()
-        val cacheItems = cacheItems()
-        val totalCacheSize = cacheItems.sumOf(SettingsCacheItem::sizeBytes)
         val softwareDirectory = settingsManager.getSoftwareDirectoryPath()
         setState {
             SettingsPageState(
@@ -59,12 +55,10 @@ internal class SettingsViewModel(
                 pendingSoftwareDirectory = pendingSoftwareDirectory,
                 pendingSoftwareDirectoryModelCount = pendingSoftwareDirectoryModelCount,
                 isMigratingSoftwareDirectory = isMigratingSoftwareDirectory,
-                cacheSize = if (totalCacheSize > 0) formatSize(totalCacheSize) else "",
                 checkUpdatesOnStartup = settingsManager.shouldCheckUpdatesOnStartup(),
                 preserveOutputDirectories = settingsManager.isOutputDirectoryPersistenceEnabled(),
                 hardwareDecodingEnabled = settingsManager.isHardwareDecodingEnabled(),
                 allowConcurrentPlayback = playerPreferences.allowConcurrentPlayback,
-                cacheItems = cacheItems
             )
         }
     }
@@ -213,97 +207,5 @@ internal class SettingsViewModel(
             }
             refresh()
         }
-    }
-
-    fun onEmptyCacheClear(item: SettingsCacheItem) = toast(item.emptyMessage)
-
-    private fun cacheItems(): List<SettingsCacheItem> {
-        val waveformSize = waveformCacheFiles().sumOf(File::length)
-        val spectrogramSize = spectrogramCacheFiles().sumOf(File::length)
-        val audioSize = quickTranscribeAudioCacheFiles().sumOf(File::length)
-        return listOf(
-            SettingsCacheItem(
-                key = CACHE_WAVEFORM,
-                label = string(R.string.settings_cache_waveform_label),
-                sizeBytes = waveformSize,
-                emptyMessage = string(R.string.settings_cache_waveform_empty),
-                confirmationMessage = string(R.string.settings_cache_waveform_confirm, formatSize(waveformSize))
-            ),
-            SettingsCacheItem(
-                key = CACHE_SPECTROGRAM,
-                label = string(R.string.settings_cache_spectrogram_label),
-                sizeBytes = spectrogramSize,
-                emptyMessage = string(R.string.settings_cache_spectrogram_empty),
-                confirmationMessage = string(R.string.settings_cache_spectrogram_confirm, formatSize(spectrogramSize))
-            ),
-            SettingsCacheItem(
-                key = CACHE_QUICK_TRANSCRIBE,
-                label = string(R.string.settings_cache_quick_transcribe_label),
-                sizeBytes = audioSize,
-                emptyMessage = string(R.string.settings_cache_quick_transcribe_empty),
-                confirmationMessage = string(R.string.settings_cache_quick_transcribe_confirm, formatSize(audioSize))
-            )
-        )
-    }
-
-    fun clearCache(item: SettingsCacheItem) {
-        val files = when (item.key) {
-            CACHE_WAVEFORM -> waveformCacheFiles()
-            CACHE_SPECTROGRAM -> spectrogramCacheFiles()
-            CACHE_QUICK_TRANSCRIBE -> quickTranscribeAudioCacheFiles()
-            else -> return
-        }
-        // Keep the legacy result count semantics: waveform and spectrogram
-        // report every matching file visited, while quick-transcribe reports
-        // only successful deletions.
-        val deletedCount = if (item.key == CACHE_QUICK_TRANSCRIBE) {
-            files.count(File::delete)
-        } else {
-            var count = 0
-            files.forEach {
-                it.delete()
-                count++
-            }
-            count
-        }
-        val kind = string(
-            when (item.key) {
-                CACHE_WAVEFORM -> R.string.settings_cache_waveform_kind
-                CACHE_SPECTROGRAM -> R.string.settings_cache_spectrogram_kind
-                else -> R.string.settings_cache_quick_transcribe_kind
-            }
-        )
-        toast(R.string.settings_cache_cleared, deletedCount, kind)
-        refresh()
-    }
-
-    private fun waveformCacheFiles(): List<File> = cacheFilesInWaveformDirectory {
-        it.extension == "wave"
-    }
-
-    private fun spectrogramCacheFiles(): List<File> = cacheFilesInWaveformDirectory {
-        it.extension == "png" && it.name.contains(".spec_")
-    }
-
-    private fun cacheFilesInWaveformDirectory(matches: (File) -> Boolean): List<File> {
-        val directory = File(app.cacheDir, "waveform")
-        if (!directory.exists()) return emptyList()
-        return directory.walkTopDown().filter { it.isFile && matches(it) }.toList()
-    }
-
-    private fun quickTranscribeAudioCacheFiles(): List<File> = app.cacheDir.walkTopDown()
-        .filter { it.isFile && it.name.startsWith("quick_transcribe_") && it.name.endsWith("_16k.wav") }
-        .toList()
-
-    private fun formatSize(bytes: Long): String = when {
-        bytes < 1024L -> "$bytes B"
-        bytes < 1024L * 1024 -> "${"%.1f".format(Locale.getDefault(), bytes / 1024.0)} KB"
-        else -> "${"%.2f".format(Locale.getDefault(), bytes / 1024.0 / 1024.0)} MB"
-    }
-
-    private companion object {
-        const val CACHE_WAVEFORM = "waveform"
-        const val CACHE_SPECTROGRAM = "spectrogram"
-        const val CACHE_QUICK_TRANSCRIBE = "quick_transcribe"
     }
 }

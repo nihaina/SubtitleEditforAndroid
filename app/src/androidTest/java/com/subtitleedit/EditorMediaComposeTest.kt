@@ -21,6 +21,11 @@ import com.arthenica.ffmpegkit.ReturnCode
 import com.subtitleedit.editor.EditorMediaType
 import com.subtitleedit.editor.EditorMediaViews
 import com.subtitleedit.editor.EditorPlaybackController
+import com.subtitleedit.editor.EditorWaveformController
+import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.settings.WaveformSettings
+import com.subtitleedit.util.settings.WaveformTapAction
+import com.subtitleedit.util.settings.ExtractAudioFormat
 import com.subtitleedit.mpv.MPVLib
 import com.subtitleedit.view.WaveformTimelineView
 import org.junit.Assert.*
@@ -168,6 +173,63 @@ class EditorMediaComposeTest {
             assertTrue("UI position was $displayed ms", displayed >= 10_000L)
             assertEquals("Native and UI pause positions differ", actual, displayed.toDouble(), 300.0)
             assertEquals(2, list.adapter!!.itemCount)
+        }
+    }
+
+    @Test fun waveformAndSpectrumAreGeneratedPerOpenAndTapCanPauseAndSelect() {
+        val settings = SettingsManager.getInstance(context)
+        val original = settings.editorWaveform
+        fun controller(activity: EditorActivity) = activity.editorField<EditorWaveformController>("waveformController")
+        fun hasWaveform(view: WaveformTimelineView): Boolean {
+            val data = WaveformTimelineView::class.java.getDeclaredField("chunkData").apply { isAccessible = true }
+            return ((data.get(view) as Array<*>).firstOrNull() as? FloatArray)?.isNotEmpty() == true
+        }
+        fun hasSpectrum(view: WaveformTimelineView): Boolean {
+            val data = WaveformTimelineView::class.java.getDeclaredField("spectrogramChunks").apply { isAccessible = true }
+            return (data.get(view) as android.util.LruCache<*, *>).size() > 0
+        }
+        try {
+            settings.editorWaveform = WaveformSettings(audioFormat = ExtractAudioFormat.M4A, sampleRate = 32000,
+                tapAction = WaveformTapAction.PAUSE_SELECT, fontSizePx = 32, showGrid = true)
+            withMedia(true) { scenario ->
+                scenario.await { hasWaveform(surfaces(it).timeline) }
+                scenario.onActivity {
+                    val view = surfaces(it).timeline
+                    assertEquals(settings.editorWaveform, view.options)
+                    assertNull(controller(it).cacheButton)
+                    controller(it).toggleDisplayMode()
+                }
+                scenario.await { hasSpectrum(surfaces(it).timeline) }
+                scenario.onActivity { player(it).togglePlayPause() }
+                scenario.await { player(it).isCurrentlyPlaying }
+                scenario.onActivity {
+                    val view = surfaces(it).timeline
+                    var selection = emptySet<Int>()
+                    view.onSelectedIndicesChangeListener = { selected -> selection = selected }
+                    view.performWaveformTap(view.width / 2f)
+                    assertFalse(player(it).isCurrentlyPlaying)
+                    assertEquals(setOf(1), selection)
+                    assertTrue(player(it).currentPositionMs in 9500L..10500L)
+                    val model = model(it)
+                    settings.editorWaveform = settings.editorWaveform.copy(autoGenerate = false)
+                    val waves = controller(it)
+                    waves.refreshSettings()
+                    waves.load(requireNotNull(model.currentFile), player(it).durationMs,
+                        model.subtitleEntries, model.selectedAudioStreamIndex)
+                    assertFalse(hasSpectrum(view))
+                    assertFalse(hasWaveform(view))
+                    assertEquals("生成频谱图", waves.cacheButton?.label)
+                    waves.toggleDisplayMode()
+                    assertEquals("生成波形图", waves.cacheButton?.label)
+                    waves.generateCache()
+                    assertNull(waves.cacheButton)
+                }
+                scenario.await { hasWaveform(surfaces(it).timeline) }
+                scenario.onActivity { it.finish() }
+                compose.waitUntil(5000) { scenario.state == Lifecycle.State.DESTROYED }
+            }
+        } finally {
+            settings.editorWaveform = original
         }
     }
 

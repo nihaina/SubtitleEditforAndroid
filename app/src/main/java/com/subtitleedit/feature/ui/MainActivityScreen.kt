@@ -121,7 +121,6 @@ internal data class MainActivityScreenState(
     val canConvertSelected: Boolean = false,
     val canCompressSelected: Boolean = true,
     val canEditTagsSelected: Boolean = false,
-    val canClearCacheSelected: Boolean = false,
     val canProcessMediaSelected: Boolean = false,
     val playerModeEnabled: Boolean = false
 )
@@ -162,7 +161,6 @@ internal fun MainActivityScreen(
     onConvertSelection: () -> Unit,
     onCompressSelection: () -> Unit,
     onEditTagsSelection: () -> Unit,
-    onClearCacheSelection: () -> Unit,
     onShowSelectionProperties: () -> Unit,
     onConfirmDestination: () -> Unit,
     onCancelDestination: () -> Unit,
@@ -187,8 +185,6 @@ internal fun MainActivityScreen(
     onBatchRenameOrderChanged: (List<File>) -> Unit,
     onDeleteBatchRenameHistory: (String) -> Unit,
     onDeleteConfirm: () -> Unit,
-    onCacheItemSelected: (com.subtitleedit.ui.settings.SettingsCacheItem) -> Unit,
-    onCacheClearConfirm: (com.subtitleedit.ui.settings.SettingsCacheItem) -> Unit,
     onProcessMediaSelection: () -> Unit = {},
     miniPlayerSlot: @Composable () -> Unit = {},
     categoryRevealRequest: MediaCategoryRevealRequest? = null,
@@ -286,7 +282,6 @@ internal fun MainActivityScreen(
             onConvertSelection = onConvertSelection,
             onCompressSelection = onCompressSelection,
             onEditTagsSelection = onEditTagsSelection,
-            onClearCacheSelection = onClearCacheSelection,
             onShowSelectionProperties = onShowSelectionProperties,
             onConfirmDestination = onConfirmDestination,
             onCancelDestination = onCancelDestination,
@@ -475,8 +470,6 @@ internal fun MainActivityScreen(
         onBatchRenameOrderChanged = onBatchRenameOrderChanged,
         onDeleteBatchRenameHistory = onDeleteBatchRenameHistory,
         onDeleteConfirm = onDeleteConfirm,
-        onCacheItemSelected = onCacheItemSelected,
-        onCacheClearConfirm = onCacheClearConfirm
     )
 }
 
@@ -490,11 +483,9 @@ internal fun SelectionActions(
     canConvert: Boolean,
     canCompress: Boolean,
     canEditTags: Boolean,
-    canClearCache: Boolean,
     onConvert: () -> Unit,
     onCompress: () -> Unit,
     onEditTags: () -> Unit,
-    onClearCache: () -> Unit,
     onProperties: () -> Unit,
     onConfirmDestination: () -> Unit,
     onCancelDestination: () -> Unit,
@@ -543,12 +534,6 @@ internal fun SelectionActions(
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.media_convert_title)) },
                             onClick = { menuExpanded = false; onProcessMedia() }
-                        )
-                    }
-                    if (canClearCache) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.clear_cache)) },
-                            onClick = { menuExpanded = false; onClearCache() }
                         )
                     }
                     DropdownMenuItem(

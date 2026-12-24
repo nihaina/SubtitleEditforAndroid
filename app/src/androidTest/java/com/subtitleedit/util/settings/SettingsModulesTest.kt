@@ -42,13 +42,34 @@ class SettingsModulesTest {
         context.deleteSharedPreferences("$name-credentials")
     }
 
+    @Test fun waveformPreferencesPreserveLegacyTrimAndRejectInvalidValues() {
+        assertTrue(editor.general.removeBlanks)
+        assertEquals(WaveformSettings(), editor.waveform)
+        val configured = WaveformSettings(false, WaveformCollision.ALLOW, WaveformTapAction.CENTER, 36,
+            ExtractAudioFormat.MP3, 44100, 256, seekOnDrag = false, showGrid = true)
+        editor.waveform = configured
+        val backup = snapshots.exportSettingsSnapshot().filterKeys { it.startsWith("editor_") }
+        snapshots.resetToDefaults()
+        assertEquals(WaveformSettings(), editor.waveform)
+        assertEquals(0, snapshots.restoreSettingsSnapshot(backup))
+        assertEquals(configured, editor.waveform)
+        snapshots.restoreSettingsSnapshot(mapOf("editor_trim_neighbors" to true))
+        assertEquals(WaveformCollision.TRIM, editor.waveform.collision)
+        assertFalse(prefs.getBoolean("editor_allow_overlap", true))
+        assertEquals(4, snapshots.restoreSettingsSnapshot(mapOf(
+            "editor_extract_sample_rate" to 1234, "editor_extract_bitrate_kbps" to 33,
+            "editor_waveform_font_size_px" to -1, "editor_waveform_tap_action" to "other"
+        )))
+        assertEquals(configured.copy(collision = WaveformCollision.TRIM), editor.waveform)
+    }
+
     @Test fun editorGeneralDefaultsAndSettingsRoundTrip() {
         val defaults = EditorGeneralSettings()
         assertEquals(defaults, editor.general)
         assertTrue(editor.general.autoOpenVideo)
         val configured = EditorGeneralSettings(
             newDurationMs = 4200, insertDurationMs = 1250, loopSelected = true, selectPlaying = true,
-            hardwareDecoding = false, trimNeighbors = true, confirmDelete = false, removeBlanks = true,
+            hardwareDecoding = false, confirmDelete = false, removeBlanks = false,
             autoOpenVideo = false,
             saveAsName = SaveAsName.VIDEO, autoSave = true, autoBackup = false,
             backupIntervalMinutes = 7, retentionMinutes = 0

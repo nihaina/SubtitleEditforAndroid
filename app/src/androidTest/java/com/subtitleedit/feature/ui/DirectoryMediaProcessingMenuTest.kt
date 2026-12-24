@@ -20,17 +20,16 @@ class DirectoryMediaProcessingMenuTest {
         var processing = 0
         compose.setContent { SubtitleEditComposeTheme {
             SelectionActions(null, {}, {}, {}, {}, canConvert = false, canCompress = true,
-                canEditTags = true, canClearCache = true, onConvert = {}, onCompress = {},
-                onEditTags = { edits++ }, onClearCache = {}, onProperties = {},
+                canEditTags = true, onConvert = {}, onCompress = {},
+                onEditTags = { edits++ }, onProperties = {},
                 onConfirmDestination = {}, onCancelDestination = {}, canProcessMedia = true,
                 onProcessMedia = { processing++ })
         } }
         compose.onNodeWithText("更多").performClick()
         val tags = compose.onNodeWithText("编辑标签").fetchSemanticsNode().boundsInRoot
         val media = compose.onNodeWithText("音视频处理").fetchSemanticsNode().boundsInRoot
-        val cache = compose.onNodeWithText("清除缓存").fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithText("清除缓存").assertDoesNotExist()
         assertTrue(tags.top < media.top)
-        assertTrue(media.top < cache.top)
         compose.onNodeWithText("音视频处理").performClick()
         compose.onNodeWithText("音视频处理").assertDoesNotExist()
         compose.runOnIdle { assertEquals(1, processing); assertEquals(0, edits) }
@@ -40,8 +39,8 @@ class DirectoryMediaProcessingMenuTest {
         var processing = 0
         compose.setContent { SubtitleEditComposeTheme {
             SelectionActions(null, {}, {}, {}, {}, canConvert = false, canCompress = true,
-                canEditTags = false, canClearCache = false, onConvert = {}, onCompress = {},
-                onEditTags = {}, onClearCache = {}, onProperties = {},
+                canEditTags = false, onConvert = {}, onCompress = {},
+                onEditTags = {}, onProperties = {},
                 onConfirmDestination = {}, onCancelDestination = {}, canProcessMedia = true,
                 onProcessMedia = { processing++ })
         } }
@@ -54,8 +53,8 @@ class DirectoryMediaProcessingMenuTest {
     @Test fun selectionsWithoutMediaDoNotOfferMediaProcessing() {
         compose.setContent { SubtitleEditComposeTheme {
             SelectionActions(null, {}, {}, {}, {}, canConvert = true, canCompress = true,
-                canEditTags = false, canClearCache = false, onConvert = {}, onCompress = {},
-                onEditTags = {}, onClearCache = {}, onProperties = {},
+                canEditTags = false, onConvert = {}, onCompress = {},
+                onEditTags = {}, onProperties = {},
                 onConfirmDestination = {}, onCancelDestination = {})
         } }
         compose.onNodeWithText("更多").performClick()

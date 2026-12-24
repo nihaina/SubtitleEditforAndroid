@@ -186,6 +186,7 @@ internal class EditorPlaybackController(
         val playbackEngine = engine?.takeIf { it.phase.canAccessPlayer } ?: return
         isLimitedRangePlaybackActive = false
         playbackSelectionTracker.reset()
+        surfaces.timeline.resumeFollowingPlayhead()
         val clampedTime = timeMs.coerceIn(0L, durationMs)
         playbackEngine.seekTo(clampedTime)
         currentPositionMs = clampedTime
@@ -289,6 +290,15 @@ internal class EditorPlaybackController(
     }
 
     private fun bindTimelinePlaybackCallbacks() {
+        surfaces.timeline.onWaveformTap = { timeMs, pause ->
+            if (pause) {
+                engine?.takeIf { it.phase.canAccessPlayer && it.isPlaying }?.pause()
+                isPlaying = false
+                stopProgressUpdate()
+                showVideoControls(scheduleAutoHide = false)
+            }
+            seekTo(timeMs)
+        }
         surfaces.timeline.onTimelineClickListener = { position ->
             seekTo((durationMs * position).toLong())
         }

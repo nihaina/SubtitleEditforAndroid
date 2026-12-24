@@ -38,7 +38,6 @@ import com.subtitleedit.player.PlayerPreferences
 import com.subtitleedit.player.PlayerSubtitleSettingsActivity
 import com.subtitleedit.ui.ToolDestination
 import com.subtitleedit.ui.ToolsScreen
-import com.subtitleedit.ui.settings.SettingsCacheItem
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.findViewTreeViewModelStoreOwner
@@ -56,13 +55,8 @@ import com.subtitleedit.util.SettingsBackupManager
 import com.subtitleedit.util.ModelDirectoryManager
 import com.subtitleedit.util.ModelDirectoryMigration
 import com.subtitleedit.util.SubtitleFontManager
-import com.subtitleedit.util.SettingsCacheSizes
-import com.subtitleedit.util.readSettingsCacheSizes
 import java.io.File
-import java.util.Locale
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -82,7 +76,6 @@ internal class MainTopLevelPagesState {
     var draftDialog by mutableStateOf<DraftsDialogState?>(null)
     var draftToExport by mutableStateOf<DraftsActivity.DraftItem?>(null)
     var settingsPage by mutableStateOf(SettingsPageState())
-    var settingsCacheRefreshVersion by mutableIntStateOf(0)
     val listeningStatsPage = ListeningStatsPageState()
     val mediaAlbumPage = MediaAlbumPageState()
     val mediaLibraryPage = MediaLibraryPageState()
@@ -123,15 +116,7 @@ internal fun MainTopLevelPages(
     fun loadFavoriteDirectories() = refreshFavoriteDirectoryState(directoryStore, state)
 
     fun refreshSettingsPage() {
-        state.settingsPage = loadSettingsPage(context, settings, state.settingsPage.cacheItems)
-    }
-
-    fun clearCache(item: SettingsCacheItem) {
-        settingsScope.launch {
-            val message = withContext(Dispatchers.IO) { clearSettingsCache(context, item, false) }
-            showTopLevelToast(context, message)
-            state.settingsCacheRefreshVersion++
-        }
+        state.settingsPage = loadSettingsPage(context, settings)
     }
 
     fun removeFavoriteDirectory(directory: File) {
@@ -173,7 +158,6 @@ internal fun MainTopLevelPages(
                 ).show()
             }
             refreshSettingsPage()
-            state.settingsCacheRefreshVersion++
         }
     }
 
@@ -229,7 +213,6 @@ internal fun MainTopLevelPages(
 
     fun refreshAfterSettingsChange() {
         refreshSettingsPage()
-        state.settingsCacheRefreshVersion++
         loadFavoriteDirectories()
         AppThemeMode.apply(context, settings.getThemeMode())
     }
@@ -330,7 +313,7 @@ internal fun MainTopLevelPages(
             }
             R.id.nav_settings -> {
                 val pending = state.settingsPage
-                val loaded = loadSettingsPage(context, settings, pending.cacheItems)
+                val loaded = loadSettingsPage(context, settings)
                 // MainActivity refreshes top-level pages when the folder picker
                 // returns. Keep a directory choice that is waiting for the
                 // migration confirmation across that reload.
@@ -343,20 +326,6 @@ internal fun MainTopLevelPages(
                 )
             }
         }
-    }
-
-    LaunchedEffect(selectedPage, activePage, refreshVersion, resources, state.settingsCacheRefreshVersion, playerModeEnabled) {
-        if (!isActive || selectedPage != R.id.nav_settings || playerModeEnabled) return@LaunchedEffect
-        val cacheItems = withContext(Dispatchers.IO) {
-            val job = currentCoroutineContext()
-            settingsCacheItems(context, readSettingsCacheSizes(context.cacheDir) { job.ensureActive() })
-        }
-        // Only cache fields come from the worker; settings changed during the scan stay current.
-        state.settingsPage = state.settingsPage.copy(
-            cacheItems = cacheItems,
-            cacheSize = cacheItems.sumOf(SettingsCacheItem::sizeBytes).takeIf { it > 0L }
-                ?.let(::formatTopLevelSize).orEmpty()
-        )
     }
 
     BackHandler(
@@ -490,10 +459,6 @@ internal fun MainTopLevelPages(
             encodings = FileUtils.SUPPORTED_ENCODINGS,
             showTopBar = false,
             useMaterial3Visuals = true,
-            // The legacy SettingsFragment removed the selected cache group
-            // immediately. The standalone SettingsActivity kept its
-            // confirmation dialog, so this host must opt out explicitly.
-            confirmCacheClear = false,
             onBack = {},
             onEncodingSelected = { encoding ->
                 if (encoding.isAuto) settings.setDefaultEncodingAutomatic()
@@ -547,10 +512,6 @@ internal fun MainTopLevelPages(
                     pendingSoftwareDirectoryModelCount = 0
                 )
             },
-            // SettingsFragment's legacy cache dialog deleted the selected group
-            // immediately and always used the generic result message.
-            onCacheClear = ::clearCache,
-            onEmptyCacheClear = ::clearCache,
             onBackup = { backupExporter.launch(context.getString(R.string.app_name) + ".json") },
             onRestore = { backupImporter.launch(arrayOf("application/json", "text/plain", "*/*")) },
             onResetDefaults = ::resetToDefaults,
@@ -640,7 +601,6 @@ private fun Context.openActivity(activity: Class<*>) {
 private fun loadSettingsPage(
     context: Context,
     settings: SettingsManager,
-    cacheItems: List<SettingsCacheItem>
 ): SettingsPageState {
     val encodings = FileUtils.SUPPORTED_ENCODINGS
     val encoding = if (settings.isDefaultEncodingAutomatic()) {
@@ -651,92 +611,15 @@ private fun loadSettingsPage(
             ?.id ?: currentEncoding.name()
     }
     val themeMode = settings.getThemeMode()
-    val cacheSize = cacheItems.sumOf(SettingsCacheItem::sizeBytes)
     return SettingsPageState(
         encoding = encoding,
         themeMode = themeMode,
         softwareDirectory = settings.getSoftwareDirectoryPath(),
-        cacheSize = if (cacheSize > 0) formatTopLevelSize(cacheSize) else "",
         checkUpdatesOnStartup = settings.shouldCheckUpdatesOnStartup(),
         preserveOutputDirectories = settings.isOutputDirectoryPersistenceEnabled(),
         hardwareDecodingEnabled = settings.isHardwareDecodingEnabled(),
         allowConcurrentPlayback = PlayerPreferences.getInstance(context).allowConcurrentPlayback,
-        cacheItems = cacheItems
     )
-}
-
-private fun settingsCacheItems(context: Context, sizes: SettingsCacheSizes): List<SettingsCacheItem> {
-    return listOf(
-        SettingsCacheItem(
-            "waveform",
-            context.getString(R.string.settings_cache_waveform_label),
-            sizes.waveform,
-            context.getString(R.string.settings_cache_waveform_empty),
-            context.getString(
-                R.string.settings_cache_waveform_confirm,
-                formatTopLevelSize(sizes.waveform)
-            )
-        ),
-        SettingsCacheItem(
-            "spectrogram",
-            context.getString(R.string.settings_cache_spectrogram_label),
-            sizes.spectrogram,
-            context.getString(R.string.settings_cache_spectrogram_empty),
-            context.getString(
-                R.string.settings_cache_spectrogram_confirm,
-                formatTopLevelSize(sizes.spectrogram)
-            )
-        ),
-        SettingsCacheItem(
-            "quick_transcribe",
-            context.getString(R.string.settings_cache_quick_transcribe_label),
-            sizes.quickTranscribe,
-            context.getString(R.string.settings_cache_quick_transcribe_empty),
-            context.getString(
-                R.string.settings_cache_quick_transcribe_confirm,
-                formatTopLevelSize(sizes.quickTranscribe)
-            )
-        )
-    )
-}
-
-private fun clearSettingsCache(
-    context: Context,
-    item: SettingsCacheItem,
-    includeCacheLabel: Boolean = true
-): String {
-    val matches: (File) -> Boolean = when (item.key) {
-        "waveform" -> { file -> file.extension == "wave" }
-        "spectrogram" -> { file -> file.extension == "png" && file.name.contains(".spec_") }
-        "quick_transcribe" -> { file ->
-            file.name.startsWith("quick_transcribe_") && file.name.endsWith("_16k.wav")
-        }
-        else -> return ""
-    }
-    val files = if (item.key == "quick_transcribe") {
-        context.cacheDir.walkTopDown().filter { it.isFile && matches(it) }.toList()
-    } else {
-        cacheFilesInWaveformDirectory(context, matches)
-    }
-    val count = files.count(File::delete)
-    return if (includeCacheLabel) {
-        val label = item.label.removeSuffix("缓存")
-        context.getString(R.string.settings_cache_cleared, count, label)
-    } else {
-        context.getString(R.string.settings_cache_cleared_generic, count)
-    }
-}
-
-private fun cacheFilesInWaveformDirectory(context: Context, matches: (File) -> Boolean): List<File> {
-    val directory = File(context.cacheDir, "waveform")
-    if (!directory.exists()) return emptyList()
-    return directory.walkTopDown().filter { it.isFile && matches(it) }.toList()
-}
-
-private fun formatTopLevelSize(bytes: Long): String = when {
-    bytes < 1024 -> "$bytes B"
-    bytes < 1024 * 1024 -> "${"%.1f".format(Locale.getDefault(), bytes / 1024.0)} KB"
-    else -> "${"%.2f".format(Locale.getDefault(), bytes / 1024.0 / 1024.0)} MB"
 }
 
 private fun showTopLevelToast(context: Context, message: String) {

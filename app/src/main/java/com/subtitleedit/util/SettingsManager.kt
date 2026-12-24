@@ -48,8 +48,6 @@ class SettingsManager private constructor(context: Context) {
         private const val PREFS_NAME = "subtitle_edit_settings"
         private const val CREDENTIAL_PREFS_NAME = "subtitle_edit_credentials"
 
-        const val WAVEFORM_CACHE_APP = "app_cache"
-        const val WAVEFORM_CACHE_SOURCE = "source_dir"
 
         const val THEME_LIGHT = "light"
         const val THEME_DARK = "dark"
@@ -142,9 +140,8 @@ class SettingsManager private constructor(context: Context) {
         general.setPageTranslationOptions(options)
 
     // 编辑器与播放
-    fun getWaveformCacheLocation() = editor.getWaveformCacheLocation()
-    fun setWaveformCacheLocation(location: String) = editor.setWaveformCacheLocation(location)
     internal var editorGeneral by editor::general
+    internal var editorWaveform by editor::waveform
 
     fun isLoopSelectedSubtitleEnabled() = editor.isLoopSelectedSubtitleEnabled()
     fun setLoopSelectedSubtitleEnabled(enabled: Boolean) = editor.setLoopSelectedSubtitleEnabled(enabled)

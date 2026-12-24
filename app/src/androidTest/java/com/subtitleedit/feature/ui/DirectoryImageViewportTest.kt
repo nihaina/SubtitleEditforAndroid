@@ -64,11 +64,11 @@ class DirectoryImageViewportTest {
                             onToggleControls = { controlsVisible.value = !controlsVisible.value },
                             bottomBar = {
                                 MainBottomBar(
-                                    state = MainBottomBarState(R.id.nav_directory, false, 0, null, false, false, false, false, false),
+                                    state = MainBottomBarState(R.id.nav_directory, false, 0, null, false, false, false, false),
                                     onTopLevelPageSelected = {},
                                     onCopy = noAction, onMove = noAction, onRename = noAction, onDelete = noAction,
                                     onConvertSelection = noAction, onCompressSelection = noAction,
-                                    onEditTagsSelection = noAction, onClearCacheSelection = noAction,
+                                    onEditTagsSelection = noAction,
                                     onShowSelectionProperties = noAction, onConfirmDestination = noAction,
                                     onCancelDestination = noAction, onProcessMediaSelection = noAction,
                                     previewActions = { DirectoryImagePreviewActions(noAction, noAction, noAction, noAction) },

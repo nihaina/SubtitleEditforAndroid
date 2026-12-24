@@ -7,6 +7,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.subtitleedit.view.WaveformTimelineView
+import com.subtitleedit.util.settings.WaveformCollision
+import com.subtitleedit.util.settings.WaveformTapAction
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -148,10 +150,70 @@ class WaveformTimingDragTest {
         } finally { fixture.view.release() }
     }
 
-    private class Fixture {
+    @Test fun overlapSwitchControlsMoveAndResize() = onMain {
+        fun drag(x: Float, to: Float, collision: WaveformCollision): Long {
+            val fixture = Fixture(SRT + "\n2\n00:00:04,000 --> 00:00:06,000\nnext\n")
+            try {
+                fixture.view.options = fixture.view.options.copy(collision = collision)
+                fixture.touch(MotionEvent.ACTION_DOWN, x)
+                fixture.touch(MotionEvent.ACTION_MOVE, to)
+                fixture.touch(MotionEvent.ACTION_UP, to)
+                return fixture.model.subtitleEntries.first().endTime
+            } finally { fixture.view.release() }
+        }
+        assertEquals(4000L, drag(200f, 400f, WaveformCollision.LIMIT))
+        assertEquals(5000L, drag(200f, 400f, WaveformCollision.ALLOW))
+        assertEquals(4000L, drag(300f, 500f, WaveformCollision.LIMIT))
+        assertEquals(5000L, drag(300f, 500f, WaveformCollision.ALLOW))
+    }
+
+    @Test fun tapSelectsTheWaveformBlockAndCentersTheOriginalTarget() = onMain {
+        val fixture = Fixture()
+        val view = fixture.view
+        try {
+            view.initialize(400_000L, listOf(fixture.model.subtitleEntries.single().copy(
+                startTime = 130_000L, endTime = 150_000L)))
+            view.setSelectedIndices(emptySet())
+            var selected = emptySet<Int>()
+            val seeks = mutableListOf<Pair<Long, Boolean>>()
+            view.onSelectedIndicesChangeListener = { selected = it }
+            view.onWaveformTap = { time, pause -> seeks += time to pause }
+            view.options = view.options.copy(tapAction = WaveformTapAction.PAUSE_SELECT_CENTER)
+            view.performWaveformTap(750f)
+            assertEquals(setOf(0), selected)
+            view.options = view.options.copy(tapAction = WaveformTapAction.SEEK)
+            view.performWaveformTap(500f)
+            assertEquals(listOf(135_000L to true, 135_000L to false), seeks)
+        } finally { view.release() }
+    }
+
+    @Test fun manualBrowsingDoesNotCorrectPlaybackOrSnapBack() = onMain {
+        for (seekOnDrag in listOf(false, true)) {
+            val fixture = Fixture()
+            val view = fixture.view
+            try {
+                view.initialize(400_000L, emptyList())
+                view.options = view.options.copy(seekOnDrag = seekOnDrag)
+                val seeks = mutableListOf<Long>()
+                view.onDraggedViewportPlayheadCorrection = { seeks += it }
+                fixture.touch(MotionEvent.ACTION_DOWN, 800f, 120f)
+                fixture.touch(MotionEvent.ACTION_MOVE, 300f, 120f)
+                fixture.touch(MotionEvent.ACTION_UP, 300f, 120f)
+                assertEquals(if (seekOnDrag) listOf(90_000L) else emptyList<Long>(), seeks)
+                if (!seekOnDrag) {
+                    view.setCurrentPosition(0.01f)
+                    view.onWaveformTap = { time, _ -> seeks += time }
+                    view.performWaveformTap(0f)
+                    assertEquals(listOf(90_000L), seeks)
+                }
+            } finally { view.release() }
+        }
+    }
+
+    private class Fixture(source: String = SRT) {
         val model = EditorViewModel().apply {
-            loadSubtitleContent(SRT, "test.srt")
-            setHistoryBaseline(EditorEditHistory.ListState(subtitleEntries, emptySet()), SRT, true)
+            loadSubtitleContent(source, "test.srt")
+            setHistoryBaseline(EditorEditHistory.ListState(subtitleEntries, emptySet()), source, true)
         }
         val view = WaveformTimelineView(ApplicationProvider.getApplicationContext<Context>()).apply {
             layout(0, 0, 1_000, 400)
@@ -182,10 +244,10 @@ class WaveformTimingDragTest {
             }
         }
 
-        fun touch(action: Int, x: Float) {
+        fun touch(action: Int, x: Float, y: Float = 399f) {
             eventTime += 16L
             if (action == MotionEvent.ACTION_DOWN) downTime = eventTime
-            val event = MotionEvent.obtain(downTime, eventTime, action, x, 399f, 0)
+            val event = MotionEvent.obtain(downTime, eventTime, action, x, y, 0)
             try { assertTrue(view.onTouchEvent(event)) } finally { event.recycle() }
         }
     }

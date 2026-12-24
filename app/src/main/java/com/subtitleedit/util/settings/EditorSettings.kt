@@ -1,8 +1,6 @@
 package com.subtitleedit.util.settings
 
 import android.content.SharedPreferences
-import com.subtitleedit.util.SettingsManager.Companion.WAVEFORM_CACHE_APP
-import com.subtitleedit.util.SettingsManager.Companion.WAVEFORM_CACHE_SOURCE
 import com.subtitleedit.util.SettingsSnapshotFields
 import com.subtitleedit.util.SubtitleEntryOps
 import kotlinx.coroutines.channels.awaitClose
@@ -11,13 +9,21 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import org.json.JSONArray
 
-private const val KEY_WAVEFORM_CACHE_LOCATION = "waveform_cache_location"
 private const val KEY_LOOP_SELECTED_SUBTITLE = "loop_selected_subtitle"
 private const val KEY_SELECT_PLAYING_SUBTITLE = "select_playing_subtitle"
 private const val KEY_HARDWARE_DECODING = "hardware_decoding_enabled"
 private const val KEY_NEW_DURATION = "editor_new_duration_ms"
 private const val KEY_INSERT_DURATION = "editor_insert_duration_ms"
-private const val KEY_TRIM_NEIGHBORS = "editor_trim_neighbors"
+internal const val KEY_TRIM_NEIGHBORS = "editor_trim_neighbors"
+internal const val KEY_ALLOW_OVERLAP = "editor_allow_overlap"
+private const val KEY_AUTO_GENERATE = "editor_waveform_auto_generate"
+private const val KEY_TAP_ACTION = "editor_waveform_tap_action"
+private const val KEY_FONT_SIZE = "editor_waveform_font_size_px"
+private const val KEY_AUDIO_FORMAT = "editor_extract_audio_format"
+private const val KEY_SAMPLE_RATE = "editor_extract_sample_rate"
+private const val KEY_BITRATE = "editor_extract_bitrate_kbps"
+private const val KEY_SEEK_ON_DRAG = "editor_waveform_seek_on_drag"
+private const val KEY_SHOW_GRID = "editor_waveform_grid"
 private const val KEY_CONFIRM_DELETE = "editor_confirm_delete"
 private const val KEY_REMOVE_BLANKS = "editor_remove_blank_on_open"
 private const val KEY_AUTO_OPEN_VIDEO = "editor_auto_open_video"
@@ -41,9 +47,8 @@ internal data class EditorGeneralSettings(
     val loopSelected: Boolean = false,
     val selectPlaying: Boolean = false,
     val hardwareDecoding: Boolean = true,
-    val trimNeighbors: Boolean = false,
     val confirmDelete: Boolean = true,
-    val removeBlanks: Boolean = false,
+    val removeBlanks: Boolean = true,
     val autoOpenVideo: Boolean = true,
     val saveAsName: SaveAsName = SaveAsName.SUBTITLE,
     val autoSave: Boolean = false,
@@ -55,6 +60,41 @@ internal data class EditorGeneralSettings(
 internal class EditorSettings(private val prefs: SharedPreferences) {
     private val defaults = EditorGeneralSettings()
 
+    private val waveDefaults = WaveformSettings()
+
+    var waveform: WaveformSettings
+        get() = WaveformSettings(
+            autoGenerate = prefs.getBoolean(KEY_AUTO_GENERATE, waveDefaults.autoGenerate),
+            collision = when {
+                prefs.getBoolean(KEY_ALLOW_OVERLAP, false) -> WaveformCollision.ALLOW
+                prefs.getBoolean(KEY_TRIM_NEIGHBORS, false) -> WaveformCollision.TRIM
+                else -> WaveformCollision.LIMIT
+            },
+            tapAction = WaveformTapAction.entries.firstOrNull { it.name == prefs.getString(KEY_TAP_ACTION, null) }
+                ?: waveDefaults.tapAction,
+            fontSizePx = prefs.getInt(KEY_FONT_SIZE, waveDefaults.fontSizePx),
+            audioFormat = ExtractAudioFormat.entries.firstOrNull { it.name == prefs.getString(KEY_AUDIO_FORMAT, null) }
+                ?: waveDefaults.audioFormat,
+            sampleRate = prefs.getInt(KEY_SAMPLE_RATE, waveDefaults.sampleRate),
+            bitrateKbps = prefs.getInt(KEY_BITRATE, waveDefaults.bitrateKbps),
+            seekOnDrag = prefs.getBoolean(KEY_SEEK_ON_DRAG, waveDefaults.seekOnDrag),
+            showGrid = prefs.getBoolean(KEY_SHOW_GRID, waveDefaults.showGrid)
+        )
+        set(value) {
+            prefs.edit()
+                .putBoolean(KEY_AUTO_GENERATE, value.autoGenerate)
+                .putBoolean(KEY_ALLOW_OVERLAP, value.collision == WaveformCollision.ALLOW)
+                .putBoolean(KEY_TRIM_NEIGHBORS, value.collision == WaveformCollision.TRIM)
+                .putString(KEY_TAP_ACTION, value.tapAction.name)
+                .putInt(KEY_FONT_SIZE, value.fontSizePx)
+                .putString(KEY_AUDIO_FORMAT, value.audioFormat.name)
+                .putInt(KEY_SAMPLE_RATE, value.sampleRate)
+                .putInt(KEY_BITRATE, value.bitrateKbps)
+                .putBoolean(KEY_SEEK_ON_DRAG, value.seekOnDrag)
+                .putBoolean(KEY_SHOW_GRID, value.showGrid)
+                .apply()
+        }
+
     var general: EditorGeneralSettings
         get() = EditorGeneralSettings(
             newDurationMs = prefs.getInt(KEY_NEW_DURATION, defaults.newDurationMs),
@@ -62,7 +102,6 @@ internal class EditorSettings(private val prefs: SharedPreferences) {
             loopSelected = isLoopSelectedSubtitleEnabled(),
             selectPlaying = isSelectPlayingSubtitleEnabled(),
             hardwareDecoding = isHardwareDecodingEnabled(),
-            trimNeighbors = prefs.getBoolean(KEY_TRIM_NEIGHBORS, defaults.trimNeighbors),
             confirmDelete = prefs.getBoolean(KEY_CONFIRM_DELETE, defaults.confirmDelete),
             removeBlanks = prefs.getBoolean(KEY_REMOVE_BLANKS, defaults.removeBlanks),
             autoOpenVideo = prefs.getBoolean(KEY_AUTO_OPEN_VIDEO, defaults.autoOpenVideo),
@@ -82,7 +121,6 @@ internal class EditorSettings(private val prefs: SharedPreferences) {
                 .putBoolean(KEY_LOOP_SELECTED_SUBTITLE, value.loopSelected)
                 .putBoolean(KEY_SELECT_PLAYING_SUBTITLE, value.selectPlaying)
                 .putBoolean(KEY_HARDWARE_DECODING, value.hardwareDecoding)
-                .putBoolean(KEY_TRIM_NEIGHBORS, value.trimNeighbors)
                 .putBoolean(KEY_CONFIRM_DELETE, value.confirmDelete)
                 .putBoolean(KEY_REMOVE_BLANKS, value.removeBlanks)
                 .putBoolean(KEY_AUTO_OPEN_VIDEO, value.autoOpenVideo)
@@ -93,19 +131,6 @@ internal class EditorSettings(private val prefs: SharedPreferences) {
                 .putInt(KEY_BACKUP_RETENTION, value.retentionMinutes)
                 .apply()
         }
-
-    /**
-     * 获取波形缓存存放位置
-     */
-    fun getWaveformCacheLocation(): String =
-        prefs.getString(KEY_WAVEFORM_CACHE_LOCATION, WAVEFORM_CACHE_APP) ?: WAVEFORM_CACHE_APP
-
-    /**
-     * 设置波形缓存存放位置
-     */
-    fun setWaveformCacheLocation(location: String) {
-        prefs.edit().putString(KEY_WAVEFORM_CACHE_LOCATION, location).apply()
-    }
 
     /** 获取限定字幕区间播放结束后是否循环。 */
     fun isLoopSelectedSubtitleEnabled(): Boolean =
@@ -156,16 +181,22 @@ internal class EditorSettings(private val prefs: SharedPreferences) {
     }
 
     fun registerFields(fields: SettingsSnapshotFields) = with(fields) {
-        field(KEY_WAVEFORM_CACHE_LOCATION, ::getWaveformCacheLocation) {
-            it == WAVEFORM_CACHE_APP || it == WAVEFORM_CACHE_SOURCE
-        }
         field(KEY_LOOP_SELECTED_SUBTITLE, ::isLoopSelectedSubtitleEnabled)
         field(KEY_SELECT_PLAYING_SUBTITLE, ::isSelectPlayingSubtitleEnabled)
         field(KEY_HARDWARE_DECODING, ::isHardwareDecodingEnabled)
         field(KEY_SUBTITLE_COLOR, ::getSubtitleColor)
         field(KEY_NEW_DURATION, { general.newDurationMs }) { it > 0 }
         field(KEY_INSERT_DURATION, { general.insertDurationMs }) { it > 0 }
-        field(KEY_TRIM_NEIGHBORS, { general.trimNeighbors })
+        field(KEY_AUTO_GENERATE, { waveform.autoGenerate })
+        field(KEY_ALLOW_OVERLAP, { waveform.collision == WaveformCollision.ALLOW })
+        field(KEY_TRIM_NEIGHBORS, { waveform.collision == WaveformCollision.TRIM })
+        field(KEY_TAP_ACTION, { waveform.tapAction.name }) { name -> WaveformTapAction.entries.any { it.name == name } }
+        field(KEY_FONT_SIZE, { waveform.fontSizePx }) { it in WaveformSettings.FONT_SIZES }
+        field(KEY_AUDIO_FORMAT, { waveform.audioFormat.name }) { name -> ExtractAudioFormat.entries.any { it.name == name } }
+        field(KEY_SAMPLE_RATE, { waveform.sampleRate }) { it in WaveformSettings.SAMPLE_RATES }
+        field(KEY_BITRATE, { waveform.bitrateKbps }) { it in WaveformSettings.BITRATES }
+        field(KEY_SEEK_ON_DRAG, { waveform.seekOnDrag })
+        field(KEY_SHOW_GRID, { waveform.showGrid })
         field(KEY_CONFIRM_DELETE, { general.confirmDelete })
         field(KEY_REMOVE_BLANKS, { general.removeBlanks })
         field(KEY_AUTO_OPEN_VIDEO, { general.autoOpenVideo })

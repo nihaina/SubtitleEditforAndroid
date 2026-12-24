@@ -61,6 +61,7 @@ internal class SettingsSnapshots(
         }
         var skipped = 0
         values.forEach { (key, value) ->
+            if (key == "waveform_cache_location") return@forEach // Obsolete in older backups.
             val rejection = fields.rejection(key, value)
             when {
                 rejection != null -> { skipped++; onSkip(key, rejection) }
@@ -81,6 +82,11 @@ internal class SettingsSnapshots(
                 value is Int -> editor.putInt(key, value)
                 value is Float -> editor.putFloat(key, value)
             }
+        }
+        // Partial backups from older versions can contain only the trim preference.
+        when {
+            values[KEY_ALLOW_OVERLAP] == true -> editor.putBoolean(KEY_TRIM_NEIGHBORS, false)
+            values[KEY_TRIM_NEIGHBORS] == true -> editor.putBoolean(KEY_ALLOW_OVERLAP, false)
         }
         editor.apply()
         return skipped
