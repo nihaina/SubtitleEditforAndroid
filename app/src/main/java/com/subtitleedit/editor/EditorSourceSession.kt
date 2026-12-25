@@ -2,6 +2,7 @@ package com.subtitleedit.editor
 
 import android.view.View
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.OrientationHelper
 import com.subtitleedit.EditorEditHistory
 import com.subtitleedit.EditorHistoryCommandResult
 import com.subtitleedit.EditorViewModel
@@ -353,6 +354,7 @@ internal class EditorSourceSession(
     fun enterSourceViewMode(
         preparedSource: SourceEditorView.PreparedDocument? = null,
         preparedPrefix: IntArray? = null,
+        preparedNavigation: IntArray? = null,
         onFinished: (() -> Unit)? = null
     ) {
         stateModel.isSourceViewMode = true
@@ -369,34 +371,50 @@ internal class EditorSourceSession(
         stateModel.documentState.sourceViewEntriesGeneration = stateModel.documentState.sourceViewEditGeneration
         searchController.clearSourceWorkForTransition()
 
-        // 保存 RecyclerView 的滚动位置
-        val layoutManager = documentViews.list.layoutManager as LinearLayoutManager
-        stateModel.savedFirstVisibleItemPosition = if (stateModel.currentFormat.isSourceOnly) 0
-            else layoutManager.findFirstVisibleItemPosition()
-        val firstView = layoutManager.findViewByPosition(stateModel.savedFirstVisibleItemPosition)
-        stateModel.savedScrollPosition = firstView?.top ?: 0
+        // Match LinearLayoutManager's offset origin, including card margins and list padding.
+        val list = documentViews.list
+        list.stopScroll()
+        val manager = list.layoutManager as LinearLayoutManager
+        val entry = if (stateModel.currentFormat.isSourceOnly) -1 else manager.findFirstVisibleItemPosition()
+        val offset = if (entry < 0) 0 else manager.findViewByPosition(entry)?.let { row ->
+            val axis = OrientationHelper.createVerticalHelper(manager)
+            // A partially clipped card may be taller than the whole source cue. Keep its
+            // first line on screen, using the source editor's unclipped top padding.
+            (axis.getDecoratedStart(row) - axis.startAfterPadding).coerceAtLeast(-documentViews.source.paddingTop)
+        } ?: 0
         stateModel.sourceViewEntryCount = stateModel.subtitleEntries.size
 
         documentViews.list.visibility = View.GONE
         documentViews.sourceContainer.visibility = View.GONE
 
-        configureSourceViewEditor(stateModel.sourceViewContent, preparedSource, preparedPrefix)
+        configureSourceViewEditor(stateModel.sourceViewContent, preparedSource, preparedPrefix, preparedNavigation)
 
         documentViews.showSource(true)
         searchController.onEditorModeChanged()
+        val line = if (entry in stateModel.subtitleEntries.indices) rows.lines.sourceLineForEntry(entry) else 0
+        stateModel.savedFirstVisibleItemPosition = line
+        stateModel.savedScrollPosition = offset
+        documentViews.source.scrollToSubtitleLine(line, offset)
         val generation = documentGeneration
         documentViews.source.post {
             if (generation != documentGeneration || !stateModel.isSourceViewMode) return@post
-            if (stateModel.savedFirstVisibleItemPosition >= 0 &&
-                stateModel.savedFirstVisibleItemPosition < stateModel.sourceViewEntryCount
-            ) {
-                val line = rows.lines.sourceLineForEntry(stateModel.savedFirstVisibleItemPosition)
-                (documentViews.source.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(line, 0)
-            }
             onFinished?.invoke()
         }
 
         refreshMenu()
+    }
+
+    fun scrollToWaveformEntry(position: Int) {
+        if (position !in stateModel.subtitleEntries.indices) return
+        if (!stateModel.isSourceViewMode) {
+            (documentViews.list.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(position, 0)
+            return
+        }
+        // Reindexing the selected block during a source edit must not move the user's caret.
+        val document = stateModel.documentState
+        if (syncing || sourceViewHasPendingEdits ||
+            document.sourceViewEntriesGeneration != document.sourceViewEditGeneration) return
+        documentViews.source.scrollToSubtitleLine(rows.lines.sourceLineForEntry(position), 0)
     }
 
     /** 退出源码视图。源行 RecyclerView 已由调用方先禁用，避免它与列表同时编辑。 */
@@ -498,13 +516,17 @@ internal class EditorSourceSession(
                 val prepared = if (stateModel.subtitleEntries.size >= 1_000 || freshContent.length >= 100_000) {
                     renderer.showListLoading()
                     val format = stateModel.currentFormat
+                    val entryCount = stateModel.subtitleEntries.size
+                    val showBlank = stateModel.documentState.showBlankLyrics
                     withContext(Dispatchers.Default) {
                         val source = SourceEditorView.prepareDocumentText(freshContent)
                         ensureActive()
-                        val prefix = EditorSourceLineEditController.prepareCuePrefix(
-                            format, source.lines.size, { source.lines[it].text }, stateModel.documentState.showBlankLyrics
+                        val textAt = { i: Int -> source.lines[i].text }
+                        val prefix = EditorSourceLineEditController.prepareCuePrefix(format, source.lines.size, textAt, showBlank)
+                        val navigation = EditorSourceLineEditController.prepareNavigation(
+                            format, source.lines.size, textAt, showBlank, entryCount, prefix
                         )
-                        source to prefix
+                        Triple(source, prefix, navigation)
                     }
                 } else null
 
@@ -513,7 +535,7 @@ internal class EditorSourceSession(
                 stateModel.sourceHistoryTextSnapshot = freshContent
                 stateModel.sourceViewNeedsListSync = false
                 sourceViewHasPendingEdits = false
-                enterSourceViewMode(prepared?.first, prepared?.second) {
+                enterSourceViewMode(prepared?.first, prepared?.second, prepared?.third) {
                     sourceViewTransitionJob = null
                     stateModel.isSourceViewTransitioning = false
                     updateFormatInfo()
@@ -686,7 +708,8 @@ internal class EditorSourceSession(
     fun configureSourceViewEditor(
         content: String,
         preparedSource: SourceEditorView.PreparedDocument? = null,
-        preparedPrefix: IntArray? = null
+        preparedPrefix: IntArray? = null,
+        preparedNavigation: IntArray? = null
     ) {
         if (preparedSource == null) setSourceViewEditorText(content)
         else {
@@ -698,7 +721,7 @@ internal class EditorSourceSession(
                 suppressSourceViewChanges = false
             }
         }
-        rows.lines.prepareDocument(content, stateModel.currentFormat, preparedPrefix)
+        rows.lines.prepareDocument(content, stateModel.currentFormat, preparedPrefix, preparedNavigation)
         stateModel.sourceHistoryTextSnapshot = content
         documentViews.source.setDocumentEnabled(true)
     }

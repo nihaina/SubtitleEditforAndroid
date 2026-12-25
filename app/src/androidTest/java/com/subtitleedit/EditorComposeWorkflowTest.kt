@@ -587,6 +587,33 @@ class EditorComposeWorkflowTest {
         compose.runOnIdle { assertEquals("en", languageId) }
     }
 
+    @Test fun partialListCardDoesNotSkipTheCorrespondingLyricInALargeDocument() {
+        val lyrics = buildString {
+            appendLine("[ar:Artist]")
+            repeat(1100) { i -> appendLine("[${i / 60}:${i % 60}]line $i") }
+        }
+        editor(lyrics, "lyrics.lrc") { scenario ->
+            val entry = 820
+            fun manager(a: EditorActivity) = list(a).layoutManager as LinearLayoutManager
+            scenario.onActivity {
+                val clipped = (it.resources.displayMetrics.density * 40).toInt()
+                manager(it).scrollToPositionWithOffset(entry, -clipped)
+            }
+            scenario.await { manager(it).findFirstVisibleItemPosition() == entry }
+            scenario.onActivity { it.source.toggleSourceView() }
+            scenario.await {
+                val source = it.findViewById<SourceEditorView>(R.id.etSourceView)
+                !it.source.switching && source.isShown &&
+                    (source.layoutManager as LinearLayoutManager).findFirstVisibleItemPosition() == entry + 1
+            }
+            scenario.onActivity {
+                val source = it.findViewById<SourceEditorView>(R.id.etSourceView)
+                assertTrue(source.getDocumentLineText(entry + 1).endsWith("line $entry"))
+                assertTrue(requireNotNull(source.layoutManager?.findViewByPosition(entry + 1)).top >= 0)
+            }
+        }
+    }
+
     @Test fun listSourceRoundTripAndRecreationKeepTheVisibleCue() {
         val document = buildString {
             repeat(100) { index ->
@@ -606,6 +633,13 @@ class EditorComposeWorkflowTest {
             editMenu(context.getString(R.string.menu_source_view))
             scenario.await { model(it).isSourceViewMode && !it.source.switching &&
                 sourceManager(it).findFirstVisibleItemPosition() == 180 }
+            scenario.onActivity {
+                val source = it.findViewById<SourceEditorView>(R.id.etSourceView)
+                val manager = sourceManager(it)
+                val number = requireNotNull(manager.findViewByPosition(180))
+                assertEquals("41", source.getDocumentLineText(180))
+                assertEquals(-6, manager.getDecoratedTop(number) - source.paddingTop)
+            }
             scenario.onActivity { sourceManager(it).scrollToPositionWithOffset(225, -4) }
             scenario.await { sourceManager(it).findFirstVisibleItemPosition() == 225 }
             scenario.recreate()

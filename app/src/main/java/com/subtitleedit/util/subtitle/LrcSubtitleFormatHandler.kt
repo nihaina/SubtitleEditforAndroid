@@ -58,6 +58,19 @@ object LrcSubtitleFormatHandler : SubtitleFormatHandler {
     internal fun lyricCueCount(line: String, includeBlank: Boolean = false): Int =
         parseLeadingTags(line.trimStart('\uFEFF'))?.takeIf { includeBlank || it.text.isNotEmpty() }?.tags?.size ?: 0
 
+    /** Match load()'s stable time order, including repeated lyrics with multiple tags on one line. */
+    internal fun lyricSourceLines(size: Int, textAt: (Int) -> String, includeBlank: Boolean): IntArray {
+        val tags = mutableListOf<Pair<Long, Int>>()
+        for (line in 0 until size) {
+            val parsed = parseLeadingTags(textAt(line).trimStart('\uFEFF')) ?: continue
+            if (includeBlank || parsed.text.isNotEmpty()) {
+                parsed.tags.forEach { tags.add(it.timeMs to line) }
+            }
+        }
+        tags.sortBy { it.first }
+        return IntArray(tags.size) { tags[it].second }
+    }
+
     private fun load(lines: List<String>, implicitGapMs: Long, includeBlank: Boolean = false): SubtitleDocument {
         val metadata = mutableListOf<String>()
         val timedTexts = mutableListOf<TimedText>()

@@ -204,6 +204,45 @@ class EditorSourceLineEditControllerTest {
         }
     }
 
+    @Test fun firstEntrySkipsHeadersAndLeadingBlankLines() {
+        for ((format, content) in listOf(
+            SubtitleParser.SubtitleFormat.SRT to "\n\n1\n00:00:01,000 --> 00:00:02,000\none",
+            SubtitleParser.SubtitleFormat.VTT to "WEBVTT\n\nintro\n00:00:01.000 --> 00:00:02.000\none",
+            SubtitleParser.SubtitleFormat.LRC to "[ar:Artist]\n[00:00.00]\n[00:01.00]one",
+            SubtitleParser.SubtitleFormat.TXT to "\n\none"
+        )) {
+            val lines = content.lines()
+            val entries = SubtitleParser.parseEditorDocument(content, format = format).entries
+            val mapper = controller(format, lines, entries)
+            assertEquals(format.name, 2, mapper.sourceLineForEntry(0))
+            mapper.prepareDocument(content, format, EditorSourceLineEditController.prepareCuePrefix(format, lines.size, lines::get))
+            assertEquals(format.name, 2, mapper.sourceLineForEntry(0))
+        }
+    }
+
+    @Test fun navigationUsesParsedOrderForRepeatedLyricsAndMergedWebVttCues() {
+        val lrc = "[ar:Artist]\n[00:01.00][00:05.00]A\n[00:02.00]B\n[00:03.00]\n[00:04.00]C"
+        val vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nA\n\n" +
+            "00:00:01.000 --> 00:00:02.000\nB\n\nlabel\n00:00:03.000 --> 00:00:04.000\nC"
+        for ((format, text, expected) in listOf(
+            Triple(SubtitleParser.SubtitleFormat.LRC, lrc, listOf(1, 2, 4, 1)),
+            Triple(SubtitleParser.SubtitleFormat.VTT, vtt, listOf(2, 8))
+        )) {
+            val lines = text.lines()
+            val rows = SubtitleParser.parseEditorDocument(text, format = format).entries
+            val mapper = controller(format, lines, rows)
+            val prefix = EditorSourceLineEditController.prepareCuePrefix(format, lines.size, lines::get)
+            val navigation = EditorSourceLineEditController.prepareNavigation(format, lines.size, lines::get, false, rows.size, prefix)
+            mapper.prepareDocument(text, format, prefix, navigation)
+            assertEquals(expected, rows.indices.map(mapper::sourceLineForEntry))
+            expected.distinct().forEach { line ->
+                assertEquals(expected.indexOf(line), mapper.entryForSourceLine(line))
+            }
+            mapper.invalidateLineIndex()
+            assertEquals(expected, rows.indices.map(mapper::sourceLineForEntry))
+        }
+    }
+
     @Test fun sourceAndListAnchorsFollowPhysicalRowsInsteadOfEstimatedHeights() {
         val examples = listOf(
             Triple(SubtitleParser.SubtitleFormat.SRT,

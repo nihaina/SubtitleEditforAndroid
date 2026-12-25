@@ -35,6 +35,7 @@ internal class EditorSourceLineEditController(
     // EOF reuses the unchanged prefix instead of recounting the whole document.
     private var cuePrefix = IntArray(1)
     private var indexedLines = 0
+    private var navigationLines: IntArray? = null
     private val lrcTimeTagPattern = Regex("\\[-?\\d{1,4}[:.]\\d{1,2}(?:[.:]\\d{1,3})?]")
     private val lrcOffsetLinePattern = Regex("^\\s*\\[offset:\\s*[+-]?\\d+(?:\\.\\d+)?]\\s*$", RegexOption.IGNORE_CASE)
     private val lrcOffsetPrefixPattern = Regex("\\[offset\\s*:", RegexOption.IGNORE_CASE)
@@ -55,6 +56,7 @@ internal class EditorSourceLineEditController(
         private set
 
     fun invalidateLineIndex(fromLine: Int = 0) {
+        navigationLines = null
         indexedLines = fromLine.coerceIn(0, indexedLines)
         if (fromLine < vttPrefixContext.nextLine) vttPrefixContext = VttPrefixContext()
     }
@@ -63,7 +65,8 @@ internal class EditorSourceLineEditController(
     fun prepareDocument(
         content: String,
         format: SubtitleParser.SubtitleFormat,
-        preparedPrefix: IntArray? = null
+        preparedPrefix: IntArray? = null,
+        preparedNavigation: IntArray? = null
     ) {
         documentFormat = format
         documentHasGlobalCueContext = hasGlobalCueContext(content, format)
@@ -73,6 +76,7 @@ internal class EditorSourceLineEditController(
         vttPrefixLinesRead = 0L
         cuePrefix = preparedPrefix ?: IntArray(1)
         indexedLines = cuePrefix.lastIndex
+        navigationLines = preparedNavigation
     }
 
     fun preservesEntriesForBlankLineEdit(
@@ -603,11 +607,20 @@ internal class EditorSourceLineEditController(
         return count
     }
 
+    // The edit prefix counts raw cues. Some formats reorder or combine them for display.
+    private fun navigationLines(format: SubtitleParser.SubtitleFormat): IntArray? {
+        if (format != SubtitleParser.SubtitleFormat.LRC && format != SubtitleParser.SubtitleFormat.VTT) return null
+        return navigationLines ?: prepareNavigation(
+            format, lineCount(), lineText, showBlankLyrics(), entries().size
+        ).also { navigationLines = it }
+    }
+
     /** Map a list row to its timeline, including its SRT number or VTT identifier when present. */
     fun sourceLineForEntry(position: Int): Int {
         val count = lineCount()
-        if (position <= 0 || count <= 1) return 0
+        if (position < 0 || count == 0) return 0
         val format = currentFormat()
+        navigationLines(format)?.getOrNull(position)?.let { return it }
         while (indexedLines < count && cuePrefix[indexedLines] <= position) extendPrefix(format)
         var low = 0
         var high = indexedLines
@@ -622,6 +635,19 @@ internal class EditorSourceLineEditController(
     fun entryForSourceLine(line: Int): Int {
         if (line < 0 || line >= lineCount()) return 0
         val format = currentFormat()
+        navigationLines(format)?.takeIf { it.isNotEmpty() }?.let { starts ->
+            // A repeated lyric can represent several entries. Prefer its first occurrence.
+            var closest = -1
+            var entry = 0
+            for (i in starts.indices) {
+                if (starts[i] == line) return i
+                if (starts[i] < line && starts[i] > closest) {
+                    closest = starts[i]
+                    entry = i
+                }
+            }
+            return entry
+        }
         val preceding = cueIndexBeforeLine(line)
         val startsCue = cueCount(lineText(line), format) > 0 || isCueLabel(line, format)
         return (if (startsCue) preceding else preceding - 1).coerceAtLeast(0)
@@ -631,8 +657,9 @@ internal class EditorSourceLineEditController(
         if (line + 1 >= lineCount()) return false
         val label = lineText(line)
         val candidate = when (format) {
-            SubtitleParser.SubtitleFormat.SRT -> label.trim().toIntOrNull() != null
-            SubtitleParser.SubtitleFormat.VTT -> label.isNotBlank() && "-->" !in label
+            SubtitleParser.SubtitleFormat.SRT -> label.removePrefix("\uFEFF").trim().toIntOrNull() != null
+            SubtitleParser.SubtitleFormat.VTT -> label.isNotBlank() && "-->" !in label &&
+                !(line == 0 && label.removePrefix("\uFEFF").startsWith("WEBVTT", ignoreCase = true))
             else -> false
         }
         return candidate && cueCount(lineText(line + 1), format) > 0
@@ -655,6 +682,22 @@ internal class EditorSourceLineEditController(
     }
 
     companion object {
+        fun prepareNavigation(
+            format: SubtitleParser.SubtitleFormat, size: Int, textAt: (Int) -> String,
+            showBlankLyrics: Boolean, entryCount: Int, prefix: IntArray? = null
+        ): IntArray? = when (format) {
+            SubtitleParser.SubtitleFormat.LRC ->
+                LrcSubtitleFormatHandler.lyricSourceLines(size, textAt, showBlankLyrics)
+            SubtitleParser.SubtitleFormat.VTT -> {
+                val rawCount = prefix?.last() ?: (0 until size).sumOf { cueCount(textAt(it), format, false) }
+                if (rawCount == entryCount) IntArray(0) else {
+                    val cues = WebVttSubtitleFormatHandler.parse(List(size, textAt)).cues
+                    IntArray(cues.size) { cues[it].first().run { identifierLineIndex ?: timeLineIndex } }
+                }
+            }
+            else -> null
+        }
+
         /** Prepared alongside the native source rows, before publishing either to the UI. */
         fun prepareCuePrefix(format: SubtitleParser.SubtitleFormat, size: Int, textAt: (Int) -> String, showBlankLyrics: Boolean = false): IntArray {
             val prefix = IntArray(size + 1)

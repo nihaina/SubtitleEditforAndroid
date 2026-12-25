@@ -399,13 +399,13 @@ internal class EditorPlaybackController(
     }
 
     private fun highlightSubtitleAtTime(timeMs: Long) {
-        if (isSourceViewMode()) return
+        val sourceMode = isSourceViewMode()
+        val selectBlock = isPlaying && SettingsManager.getInstance(context).isSelectPlayingSubtitleEnabled()
+        if (sourceMode && !selectBlock) return
         val entries = subtitles()
         val index = highlightCursor.resolve(entries, timeMs)
-        onPlayingSubtitleChanged(if (index >= 0) index else null)
-        if (isPlaying && index >= 0 &&
-            SettingsManager.getInstance(context).isSelectPlayingSubtitleEnabled()
-        ) {
+        if (!sourceMode) onPlayingSubtitleChanged(if (index >= 0) index else null)
+        if (selectBlock && index >= 0) {
             playbackSelectionTracker.selectIfNeeded(entries[index].stableId) {
                 onSubtitlePlaybackPassed(index)
             }

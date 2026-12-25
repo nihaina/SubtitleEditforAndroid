@@ -14,6 +14,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -25,10 +26,12 @@ import com.subtitleedit.editor.EditorMediaViews
 import com.subtitleedit.editor.EditorPlaybackController
 import com.subtitleedit.editor.EditorWaveformController
 import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.TimeUtils
 import com.subtitleedit.util.settings.WaveformSettings
 import com.subtitleedit.util.settings.WaveformTapAction
 import com.subtitleedit.util.settings.ExtractAudioFormat
 import com.subtitleedit.mpv.MPVLib
+import com.subtitleedit.view.SourceEditorView
 import com.subtitleedit.view.WaveformTimelineView
 import org.junit.Assert.*
 import org.junit.Rule
@@ -234,6 +237,52 @@ class EditorMediaComposeTest {
         } finally {
             settings.editorWaveform = original
         }
+    }
+
+    @Test fun waveformSelectionFollowsTheVisibleEditorAcrossModeChanges() = withMedia(false) { scenario ->
+        val content = buildString {
+            repeat(40) { i ->
+                appendLine(i + 1)
+                val start = TimeUtils.formatSRT(i * 500L)
+                val end = TimeUtils.formatSRT(i * 500L + 490L)
+                appendLine("$start --> $end")
+                appendLine("cue $i")
+                if (i % 2 == 0) appendLine("second line")
+                appendLine()
+            }
+        }
+        fun first(view: RecyclerView) = (view.layoutManager as LinearLayoutManager).findFirstVisibleItemPosition()
+        fun source(a: EditorActivity) = a.findViewById<SourceEditorView>(R.id.etSourceView)
+        fun list(a: EditorActivity) = a.findViewById<RecyclerView>(R.id.rvSubtitles)
+        scenario.onActivity { it.parseTestSubtitle(content, "sample.srt") }
+        scenario.await { list(it).adapter?.itemCount == 40 && surfaces(it).timeline.getSubtitles().size == 40 }
+        scenario.onActivity { assertTrue(surfaces(it).timeline.selectSubtitleIndex(10)) }
+        scenario.await { first(list(it)) == 10 }
+        scenario.onActivity { it.source.toggleSourceView() }
+        scenario.await { !it.source.switching && source(it).isShown && first(source(it)) == 45 }
+        val settings = SettingsManager.getInstance(context)
+        val previous = settings.isSelectPlayingSubtitleEnabled()
+        try {
+            settings.setSelectPlayingSubtitleEnabled(true)
+            scenario.onActivity {
+                player(it).togglePlayPause()
+                player(it).seekTo(8_100)
+                player(it).pauseForLifecycle()
+            }
+            scenario.await { first(source(it)) == 72 }
+        } finally {
+            settings.setSelectPlayingSubtitleEnabled(previous)
+        }
+        scenario.onActivity { assertTrue(surfaces(it).timeline.selectSubtitleIndex(24)) }
+        scenario.await { first(source(it)) == 108 }
+        scenario.onActivity {
+            assertEquals("25", source(it).getDocumentLineText(108))
+            assertTrue(surfaces(it).timeline.selectSubtitleIndex(4))
+        }
+        scenario.await { first(source(it)) == 18 }
+        scenario.onActivity { it.source.toggleSourceView() }
+        scenario.await { !it.source.switching && list(it).isShown && first(list(it)) == 4 }
+        scenario.onActivity { assertFalse(model(it).hasUnsavedChanges) }
     }
 
     @Test fun collapseAndResumeRetainSpectrogramAndSeekControls() = withMedia(false) { scenario ->

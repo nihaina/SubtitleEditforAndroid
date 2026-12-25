@@ -415,11 +415,7 @@ class SourceEditorView @JvmOverloads constructor(
             MotionEvent.ACTION_DOWN -> {
                 // A real touch starts a new user-controlled viewport. Do not keep applying the
                 // previous waveform burst's anchor after the user has intentionally scrolled.
-                if (burstScrollAnchor != null) {
-                    burstScrollAnchor = null
-                    scrollRestoreGeneration++
-                    scrollRestoreInProgress = false
-                }
+                cancelScrollAnchorRestore()
                 imeShowRequested = false
                 // Defer caret visibility correction until this gesture is known to be a tap.
                 // Starting a scroll while the IME is visible must not be interrupted by the
@@ -652,6 +648,13 @@ class SourceEditorView @JvmOverloads constructor(
         lineLayoutManager.scrollToPositionWithOffset(position, anchor.top)
     }
 
+    private fun cancelScrollAnchorRestore() {
+        if (burstScrollAnchor == null && !scrollRestoreInProgress) return
+        burstScrollAnchor = null
+        scrollRestoreGeneration++
+        scrollRestoreInProgress = false
+    }
+
     private fun scheduleScrollAnchorRestore(anchor: ScrollAnchor) {
         val generation = ++scrollRestoreGeneration
         scrollRestoreInProgress = true
@@ -740,6 +743,13 @@ class SourceEditorView @JvmOverloads constructor(
         if (highlights.isEmpty()) return
         highlights.clear()
         lineAdapter.refreshHighlights()
+    }
+
+    internal fun scrollToSubtitleLine(line: Int, offset: Int) {
+        if (line !in lines.indices) return
+        stopScroll()
+        cancelScrollAnchorRestore()
+        lineLayoutManager.scrollToPositionWithOffset(line, offset)
     }
 
     fun scrollToDocumentOffset(offset: Int) {
