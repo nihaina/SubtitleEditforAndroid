@@ -319,8 +319,8 @@ internal class EditorRowActions(
             return
         }
         textPreviewDialog.show(
-            title = "字幕合并预览",
-            editTitle = "编辑合并文本",
+            title = "字幕桥接预览",
+            editTitle = "编辑桥接后的文本",
             previewItems = previewItems,
             onApply = { appliedItems ->
                 applyMergedPreview(groups, appliedItems)
@@ -336,7 +336,7 @@ internal class EditorRowActions(
                 applyMergedPreview(groups, appliedItems)
             }) return
         if (appliedItems.isEmpty()) {
-            showShortToast("未应用任何字幕合并")
+            showShortToast("未应用字幕桥接结果")
             return
         }
 
@@ -344,7 +344,7 @@ internal class EditorRowActions(
         if (groups.sumOf { it.entries.size } != current.size || groups.any { group ->
                 group.entries.indices.any { current[group.startPosition + it].stableId != group.entries[it].stableId }
             }) {
-            showShortToast("字幕已变化，请重新合并")
+            showShortToast("字幕已变化，请重新桥接")
             return
         }
         val result = EditorMergeController.apply(groups, appliedItems)

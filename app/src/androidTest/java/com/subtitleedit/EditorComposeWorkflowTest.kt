@@ -579,7 +579,7 @@ class EditorComposeWorkflowTest {
         editMenu(context.getString(R.string.menu_merge_subtitles))
         input(0, "750")
         click(context.getString(R.string.confirm))
-        compose.onNodeWithText("字幕合并预览").assertExists()
+        compose.onNodeWithText("字幕桥接预览").assertExists()
         click("First；Second")
         input(0, "Merged")
         click(context.getString(R.string.confirm))
