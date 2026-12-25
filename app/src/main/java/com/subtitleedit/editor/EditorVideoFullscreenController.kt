@@ -1,6 +1,8 @@
 package com.subtitleedit.editor
 
 import android.content.pm.ActivityInfo
+import android.os.Build
+import android.view.WindowManager
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,10 +23,19 @@ internal class EditorVideoFullscreenController(
     var menuOpen by mutableStateOf(false)
         private set
 
+    init {
+        val window = activity.window
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+    }
+
     fun bind() {
-        if (model.mediaType != EditorMediaType.VIDEO) return
-        if (model.isVideoFullscreen) hideSystemBars()
-        refreshVideoOutput()
+        updateSystemBars()
+        if (model.mediaType == EditorMediaType.VIDEO) refreshVideoOutput()
     }
 
     fun toggle() {
@@ -36,7 +47,7 @@ internal class EditorVideoFullscreenController(
             model.previousRequestedOrientation = activity.requestedOrientation
             model.isVideoFullscreen = true
             activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            hideSystemBars()
+            updateSystemBars()
             refreshVideoOutput()
         }
     }
@@ -44,9 +55,7 @@ internal class EditorVideoFullscreenController(
     fun exitIfActive() {
         if (!model.isVideoFullscreen) return
         model.isVideoFullscreen = false
-        WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-            .show(WindowInsetsCompat.Type.systemBars())
-        WindowCompat.setDecorFitsSystemWindows(activity.window, true)
+        updateSystemBars()
         activity.requestedOrientation = model.previousRequestedOrientation
         refreshVideoOutput()
     }
@@ -85,7 +94,7 @@ internal class EditorVideoFullscreenController(
     }
 
     fun onWindowFocusChanged(hasFocus: Boolean) {
-        if (hasFocus && model.isVideoFullscreen) hideSystemBars()
+        if (hasFocus) updateSystemBars()
     }
 
     fun onConfigurationChanged() {
@@ -101,11 +110,15 @@ internal class EditorVideoFullscreenController(
         playback.setVideoControlsPinned(menuOpen || (model.isVideoCollapsed && !model.isVideoFullscreen))
     }
 
-    private fun hideSystemBars() {
-        WindowCompat.setDecorFitsSystemWindows(activity.window, false)
+    private fun updateSystemBars() {
         WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            hide(WindowInsetsCompat.Type.systemBars())
+            if (model.isVideoFullscreen) {
+                hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                hide(WindowInsetsCompat.Type.statusBars())
+                show(WindowInsetsCompat.Type.navigationBars())
+            }
         }
     }
 }

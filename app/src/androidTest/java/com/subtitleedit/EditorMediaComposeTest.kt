@@ -10,6 +10,8 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.recyclerview.widget.RecyclerView
@@ -155,7 +157,8 @@ class EditorMediaComposeTest {
         }
         scenario.await {
             !model(it).isVideoFullscreen && model(it).isVideoMixed && initial.video.isAvailable &&
-                initial.timeline.isAttachedToWindow && mixedLayersAligned()
+                initial.timeline.isAttachedToWindow && mixedLayersAligned() &&
+                ViewCompat.getRootWindowInsets(it.window.decorView)?.isVisible(WindowInsetsCompat.Type.statusBars()) == false
         }
         clickIcon(R.string.editor_video_pause)
         scenario.await { !player(it).isCurrentlyPlaying }

@@ -46,7 +46,10 @@ internal fun EditorScreen(
     val hasMedia = playback.mediaType.hasPlayableMedia
     val fullscreen = session.isVideoFullscreen && playback.mediaType == EditorMediaType.VIDEO
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Box {
+        // The document header occupies the top inset. Keep the editor clear of the IME and side cutouts.
+        val editorInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+            .union(WindowInsets.captionBar)
+        Box(if (fullscreen) Modifier else Modifier.windowInsetsPadding(editorInsets)) {
             Column(Modifier.fillMaxSize()) {
                 if (!fullscreen) {
                     EditorTopBar(menu, navigateUp)

@@ -3,13 +3,27 @@ package com.subtitleedit
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.view.View
 import android.widget.TextView
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -20,10 +34,12 @@ import com.subtitleedit.adapter.SubtitleAdapter
 import com.subtitleedit.adapter.TranslationPreviewItem
 import com.subtitleedit.editor.*
 import com.subtitleedit.editor.ui.EditorTaskProgress
+import com.subtitleedit.editor.ui.EditorTopBar
 import com.subtitleedit.editor.ui.editorRetry
 import com.subtitleedit.editor.ui.editorTranscriptionOptions
 import com.subtitleedit.filepicker.AppFilePickerContracts
 import com.subtitleedit.filepicker.FilePickerActivity
+import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 import com.subtitleedit.util.AsrLanguageOption
 import com.subtitleedit.util.SubtitleAlignmentOps
 import com.subtitleedit.util.SubtitleCoordinateOps
@@ -97,6 +113,134 @@ class EditorComposeWorkflowTest {
     private fun editMenu(label: String) {
         click(context.getString(R.string.menu_edit))
         click(label)
+    }
+
+    @Test fun documentInfoFlanksTheCameraAboveTheEditorActions() {
+        val file = File.createTempFile("subtitle-preview-with-a-long-title-", ".srt", context.cacheDir)
+        try {
+            file.writeText(srt)
+            val intent = Intent(context, EditorActivity::class.java)
+                .putExtra(EditorActivity.EXTRA_FILE_PATH, file.path)
+            ActivityScenario.launch<EditorActivity>(intent).use { scenario ->
+                scenario.await {
+                    model(it).documentLoaded && ViewCompat.getRootWindowInsets(it.window.decorView)
+                        ?.isVisible(WindowInsetsCompat.Type.statusBars()) == false
+                }
+                val title = compose.onNodeWithText(file.name).assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+                val info = compose.onNodeWithText("格式：SRT | 条目数：3").assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+                val back = compose.onNodeWithContentDescription("返回").fetchSemanticsNode().boundsInWindow
+                val edit = compose.onNodeWithText(context.getString(R.string.menu_edit)).fetchSemanticsNode().boundsInWindow
+                assertTrue(title.right < info.left)
+                assertEquals(title.center.y, info.center.y, 1f)
+                assertTrue(title.bottom <= back.top && info.bottom <= edit.top)
+                scenario.onActivity { activity ->
+                    val listTop = IntArray(2).also { list(activity).getLocationInWindow(it) }[1]
+                    val metrics = activity.resources.displayMetrics
+                    val lineHeight = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 20f, metrics)
+                    assertEquals(maxOf(24f * metrics.density, lineHeight), listTop - title.bottom, 1f)
+                    val insets = requireNotNull(ViewCompat.getRootWindowInsets(activity.window.decorView))
+                    val top = insets.getInsetsIgnoringVisibility(
+                        WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout()
+                    ).top
+                    if (top > 0) {
+                        assertTrue(title.center.y < top && info.center.y < top)
+                    }
+                    for (hole in insets.displayCutout?.boundingRects.orEmpty()) {
+                        for (text in listOf(title, info)) {
+                            assertTrue("$text overlaps $hole", text.right <= hole.left || text.left >= hole.right ||
+                                text.bottom <= hole.top || text.top >= hole.bottom)
+                        }
+                    }
+                }
+                scenario.row { it.performClick() }
+                compose.onNodeWithText("SRT | 3 条 | 选中：1").assertIsDisplayed()
+                compose.onNodeWithContentDescription("取消选择").performClick()
+                editMenu(context.getString(R.string.menu_source_view))
+                scenario.await { model(it).isSourceViewMode && !model(it).isSourceViewTransitioning }
+                compose.onNodeWithText("格式：SRT | 行数：", substring = true).assertIsDisplayed()
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test fun longFileNamePausesAtBothEndsAndScrollsIntoTheNextCopy() {
+        val name = "夏日的旅行 · 海边的故事（完整修订版） - 第 001 集.zh-CN.srt"
+        val menu = EditorMenuController {}
+        ActivityScenario.launch(EditorActivity::class.java).use { scenario ->
+            val clock = compose.mainClock
+            clock.autoAdvance = false
+            try {
+                scenario.onActivity { activity ->
+                    menu.prepare(name, "格式：SRT | 条目数：1648", false, 0, null, null, false)
+                    activity.setContent {
+                        SubtitleEditComposeTheme {
+                            Box(Modifier.width(360.dp)) { EditorTopBar(menu) {} }
+                        }
+                    }
+                }
+                val start = clock.currentTime
+                clock.advanceTimeBy(200)
+                val title = compose.onNodeWithText(name)
+                val layout = mutableListOf<TextLayoutResult>()
+                compose.onNodeWithText(name, useUnmergedTree = true)
+                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layout) }
+                val density = context.resources.displayMetrics.density
+                val width = layout.single().size.width
+                val viewport = title.fetchSemanticsNode().boundsInRoot.width
+                val end = 1200L + ((width - viewport) * 1000 / (30 * density)).toLong()
+                val loop = 2400L + ((width + 6f * density) * 1000 / (30 * density)).toLong()
+                fun frameAt(time: Long): Bitmap {
+                    clock.advanceTimeBy(start + time - clock.currentTime)
+                    return title.captureToImage().asAndroidBitmap()
+                }
+                val first = frameAt(350)
+                assertTrue(first.sameAs(frameAt(1000)))
+                val last = frameAt(end + 200)
+                assertFalse(first.sameAs(last))
+                assertTrue(last.sameAs(frameAt(end + 1050)))
+                // The prefix has already entered from the right while the suffix exits on the left.
+                val seam = frameAt(loop - 1700)
+                assertFalse(last.sameAs(seam))
+                assertFalse(first.sameAs(seam))
+                assertFalse(seam.sameAs(frameAt(loop - 800)))
+                assertTrue(first.sameAs(frameAt(loop + 150)))
+                assertTrue(first.sameAs(frameAt(loop + 1050)))
+                assertFalse(first.sameAs(frameAt(loop + 1600)))
+            } finally {
+                clock.autoAdvance = true
+            }
+        }
+    }
+
+    @Test fun fileNameTapShowsTheFullNameAndLongPressCopiesWithoutOpeningTheDialog() {
+        val clipboard = object : Clipboard {
+            var entry: ClipEntry? = null
+            override suspend fun getClipEntry() = entry
+            override suspend fun setClipEntry(clipEntry: ClipEntry?) { entry = clipEntry }
+        }
+        val menu = EditorMenuController {}
+        ActivityScenario.launch(EditorActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    CompositionLocalProvider(LocalClipboard provides clipboard) {
+                        SubtitleEditComposeTheme { EditorTopBar(menu) {} }
+                    }
+                }
+            }
+            for (name in listOf("夏日的旅行 · 海边的故事（完整修订版） - 第 001 集.zh-CN.srt", "短.srt")) {
+                compose.runOnIdle {
+                    menu.prepare(name, "格式：SRT | 条目数：1648", false, 0, null, null, false)
+                }
+                val title = compose.onNodeWithText(name).assertIsDisplayed()
+                title.performTouchInput { click() }
+                compose.onNode(hasText(name) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+                click(context.getString(R.string.confirm))
+                title.performTouchInput { longClick() }
+                compose.onNode(isDialog()).assertDoesNotExist()
+                compose.runOnIdle { assertEquals(name, clipboard.entry?.clipData?.getItemAt(0)?.text?.toString()) }
+            }
+        }
     }
 
     @Test fun textAndTimeUseTheRowIdAndUndoAcrossModeSwitches() = editor { scenario ->
