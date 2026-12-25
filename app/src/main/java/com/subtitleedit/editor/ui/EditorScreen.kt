@@ -16,6 +16,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.subtitleedit.EditorViewModel
 import com.subtitleedit.editor.*
+import com.subtitleedit.util.settings.EditorAppearanceSettings
 import kotlinx.coroutines.delay
 
 internal data class EditorMediaActions(
@@ -30,6 +31,7 @@ internal data class EditorMediaActions(
 @Composable
 internal fun EditorScreen(
     model: EditorViewModel,
+    appearance: EditorAppearanceSettings,
     menu: EditorMenuController,
     search: EditorSearchController,
     document: EditorDocumentViews,
@@ -57,7 +59,7 @@ internal fun EditorScreen(
                 }
                 if (hasMedia) {
                     EditorMediaPanel(
-                        surfaces, playback, waveform, video, actions,
+                        surfaces, playback, waveform, video, actions, appearance,
                         fullscreen, session.isVideoCollapsed, session.isVideoMixed, coordinatePicker.active
                     )
                 }

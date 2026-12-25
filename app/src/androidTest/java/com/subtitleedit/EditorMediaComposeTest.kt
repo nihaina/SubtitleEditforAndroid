@@ -8,6 +8,7 @@ import android.graphics.SurfaceTexture
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.widget.TextView
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.core.view.ViewCompat
@@ -27,6 +28,7 @@ import com.subtitleedit.editor.EditorPlaybackController
 import com.subtitleedit.editor.EditorWaveformController
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.TimeUtils
+import com.subtitleedit.util.settings.EditorAppearanceSettings
 import com.subtitleedit.util.settings.WaveformSettings
 import com.subtitleedit.util.settings.WaveformTapAction
 import com.subtitleedit.util.settings.ExtractAudioFormat
@@ -104,6 +106,69 @@ class EditorMediaComposeTest {
             } finally {
                 event.recycle()
             }
+        }
+    }
+
+    @Test fun appearanceChangesResizeMediaAndLimitPreviewWithoutChangingTextOrSubtitleBlocks() {
+        val settings = SettingsManager.getInstance(context)
+        val original = settings.editorAppearance
+        val text = "one\ntwo\nthree\nfour\nfive\nsix"
+        fun preview(activity: EditorActivity) = activity.findViewById<RecyclerView>(R.id.rvSubtitles)
+            .findViewHolderForAdapterPosition(0)?.itemView?.findViewById<TextView>(R.id.tvSubtitleText)
+        try {
+            settings.editorAppearance = EditorAppearanceSettings()
+            withMedia(true) { scenario ->
+                scenario.onActivity { it.parseTestSubtitle("1\n00:00:01,000 --> 00:00:09,000\n$text\n", "preview.srt") }
+                scenario.await { preview(it)?.text?.toString() == text && preview(it)?.lineCount == 2 }
+                var initialTrack = 0
+                fun trackHeight(activity: EditorActivity): Int {
+                    val view = surfaces(activity).timeline
+                    val frame = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                    view.draw(android.graphics.Canvas(frame))
+                    val x = view.width / 3
+                    val pixels = (0 until view.height).count { frame.getPixel(x, it) == 0xff4caf50.toInt() }
+                    frame.recycle()
+                    return pixels
+                }
+                scenario.onActivity {
+                    initialTrack = trackHeight(it)
+                    assertTrue(initialTrack > 0)
+                }
+                for (appearance in listOf(EditorAppearanceSettings(120, 96, 1), EditorAppearanceSettings(150, 225, 5))) {
+                    scenario.moveToState(Lifecycle.State.CREATED)
+                    settings.editorAppearance = appearance
+                    scenario.moveToState(Lifecycle.State.RESUMED)
+                    scenario.await {
+                        val density = it.resources.displayMetrics.density
+                        kotlin.math.abs(surfaces(it).viewport.height - appearance.videoHeightDp * density) <= 1 &&
+                            kotlin.math.abs(surfaces(it).timeline.height - appearance.waveformHeightDp * density) <= 1 &&
+                            preview(it)?.lineCount == appearance.subtitleLines
+                    }
+                    scenario.onActivity {
+                        assertEquals(initialTrack, trackHeight(it))
+                        assertEquals(text, preview(it)?.text?.toString())
+                        assertEquals(text, model(it).subtitleEntries.single().text)
+                    }
+                }
+                scenario.moveToState(Lifecycle.State.CREATED)
+                settings.editorAppearance = EditorAppearanceSettings(600, 96, 3)
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                // RecyclerView can rebind before the Compose media panel completes its layout.
+                scenario.await {
+                    val density = it.resources.displayMetrics.density
+                    preview(it)?.lineCount == 3 && surfaces(it).viewport.height > 150 * density &&
+                        kotlin.math.abs(surfaces(it).timeline.height - 96 * density) <= 1
+                }
+                scenario.onActivity {
+                    val density = it.resources.displayMetrics.density
+                    assertEquals(96 * density, surfaces(it).timeline.height.toFloat(), 1f)
+                    assertTrue(surfaces(it).viewport.height <= 600 * density + 1)
+                    assertTrue(it.findViewById<RecyclerView>(R.id.rvSubtitles).height > 0)
+                    assertEquals(initialTrack, trackHeight(it))
+                }
+            }
+        } finally {
+            settings.editorAppearance = original
         }
     }
 

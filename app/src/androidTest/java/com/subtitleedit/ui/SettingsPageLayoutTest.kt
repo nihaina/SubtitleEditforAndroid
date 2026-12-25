@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.subtitleedit.R
 import com.subtitleedit.EditorSettingsPage
+import com.subtitleedit.util.settings.EditorAppearanceSettings
 import com.subtitleedit.util.settings.EditorGeneralSettings
 import com.subtitleedit.util.settings.SaveAsName
 import com.subtitleedit.util.settings.WaveformSettings
@@ -61,10 +62,10 @@ class SettingsPageLayoutTest {
 
     @Test fun legacySettingsKeepBottomActionsAndScrollAfterStateRestoration() = checkLayout(false)
 
-    @Test fun editorSettingsSlideIntoBothPagesAndReverseOnToolbarAndSystemBack() {
+    @Test fun editorSettingsSlideIntoAllPagesAndReverseOnToolbarAndSystemBack() {
         compose.setContent {
             SubtitleEditComposeTheme {
-                EditorSettingsPage(EditorGeneralSettings(), {}, WaveformSettings(), {}) {}
+                EditorSettingsPage(EditorGeneralSettings(), {}, WaveformSettings(), {}, EditorAppearanceSettings(), {}) {}
             }
         }
         fun node(id: Int) = compose.onNodeWithText(compose.activity.getString(id))
@@ -72,14 +73,17 @@ class SettingsPageLayoutTest {
         val homeLeft = left(R.string.editor_settings)
         compose.mainClock.autoAdvance = false
         try {
-            for (page in listOf(R.string.editor_general, R.string.editor_waveform)) {
+            for (page in listOf(R.string.editor_general, R.string.editor_waveform, R.string.editor_appearance)) {
                 node(page).performClick()
                 compose.mainClock.advanceTimeBy(64)
                 assertTrue(left(R.string.editor_settings) < homeLeft)
                 compose.mainClock.advanceTimeBy(400)
                 node(R.string.editor_settings).assertDoesNotExist()
-                val detail = if (page == R.string.editor_general) R.string.editor_new_duration
-                    else R.string.waveform_auto_generate
+                val detail = when (page) {
+                    R.string.editor_general -> R.string.editor_new_duration
+                    R.string.editor_waveform -> R.string.waveform_auto_generate
+                    else -> R.string.editor_video_height
+                }
                 val pageLeft = left(detail)
                 if (page == R.string.editor_general) {
                     compose.onNodeWithContentDescription(compose.activity.getString(R.string.tools_navigate_back))
@@ -94,6 +98,7 @@ class SettingsPageLayoutTest {
                 assertEquals(homeLeft, left(R.string.editor_settings))
                 node(R.string.editor_general).assertIsDisplayed()
                 node(R.string.editor_waveform).assertIsDisplayed()
+                node(R.string.editor_appearance).assertIsDisplayed()
             }
         } finally {
             compose.mainClock.autoAdvance = true
@@ -103,7 +108,9 @@ class SettingsPageLayoutTest {
     @Test fun editorGeneralHasSeparateDurationsPlaybackAndConditionalBackupOptions() {
         val settings = mutableStateOf(EditorGeneralSettings())
         compose.setContent {
-            SubtitleEditComposeTheme { EditorSettingsPage(settings.value, {}, WaveformSettings(), {}) { settings.value = it } }
+            SubtitleEditComposeTheme {
+                EditorSettingsPage(settings.value, {}, WaveformSettings(), {}, EditorAppearanceSettings(), {}) { settings.value = it }
+            }
         }
         fun row(id: Int) = compose.onNodeWithText(compose.activity.getString(id))
         fun scroll(id: Int) {
@@ -151,7 +158,7 @@ class SettingsPageLayoutTest {
         val settings = mutableStateOf(WaveformSettings())
         compose.setContent {
             SubtitleEditComposeTheme {
-                EditorSettingsPage(EditorGeneralSettings(), {}, settings.value, { settings.value = it }) {}
+                EditorSettingsPage(EditorGeneralSettings(), {}, settings.value, { settings.value = it }, EditorAppearanceSettings(), {}) {}
             }
         }
         fun row(id: Int) = compose.onNodeWithText(compose.activity.getString(id))
@@ -172,7 +179,7 @@ class SettingsPageLayoutTest {
         row(R.string.confirm).performClick()
         scroll(R.string.waveform_grid)
         row(R.string.waveform_seek_on_drag).assertIsOn().performClick()
-        row(R.string.waveform_grid).assertIsOff().performClick()
+        row(R.string.waveform_grid).assertIsOff().performClick().assertIsOn()
         scroll(R.string.waveform_audio_rate)
         row(R.string.waveform_audio_bitrate).assertDoesNotExist()
         row(R.string.waveform_audio_format).performClick()

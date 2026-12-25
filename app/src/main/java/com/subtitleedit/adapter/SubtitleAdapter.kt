@@ -53,6 +53,13 @@ class SubtitleAdapter(
     private val selectedEntries: MutableSet<SubtitleEntry> =
         Collections.newSetFromMap(IdentityHashMap())
 
+    internal var subtitleLines = 2
+        set(value) {
+            if (value == field) return
+            field = value
+            notifyAllItemsChanged(PAYLOAD_SUBTITLE_LINES)
+        }
+
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): SubtitleViewHolder {
         val view = LayoutInflater.from(parent.context)
             .inflate(R.layout.item_subtitle, parent, false)
@@ -77,7 +84,7 @@ class SubtitleAdapter(
     override fun onBindViewHolder(holder: SubtitleViewHolder, position: Int, payloads: MutableList<Any>) {
         if (payloads.isEmpty() || payloads.any {
                 it != PAYLOAD_PLAYING && it != PAYLOAD_SELECTION && it != PAYLOAD_TIME_CONFLICT &&
-                    it != PAYLOAD_INDEX && it != PAYLOAD_SEARCH_HIGHLIGHT
+                    it != PAYLOAD_INDEX && it != PAYLOAD_SEARCH_HIGHLIGHT && it != PAYLOAD_SUBTITLE_LINES
             }) {
             onBindViewHolder(holder, position)
             return
@@ -87,6 +94,7 @@ class SubtitleAdapter(
         if (PAYLOAD_PLAYING in payloads) holder.bindBackground(position)
         if (PAYLOAD_SEARCH_HIGHLIGHT in payloads) holder.bindSearchHighlight(getItem(position), position)
         if (PAYLOAD_SELECTION in payloads) holder.bindSelection(isSelected(position))
+        if (PAYLOAD_SUBTITLE_LINES in payloads) holder.bindSubtitleLines()
     }
 
     fun toggleSelection(position: Int) {
@@ -103,6 +111,7 @@ class SubtitleAdapter(
     }
 
     companion object {
+        private const val PAYLOAD_SUBTITLE_LINES = "subtitle_lines"
         const val PAYLOAD_SELECTION = "selection"
         const val PAYLOAD_PLAYING   = "playing"
         const val PAYLOAD_TIME_CONFLICT = "time_conflict"
@@ -444,8 +453,13 @@ class SubtitleAdapter(
             }
         }
 
+        fun bindSubtitleLines() {
+            if (tvSubtitleText.maxLines != subtitleLines) tvSubtitleText.maxLines = subtitleLines
+        }
+
         fun bind(entry: SubtitleEntry, position: Int, isSelected: Boolean) {
             bindIndex(entry.index)
+            bindSubtitleLines()
 
             // 设置时间轴
             tvStartTime.text = TimeUtils.formatForInput(entry.startTime)

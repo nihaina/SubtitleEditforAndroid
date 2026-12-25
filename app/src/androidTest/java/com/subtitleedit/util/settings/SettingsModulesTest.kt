@@ -45,6 +45,7 @@ class SettingsModulesTest {
     @Test fun waveformPreferencesPreserveLegacyTrimAndRejectInvalidValues() {
         assertTrue(editor.general.removeBlanks)
         assertEquals(WaveformSettings(), editor.waveform)
+        assertFalse(editor.waveform.showGrid)
         val configured = WaveformSettings(false, WaveformCollision.ALLOW, WaveformTapAction.CENTER, 36,
             ExtractAudioFormat.MP3, 44100, 256, seekOnDrag = false, showGrid = true)
         editor.waveform = configured
@@ -61,6 +62,23 @@ class SettingsModulesTest {
             "editor_waveform_font_size_px" to -1, "editor_waveform_tap_action" to "other"
         )))
         assertEquals(configured.copy(collision = WaveformCollision.TRIM), editor.waveform)
+    }
+
+    @Test fun editorAppearanceDefaultsAndBackupValidation() {
+        assertEquals(EditorAppearanceSettings(180, 185, 2), editor.appearance)
+        val configured = EditorAppearanceSettings(215, 144, 5)
+        editor.appearance = configured
+        val backup = snapshots.exportSettingsSnapshot().filterKeys { it.startsWith("editor_") }
+        snapshots.resetToDefaults()
+        assertEquals(EditorAppearanceSettings(), editor.appearance)
+        assertEquals(0, snapshots.restoreSettingsSnapshot(backup))
+        assertEquals(configured, editor.appearance)
+        assertEquals(3, snapshots.restoreSettingsSnapshot(mapOf(
+            "editor_video_height_dp" to 63, "editor_waveform_height_dp" to 601, "editor_subtitle_text_lines" to 6
+        )))
+        assertEquals(configured, editor.appearance)
+        assertEquals(0, snapshots.restoreSettingsSnapshot(mapOf("editor_subtitle_text_lines" to 1)))
+        assertEquals(configured.copy(subtitleLines = 1), editor.appearance)
     }
 
     @Test fun editorGeneralDefaultsAndSettingsRoundTrip() {

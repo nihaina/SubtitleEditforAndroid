@@ -77,6 +77,12 @@ class WaveformTimelineView @JvmOverloads constructor(
         /** 默认视图：显示 3 分钟 */
         private const val DEFAULT_VISIBLE_MS = 180_000L
 
+        // Each level retains a subset of the previous lines, aligned to the same time origin.
+        private val GRID_INTERVALS_MS = longArrayOf(
+            100, 500, 1_000, 5_000, 10_000, 30_000, 60_000, 120_000, 600_000
+        )
+        private const val GRID_MIN_SIDE_DP = 3f
+
         /**
          * 字幕块单击的短确认延迟。
          *
@@ -126,6 +132,12 @@ class WaveformTimelineView @JvmOverloads constructor(
     private var isInitialized = false
     private var currentPosition = 0f
     private var browsingAway = false
+    internal var referenceHeightPx = 0
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
     internal var options = WaveformSettings()
         set(value) {
             field = value
@@ -556,16 +568,18 @@ class WaveformTimelineView @JvmOverloads constructor(
         }
 
         val h      = height.toFloat()
-        val rulerH = h * 0.08f
-        val waveH  = h * 0.67f
-        val subH   = h * 0.25f
+        val rulerH = timeRulerHeight()
+        val waveH = waveformHeight()
+        val subH = subtitleTrackHeight()
 
         drawTimeRuler(canvas, rulerH)
         when (displayMode) {
-            DisplayMode.WAVEFORM    -> drawWaveform(canvas, rulerH, waveH)
+            DisplayMode.WAVEFORM -> {
+                drawWaveform(canvas, rulerH, waveH)
+                if (options.showGrid) drawGrid(canvas, rulerH, waveH)
+            }
             DisplayMode.SPECTROGRAM -> drawSpectrogram(canvas, rulerH, waveH)
         }
-        if (options.showGrid) drawGrid(canvas, rulerH, waveH)
         drawSubtitles(canvas, rulerH + waveH, subH)
         // 字幕边界虚线：独立 pass，不受 subtitle clipRect 限制，可穿入波形区
         drawSubtitleEdgeLines(canvas, rulerH, waveH + subH)
@@ -580,18 +594,38 @@ class WaveformTimelineView @JvmOverloads constructor(
     // ---------- 时间刻度 ----------
 
     private fun drawGrid(canvas: Canvas, top: Float, waveHeight: Float) {
-        val interval = pickNiceInterval(visibleDurationMs) / 2L
-        var time = ((visibleStartMs + interval - 1) / interval) * interval
-        while (time <= visibleStartMs + visibleDurationMs) {
-            val x = timeToX(time)
+        if (visibleDurationMs <= 0) return
+        // Keep 100 ms squares at editing zoom. Fade to coarser time steps on long timelines.
+        val pxPerMs = width.toFloat() / visibleDurationMs
+        val density = resources.displayMetrics.density
+        val last = GRID_INTERVALS_MS.lastIndex
+        var level = 0
+        while (level < last && GRID_INTERVALS_MS[level] * pxPerMs < GRID_MIN_SIDE_DP * density) level++
+        val interval = GRID_INTERVALS_MS[level]
+        val side = interval * pxPerMs
+        val alpha = gridPaint.alpha
+        // Fade only the intermediate lines across the last 1 dp before changing level.
+        val minorAlpha = (alpha * (side / density - GRID_MIN_SIDE_DP)).toInt().coerceIn(0, alpha)
+        val stride = if (level == last || minorAlpha == alpha) 1L else GRID_INTERVALS_MS[level + 1] / interval
+
+        // Anchor columns to media time, including the negative padding available while timing.
+        var deltaMs = Math.floorMod(-visibleStartMs, interval)
+        var column = (visibleStartMs + deltaMs) / interval
+        while (deltaMs <= visibleDurationMs) {
+            gridPaint.alpha = if (column % stride == 0L) alpha else minorAlpha
+            val x = deltaMs * pxPerMs
             canvas.drawLine(x, top, x, top + waveHeight, gridPaint)
-            time += interval
+            deltaMs += interval
+            column++
         }
-        val rows = 8
-        for (line in 1 until rows) {
-            val y = top + waveHeight * line / rows
+        var row = 1
+        while (row * side < waveHeight) {
+            gridPaint.alpha = if (row % stride == 0L) alpha else minorAlpha
+            val y = top + row * side
             canvas.drawLine(0f, y, width.toFloat(), y, gridPaint)
+            row++
         }
+        gridPaint.alpha = alpha
     }
 
     private fun drawTimeRuler(canvas: Canvas, rulerH: Float) {
@@ -716,9 +750,11 @@ class WaveformTimelineView @JvmOverloads constructor(
             val dstRight = timeToX(visEnd)
             if (dstLeft >= dstRight) continue
 
+            val targetHeight = spectH.toInt().coerceAtLeast(64)
             val bmp = spectrogramChunks.get(chunkIdx)
-
-            if (bmp == null) {
+            if (bmp == null || bmp.height != targetHeight) {
+                // Eviction also clears the request marker so this chunk can be rendered again.
+                if (bmp != null) spectrogramChunks.remove(chunkIdx)
                 // 占位灰块 + 触发请求（固定宽度，与缩放无关）
                 canvas.drawRect(dstLeft, yOffset, dstRight, yOffset + spectH, placeholderPaint)
                 if (chunkIdx !in spectrogramRequested &&
@@ -728,7 +764,7 @@ class WaveformTimelineView @JvmOverloads constructor(
                     onSpectrogramChunkRequest?.invoke(
                         chunkIdx, chunkStart, chunkEnd,
                         SPECTROGRAM_CHUNK_WIDTH,
-                        spectH.toInt().coerceAtLeast(64)
+                        targetHeight
                     )
                 }
                 continue
@@ -1055,9 +1091,14 @@ class WaveformTimelineView @JvmOverloads constructor(
 
     // ==================== 触摸 ====================
 
-    private fun subtitleTrackY(): Float = height * 0.65f   // 10% + 55%
+    private fun referenceHeight() = if (referenceHeightPx > 0) referenceHeightPx else height
+    private fun subtitleTrackHeight() = referenceHeight() * 0.25f
+    private fun timeRulerHeight() = referenceHeight() * 0.08f
+    private fun waveformHeight() = (height - timeRulerHeight() - subtitleTrackHeight()).coerceAtLeast(1f)
+
+    // Keep the original extended drag target above the subtitle track.
+    private fun subtitleTrackY(): Float = height - referenceHeight() * 0.35f
     private fun isInSubtitleArea(y: Float) = y >= subtitleTrackY() && y <= height.toFloat()
-    private fun timeRulerHeight(): Float = height * 0.08f
     private fun isInTimeRuler(y: Float): Boolean = y >= 0f && y < timeRulerHeight()
 
     private fun isNearPlayhead(x: Float): Boolean {
@@ -2047,7 +2088,7 @@ class WaveformTimelineView @JvmOverloads constructor(
     /** 返回当前频谱缓存文件应使用的固定尺寸；视图未完成布局时返回 null。 */
     fun getSpectrogramCacheDimensions(): Pair<Int, Int>? {
         if (height <= 0) return null
-        return SPECTROGRAM_CHUNK_WIDTH to (height * 0.67f).toInt().coerceAtLeast(64)
+        return SPECTROGRAM_CHUNK_WIDTH to waveformHeight().toInt().coerceAtLeast(64)
     }
 
     /**

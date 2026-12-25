@@ -24,6 +24,9 @@ private const val KEY_SAMPLE_RATE = "editor_extract_sample_rate"
 private const val KEY_BITRATE = "editor_extract_bitrate_kbps"
 private const val KEY_SEEK_ON_DRAG = "editor_waveform_seek_on_drag"
 private const val KEY_SHOW_GRID = "editor_waveform_grid"
+private const val KEY_VIDEO_HEIGHT = "editor_video_height_dp"
+private const val KEY_WAVEFORM_HEIGHT = "editor_waveform_height_dp"
+private const val KEY_SUBTITLE_LINES = "editor_subtitle_text_lines"
 private const val KEY_CONFIRM_DELETE = "editor_confirm_delete"
 private const val KEY_REMOVE_BLANKS = "editor_remove_blank_on_open"
 private const val KEY_AUTO_OPEN_VIDEO = "editor_auto_open_video"
@@ -40,6 +43,24 @@ private val DEFAULT_SUBTITLE_COLORS = listOf(
 )
 
 internal enum class SaveAsName { SUBTITLE, VIDEO, TIME }
+
+internal data class EditorAppearanceSettings(
+    val videoHeightDp: Int = DEFAULT_VIDEO_HEIGHT,
+    val waveformHeightDp: Int = DEFAULT_WAVEFORM_HEIGHT,
+    val subtitleLines: Int = 2
+) {
+    init {
+        require(videoHeightDp in VIDEO_HEIGHTS && waveformHeightDp in WAVEFORM_HEIGHTS && subtitleLines in LINE_COUNTS)
+    }
+
+    companion object {
+        const val DEFAULT_VIDEO_HEIGHT = 180
+        const val DEFAULT_WAVEFORM_HEIGHT = 185
+        val VIDEO_HEIGHTS = 64..600
+        val WAVEFORM_HEIGHTS = 96..600
+        val LINE_COUNTS = 1..5
+    }
+}
 
 internal data class EditorGeneralSettings(
     val newDurationMs: Int = 3000,
@@ -59,8 +80,26 @@ internal data class EditorGeneralSettings(
 
 internal class EditorSettings(private val prefs: SharedPreferences) {
     private val defaults = EditorGeneralSettings()
+    private val appearanceDefaults = EditorAppearanceSettings()
 
     private val waveDefaults = WaveformSettings()
+
+    var appearance: EditorAppearanceSettings
+        get() = EditorAppearanceSettings(
+            videoHeightDp = prefs.getInt(KEY_VIDEO_HEIGHT, appearanceDefaults.videoHeightDp)
+                .coerceIn(EditorAppearanceSettings.VIDEO_HEIGHTS),
+            waveformHeightDp = prefs.getInt(KEY_WAVEFORM_HEIGHT, appearanceDefaults.waveformHeightDp)
+                .coerceIn(EditorAppearanceSettings.WAVEFORM_HEIGHTS),
+            subtitleLines = prefs.getInt(KEY_SUBTITLE_LINES, appearanceDefaults.subtitleLines)
+                .coerceIn(EditorAppearanceSettings.LINE_COUNTS)
+        )
+        set(value) {
+            prefs.edit()
+                .putInt(KEY_VIDEO_HEIGHT, value.videoHeightDp)
+                .putInt(KEY_WAVEFORM_HEIGHT, value.waveformHeightDp)
+                .putInt(KEY_SUBTITLE_LINES, value.subtitleLines)
+                .apply()
+        }
 
     var waveform: WaveformSettings
         get() = WaveformSettings(
@@ -197,6 +236,9 @@ internal class EditorSettings(private val prefs: SharedPreferences) {
         field(KEY_BITRATE, { waveform.bitrateKbps }) { it in WaveformSettings.BITRATES }
         field(KEY_SEEK_ON_DRAG, { waveform.seekOnDrag })
         field(KEY_SHOW_GRID, { waveform.showGrid })
+        field(KEY_VIDEO_HEIGHT, { appearance.videoHeightDp }) { it in EditorAppearanceSettings.VIDEO_HEIGHTS }
+        field(KEY_WAVEFORM_HEIGHT, { appearance.waveformHeightDp }) { it in EditorAppearanceSettings.WAVEFORM_HEIGHTS }
+        field(KEY_SUBTITLE_LINES, { appearance.subtitleLines }) { it in EditorAppearanceSettings.LINE_COUNTS }
         field(KEY_CONFIRM_DELETE, { general.confirmDelete })
         field(KEY_REMOVE_BLANKS, { general.removeBlanks })
         field(KEY_AUTO_OPEN_VIDEO, { general.autoOpenVideo })

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -13,6 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
@@ -22,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.subtitleedit.R
 import com.subtitleedit.editor.*
+import com.subtitleedit.util.settings.EditorAppearanceSettings
 import com.subtitleedit.view.WaveformTimelineView
 
 private val VideoGap = 2.dp
@@ -36,6 +39,7 @@ internal fun EditorMediaPanel(
     waveform: EditorWaveformController,
     video: EditorVideoFullscreenController,
     actions: EditorMediaActions,
+    appearance: EditorAppearanceSettings,
     fullscreen: Boolean,
     collapsed: Boolean,
     mixed: Boolean,
@@ -58,15 +62,19 @@ internal fun EditorMediaPanel(
             val videoHeight = when {
                 !isVideo -> 0.dp
                 collapsed -> controls * 2
-                else -> dimensionResource(R.dimen.editor_video_height)
+                else -> appearance.videoHeightDp.dp
             }
+            val requestedTimeline = appearance.waveformHeightDp.dp
             val reserved = WaveBarHeight + if (isVideo) VideoGap else AudioControlsHeight
             val budget = (maxHeight - reserved - 84.dp).coerceAtLeast(0.dp)
-            val viewportHeight = if (!isVideo) 0.dp else {
-                val cap = if (waveform.expanded) budget * 0.5f else budget
-                videoHeight.coerceAtMost(cap.coerceAtLeast(controls * 2))
-            }
-            val timelineHeight = (budget - viewportHeight).coerceIn(0.dp, 185.dp)
+            // Retain the editor's original split on short screens. A larger video may use
+            // spare space only after the requested timeline fits.
+            val splitCap = (budget * 0.5f).coerceAtLeast(controls * 2)
+            val videoCap = if (waveform.expanded) maxOf(splitCap, budget - requestedTimeline)
+                else budget.coerceAtLeast(controls * 2)
+            val viewportHeight = videoHeight.coerceAtMost(videoCap)
+            val availableTimeline = (budget - viewportHeight).coerceAtLeast(0.dp)
+            val timelineHeight = requestedTimeline.coerceAtMost(availableTimeline)
             val showTimeline = waveform.expanded && timelineHeight > 0.dp
             val videoBounds = if (fullscreen) Modifier.fillMaxSize()
                 else Modifier.fillMaxWidth().height(viewportHeight)
@@ -89,6 +97,12 @@ internal fun EditorMediaPanel(
                 if (!fullscreen) {
                     WaveformBar(waveform, actions, showTimeline)
                     if (showTimeline) {
+                        // Base the track and ruler on the uncustomized layout, even if changing
+                        // the waveform also changes how much room is left for a tall video.
+                        val standard = (budget - videoHeight.coerceAtMost(splitCap))
+                            .coerceIn(0.dp, EditorAppearanceSettings.DEFAULT_WAVEFORM_HEIGHT.dp)
+                        val referencePx = with(LocalDensity.current) { standard.roundToPx() }
+                        SideEffect { surfaces.timeline.referenceHeightPx = referencePx }
                         Box(
                             Modifier.fillMaxWidth().height(timelineHeight).clip(TimelineShape),
                             contentAlignment = Alignment.Center

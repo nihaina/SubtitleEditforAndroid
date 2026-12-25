@@ -142,6 +142,7 @@ class SettingsManager private constructor(context: Context) {
     // 编辑器与播放
     internal var editorGeneral by editor::general
     internal var editorWaveform by editor::waveform
+    internal var editorAppearance by editor::appearance
 
     fun isLoopSelectedSubtitleEnabled() = editor.isLoopSelectedSubtitleEnabled()
     fun setLoopSelectedSubtitleEnabled(enabled: Boolean) = editor.setLoopSelectedSubtitleEnabled(enabled)

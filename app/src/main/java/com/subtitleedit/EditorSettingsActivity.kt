@@ -43,6 +43,7 @@ import com.subtitleedit.ui.theme.AppSpacing
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 import com.subtitleedit.util.DraftManager
 import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.settings.EditorAppearanceSettings
 import com.subtitleedit.util.settings.EditorGeneralSettings
 import com.subtitleedit.util.settings.SaveAsName
 import com.subtitleedit.util.settings.WaveformSettings
@@ -55,9 +56,13 @@ class EditorSettingsActivity : AppComposeActivity() {
             SubtitleEditComposeTheme {
                 var settings by remember { mutableStateOf(manager.editorGeneral) }
                 var waveform by remember { mutableStateOf(manager.editorWaveform) }
+                var appearance by remember { mutableStateOf(manager.editorAppearance) }
                 EditorSettingsPage(settings, onBack = ::navigateBack, waveform = waveform, updateWaveform = {
                     manager.editorWaveform = it
                     waveform = it
+                }, appearance = appearance, updateAppearance = {
+                    manager.editorAppearance = it
+                    appearance = it
                 }) {
                     manager.editorGeneral = it
                     if (settings.retentionMinutes != it.retentionMinutes || settings.autoBackup != it.autoBackup) {
@@ -76,6 +81,8 @@ internal fun EditorSettingsPage(
     onBack: () -> Unit,
     waveform: WaveformSettings,
     updateWaveform: (WaveformSettings) -> Unit,
+    appearance: EditorAppearanceSettings,
+    updateAppearance: (EditorAppearanceSettings) -> Unit,
     update: (EditorGeneralSettings) -> Unit
 ) {
     var page by rememberSaveable { mutableStateOf(R.string.editor_settings) }
@@ -100,6 +107,8 @@ internal fun EditorSettingsPage(
             settings = settings,
             waveform = waveform,
             updateWaveform = updateWaveform,
+            appearance = appearance,
+            updateAppearance = updateAppearance,
             update = update
         )
     }
@@ -113,6 +122,8 @@ private fun EditorSettingsDestination(
     settings: EditorGeneralSettings,
     waveform: WaveformSettings,
     updateWaveform: (WaveformSettings) -> Unit,
+    appearance: EditorAppearanceSettings,
+    updateAppearance: (EditorAppearanceSettings) -> Unit,
     update: (EditorGeneralSettings) -> Unit
 ) {
     var dialog by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -135,16 +146,22 @@ private fun EditorSettingsDestination(
             WaveformSettingsPage(waveform, updateWaveform)
             return@AppToolScaffold
         }
+        if (page == R.string.editor_appearance) {
+            EditorAppearancePage(appearance, updateAppearance)
+            return@AppToolScaffold
+        }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(AppSpacing.Page)) {
             if (page == R.string.editor_settings) {
-                settingsGroupItems("categories", 2, true) { index ->
-                    if (index == 0) {
-                        SettingsPageRow(true, stringResource(R.string.editor_general), R.drawable.ic_editor_gears) {
+                settingsGroupItems("categories", 3, true) { index ->
+                    when (index) {
+                        0 -> SettingsPageRow(true, stringResource(R.string.editor_general), R.drawable.ic_editor_gears) {
                             navigate(R.string.editor_general)
                         }
-                    } else {
-                        SettingsPageRow(true, stringResource(R.string.editor_waveform), R.drawable.ic_editor_waveform) {
+                        1 -> SettingsPageRow(true, stringResource(R.string.editor_waveform), R.drawable.ic_editor_waveform) {
                             navigate(R.string.editor_waveform)
+                        }
+                        2 -> SettingsPageRow(true, stringResource(R.string.editor_appearance), R.drawable.ic_visibility) {
+                            navigate(R.string.editor_appearance)
                         }
                     }
                 }
@@ -230,11 +247,53 @@ private fun EditorSettingsDestination(
 }
 
 @Composable
+private fun EditorAppearancePage(settings: EditorAppearanceSettings, update: (EditorAppearanceSettings) -> Unit) {
+    var dialog by rememberSaveable { mutableStateOf<Int?>(null) }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(AppSpacing.Page)) {
+        settingsGroupItems("appearance", 3, true) { index ->
+            when (index) {
+                0 -> SettingsPageRow(true, stringResource(R.string.editor_video_height),
+                    value = stringResource(R.string.editor_height_value, settings.videoHeightDp)) {
+                    dialog = R.string.editor_video_height
+                }
+                1 -> SettingsPageRow(true, stringResource(R.string.editor_waveform_height),
+                    value = stringResource(R.string.editor_height_value, settings.waveformHeightDp)) {
+                    dialog = R.string.editor_waveform_height
+                }
+                2 -> SettingsPageRow(true, stringResource(R.string.editor_subtitle_lines),
+                    value = stringResource(R.string.editor_subtitle_line_count, settings.subtitleLines)) {
+                    dialog = R.string.editor_subtitle_lines
+                }
+            }
+        }
+    }
+    val field = dialog ?: return
+    val close = { dialog = null }
+    if (field == R.string.editor_subtitle_lines) {
+        val choices = EditorAppearanceSettings.LINE_COUNTS.map {
+            AppOption(it, stringResource(R.string.editor_subtitle_line_count, it))
+        }
+        ChoiceDialog(stringResource(field), choices, settings.subtitleLines, true, close) {
+            update(settings.copy(subtitleLines = it))
+            close()
+        }
+    } else {
+        val video = field == R.string.editor_video_height
+        EditorNumberDialog(field, if (video) settings.videoHeightDp else settings.waveformHeightDp, close) {
+            update(if (video) settings.copy(videoHeightDp = it) else settings.copy(waveformHeightDp = it))
+            close()
+        }
+    }
+}
+
+@Composable
 internal fun EditorNumberDialog(field: Int, initial: Int, onDismiss: () -> Unit, onSave: (Int) -> Unit) {
     var text by rememberSaveable(field) { mutableStateOf(initial.toString()) }
     val allowZero = field == R.string.editor_backup_retention
     val font = field == R.string.waveform_font_size
     val range = when {
+        field == R.string.editor_video_height -> EditorAppearanceSettings.VIDEO_HEIGHTS
+        field == R.string.editor_waveform_height -> EditorAppearanceSettings.WAVEFORM_HEIGHTS
         font -> WaveformSettings.FONT_SIZES
         allowZero -> 0..Int.MAX_VALUE
         else -> 1..Int.MAX_VALUE
@@ -252,7 +311,13 @@ internal fun EditorNumberDialog(field: Int, initial: Int, onDismiss: () -> Unit,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 isError = number == null,
                 supportingText = {
-                    if (font) Text(stringResource(R.string.waveform_font_hint, range.first, range.last))
+                    if (field == R.string.editor_video_height || field == R.string.editor_waveform_height) {
+                        val waveform = field == R.string.editor_waveform_height
+                        val default = if (waveform) EditorAppearanceSettings.DEFAULT_WAVEFORM_HEIGHT
+                            else EditorAppearanceSettings.DEFAULT_VIDEO_HEIGHT
+                        val hint = stringResource(R.string.editor_height_hint, range.first, range.last, default)
+                        Text(if (waveform) hint + "\n" + stringResource(R.string.editor_waveform_height_hint) else hint)
+                    } else if (font) Text(stringResource(R.string.waveform_font_hint, range.first, range.last))
                     else if (number == null) Text(stringResource(if (allowZero) R.string.editor_nonnegative_number
                         else R.string.editor_positive_number))
                     else if (allowZero) Text(stringResource(R.string.editor_backup_retention_hint))

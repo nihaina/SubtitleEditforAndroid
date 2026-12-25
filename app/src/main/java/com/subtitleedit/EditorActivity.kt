@@ -11,6 +11,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -63,6 +66,7 @@ import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.repository.MediaRepository
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.settings.EditorAppearanceSettings
 import com.subtitleedit.util.settings.WaveformCollision
 import com.subtitleedit.util.SubtitleCoordinate
 import com.subtitleedit.util.SubtitleFontManager
@@ -89,6 +93,7 @@ class EditorActivity : AppCompatActivity() {
 
     private lateinit var documentViews: EditorDocumentViews
     private lateinit var mediaViews: EditorMediaViews
+    private var appearance by mutableStateOf(EditorAppearanceSettings())
     private val editorMenu = EditorMenuController(::handleEditorMenuAction)
     private lateinit var subtitleAdapter: SubtitleAdapter
     private val stateModel: EditorViewModel by viewModels {
@@ -272,6 +277,7 @@ class EditorActivity : AppCompatActivity() {
         }
 
         setupRecyclerView()
+        refreshAppearance()
         textTranslationPreview = EditorTextTranslationPreview(
             this, documentViews.sourceContainer, documentViews.source, ::refreshMenu, ::showShortToast
         )
@@ -400,6 +406,7 @@ class EditorActivity : AppCompatActivity() {
             SubtitleEditComposeTheme {
                 EditorScreen(
                     model = stateModel,
+                    appearance = appearance,
                     menu = editorMenu,
                     search = searchController,
                     document = documentViews,
@@ -1272,8 +1279,14 @@ class EditorActivity : AppCompatActivity() {
         super.onStop()
     }
 
+    private fun refreshAppearance() {
+        appearance = SettingsManager.getInstance(this).editorAppearance
+        subtitleAdapter.subtitleLines = appearance.subtitleLines
+    }
+
     override fun onStart() {
         super.onStart()
+        refreshAppearance()
         editorCoordinator.onStart()
         waveformController.refreshSettings()
         documents.onStart()
