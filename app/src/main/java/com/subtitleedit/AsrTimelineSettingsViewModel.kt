@@ -3,6 +3,7 @@ package com.subtitleedit
 import android.app.Application
 import android.widget.Toast
 import com.subtitleedit.ui.settings.AsrTimelineSettingsState
+import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.TokenTimestampGenerator
 import java.util.Locale
@@ -11,8 +12,9 @@ import kotlin.math.roundToInt
 /** Shared timeline settings for SenseVoice, Haas and Parakeet. */
 internal class AsrTimelineSettingsViewModel(
     application: Application,
-    private val modelType: String
+    private val model: AsrModelChoice
 ) : AppViewModel<AsrTimelineSettingsState, Nothing>(application, AsrTimelineSettingsState()) {
+    private val modelType = model.type
     private val settingsManager = SettingsManager.getInstance(application)
 
     init {
@@ -155,7 +157,7 @@ internal class AsrTimelineSettingsViewModel(
     }
 
     private fun hasUsableTokenTimestampModel(): Boolean {
-        return settingsManager.getAsrModelType() == modelType && TokenTimestampGenerator.isConfigured(app)
+        return TokenTimestampGenerator.isConfigured(app, model)
     }
 
     private fun snap(value: Float, step: Float, min: Float, max: Float): Float {

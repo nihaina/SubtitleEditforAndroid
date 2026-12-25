@@ -54,6 +54,7 @@ fun Qwen3AsrSettingsScreen(
     onOpenVadSettings: () -> Unit,
     senseVoiceAvailable: Boolean = false,
     modelType: String = SettingsManager.ASR_MODEL_QWEN3_ASR,
+    funAsrNpu: Boolean = settingsManager.isFunAsrNpuEnabled(),
 ) {
     val isFunAsrNano = modelType == SettingsManager.ASR_MODEL_FUNASR_NANO
     val pager = rememberPagerState { 2 }
@@ -100,6 +101,7 @@ fun Qwen3AsrSettingsScreen(
                     forcedAlignmentAvailable = forcedAlignmentAvailable,
                     senseVoiceAvailable = senseVoiceAvailable,
                     modelType = modelType,
+                    funAsrNpu = funAsrNpu,
                     refreshKey = refreshKey,
                     onOpenVadSettings = onOpenVadSettings,
                 )
@@ -133,6 +135,7 @@ private fun Qwen3AsrTimelineSettings(
     forcedAlignmentAvailable: Boolean,
     senseVoiceAvailable: Boolean,
     modelType: String,
+    funAsrNpu: Boolean,
     refreshKey: Int,
     onOpenVadSettings: () -> Unit,
 ) {
@@ -353,7 +356,7 @@ private fun Qwen3AsrTimelineSettings(
                     },
                 )
                 AsrFixedSegmentationSettings(
-                    fixedByNpu = isFunAsrNano && settingsManager.isFunAsrNpuEnabled(),
+                    fixedByNpu = isFunAsrNano && funAsrNpu,
                     fixedVadSegmentation = fixedVad,
                     fixedSegmentSeconds = fixedSeconds,
                     fixedSegmentSecondsText = fixedSecondsText,

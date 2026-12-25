@@ -4,11 +4,14 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import com.subtitleedit.util.OverwritingToast
+import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.SettingsManager
 
 internal object AsrSettingsNavigation {
-    fun open(context: Context, settings: SettingsManager = SettingsManager.getInstance(context)) {
-        val destination = when (settings.getAsrModelType()) {
+    const val EXTRA_MODEL = "asr_settings_model"
+
+    fun open(context: Context, model: AsrModelChoice = AsrModelChoice.current(SettingsManager.getInstance(context))) {
+        val destination = when (model.type) {
             SettingsManager.ASR_MODEL_SENSEVOICE -> SenseVoiceSettingsActivity::class.java
             SettingsManager.ASR_MODEL_HAAS -> HaasSettingsActivity::class.java
             SettingsManager.ASR_MODEL_PARAKEET_TDT,
@@ -25,7 +28,7 @@ internal object AsrSettingsNavigation {
                 Toast.LENGTH_SHORT
             ).show()
         } else {
-            context.startActivity(Intent(context, destination))
+            context.startActivity(Intent(context, destination).putExtra(EXTRA_MODEL, model.name))
         }
     }
 }

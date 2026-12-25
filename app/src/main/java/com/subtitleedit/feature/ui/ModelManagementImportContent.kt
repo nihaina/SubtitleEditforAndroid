@@ -79,6 +79,7 @@ data class AsrModelImportUiState(
     val useAsrNpu: Boolean = false,
     val funAsrBase: String? = null,
     val npuAvailable: Boolean = true,
+    val qwenLargeSelected: Boolean = false,
     val showParakeetVariant: Boolean = false,
     val parakeetCtcSelected: Boolean = false,
     val vadModelFileName: String? = null,
@@ -143,6 +144,8 @@ enum class AsrModelImportAction {
     SelectAsrCpu,
     SelectAsrNpu,
     SelectFunAsrBase,
+    SelectQwenSmall,
+    SelectQwenLarge,
     SelectParakeetTdt,
     SelectParakeetCtc,
     ShowGuide
@@ -276,6 +279,17 @@ private fun AsrModelImportCard(
                             enabled = state.actionsEnabled,
                             secondOptionAvailable = state.npuAvailable,
                             funAsr = state.modelTitleRes == R.string.model_import_funasr_model,
+                            onSelected = onAction,
+                            modifier = Modifier.padding(top = 12.dp)
+                        )
+                    }
+                    if (state.showForcedAligner) {
+                        ChoiceOptions(
+                            options = listOf(
+                                ModelChoiceOption(AsrModelImportAction.SelectQwenSmall, "0.6B", !state.qwenLargeSelected),
+                                ModelChoiceOption(AsrModelImportAction.SelectQwenLarge, "1.7B", state.qwenLargeSelected)
+                            ),
+                            enabled = state.actionsEnabled,
                             onSelected = onAction,
                             modifier = Modifier.padding(top = 12.dp)
                         )

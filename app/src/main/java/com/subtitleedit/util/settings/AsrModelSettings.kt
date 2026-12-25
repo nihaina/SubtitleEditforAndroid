@@ -153,8 +153,8 @@ internal class AsrModelSettings(private val prefs: SharedPreferences) {
         return prefs.getString(key, "") ?: ""
     }
 
-    fun setSenseVoiceModelPath(path: String) {
-        val key = if (getSenseVoiceProvider() == SENSEVOICE_PROVIDER_NPU) {
+    fun setSenseVoiceModelPath(path: String, provider: String = getSenseVoiceProvider()) {
+        val key = if (provider == SENSEVOICE_PROVIDER_NPU) {
             KEY_SENSEVOICE_NPU_MODEL_PATH
         } else {
             KEY_SENSEVOICE_MODEL_PATH
@@ -171,8 +171,8 @@ internal class AsrModelSettings(private val prefs: SharedPreferences) {
         return prefs.getString(key, "") ?: ""
     }
 
-    fun setSenseVoiceTokensPath(path: String) {
-        val key = if (getSenseVoiceProvider() == SENSEVOICE_PROVIDER_NPU) {
+    fun setSenseVoiceTokensPath(path: String, provider: String = getSenseVoiceProvider()) {
+        val key = if (provider == SENSEVOICE_PROVIDER_NPU) {
             KEY_SENSEVOICE_NPU_TOKENS_PATH
         } else {
             KEY_SENSEVOICE_TOKENS_PATH

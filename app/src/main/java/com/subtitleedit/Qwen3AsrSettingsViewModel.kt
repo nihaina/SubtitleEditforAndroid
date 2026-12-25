@@ -1,6 +1,8 @@
 package com.subtitleedit
 
 import android.app.Application
+import androidx.lifecycle.SavedStateHandle
+import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.TokenTimestampGenerator
 
@@ -12,9 +14,14 @@ internal data class Qwen3AsrSettingsUiState(
 )
 
 internal class Qwen3AsrSettingsViewModel(
-    application: Application
+    application: Application,
+    savedState: SavedStateHandle,
 ) : AppViewModel<Qwen3AsrSettingsUiState, Nothing>(application, Qwen3AsrSettingsUiState()) {
     val settingsManager: SettingsManager = SettingsManager.getInstance(application)
+
+    private val model = AsrModelChoice.entries.firstOrNull {
+        it.name == savedState.get<String>(AsrSettingsNavigation.EXTRA_MODEL) && it.variant != null
+    } ?: AsrModelChoice.current(settingsManager, SettingsManager.ASR_MODEL_QWEN3_ASR)
 
     init {
         setState { withModelAvailability(this) }
@@ -31,6 +38,5 @@ internal class Qwen3AsrSettingsViewModel(
         )
 
     private fun isForcedAlignmentAvailable(): Boolean =
-        settingsManager.getAsrModelType() == SettingsManager.ASR_MODEL_QWEN3_ASR &&
-            TokenTimestampGenerator.isConfigured(app)
+        TokenTimestampGenerator.isConfigured(app, model)
 }

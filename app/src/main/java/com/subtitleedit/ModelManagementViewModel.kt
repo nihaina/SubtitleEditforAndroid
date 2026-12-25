@@ -567,7 +567,6 @@ internal class ModelManagementViewModel(
         }
         if (pointsInsideTarget(settingsManager.getFunAsrNpuPath(), target)) {
             settingsManager.setFunAsrNpuPath("")
-            settingsManager.setFunAsrNpuEnabled(false)
         }
         if (pointsInsideTarget(settingsManager.getFunAsrNanoModelPath(), target)) {
             settingsManager.clearFunAsrNanoModelPath()

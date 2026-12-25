@@ -9,6 +9,7 @@ import com.subtitleedit.nativebridge.PcmFormat
 import com.subtitleedit.util.ByteSizeFormat
 import com.subtitleedit.util.DirectoryDisplayPath
 import com.subtitleedit.util.AsrLanguageCatalog
+import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.AsrHotwords
 import com.subtitleedit.util.Qwen3AsrBudget
 import com.subtitleedit.util.PickedUriAccess
@@ -36,6 +37,12 @@ internal class SpeechToSubtitleRunner(
 ) {
     private val settings = SettingsManager.getInstance(app)
     private val modelType = request.modelType
+    // Only older requests lack an explicit CPU/NPU selection.
+    private val model = request.modelChoice ?: AsrModelChoice.current(settings, modelType)
+    private val senseVoiceDuration = request.senseVoiceNpuDurationSeconds ?: settings.getSenseVoiceNpuDurationSeconds()
+    private val funAsrNpuPath = if (model == AsrModelChoice.FUNASR_NPU) {
+        request.funAsrNpuPath ?: settings.getFunAsrNpuPath()
+    } else ""
     private val senseVoiceTimeline = request.senseVoiceTimeline?.takeIf {
         modelType == SettingsManager.ASR_MODEL_QWEN3_ASR || modelType == SettingsManager.ASR_MODEL_FUNASR_NANO
     }
@@ -169,6 +176,9 @@ internal class SpeechToSubtitleRunner(
             tokenTimestampExperiment = modelType == SettingsManager.ASR_MODEL_FUNASR_NANO &&
                 senseVoiceTimeline == null && request.useTokenTimeline,
             qwen3AsrHotwords = request.qwen3AsrHotwords,
+            senseVoiceProvider = model.provider,
+            senseVoiceNpuDurationSeconds = senseVoiceDuration,
+            funAsrNpuPath = funAsrNpuPath,
         ).also { it.onHotwordsPrepared = ::logHotwords }
 
     private fun logHotwords(usage: AsrHotwords.Usage, budget: Qwen3AsrBudget?) {
@@ -214,6 +224,8 @@ internal class SpeechToSubtitleRunner(
                 tokensPath = request.tokensPath,
                 forcedAlignerPath = request.forcedAlignerPath,
                 qwen3AsrHotwords = request.qwen3AsrHotwords,
+                senseVoiceProvider = model.provider,
+                senseVoiceNpuDurationSeconds = senseVoiceDuration,
             ),
         )
         return result.map { segments ->
@@ -360,8 +372,8 @@ internal class SpeechToSubtitleRunner(
     private fun logModelConfiguration() {
         onLog(string(R.string.speech_to_subtitle_config_header))
         appendConfigLog(string(R.string.speech_to_subtitle_config_type, currentAsrModelDisplayName()))
-        val funAsrNpu = modelType == SettingsManager.ASR_MODEL_FUNASR_NANO && settings.isFunAsrNpuEnabled()
-        if (funAsrNpu) appendConfigLog("NPU", displayModelPath(settings.getFunAsrNpuPath()))
+        val funAsrNpu = model == AsrModelChoice.FUNASR_NPU
+        if (funAsrNpu) appendConfigLog("NPU", displayModelPath(funAsrNpuPath))
         val singleFileModel = modelType == SettingsManager.ASR_MODEL_FUNASR_NANO ||
             modelType == SettingsManager.ASR_MODEL_SENSEVOICE ||
             modelType == SettingsManager.ASR_MODEL_PARAKEET_CTC_JA
@@ -465,11 +477,8 @@ internal class SpeechToSubtitleRunner(
         val useVad = request.useVad
         val fixedSegmentText = if (funAsrNpu) {
             string(R.string.speech_to_subtitle_config_fixed_segment_npu, com.subtitleedit.util.FunAsrNpu.SECONDS)
-        } else if (
-            modelType == SettingsManager.ASR_MODEL_SENSEVOICE &&
-            settings.getSenseVoiceProvider() == SettingsManager.SENSEVOICE_PROVIDER_NPU
-        ) {
-            string(R.string.speech_to_subtitle_config_fixed_segment_npu, settings.getSenseVoiceNpuDurationSeconds())
+        } else if (model == AsrModelChoice.SENSEVOICE_NPU) {
+            string(R.string.speech_to_subtitle_config_fixed_segment_npu, senseVoiceDuration)
         } else {
             string(R.string.speech_to_subtitle_config_fixed_segment, settings.getSpeechFixedSegmentSeconds(modelType))
         }
@@ -541,15 +550,7 @@ internal class SpeechToSubtitleRunner(
         }
     }
 
-    private fun currentAsrModelDisplayName(): String = when (modelType) {
-        SettingsManager.ASR_MODEL_SENSEVOICE -> "SenseVoice"
-        SettingsManager.ASR_MODEL_HAAS -> "Haas-ja-v1.0"
-        SettingsManager.ASR_MODEL_PARAKEET_TDT -> "Parakeet TDT 0.6B v3"
-        SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> string(R.string.speech_to_subtitle_model_parakeet_ctc_ja)
-        SettingsManager.ASR_MODEL_FUNASR_NANO -> "Fun-ASR-Nano"
-        SettingsManager.ASR_MODEL_QWEN3_ASR -> "Qwen3-ASR"
-        else -> "Whisper"
-    }
+    private fun currentAsrModelDisplayName(): String = model.label
 
     private fun displayModelPath(path: String): String {
         return if (path.isBlank()) string(R.string.speech_to_subtitle_path_not_set)

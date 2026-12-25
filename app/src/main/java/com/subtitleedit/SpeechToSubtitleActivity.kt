@@ -39,6 +39,7 @@ class SpeechToSubtitleActivity : AppComposeActivity() {
                     onSettings = viewModel::openSettings,
                     onSelectFiles = { filePickerLauncher.launch(arrayOf("audio/*", "video/*")) },
                     onRemoveFile = viewModel::removeFile,
+                    onModelSelected = viewModel::selectModel,
                     onLanguageSelected = viewModel::selectLanguage,
                     onFormatSelected = viewModel::selectFormat,
                     onAddToAutoTranslateChange = viewModel::setAddToAutoTranslate,
@@ -57,7 +58,7 @@ class SpeechToSubtitleActivity : AppComposeActivity() {
 
         collectEvents(viewModel.events) { event ->
             when (event) {
-                SpeechToSubtitleEvent.OpenAsrSettings -> AsrSettingsNavigation.open(this)
+                is SpeechToSubtitleEvent.OpenAsrSettings -> AsrSettingsNavigation.open(this, event.model)
                 is SpeechToSubtitleEvent.OpenAutoTranslate -> openAutoTranslate(event)
             }
         }

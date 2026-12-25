@@ -1,7 +1,9 @@
 package com.subtitleedit.nativebridge
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.util.Base64
 import androidx.compose.ui.unit.IntRect
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -15,6 +17,44 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class DirectoryImageDecoderDeviceTest {
+    @Test fun squareThumbnailsFilterFineLinesInTheCentralCrop() = runBlocking {
+        val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val file = File.createTempFile("folder-artwork-", ".png", cache)
+        val original = Bitmap.createBitmap(1024, 256, Bitmap.Config.ARGB_8888)
+        try {
+            original.eraseColor(Color.RED)
+            val canvas = Canvas(original)
+            val paint = Paint()
+            for (x in 384 until 640 step 2) {
+                paint.color = if (x % 4 == 0) Color.BLACK else Color.WHITE
+                canvas.drawRect(x.toFloat(), 0f, x + 2f, 256f, paint)
+            }
+            file.outputStream().use { assertTrue(original.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            val source = checkNotNull(DirectoryImageDecoder.open(file, cache))
+            try {
+                // 4:1 averages each black/white pair. At 3.2:1 no line should go solid black or white.
+                for ((edge, range) in listOf(64 to 120..136, 80 to 60..195)) {
+                    val thumbnail = checkNotNull(source.decodeSquareThumbnail(edge))
+                    val embedded = checkNotNull(DirectoryImageDecoder.decodeSquareThumbnail(file.readBytes(), edge))
+                    assertEquals(edge, thumbnail.width)
+                    assertEquals(edge, thumbnail.height)
+                    assertTrue(embedded.sameAs(thumbnail))
+                    for (x in 0 until edge) {
+                        val pixel = thumbnail.getPixel(x, edge / 2)
+                        assertTrue("edge=$edge x=$x red=${Color.red(pixel)}", Color.red(pixel) in range)
+                        assertEquals(Color.red(pixel), Color.green(pixel))
+                        assertEquals(Color.green(pixel), Color.blue(pixel))
+                    }
+                }
+            } finally {
+                source.close()
+            }
+        } finally {
+            original.recycle()
+            file.delete()
+        }
+    }
+
     @Test fun regionDecoderPreviewsAnOversizedImageAndRetainsOriginalPixels() = runBlocking {
         val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val workDir = File(cache, "image-decode-${System.nanoTime()}").apply { check(mkdir()) }

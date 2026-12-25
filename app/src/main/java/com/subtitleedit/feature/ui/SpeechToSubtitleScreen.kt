@@ -45,6 +45,7 @@ import com.subtitleedit.ui.settings.SettingsTileSwitchRow
 import com.subtitleedit.ui.settings.settingsPageBackground
 import com.subtitleedit.ui.settings.settingsPrimaryTextColor
 import com.subtitleedit.ui.theme.AppSpacing
+import com.subtitleedit.util.AsrModelChoice
 
 sealed interface SpeechToSubtitleDialogUi {
     data object OutputConflict : SpeechToSubtitleDialogUi
@@ -59,6 +60,8 @@ data class SpeechToSubtitleFileUi(
 )
 
 data class SpeechToSubtitleUiState(
+    val modelOptions: List<AppOption<AsrModelChoice>> = emptyList(),
+    val selectedModel: AsrModelChoice = AsrModelChoice.SENSEVOICE,
     val languageOptions: List<AppOption<String>> = emptyList(),
     val formatOptions: List<AppOption<String>> = emptyList(),
     val selectedFiles: List<SpeechToSubtitleFileUi> = emptyList(),
@@ -87,6 +90,7 @@ fun SpeechToSubtitleScreen(
     onSettings: () -> Unit,
     onSelectFiles: () -> Unit,
     onRemoveFile: (String) -> Unit,
+    onModelSelected: (AsrModelChoice) -> Unit,
     onLanguageSelected: (String) -> Unit,
     onFormatSelected: (String) -> Unit,
     onAddToAutoTranslateChange: (Boolean) -> Unit,
@@ -152,6 +156,14 @@ fun SpeechToSubtitleScreen(
                 },
                 enabled = canModifyFiles,
                 onClick = onSelectFiles
+            )
+            SpeechToSubtitleOptionRow(
+                label = stringResource(R.string.speech_to_subtitle_recognition_model),
+                iconRes = R.drawable.ic_model,
+                value = state.selectedModel.label,
+                options = state.modelOptions,
+                enabled = canModifyFiles,
+                onSelected = onModelSelected
             )
             SpeechToSubtitleOptionRow(
                 label = stringResource(R.string.activity_speech_to_subtitle_text_03),
@@ -284,7 +296,7 @@ fun SpeechToSubtitleScreen(
     }
 }
 
-/** A settings-tile-styled dropdown row for selecting a language or format option. */
+/** A settings-tile-styled dropdown row for selecting a model, language or format. */
 @Composable
 private fun <T> SpeechToSubtitleOptionRow(
     label: String,

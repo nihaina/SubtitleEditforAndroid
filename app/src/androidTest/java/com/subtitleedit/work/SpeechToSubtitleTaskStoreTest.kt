@@ -3,6 +3,7 @@ package com.subtitleedit.work
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.SettingsManager
 import java.io.File
 import java.util.UUID
@@ -31,6 +32,7 @@ class SpeechToSubtitleTaskStoreTest {
             language = "中文",
             format = "SRT",
             modelType = SettingsManager.ASR_MODEL_QWEN3_ASR,
+            modelChoice = AsrModelChoice.QWEN_LARGE,
             encoderPath = "/models/encoder.onnx",
             decoderPath = "/models/decoder.onnx",
             joinerPath = "/models/conv_frontend.onnx",
@@ -60,6 +62,7 @@ class SpeechToSubtitleTaskStoreTest {
             assertEquals(request, reopened.readRequest())
             val funAsrRequest = request.copy(
                 modelType = SettingsManager.ASR_MODEL_FUNASR_NANO,
+                modelChoice = null,
                 encoderPath = "/models/funasr-nano",
                 decoderPath = "",
                 joinerPath = "",
@@ -70,6 +73,17 @@ class SpeechToSubtitleTaskStoreTest {
             )
             store.writeRequest(funAsrRequest)
             assertEquals(funAsrRequest, reopened.readRequest())
+            val npu = funAsrRequest.copy(modelChoice = AsrModelChoice.FUNASR_NPU, funAsrNpuPath = "/models/encoder.bin")
+            store.writeRequest(npu)
+            assertEquals(npu, reopened.readRequest())
+            val senseVoice = request.copy(
+                modelType = SettingsManager.ASR_MODEL_SENSEVOICE,
+                modelChoice = AsrModelChoice.SENSEVOICE_NPU,
+                senseVoiceNpuDurationSeconds = 8,
+                senseVoiceTimeline = null,
+            )
+            store.writeRequest(senseVoice)
+            assertEquals(senseVoice, reopened.readRequest())
             val spaced = funAsrRequest.copy(qwen3AsrHotwords = "USB DAC, 采样率")
             store.writeRequest(spaced)
             assertEquals(spaced, reopened.readRequest())

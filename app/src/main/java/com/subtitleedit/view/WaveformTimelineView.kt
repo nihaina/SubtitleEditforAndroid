@@ -580,15 +580,16 @@ class WaveformTimelineView @JvmOverloads constructor(
     // ---------- 时间刻度 ----------
 
     private fun drawGrid(canvas: Canvas, top: Float, waveHeight: Float) {
-        val interval = pickNiceInterval(visibleDurationMs)
+        val interval = pickNiceInterval(visibleDurationMs) / 2L
         var time = ((visibleStartMs + interval - 1) / interval) * interval
         while (time <= visibleStartMs + visibleDurationMs) {
             val x = timeToX(time)
             canvas.drawLine(x, top, x, top + waveHeight, gridPaint)
             time += interval
         }
-        for (line in 1..3) {
-            val y = top + waveHeight * line / 4f
+        val rows = 8
+        for (line in 1 until rows) {
+            val y = top + waveHeight * line / rows
             canvas.drawLine(0f, y, width.toFloat(), y, gridPaint)
         }
     }

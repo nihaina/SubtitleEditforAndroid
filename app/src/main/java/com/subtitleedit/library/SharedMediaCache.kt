@@ -10,6 +10,7 @@ import com.subtitleedit.MediaConvertMetadata
 import com.subtitleedit.MediaConvertMetadataField
 import com.subtitleedit.MediaTagAudioRepository
 import com.subtitleedit.model.BrowserFileMetadata
+import com.subtitleedit.nativebridge.DirectoryImageDecoder
 import com.subtitleedit.util.AudioStreamBitrateReader
 import com.subtitleedit.util.FfprobeMediaInformation
 import com.subtitleedit.util.FileTypePolicy
@@ -64,10 +65,15 @@ internal object SharedMediaCache {
         cache.peekPreview(metadata, MediaArtworkRequest(targetSize.coerceIn(1, 2048), allowVideoFrame))
             ?.let { SharedMediaPreview(it.artwork, it.durationMs) }
 
-    fun artwork(metadata: BrowserFileMetadata, targetSize: Int, allowVideoFrame: Boolean = true): Bitmap? {
+    fun artwork(
+        metadata: BrowserFileMetadata,
+        targetSize: Int,
+        allowVideoFrame: Boolean = true,
+        squareCrop: Boolean = false
+    ): Bitmap? {
         if (!metadata.isRegularFile) return null
         return cache.get(metadata,
-            artwork = MediaArtworkRequest(targetSize.coerceIn(1, 2048), allowVideoFrame)).artwork
+            artwork = MediaArtworkRequest(targetSize.coerceIn(1, 2048), allowVideoFrame, squareCrop)).artwork
     }
 
     fun readInfo(metadata: BrowserFileMetadata, cacheDirectory: File?): SharedMediaMetadata {
@@ -186,8 +192,12 @@ internal object SharedMediaCache {
                 SoftwareMediaCoverReader.read(file)
             } else knownCover
             val artwork = missing.artwork?.let { request ->
-                if (cover != null) runCatching { decodeSampled(cover, request.size) }.getOrNull()
-                else if (isVideo && request.allowVideoFrame) {
+                if (cover != null) {
+                    val square = if (request.squareCrop) {
+                        runCatching { DirectoryImageDecoder.decodeSquareThumbnail(cover, request.size) }.getOrNull()
+                    } else null
+                    square ?: runCatching { decodeSampled(cover, request.size) }.getOrNull()
+                } else if (isVideo && request.allowVideoFrame) {
                     runCatching {
                         val frame = if (Build.VERSION.SDK_INT >= 27) {
                             source()?.getScaledFrameAtTime(-1L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC,

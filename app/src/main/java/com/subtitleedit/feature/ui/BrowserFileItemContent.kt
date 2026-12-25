@@ -151,6 +151,8 @@ private fun Modifier.browserFileItemContainer(
     }
 }
 
+internal val DetailedFileIconSize = 42.dp
+
 @Composable
 private fun DetailedFileRowContent(
     entry: BrowserFileEntry,
@@ -166,7 +168,7 @@ private fun DetailedFileRowContent(
     audioQuality: MediaAudioQuality?,
 ) {
     Row(Modifier.fillMaxWidth().padding(horizontal = horizontalContentPadding ?: if (directoryPageStyle) 16.dp else 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        BrowserFileIcon(entry.name, entry.isDirectory, 42.dp, preview?.bitmap, restricted)
+        BrowserFileIcon(entry.name, entry.isDirectory, DetailedFileIconSize, preview?.bitmap, restricted)
         Column(Modifier.weight(1f).padding(start = 12.dp, end = if (showFullFileName) 0.dp else 8.dp)) {
             FileItemTitle(details.name, restricted, MaterialTheme.typography.bodyLarge, showFullFileName = showFullFileName)
             if (!entry.isParentDirectory) {

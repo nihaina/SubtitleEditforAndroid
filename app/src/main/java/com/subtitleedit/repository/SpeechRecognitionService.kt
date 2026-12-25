@@ -21,5 +21,6 @@ internal interface SpeechRecognitionService {
         qwen3AsrHotwords: String = "",
         senseVoiceProvider: String? = null,
         senseVoiceNpuDurationSeconds: Int? = null,
+        funAsrNpuPath: String? = null,
     ): WhisperRecognizer
 }

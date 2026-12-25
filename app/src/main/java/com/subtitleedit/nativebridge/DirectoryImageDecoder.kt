@@ -3,6 +3,7 @@ package com.subtitleedit.nativebridge
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
+import android.graphics.Matrix
 import android.graphics.Rect
 import android.media.ExifInterface
 import androidx.compose.ui.unit.IntRect
@@ -50,6 +51,18 @@ internal object DirectoryImageDecoder {
     private fun openRegionDecoder(file: File): BitmapRegionDecoder? =
         runCatching { BitmapRegionDecoder.newInstance(file.absolutePath, false) }.getOrNull()
 
+    @Suppress("DEPRECATION")
+    fun decodeSquareThumbnail(data: ByteArray, targetSize: Int): Bitmap? {
+        val decoder = runCatching { BitmapRegionDecoder.newInstance(data, 0, data.size, false) }.getOrNull()
+            ?: return null
+        val source = DirectoryImageSource(decoder, orientation = 1)
+        return try {
+            source.decodeSquareThumbnail(targetSize)
+        } finally {
+            source.close()
+        }
+    }
+
     internal fun arguments(source: File, output: File): Array<String> = arrayOf(
         "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
         "-protocol_whitelist", "file", "-threads", "1",
@@ -73,6 +86,30 @@ internal class DirectoryImageSource(
         else -> 0
     }
     val mirrorHorizontally = orientation in setOf(2, 4, 5, 7)
+
+    fun decodeSquareThumbnail(targetSize: Int): Bitmap? {
+        // Match ContentScale.Crop before sampling so a wide cover never loses its short edge.
+        val side = minOf(size.width, size.height)
+        val left = (size.width - side) / 2
+        val top = (size.height - side) / 2
+        val edge = targetSize.coerceIn(1, 1024)
+        // Aim for 2–4x the output edge, keeping the decoded square within 2048 px.
+        val sample = Integer.highestOneBit(side / minOf(edge * 2, 1024)).coerceAtLeast(1)
+        var thumbnail = decode(IntRect(left, top, left + side, top + side), sample) ?: return null
+        // Bilinear filtering only reads a 2x2 footprint. Never skip pixels in a reduction step.
+        while (thumbnail.width > edge) {
+            val next = if (thumbnail.width > 2 * edge) 2 * edge else edge
+            val scaled = Bitmap.createScaledBitmap(thumbnail, next, next, true)
+            thumbnail.recycle()
+            thumbnail = scaled
+        }
+        if (quarterTurns == 0 && !mirrorHorizontally) return thumbnail
+        val matrix = Matrix().apply {
+            if (mirrorHorizontally) setScale(-1f, 1f)
+            postRotate(quarterTurns * 90f)
+        }
+        return Bitmap.createBitmap(thumbnail, 0, 0, thumbnail.width, thumbnail.height, matrix, true)
+    }
 
     fun decode(bounds: IntRect, sample: Int): Bitmap? = synchronized(decoder) {
         if (decoder.isRecycled) return@synchronized null

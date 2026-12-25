@@ -100,6 +100,7 @@ internal fun createAsrBackend(
     hotwords: String,
     senseVoiceProvider: String?,
     senseVoiceNpuDurationSeconds: Int?,
+    funAsrNpuPath: String? = null,
 ): AsrBackend = when (modelType) {
     SettingsManager.ASR_MODEL_SENSEVOICE -> SenseVoiceBackend(
         language, tokenTimestamps, senseVoiceProvider, senseVoiceNpuDurationSeconds
@@ -108,6 +109,6 @@ internal fun createAsrBackend(
     SettingsManager.ASR_MODEL_PARAKEET_TDT -> NemoTransducerBackend(tokenTimestamps, haas = false)
     SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> ParakeetCtcBackend(tokenTimestamps)
     SettingsManager.ASR_MODEL_QWEN3_ASR -> Qwen3AsrBackend(language, tokenTimestamps, hotwords)
-    SettingsManager.ASR_MODEL_FUNASR_NANO -> FunAsrNanoBackend(language, tokenTimestamps, hotwords)
+    SettingsManager.ASR_MODEL_FUNASR_NANO -> FunAsrNanoBackend(language, tokenTimestamps, hotwords, funAsrNpuPath)
     else -> WhisperBackend(language, modelType == SettingsManager.ASR_MODEL_WHISPER, tokenTimestamps)
 }

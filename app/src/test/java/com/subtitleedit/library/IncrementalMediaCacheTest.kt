@@ -71,6 +71,20 @@ class IncrementalMediaCacheTest {
         assertArrayEquals(byteArrayOf(1, 2, 3), reader.knownCovers[1])
     }
 
+    @Test fun `square and original artwork share encoded bytes but keep separate bitmaps`() {
+        val reader = Reader()
+        val metadata = metadata()
+        val original = MediaArtworkRequest(120, allowVideoFrame = false)
+        val square = original.copy(squareCrop = true)
+        repeat(2) {
+            reader.cache.get(metadata, artwork = original)
+            reader.cache.get(metadata, artwork = square)
+        }
+        assertEquals(listOf(original, square), reader.requests.map { it.artwork })
+        assertFalse(reader.requests.last().cover)
+        assertArrayEquals(byteArrayOf(1, 2, 3), reader.knownCovers.last())
+    }
+
     @Test fun `validated persistent duration avoids another duration extraction after process restart`() {
         val reader = Reader()
         reader.cache.seedDuration(metadata(), 90_000L)

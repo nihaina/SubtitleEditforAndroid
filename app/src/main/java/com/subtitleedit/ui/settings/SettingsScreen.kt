@@ -430,7 +430,6 @@ internal fun SettingsPageRow(
     value: String? = null,
     valueBelow: Boolean = false,
     showArrow: Boolean = false,
-    iconBackground: Color? = null,
     onClick: () -> Unit
 ) {
     if (!useMaterial3Visuals) {
@@ -453,11 +452,11 @@ internal fun SettingsPageRow(
         if (iconRes != null) {
             Box(
                 modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
-                    .background(iconBackground ?: if (light) Color(0xFFE2EAFA) else colors.primaryContainer),
+                    .background(if (light) Color(0xFFE2EAFA) else colors.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(painter = painterResource(iconRes), contentDescription = null, modifier = Modifier.size(24.dp),
-                    tint = if (iconBackground != null) Color.White else if (light) Color(0xFF303139) else colors.onPrimaryContainer)
+                    tint = if (light) Color(0xFF303139) else colors.onPrimaryContainer)
             }
             Spacer(Modifier.width(16.dp))
         }

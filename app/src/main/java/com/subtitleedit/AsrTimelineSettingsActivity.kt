@@ -12,16 +12,21 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.subtitleedit.ui.settings.AsrTimelineSettingsScreen
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
+import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.SettingsManager
 
 abstract class AsrTimelineSettingsActivity : AppComposeActivity() {
 
-    protected abstract val modelType: String
+    protected abstract val defaultModel: AsrModelChoice
+    private val model by lazy {
+        val name = intent.getStringExtra(AsrSettingsNavigation.EXTRA_MODEL)
+        AsrModelChoice.entries.firstOrNull { it.name == name } ?: defaultModel
+    }
     protected abstract val modelName: String
 
     private val viewModel: AsrTimelineSettingsViewModel by viewModels {
         viewModelFactory {
-            initializer { AsrTimelineSettingsViewModel(checkNotNull(this[APPLICATION_KEY]), modelType) }
+            initializer { AsrTimelineSettingsViewModel(checkNotNull(this[APPLICATION_KEY]), model) }
         }
     }
 
@@ -52,7 +57,7 @@ abstract class AsrTimelineSettingsActivity : AppComposeActivity() {
                     onMergeMaxCharactersChanged = viewModel::setMergeMaxCharacters,
                     onMergeGapChanged = viewModel::setMergeGap,
                     onMergeGapTextChanged = viewModel::setMergeGapText,
-                    onParallelRecognitionEnabledChanged = if (modelType == SettingsManager.ASR_MODEL_SENSEVOICE) {
+                    onParallelRecognitionEnabledChanged = if (model.type == SettingsManager.ASR_MODEL_SENSEVOICE) {
                         viewModel::setParallelRecognitionEnabled
                     } else {
                         null
@@ -64,18 +69,18 @@ abstract class AsrTimelineSettingsActivity : AppComposeActivity() {
 }
 
 class SenseVoiceSettingsActivity : AsrTimelineSettingsActivity() {
-    override val modelType = SettingsManager.ASR_MODEL_SENSEVOICE
+    override val defaultModel get() = AsrModelChoice.current(SettingsManager.getInstance(this), SettingsManager.ASR_MODEL_SENSEVOICE)
     override val modelName = "SenseVoice"
 }
 
 class HaasSettingsActivity : AsrTimelineSettingsActivity() {
-    override val modelType = SettingsManager.ASR_MODEL_HAAS
+    override val defaultModel = AsrModelChoice.HAAS
     override val modelName = "Haas-ja-v1.0"
 }
 
 class ParakeetSettingsActivity : AsrTimelineSettingsActivity() {
-    override val modelType: String by lazy {
-        SettingsManager.getInstance(this).getAsrModelType()
-    }
+    override val defaultModel get() = if (SettingsManager.getInstance(this).getAsrModelType() == SettingsManager.ASR_MODEL_PARAKEET_CTC_JA) {
+        AsrModelChoice.PARAKEET_CTC
+    } else AsrModelChoice.PARAKEET_TDT
     override val modelName = "Parakeet"
 }

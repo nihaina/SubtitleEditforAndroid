@@ -1,0 +1,158 @@
+package com.subtitleedit
+
+import android.content.Context
+import android.net.Uri
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.subtitleedit.usecase.DownloadedAsrModel
+import com.subtitleedit.util.AsrModelChoice
+import com.subtitleedit.util.AsrModelDownloadInstaller
+import com.subtitleedit.util.ModelDirectoryManager
+import com.subtitleedit.util.ModelDownloader
+import com.subtitleedit.util.SettingsManager
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class SpeechModelChoiceTest {
+    @get:Rule val compose = createEmptyComposeRule()
+    @get:Rule val folder = TemporaryFolder()
+    private val app get() = ApplicationProvider.getApplicationContext<SubtitleEditApplication>()
+    private val settings get() = SettingsManager.getInstance(app)
+
+    private fun isolated(block: () -> Unit) {
+        assumeTrue(app.packageName.endsWith(".ci"))
+        val prefs = app.getSharedPreferences("subtitle_edit_settings", Context.MODE_PRIVATE)
+        val before = prefs.all
+        val original = ModelDirectoryManager.softwareDirectory()
+        try {
+            ModelDirectoryManager.setSoftwareDirectory(folder.root)
+            block()
+        } finally {
+            ModelDirectoryManager.setSoftwareDirectory(original)
+            val editor = prefs.edit()
+            for (key in prefs.all.keys + before.keys) {
+                if (prefs.all[key] == before[key]) continue
+                when (val value = before[key]) {
+                    null -> editor.remove(key)
+                    is String -> editor.putString(key, value)
+                    is Boolean -> editor.putBoolean(key, value)
+                    is Int -> editor.putInt(key, value)
+                }
+            }
+            editor.apply()
+        }
+    }
+
+    private fun file(name: String) = folder.newFile(name).apply { writeText("test") }
+
+    private fun awaitText(text: String) {
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun pickerUpdatesLanguageWarningAndSettingsWithoutLosingFiles() = isolated {
+        AsrModelChoice.WHISPER.select(settings)
+        settings.clearWhisperModelPaths()
+        settings.setParakeetCtcModelPath(Uri.fromFile(file("ctc.onnx")).toString())
+        settings.setParakeetCtcTokensPath(Uri.fromFile(file("tokens.txt")).toString())
+        val warning = app.getString(R.string.speech_to_subtitle_asr_model_required)
+        val picker = app.getString(R.string.speech_to_subtitle_recognition_model)
+        val language = app.getString(R.string.activity_speech_to_subtitle_text_03)
+        val start = app.getString(R.string.start_convert)
+        val source = Uri.fromFile(file("source.wav"))
+        ActivityScenario.launch(SpeechToSubtitleActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                val vm = ViewModelProvider(it)[SpeechToSubtitleViewModel::class.java]
+                vm.selectFiles(listOf(source))
+                vm.selectLanguage("中文")
+            }
+            compose.onNodeWithText(warning).assertIsDisplayed()
+            val row = compose.onNodeWithText(picker).assertIsDisplayed()
+            assertTrue(row.fetchSemanticsNode().boundsInRoot.bottom <=
+                compose.onNodeWithText(language).fetchSemanticsNode().boundsInRoot.top)
+            compose.onNodeWithText(start).assertIsNotEnabled()
+            row.performClick()
+            for (choice in AsrModelChoice.supported(app)) {
+                compose.onAllNodesWithText(choice.label)[0].assertExists()
+            }
+            compose.onNodeWithText(AsrModelChoice.PARAKEET_CTC.label).performClick()
+            compose.onNodeWithText("日语").assertIsNotEnabled()
+            compose.onNodeWithText(warning).assertDoesNotExist()
+            compose.onNodeWithText("source.wav").assertExists()
+            compose.onNodeWithText(start).assertIsEnabled()
+            assertEquals(AsrModelChoice.PARAKEET_CTC, AsrModelChoice.current(settings))
+            row.performClick()
+            compose.onNodeWithText("Whisper").performClick()
+            compose.onNodeWithText(warning).assertIsDisplayed()
+            compose.onNodeWithText(start).assertIsNotEnabled()
+            compose.onNodeWithText(language).assertIsEnabled()
+            compose.onNodeWithContentDescription(app.getString(R.string.activity_settings_text_03)).performClick()
+            awaitText(app.getString(R.string.activity_whisper_settings_title))
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            awaitText(picker)
+            compose.onNodeWithText("source.wav").assertExists()
+            compose.onNodeWithText("Whisper").assertExists()
+        }
+    }
+
+    @Test fun managementOpensItsOwnConfigurationAndKeepsRecognitionChoice() = isolated {
+        AsrModelChoice.WHISPER.select(settings)
+        ActivityScenario.launch(ModelManagementActivity::class.java).use { scenario ->
+            compose.onAllNodesWithText(app.getString(R.string.activity_model_settings_text_09))[0].performClick()
+            compose.onNodeWithText("Parakeet").performClick()
+            compose.onNodeWithText("CTC").performClick()
+            assertEquals(AsrModelChoice.WHISPER, AsrModelChoice.current(settings))
+            scenario.recreate()
+            awaitText("CTC")
+            compose.onAllNodesWithText(app.getString(R.string.activity_model_settings_text_08))[0].performClick()
+            awaitText(app.getString(R.string.asr_timeline_settings_title, "Parakeet"))
+            assertEquals(AsrModelChoice.WHISPER, AsrModelChoice.current(settings))
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            awaitText("CTC")
+        }
+    }
+
+    @Test fun downloadsWriteOnlyTheTargetFilesAndKeepActiveVariants() = isolated {
+        val installer = AsrModelDownloadInstaller(app, app.dependencies.modelRepository)
+        AsrModelChoice.SENSEVOICE_NPU.select(settings)
+        AsrModelChoice.FUNASR_NPU.select(settings)
+        AsrModelChoice.QWEN_LARGE.select(settings)
+        val cpu = file("cpu.onnx")
+        installer.selectModel(DownloadedAsrModel.SenseVoice(
+            ModelDownloader.SENSEVOICE_CPU_MODEL, ModelDownloader.SenseVoiceFiles(cpu, file("cpu.txt"))
+        ))
+        installer.selectModel(DownloadedAsrModel.FunAsrNano(folder.root))
+        val encoder = file("encoder.onnx")
+        installer.selectModel(DownloadedAsrModel.Qwen3Asr(
+            ModelDownloader.QWEN3_ASR_0_6B_MODEL,
+            ModelDownloader.Qwen3AsrFiles(file("conv.onnx"), encoder, file("decoder.onnx"), folder.newFolder("tokenizer"))
+        ))
+        assertEquals(AsrModelChoice.QWEN_LARGE, AsrModelChoice.current(settings))
+        assertEquals(SettingsManager.SENSEVOICE_PROVIDER_NPU, settings.getSenseVoiceProvider())
+        assertTrue(settings.isFunAsrNpuEnabled())
+        assertEquals(Uri.fromFile(cpu).toString(), AsrModelChoice.SENSEVOICE.paths(settings).encoder)
+        assertEquals(Uri.fromFile(encoder).toString(), AsrModelChoice.QWEN_SMALL.paths(settings).encoder)
+        assertEquals(SettingsManager.ASR_MODEL_TYPES, AsrModelChoice.supported(app).map { it.type }.toSet())
+        for (choice in AsrModelChoice.supported(app)) {
+            choice.select(settings)
+            assertEquals(choice, AsrModelChoice.current(settings))
+        }
+    }
+}

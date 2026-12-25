@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.core.content.ContextCompat
 import com.subtitleedit.feature.ui.ModelImportDialogUi
+import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.ModelDownloader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,7 +66,7 @@ internal sealed interface ModelManagementEvent {
     data object RequestStorageAccess : ModelManagementEvent
     data object RequestNotificationPermission : ModelManagementEvent
     data class OpenScreen(val activity: Class<out android.app.Activity>) : ModelManagementEvent
-    data object OpenAsrSettings : ModelManagementEvent
+    data class OpenAsrSettings(val model: AsrModelChoice) : ModelManagementEvent
     data object OpenLlmSettings : ModelManagementEvent
 
     /** Opens [url]; when [failureMessage] is set, a missing handler shows it instead of crashing. */

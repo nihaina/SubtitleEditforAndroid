@@ -3,6 +3,12 @@ package com.subtitleedit
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,7 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -32,6 +38,7 @@ import com.subtitleedit.ui.settings.SettingsPageRow
 import com.subtitleedit.ui.settings.SettingsPageSwitchRow
 import com.subtitleedit.ui.settings.settingsGroupItems
 import com.subtitleedit.ui.settings.settingsPageBackground
+import com.subtitleedit.ui.theme.AppMotion
 import com.subtitleedit.ui.theme.AppSpacing
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 import com.subtitleedit.util.DraftManager
@@ -72,11 +79,43 @@ internal fun EditorSettingsPage(
     update: (EditorGeneralSettings) -> Unit
 ) {
     var page by rememberSaveable { mutableStateOf(R.string.editor_settings) }
-    var dialog by rememberSaveable { mutableStateOf<Int?>(null) }
     fun back() {
         if (page == R.string.editor_settings) onBack() else page = R.string.editor_settings
     }
     BackHandler(enabled = page != R.string.editor_settings) { back() }
+    AnimatedContent(
+        targetState = page,
+        modifier = Modifier.fillMaxSize().clipToBounds(),
+        transitionSpec = {
+            val direction = if (targetState == R.string.editor_settings) -1 else 1
+            (slideInHorizontally(AppMotion.state()) { direction * it / 4 } + fadeIn(AppMotion.state())) togetherWith
+                (slideOutHorizontally(AppMotion.fast()) { -direction * it / 6 } + fadeOut(AppMotion.fast()))
+        },
+        label = "editor-settings-page"
+    ) { destination ->
+        EditorSettingsDestination(
+            page = destination,
+            navigate = { page = it },
+            onBack = ::back,
+            settings = settings,
+            waveform = waveform,
+            updateWaveform = updateWaveform,
+            update = update
+        )
+    }
+}
+
+@Composable
+private fun EditorSettingsDestination(
+    page: Int,
+    navigate: (Int) -> Unit,
+    onBack: () -> Unit,
+    settings: EditorGeneralSettings,
+    waveform: WaveformSettings,
+    updateWaveform: (WaveformSettings) -> Unit,
+    update: (EditorGeneralSettings) -> Unit
+) {
+    var dialog by rememberSaveable { mutableStateOf<Int?>(null) }
     val background = settingsPageBackground()
     val names = listOf(
         AppOption(SaveAsName.SUBTITLE, stringResource(R.string.editor_name_subtitle)),
@@ -85,7 +124,7 @@ internal fun EditorSettingsPage(
     )
     AppToolScaffold(
         title = stringResource(page),
-        onBack = ::back,
+        onBack = onBack,
         scrollable = false,
         contentPadding = PaddingValues(0.dp),
         contentBackground = background,
@@ -100,11 +139,13 @@ internal fun EditorSettingsPage(
             if (page == R.string.editor_settings) {
                 settingsGroupItems("categories", 2, true) { index ->
                     if (index == 0) {
-                        SettingsPageRow(true, stringResource(R.string.editor_general), R.drawable.ic_editor_gears,
-                            iconBackground = Color(0xFF8496A9)) { page = R.string.editor_general }
+                        SettingsPageRow(true, stringResource(R.string.editor_general), R.drawable.ic_editor_gears) {
+                            navigate(R.string.editor_general)
+                        }
                     } else {
-                        SettingsPageRow(true, stringResource(R.string.editor_waveform), R.drawable.ic_editor_waveform,
-                            iconBackground = Color(0xFFF4B728)) { page = R.string.editor_waveform }
+                        SettingsPageRow(true, stringResource(R.string.editor_waveform), R.drawable.ic_editor_waveform) {
+                            navigate(R.string.editor_waveform)
+                        }
                     }
                 }
                 return@LazyColumn

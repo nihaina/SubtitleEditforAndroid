@@ -15,6 +15,7 @@ internal class FunAsrNanoBackend(
     private val language: String,
     tokenTimestamps: Boolean,
     private val hotwords: String,
+    private val npuPath: String?,
 ) : AsrBackend("Fun-ASR-Nano", tokenTimestamps) {
     override val require16kHz = true
     override val useSegmentBounds = !tokenTimestamps
@@ -35,9 +36,11 @@ internal class FunAsrNanoBackend(
         val settings = files.settings
         val useParallel = settings.isFunAsrNanoParallelRecognitionEnabled()
         val threads = settings.getFunAsrNanoThreads(useParallel)
-        val npu = if (settings.isFunAsrNpuEnabled()) {
+        // A queued CPU job passes an empty path. Other callers use their saved provider.
+        val binary = npuPath ?: if (settings.isFunAsrNpuEnabled()) settings.getFunAsrNpuPath() else ""
+        val npu = if (binary.isNotBlank()) {
             try {
-                val file = checkNotNull(PickedUriAccess.file(Uri.parse(settings.getFunAsrNpuPath())))
+                val file = checkNotNull(PickedUriAccess.file(Uri.parse(binary)))
                 val context = FunAsrNpu.open(files.context, file)
                 FunAsrNanoRecognizer(directory, threads, language, hotwords, npu = context)
             } catch (e: CancellationException) {

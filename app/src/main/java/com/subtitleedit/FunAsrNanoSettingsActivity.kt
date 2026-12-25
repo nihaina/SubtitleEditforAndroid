@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.subtitleedit.feature.ui.Qwen3AsrSettingsScreen
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
+import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.TokenTimestampGenerator
 
@@ -18,11 +19,15 @@ class FunAsrNanoSettingsActivity : AppComposeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val settings = SettingsManager.getInstance(this)
+        val npu = intent.getStringExtra(AsrSettingsNavigation.EXTRA_MODEL)?.let {
+            it == AsrModelChoice.FUNASR_NPU.name
+        } ?: settings.isFunAsrNpuEnabled()
         setContent {
             SubtitleEditComposeTheme {
                 Qwen3AsrSettingsScreen(
                     settingsManager = settings,
                     forcedAlignmentAvailable = true,
+                    funAsrNpu = npu,
                     senseVoiceAvailable = remember(refreshKey) {
                         TokenTimestampGenerator.isSenseVoiceConfigured(this@FunAsrNanoSettingsActivity)
                     },

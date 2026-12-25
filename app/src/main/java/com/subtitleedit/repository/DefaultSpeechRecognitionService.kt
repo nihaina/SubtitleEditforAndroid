@@ -20,6 +20,7 @@ internal class DefaultSpeechRecognitionService : SpeechRecognitionService {
         qwen3AsrHotwords: String,
         senseVoiceProvider: String?,
         senseVoiceNpuDurationSeconds: Int?,
+        funAsrNpuPath: String?,
     ) = WhisperRecognizer(
         encoderPath = encoderPath,
         decoderPath = decoderPath,
@@ -35,5 +36,6 @@ internal class DefaultSpeechRecognitionService : SpeechRecognitionService {
         qwen3AsrHotwords = qwen3AsrHotwords,
         senseVoiceProvider = senseVoiceProvider,
         senseVoiceNpuDurationSeconds = senseVoiceNpuDurationSeconds,
+        funAsrNpuPath = funAsrNpuPath,
     )
 }

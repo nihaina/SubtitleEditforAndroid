@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.subtitleedit.R
 import com.subtitleedit.feature.ui.BrowserFileRow
+import com.subtitleedit.feature.ui.DetailedFileIconSize
 import com.subtitleedit.feature.ui.DirectoryImagePreview
 import com.subtitleedit.library.MediaAlbumTrack
 import com.subtitleedit.library.MediaFolderCatalog
@@ -131,7 +132,7 @@ internal fun MediaFolderCategoryContent(
             listStates.SaveableStateProvider(openedPath) {
                 MediaFolderDetail(
                     folderStack = folderStack, catalog = folderCatalog, order = order, refreshKey = refreshKey,
-                    isActive = isActive, headerArtwork = headerArtwork, artworkSize = artworkSize,
+                    isActive = isActive, headerArtwork = headerArtwork,
                     onNavigateUp = ::navigateUp, onSort = { sortOpen = true },
                     onOpenFolder = { folderStack = folderStack + it }, onOpenSubtitle = onOpenSubtitle, onPlay = onPlay
                 )
@@ -208,7 +209,6 @@ private fun MediaFolderDetail(
     refreshKey: Any,
     isActive: Boolean,
     headerArtwork: Bitmap?,
-    artworkSize: Int,
     onNavigateUp: () -> Unit,
     onSort: () -> Unit,
     onOpenFolder: (String) -> Unit,
@@ -216,6 +216,7 @@ private fun MediaFolderDetail(
     onPlay: (List<MediaLibraryTrack>, String?, Boolean) -> Unit
 ) {
     val folder = File(folderStack.last())
+    val artworkSize = with(LocalDensity.current) { DetailedFileIconSize.roundToPx() }
     val listing by produceState<MediaFolderListing?>(null, folderStack, catalog, order, refreshKey, isActive) {
         if (isActive) value = withContext(Dispatchers.IO) { loadMediaFolderListing(folderStack, catalog, order) }
     }

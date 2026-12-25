@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.AtomicFile
 import android.util.Base64
 import com.subtitleedit.R
+import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.PickedUriAccess
 import com.subtitleedit.util.SubtitleOutputWriter
 import java.io.File
@@ -42,6 +43,9 @@ internal data class SpeechToSubtitleRequest(
     val disableVadForTxt: Boolean,
     val qwen3AsrHotwords: String = "",
     val senseVoiceTimeline: SenseVoiceTimelineConfig? = null,
+    val modelChoice: AsrModelChoice? = null,
+    val senseVoiceNpuDurationSeconds: Int? = null,
+    val funAsrNpuPath: String? = null,
 )
 
 internal data class SenseVoiceTimelineConfig(
@@ -80,6 +84,9 @@ internal class SpeechToSubtitleTaskStore(private val context: Context, id: UUID)
             .put("language", request.language)
             .put("format", request.format)
             .put("modelType", request.modelType)
+            .put("modelChoice", request.modelChoice?.name)
+            .put("senseVoiceNpuDurationSeconds", request.senseVoiceNpuDurationSeconds)
+            .put("funAsrNpuPath", request.funAsrNpuPath)
             .put("encoderPath", request.encoderPath)
             .put("decoderPath", request.decoderPath)
             .put("joinerPath", request.joinerPath)
@@ -124,6 +131,11 @@ internal class SpeechToSubtitleTaskStore(private val context: Context, id: UUID)
             language = json.getString("language"),
             format = json.getString("format"),
             modelType = json.getString("modelType"),
+            modelChoice = AsrModelChoice.entries.firstOrNull {
+                it.name == json.optString("modelChoice") && it.type == json.getString("modelType")
+            },
+            senseVoiceNpuDurationSeconds = json.optInt("senseVoiceNpuDurationSeconds").takeIf { it > 0 },
+            funAsrNpuPath = json.optString("funAsrNpuPath").takeIf { it.isNotBlank() },
             encoderPath = json.getString("encoderPath"),
             decoderPath = json.getString("decoderPath"),
             joinerPath = json.getString("joinerPath"),

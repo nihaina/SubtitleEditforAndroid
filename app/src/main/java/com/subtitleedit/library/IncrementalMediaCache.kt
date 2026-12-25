@@ -3,7 +3,7 @@ package com.subtitleedit.library
 import com.subtitleedit.model.BrowserFileMetadata
 import java.util.concurrent.Semaphore
 
-internal data class MediaArtworkRequest(val size: Int, val allowVideoFrame: Boolean)
+internal data class MediaArtworkRequest(val size: Int, val allowVideoFrame: Boolean, val squareCrop: Boolean = false)
 internal data class MissingMediaFields(
     val duration: Boolean,
     val tags: Boolean,

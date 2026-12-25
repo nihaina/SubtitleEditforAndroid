@@ -17,6 +17,8 @@ import com.subtitleedit.util.AsrLanguageCatalog
 import com.subtitleedit.util.DirectoryDisplayPath
 import com.subtitleedit.util.FileUtils
 import com.subtitleedit.util.PickedUriAccess
+import com.subtitleedit.util.AsrModelChoice
+import com.subtitleedit.util.AsrModelPaths
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.SourceOutputDirectory
 import com.subtitleedit.util.SubtitleOutputWriter
@@ -38,7 +40,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal sealed interface SpeechToSubtitleEvent {
-    data object OpenAsrSettings : SpeechToSubtitleEvent
+    data class OpenAsrSettings(val model: AsrModelChoice) : SpeechToSubtitleEvent
     data class OpenAutoTranslate(val files: List<Uri>) : SpeechToSubtitleEvent
 }
 
@@ -79,11 +81,10 @@ internal class SpeechToSubtitleViewModel(
     private val scheduler get() = dependencies.taskWorkScheduler
 
     private var selectedMediaFiles: List<SelectedMediaFile> = emptyList()
-    private var encoderPath: String = ""
-    private var decoderPath: String = ""
-    private var joinerPath: String = ""
-    private var tokensPath: String = ""
-    private var modelType: String = SettingsManager.ASR_MODEL_WHISPER
+    private val supportedModels = AsrModelChoice.supported(application)
+    private var model = AsrModelChoice.current(settingsManager)
+    private val modelType get() = model.type
+    private lateinit var paths: AsrModelPaths
     private var vadModelPath: String = ""
     private var workId: UUID? = null
     private var workObserver: Job? = null
@@ -113,7 +114,12 @@ internal class SpeechToSubtitleViewModel(
         get() = AsrLanguageCatalog.normalizeLabel(modelType, currentState.selectedLanguage)
 
     init {
-        setState { copy(saveToSourceDirectory = settingsManager.isSaveToSourceDirectoryEnabled(OUTPUT_DIRECTORY_KEY)) }
+        setState {
+            copy(
+                modelOptions = supportedModels.map { AppOption(it, it.label) },
+                saveToSourceDirectory = settingsManager.isSaveToSourceDirectoryEnabled(OUTPUT_DIRECTORY_KEY),
+            )
+        }
         loadSavedModel()
         restoreWork()
     }
@@ -129,7 +135,14 @@ internal class SpeechToSubtitleViewModel(
     }
 
     fun openSettings() {
-        if (!isConverting) sendEvent(SpeechToSubtitleEvent.OpenAsrSettings)
+        if (!isConverting) sendEvent(SpeechToSubtitleEvent.OpenAsrSettings(model))
+    }
+
+    fun selectModel(choice: AsrModelChoice) {
+        if (isConverting || currentState.dialog == SpeechToSubtitleDialogUi.OutputConflict) return
+        if (choice !in supportedModels) return
+        choice.select(settingsManager)
+        loadSavedModel(resetOutputDirectory = false)
     }
 
     fun selectLanguage(language: String) {
@@ -158,52 +171,8 @@ internal class SpeechToSubtitleViewModel(
      * 加载已保存的模型路径
      */
     private fun loadSavedModel(resetOutputDirectory: Boolean = true) {
-        modelType = settingsManager.getAsrModelType()
-        when (modelType) {
-            SettingsManager.ASR_MODEL_SENSEVOICE -> {
-                encoderPath = settingsManager.getSenseVoiceModelPath()
-                decoderPath = ""
-                joinerPath = ""
-                tokensPath = settingsManager.getSenseVoiceTokensPath()
-            }
-            SettingsManager.ASR_MODEL_HAAS -> {
-                encoderPath = settingsManager.getHaasEncoderPath()
-                decoderPath = settingsManager.getHaasDecoderPath()
-                joinerPath = settingsManager.getHaasJoinerPath()
-                tokensPath = settingsManager.getHaasTokensPath()
-            }
-            SettingsManager.ASR_MODEL_PARAKEET_TDT -> {
-                encoderPath = settingsManager.getParakeetTdtEncoderPath()
-                decoderPath = settingsManager.getParakeetTdtDecoderPath()
-                joinerPath = settingsManager.getParakeetTdtJoinerPath()
-                tokensPath = settingsManager.getParakeetTdtTokensPath()
-            }
-            SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> {
-                encoderPath = settingsManager.getParakeetCtcModelPath()
-                decoderPath = ""
-                joinerPath = ""
-                tokensPath = settingsManager.getParakeetCtcTokensPath()
-            }
-            SettingsManager.ASR_MODEL_FUNASR_NANO -> {
-                encoderPath = settingsManager.getFunAsrNanoModelPath()
-                decoderPath = ""
-                joinerPath = ""
-                tokensPath = ""
-            }
-            SettingsManager.ASR_MODEL_QWEN3_ASR -> {
-                val variant = settingsManager.getQwen3AsrModelVariant()
-                encoderPath = settingsManager.getQwen3AsrEncoderPath(variant)
-                decoderPath = settingsManager.getQwen3AsrDecoderPath(variant)
-                joinerPath = settingsManager.getQwen3AsrConvFrontendPath(variant)
-                tokensPath = settingsManager.getQwen3AsrTokenizerPath(variant)
-            }
-            else -> {
-                encoderPath = settingsManager.getWhisperEncoderPath()
-                decoderPath = settingsManager.getWhisperDecoderPath()
-                joinerPath = ""
-                tokensPath = settingsManager.getWhisperTokensPath()
-            }
-        }
+        model = AsrModelChoice.current(settingsManager)
+        paths = model.paths(settingsManager)
         vadModelPath = settingsManager.getVadModelPath()
 
         if (resetOutputDirectory) {
@@ -310,6 +279,7 @@ internal class SpeechToSubtitleViewModel(
         setState {
             val selectedLanguage = AsrLanguageCatalog.normalizeLabel(modelType, this.selectedLanguage)
             copy(
+                selectedModel = model,
                 asrModelReady = hasAsrModel,
                 languageOptions = modelLanguageOptions,
                 selectedLanguage = selectedLanguage,
@@ -381,7 +351,7 @@ internal class SpeechToSubtitleViewModel(
     }
 
     private fun startConversion(overwriteOutput: Boolean) {
-        if (restoringWork || isConverting) return
+        if (restoringWork || isConverting || !isCurrentAsrModelComplete()) return
         val outputDirectory = outputDirUri ?: return
         val saveToSource = currentState.saveToSourceDirectory
         val files = try {
@@ -397,10 +367,15 @@ internal class SpeechToSubtitleViewModel(
             language = selectedLanguage,
             format = selectedFormat,
             modelType = modelType,
-            encoderPath = encoderPath,
-            decoderPath = decoderPath,
-            joinerPath = joinerPath,
-            tokensPath = tokensPath,
+            modelChoice = model,
+            senseVoiceNpuDurationSeconds = if (model == AsrModelChoice.SENSEVOICE_NPU) {
+                settingsManager.getSenseVoiceNpuDurationSeconds()
+            } else null,
+            funAsrNpuPath = if (model == AsrModelChoice.FUNASR_NPU) settingsManager.getFunAsrNpuPath() else null,
+            encoderPath = paths.encoder,
+            decoderPath = paths.decoder,
+            joinerPath = paths.joiner,
+            tokensPath = paths.tokens,
             vadModelPath = if (settingsManager.isVadUseBuiltInModel()) "" else vadModelPath,
             forcedAlignerPath = settingsManager.getQwen3ForcedAlignerPath(),
             useVad = shouldUseVad(),
@@ -506,6 +481,8 @@ internal class SpeechToSubtitleViewModel(
     }
 
     private fun restoreSelection(request: SpeechToSubtitleRequest) {
+        model = request.modelChoice ?: AsrModelChoice.current(settingsManager, request.modelType)
+        paths = AsrModelPaths(request.encoderPath, request.decoderPath, request.joinerPath, request.tokensPath)
         outputDirUri = request.outputDirectory
         selectedMediaFiles = request.files.map { SelectedMediaFile(it.uri, it.fileName, it.fileSize) }
         setState {
@@ -595,7 +572,7 @@ internal class SpeechToSubtitleViewModel(
                 dialog = dialog.takeUnless { it == SpeechToSubtitleDialogUi.CancelConfirmation },
             )
         }
-        updateStartButtonState()
+        loadSavedModel(resetOutputDirectory = false)
     }
 
     fun confirmCancelConversion() {
@@ -642,26 +619,13 @@ internal class SpeechToSubtitleViewModel(
         setState { copy(dialog = SpeechToSubtitleDialogUi.Error(message ?: string(R.string.error_unknown))) }
     }
 
-    private fun isCurrentAsrModelComplete(): Boolean {
-        if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
-            return encoderPath.isNotBlank()
-        }
-        if (encoderPath.isBlank() || tokensPath.isBlank()) return false
-        return when (modelType) {
-            SettingsManager.ASR_MODEL_SENSEVOICE,
-            SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> true
-            SettingsManager.ASR_MODEL_HAAS,
-            SettingsManager.ASR_MODEL_PARAKEET_TDT -> decoderPath.isNotBlank() && joinerPath.isNotBlank()
-            SettingsManager.ASR_MODEL_QWEN3_ASR ->
-                decoderPath.isNotBlank() && joinerPath.isNotBlank() && tokensPath.isNotBlank()
-            else -> decoderPath.isNotBlank()
-        }
-    }
+    private fun isCurrentAsrModelComplete(): Boolean =
+        model in supportedModels && model.isImported(app, paths)
 
     private fun isTokenTimestampExperimentConfigured(): Boolean {
         if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) return isCurrentAsrModelComplete()
         return shouldUseTokenTimestampExperiment() &&
-            TokenTimestampGenerator.isConfigured(app)
+            TokenTimestampGenerator.isConfigured(app, model)
     }
 
     private fun shouldUseTokenTimestampExperiment(): Boolean =

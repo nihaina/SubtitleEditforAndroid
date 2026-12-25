@@ -9,7 +9,7 @@ import com.subtitleedit.usecase.DownloadedAsrModel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-/** Prepares and selects downloaded models without retaining an Activity. Called on the worker's IO context. */
+/** Registers downloaded files on the worker without changing the recognition selection. */
 internal class AsrModelDownloadInstaller(
     private val context: Context,
     private val repository: ModelRepository
@@ -59,7 +59,6 @@ internal class AsrModelDownloadInstaller(
                 settings.setWhisperEncoderPath(Uri.fromFile(downloaded.files.encoder).toString())
                 settings.setWhisperDecoderPath(Uri.fromFile(downloaded.files.decoder).toString())
                 settings.setWhisperTokensPath(Uri.fromFile(downloaded.files.tokens).toString())
-                settings.setAsrModelType(SettingsManager.ASR_MODEL_WHISPER)
             }
             is DownloadedAsrModel.Parakeet -> {
                 val files = downloaded.files
@@ -82,22 +81,17 @@ internal class AsrModelDownloadInstaller(
                     }
                     else -> error("不支持的模型：${downloaded.option.modelType}")
                 }
-                settings.setAsrModelType(downloaded.option.modelType)
             }
             is DownloadedAsrModel.Qwen3Asr -> {
                 val variant = downloaded.option.id
-                settings.setQwen3AsrModelVariant(variant)
                 settings.setQwen3AsrConvFrontendPath(Uri.fromFile(downloaded.files.convFrontend).toString(), variant)
                 settings.setQwen3AsrEncoderPath(Uri.fromFile(downloaded.files.encoder).toString(), variant)
                 settings.setQwen3AsrDecoderPath(Uri.fromFile(downloaded.files.decoder).toString(), variant)
                 settings.setQwen3AsrTokenizerPath(Uri.fromFile(downloaded.files.tokenizer).toString(), variant)
-                settings.setAsrModelType(SettingsManager.ASR_MODEL_QWEN3_ASR)
             }
             is DownloadedAsrModel.FunAsrNano -> {
                 downloaded.npu?.let { settings.setFunAsrNpuPath(Uri.fromFile(it).toString()) }
-                settings.setFunAsrNpuEnabled(downloaded.npu != null)
                 settings.setFunAsrNanoModelPath(Uri.fromFile(downloaded.directory).toString())
-                settings.setAsrModelType(SettingsManager.ASR_MODEL_FUNASR_NANO)
             }
         }
     }
@@ -106,13 +100,10 @@ internal class AsrModelDownloadInstaller(
         val isNpu = downloaded.option.architecture == ModelDownloader.SenseVoiceArchitecture.QNN
         val previousModel = settings.getSenseVoiceModelPath(SettingsManager.SENSEVOICE_PROVIDER_NPU)
         val previousTokens = settings.getSenseVoiceTokensPath(SettingsManager.SENSEVOICE_PROVIDER_NPU)
-        settings.setSenseVoiceProvider(
-            if (isNpu) SettingsManager.SENSEVOICE_PROVIDER_NPU else SettingsManager.SENSEVOICE_PROVIDER_CPU
-        )
+        val provider = if (isNpu) SettingsManager.SENSEVOICE_PROVIDER_NPU else SettingsManager.SENSEVOICE_PROVIDER_CPU
         downloaded.option.durationSeconds?.let(settings::setSenseVoiceNpuDurationSeconds)
-        settings.setSenseVoiceModelPath(Uri.fromFile(downloaded.files.model).toString())
-        settings.setSenseVoiceTokensPath(Uri.fromFile(downloaded.files.tokens).toString())
-        settings.setAsrModelType(SettingsManager.ASR_MODEL_SENSEVOICE)
+        settings.setSenseVoiceModelPath(Uri.fromFile(downloaded.files.model).toString(), provider)
+        settings.setSenseVoiceTokensPath(Uri.fromFile(downloaded.files.tokens).toString(), provider)
         if (isNpu) {
             npuImporter.deleteManagedContextBinary(previousModel, except = downloaded.files.model)
             downloaded.downloadedSource?.delete()

@@ -307,9 +307,11 @@ class SettingsManager private constructor(context: Context) {
     fun setFunAsrNanoParallelRecognitionEnabled(enabled: Boolean) =
         asr.setFunAsrNanoParallelRecognitionEnabled(enabled)
     fun getSenseVoiceModelPath(provider: String = getSenseVoiceProvider()) = asr.getSenseVoiceModelPath(provider)
-    fun setSenseVoiceModelPath(path: String) = asr.setSenseVoiceModelPath(path)
+    fun setSenseVoiceModelPath(path: String, provider: String = getSenseVoiceProvider()) =
+        asr.setSenseVoiceModelPath(path, provider)
     fun getSenseVoiceTokensPath(provider: String = getSenseVoiceProvider()) = asr.getSenseVoiceTokensPath(provider)
-    fun setSenseVoiceTokensPath(path: String) = asr.setSenseVoiceTokensPath(path)
+    fun setSenseVoiceTokensPath(path: String, provider: String = getSenseVoiceProvider()) =
+        asr.setSenseVoiceTokensPath(path, provider)
     fun getSenseVoiceNpuDurationSeconds() = asr.getSenseVoiceNpuDurationSeconds()
     fun setSenseVoiceNpuDurationSeconds(seconds: Int) = asr.setSenseVoiceNpuDurationSeconds(seconds)
     fun clearSenseVoiceModelPaths(provider: String = getSenseVoiceProvider()) =

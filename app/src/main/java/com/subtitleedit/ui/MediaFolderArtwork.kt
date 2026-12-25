@@ -1,7 +1,6 @@
 package com.subtitleedit.ui
 
 import android.graphics.Bitmap
-import android.graphics.Matrix
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -17,7 +16,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import com.subtitleedit.R
-import com.subtitleedit.feature.ui.directoryImageOverview
 import com.subtitleedit.library.MediaFolderOrder
 import com.subtitleedit.library.SharedMediaCache
 import com.subtitleedit.library.findMediaFolderArtwork
@@ -86,7 +84,7 @@ internal fun rememberMediaFolderArtwork(
                     readImage = { decodeFolderImage(it.file, cacheDir, targetSize) },
                     readMediaArtwork = {
                         ensureActive()
-                        SharedMediaCache.artwork(it, targetSize, allowVideoFrame = false)
+                        SharedMediaCache.artwork(it, targetSize, allowVideoFrame = false, squareCrop = true)
                     }
                 )
             }
@@ -114,16 +112,7 @@ internal fun MediaFolderArtworkTile(artwork: Bitmap?, modifier: Modifier, showDi
 private suspend fun decodeFolderImage(file: File, cacheDir: File, targetSize: Int): Bitmap? = try {
     val source = DirectoryImageDecoder.open(file, cacheDir)
     if (source == null) null else try {
-        val region = directoryImageOverview(source.size, targetSize)
-        source.decode(region.bounds, region.sample)?.let { bitmap ->
-            if (source.quarterTurns == 0 && !source.mirrorHorizontally) bitmap else {
-                val matrix = Matrix().apply {
-                    if (source.mirrorHorizontally) setScale(-1f, 1f)
-                    postRotate(source.quarterTurns * 90f)
-                }
-                Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-            }
-        }
+        source.decodeSquareThumbnail(targetSize)
     } finally {
         source.close()
     }

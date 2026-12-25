@@ -29,6 +29,7 @@ import com.subtitleedit.util.Qwen3ForcedAlignerPathResolver
 import com.subtitleedit.util.Qwen3ForcedAlignerReleaseDownloader
 import com.subtitleedit.util.SenseVoiceNpuModelImporter
 import com.subtitleedit.util.SenseVoiceNpuModelPathPolicy
+import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.UriDisplayName
 import com.subtitleedit.work.ModelDownloadWorker
@@ -76,7 +77,15 @@ internal class AsrModelImportController(
     private var joinerPath: String = ""
     private var tokensPath: String = ""
     private var vadModelPath: String = ""
-    private var modelType: String = SettingsManager.ASR_MODEL_SENSEVOICE
+    // Keep the import target across pickers and recreation without changing recognition preferences.
+    private var importModel = savedState.get<AsrModelChoice>(KEY_IMPORT_MODEL)
+        ?: AsrModelChoice.current(settingsManager)
+        set(value) {
+            field = value
+            savedState[KEY_IMPORT_MODEL] = value
+        }
+    private val modelType get() = importModel.type
+    private val qwenVariant get() = requireNotNull(importModel.variant)
     private var accessWarningShown = false
     private var modelDownloadJob: Job? = null
 
@@ -98,6 +107,7 @@ internal class AsrModelImportController(
     )
 
     init {
+        savedState[KEY_IMPORT_MODEL] = importModel
         observeAsrModelDownload()
         loadSavedSettings()
     }
@@ -230,7 +240,7 @@ internal class AsrModelImportController(
             }
             AsrModelImportAction.DownloadModel -> showAsrDownloadOptions()
             AsrModelImportAction.ResetModel -> confirmResetCurrentAsrModel()
-            AsrModelImportAction.ConfigureWhisper -> host.sendEvent(ModelManagementEvent.OpenAsrSettings)
+            AsrModelImportAction.ConfigureWhisper -> host.sendEvent(ModelManagementEvent.OpenAsrSettings(importModel))
             AsrModelImportAction.SelectDecoder -> launchPicker(ModelPickTarget.ASR_DECODER)
             AsrModelImportAction.SelectJoiner -> launchPicker(ModelPickTarget.ASR_JOINER)
             AsrModelImportAction.SelectTokens -> {
@@ -254,12 +264,10 @@ internal class AsrModelImportController(
             AsrModelImportAction.SelectVad -> launchPicker(ModelPickTarget.ASR_VAD)
             AsrModelImportAction.SelectAsrCpu -> selectAsrProvider(false)
             AsrModelImportAction.SelectAsrNpu -> selectAsrProvider(true)
-            AsrModelImportAction.SelectParakeetTdt -> selectParakeetVariant(
-                SettingsManager.ASR_MODEL_PARAKEET_TDT
-            )
-            AsrModelImportAction.SelectParakeetCtc -> selectParakeetVariant(
-                SettingsManager.ASR_MODEL_PARAKEET_CTC_JA
-            )
+            AsrModelImportAction.SelectParakeetTdt -> selectImportModel(AsrModelChoice.PARAKEET_TDT)
+            AsrModelImportAction.SelectParakeetCtc -> selectImportModel(AsrModelChoice.PARAKEET_CTC)
+            AsrModelImportAction.SelectQwenSmall -> selectImportModel(AsrModelChoice.QWEN_SMALL)
+            AsrModelImportAction.SelectQwenLarge -> selectImportModel(AsrModelChoice.QWEN_LARGE)
             AsrModelImportAction.ShowGuide -> showModelGuide()
         }
     }
@@ -290,14 +298,14 @@ internal class AsrModelImportController(
             SettingsManager.ASR_MODEL_PARAKEET_CTC_JA ->
                 confirmAsrArchiveDownload(modelRepository.parakeetCtcJaModel, DownloadAsrModelUseCase.KIND_PARAKEET)
             SettingsManager.ASR_MODEL_QWEN3_ASR ->
-                showQwen3AsrDownloadModelPicker()
+                confirmQwen3AsrDownload(modelRepository.qwen3AsrModels.first { it.id == qwenVariant })
             SettingsManager.ASR_MODEL_FUNASR_NANO -> confirmFunAsrNanoDownload()
             else -> showWhisperDownloadModelPicker()
         }
     }
 
     private fun showSenseVoiceDownloadOptions() {
-        if (settingsManager.getSenseVoiceProvider() == SettingsManager.SENSEVOICE_PROVIDER_NPU) {
+        if (importModel.provider == SettingsManager.SENSEVOICE_PROVIDER_NPU) {
             if (!ensureQnnRuntimeAvailable()) return
             val options = modelRepository.senseVoiceNpuModels
             showOptionsDialog(
@@ -465,14 +473,6 @@ internal class AsrModelImportController(
         )
     }
 
-    private fun showQwen3AsrDownloadModelPicker() {
-        val options = modelRepository.qwen3AsrModels
-        showOptionsDialog(
-            title = host.text(R.string.model_mgmt_asr_select_qwen),
-            options = options.map { optionLabel(it.displayName, it.sizeLabel) }
-        ) { confirmQwen3AsrDownload(options[it]) }
-    }
-
     private fun startSenseVoiceDownload(option: ModelDownloader.SenseVoiceModelOption) {
         val isNpu = option.architecture == ModelDownloader.SenseVoiceArchitecture.QNN
         if (isNpu && !ensureQnnRuntimeAvailable()) return
@@ -622,11 +622,11 @@ internal class AsrModelImportController(
 
     private fun resetCurrentAsrModel() {
         when (modelType) {
-            SettingsManager.ASR_MODEL_SENSEVOICE -> settingsManager.clearSenseVoiceModelPaths()
+            SettingsManager.ASR_MODEL_SENSEVOICE -> settingsManager.clearSenseVoiceModelPaths(importModel.provider)
             SettingsManager.ASR_MODEL_HAAS -> settingsManager.clearHaasModelPaths()
             SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.clearParakeetTdtModelPaths()
             SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> settingsManager.clearParakeetCtcModelPaths()
-            SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.clearQwen3AsrModelPaths()
+            SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.clearQwen3AsrModelPaths(qwenVariant)
             SettingsManager.ASR_MODEL_FUNASR_NANO -> if (isFunAsrNpu()) {
                 settingsManager.setFunAsrNpuPath("")
             } else settingsManager.clearFunAsrNanoModelPath()
@@ -664,7 +664,6 @@ internal class AsrModelImportController(
 
     private fun loadSavedSettings() {
         // 加载模型路径
-        modelType = settingsManager.getAsrModelType()
         restoreAvailableModelPathsIfMissing()
         loadModelPaths()
         updateAsrModelUi()
@@ -739,11 +738,11 @@ internal class AsrModelImportController(
     private fun saveSelectedEncoder(uri: Uri, fileName: String) {
         encoderPath = uri.toString()
         when (modelType) {
-            SettingsManager.ASR_MODEL_SENSEVOICE -> settingsManager.setSenseVoiceModelPath(encoderPath)
+            SettingsManager.ASR_MODEL_SENSEVOICE -> settingsManager.setSenseVoiceModelPath(encoderPath, importModel.provider)
             SettingsManager.ASR_MODEL_HAAS -> settingsManager.setHaasEncoderPath(encoderPath)
             SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.setParakeetTdtEncoderPath(encoderPath)
             SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> settingsManager.setParakeetCtcModelPath(encoderPath)
-            SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrEncoderPath(encoderPath)
+            SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrEncoderPath(encoderPath, qwenVariant)
             else -> settingsManager.setWhisperEncoderPath(encoderPath)
         }
         updateAsrModelUi()
@@ -798,12 +797,9 @@ internal class AsrModelImportController(
                     }
                 }
                 val importedUri = Uri.fromFile(imported.contextBinary).toString()
-                modelType = SettingsManager.ASR_MODEL_SENSEVOICE
-                settingsManager.setAsrModelType(modelType)
-                settingsManager.setSenseVoiceProvider(SettingsManager.SENSEVOICE_PROVIDER_NPU)
                 settingsManager.setSenseVoiceNpuDurationSeconds(durationSeconds)
-                settingsManager.setSenseVoiceModelPath(importedUri)
-                settingsManager.setSenseVoiceTokensPath(Uri.fromFile(imported.tokens).toString())
+                settingsManager.setSenseVoiceModelPath(importedUri, importModel.provider)
+                settingsManager.setSenseVoiceTokensPath(Uri.fromFile(imported.tokens).toString(), importModel.provider)
                 withContext(Dispatchers.IO) {
                     importer.deleteManagedContextBinary(
                         previousModelPath,
@@ -862,7 +858,7 @@ internal class AsrModelImportController(
             when (modelType) {
                 SettingsManager.ASR_MODEL_HAAS -> settingsManager.setHaasDecoderPath(decoderPath)
                 SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.setParakeetTdtDecoderPath(decoderPath)
-                SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrDecoderPath(decoderPath)
+                SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrDecoderPath(decoderPath, qwenVariant)
                 else -> settingsManager.setWhisperDecoderPath(decoderPath)
             }
             updateAsrModelUi()
@@ -885,7 +881,7 @@ internal class AsrModelImportController(
             }
             joinerPath = uri.toString()
             when (modelType) {
-                SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrConvFrontendPath(joinerPath)
+                SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrConvFrontendPath(joinerPath, qwenVariant)
                 SettingsManager.ASR_MODEL_HAAS -> settingsManager.setHaasJoinerPath(joinerPath)
                 else -> settingsManager.setParakeetTdtJoinerPath(joinerPath)
             }
@@ -913,7 +909,7 @@ internal class AsrModelImportController(
 
             tokensPath = uri.toString()
             when (modelType) {
-                SettingsManager.ASR_MODEL_SENSEVOICE -> settingsManager.setSenseVoiceTokensPath(tokensPath)
+                SettingsManager.ASR_MODEL_SENSEVOICE -> settingsManager.setSenseVoiceTokensPath(tokensPath, importModel.provider)
                 SettingsManager.ASR_MODEL_HAAS -> settingsManager.setHaasTokensPath(tokensPath)
                 SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.setParakeetTdtTokensPath(tokensPath)
                 SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> settingsManager.setParakeetCtcTokensPath(tokensPath)
@@ -942,7 +938,7 @@ internal class AsrModelImportController(
             return
         }
 
-        val variant = settingsManager.getQwen3AsrModelVariant()
+        val variant = qwenVariant
         val modelDirectory = File(context.filesDir, "models/qwen3-asr/$variant")
         val target = File(modelDirectory, "tokenizer")
         val staging = File(modelDirectory, ".tokenizer_importing")
@@ -1109,7 +1105,7 @@ internal class AsrModelImportController(
     private fun showModelGuide() {
         val message = when (modelType) {
             SettingsManager.ASR_MODEL_SENSEVOICE ->
-                if (settingsManager.getSenseVoiceProvider() == SettingsManager.SENSEVOICE_PROVIDER_NPU) {
+                if (importModel.provider == SettingsManager.SENSEVOICE_PROVIDER_NPU) {
                     host.text(R.string.model_mgmt_asr_guide_sensevoice_npu)
                 } else {
                     host.text(R.string.model_mgmt_asr_guide_sensevoice_cpu)
@@ -1150,7 +1146,7 @@ internal class AsrModelImportController(
                     if (isFunAsrNpu()) FunAsrNpu.RELEASE_URL else FunAsrNanoModel.RELEASE_URL
                 } else if (
                     modelType == SettingsManager.ASR_MODEL_SENSEVOICE &&
-                    settingsManager.getSenseVoiceProvider() == SettingsManager.SENSEVOICE_PROVIDER_NPU
+                    importModel.provider == SettingsManager.SENSEVOICE_PROVIDER_NPU
                 ) {
                     "https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models-qnn"
                 } else {
@@ -1179,27 +1175,22 @@ internal class AsrModelImportController(
             selectedIndex = options.indexOfFirst { it.first == selectedFamily }.takeIf { it >= 0 }
                 ?: options.lastIndex
         ) { which ->
-                val selectedType = options[which].first
-                if (selectedType != modelType) {
-                    modelType = selectedType
-                    settingsManager.setAsrModelType(selectedType)
-                    restoreAvailableModelPathsIfMissing()
-                    loadModelPaths()
-                    updateAsrModelUi()
-                }
+            val selectedType = options[which].first
+            if (selectedType != selectedFamily) {
+                selectImportModel(AsrModelChoice.current(settingsManager, selectedType))
             }
+        }
     }
 
-    private fun selectParakeetVariant(selectedType: String) {
-        if (selectedType == modelType) return
-        modelType = selectedType
-        settingsManager.setAsrModelType(selectedType)
+    private fun selectImportModel(choice: AsrModelChoice) {
+        if (choice == importModel) return
+        importModel = choice
+        restoreAvailableModelPathsIfMissing()
         loadModelPaths()
         updateAsrModelUi()
     }
 
-    private fun isFunAsrNpu() =
-        modelType == SettingsManager.ASR_MODEL_FUNASR_NANO && settingsManager.isFunAsrNpuEnabled()
+    private fun isFunAsrNpu() = importModel == AsrModelChoice.FUNASR_NPU
 
     private fun ensureFunAsrNpu(): Boolean {
         if (!ensureQnnRuntimeAvailable()) return false
@@ -1211,70 +1202,19 @@ internal class AsrModelImportController(
     private fun selectAsrProvider(npu: Boolean) {
         if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
             if (npu && !ensureFunAsrNpu()) return
-            settingsManager.setFunAsrNpuEnabled(npu)
-            loadModelPaths()
-            updateAsrModelUi()
-            return
+            selectImportModel(if (npu) AsrModelChoice.FUNASR_NPU else AsrModelChoice.FUNASR)
+        } else {
+            if (npu && !ensureQnnRuntimeAvailable()) return
+            selectImportModel(if (npu) AsrModelChoice.SENSEVOICE_NPU else AsrModelChoice.SENSEVOICE)
         }
-        val provider = if (npu) SettingsManager.SENSEVOICE_PROVIDER_NPU else SettingsManager.SENSEVOICE_PROVIDER_CPU
-        if (provider == SettingsManager.SENSEVOICE_PROVIDER_NPU &&
-            !ensureQnnRuntimeAvailable()
-        ) {
-            return
-        }
-        if (provider == settingsManager.getSenseVoiceProvider()) return
-        settingsManager.setSenseVoiceProvider(provider)
-        restoreAvailableModelPathsIfMissing()
-        loadModelPaths()
-        updateAsrModelUi()
     }
 
     private fun loadModelPaths() {
-        when (modelType) {
-            SettingsManager.ASR_MODEL_SENSEVOICE -> {
-                encoderPath = settingsManager.getSenseVoiceModelPath()
-                decoderPath = ""
-                joinerPath = ""
-                tokensPath = settingsManager.getSenseVoiceTokensPath()
-            }
-            SettingsManager.ASR_MODEL_HAAS -> {
-                encoderPath = settingsManager.getHaasEncoderPath()
-                decoderPath = settingsManager.getHaasDecoderPath()
-                joinerPath = settingsManager.getHaasJoinerPath()
-                tokensPath = settingsManager.getHaasTokensPath()
-            }
-            SettingsManager.ASR_MODEL_PARAKEET_TDT -> {
-                encoderPath = settingsManager.getParakeetTdtEncoderPath()
-                decoderPath = settingsManager.getParakeetTdtDecoderPath()
-                joinerPath = settingsManager.getParakeetTdtJoinerPath()
-                tokensPath = settingsManager.getParakeetTdtTokensPath()
-            }
-            SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> {
-                encoderPath = settingsManager.getParakeetCtcModelPath()
-                decoderPath = ""
-                joinerPath = ""
-                tokensPath = settingsManager.getParakeetCtcTokensPath()
-            }
-            SettingsManager.ASR_MODEL_QWEN3_ASR -> {
-                val variant = settingsManager.getQwen3AsrModelVariant()
-                encoderPath = settingsManager.getQwen3AsrEncoderPath(variant)
-                decoderPath = settingsManager.getQwen3AsrDecoderPath(variant)
-                joinerPath = settingsManager.getQwen3AsrConvFrontendPath(variant)
-                tokensPath = settingsManager.getQwen3AsrTokenizerPath(variant)
-            }
-            SettingsManager.ASR_MODEL_FUNASR_NANO -> {
-                encoderPath = settingsManager.getFunAsrNanoModelPath()
-                decoderPath = ""
-                joinerPath = ""
-                tokensPath = ""
-            }
-            else -> {
-                encoderPath = settingsManager.getWhisperEncoderPath()
-                decoderPath = settingsManager.getWhisperDecoderPath()
-                joinerPath = ""
-                tokensPath = settingsManager.getWhisperTokensPath()
-            }
-        }
+        val paths = importModel.paths(settingsManager)
+        encoderPath = paths.encoder
+        decoderPath = paths.decoder
+        joinerPath = paths.joiner
+        tokensPath = paths.tokens
         discardInaccessibleAsrModels()
     }
 
@@ -1283,11 +1223,11 @@ internal class AsrModelImportController(
         if (encoderPath.isNotBlank() && !canReadSavedUri(encoderPath)) {
             encoderPath = ""
             when (modelType) {
-                SettingsManager.ASR_MODEL_SENSEVOICE -> settingsManager.setSenseVoiceModelPath("")
+                SettingsManager.ASR_MODEL_SENSEVOICE -> settingsManager.setSenseVoiceModelPath("", importModel.provider)
                 SettingsManager.ASR_MODEL_HAAS -> settingsManager.setHaasEncoderPath("")
                 SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.setParakeetTdtEncoderPath("")
                 SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> settingsManager.setParakeetCtcModelPath("")
-                SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrEncoderPath("")
+                SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrEncoderPath("", qwenVariant)
                 SettingsManager.ASR_MODEL_FUNASR_NANO -> settingsManager.clearFunAsrNanoModelPath()
                 else -> settingsManager.setWhisperEncoderPath("")
             }
@@ -1298,7 +1238,7 @@ internal class AsrModelImportController(
             when (modelType) {
                 SettingsManager.ASR_MODEL_HAAS -> settingsManager.setHaasDecoderPath("")
                 SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.setParakeetTdtDecoderPath("")
-                SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrDecoderPath("")
+                SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrDecoderPath("", qwenVariant)
                 else -> settingsManager.setWhisperDecoderPath("")
             }
             discarded = true
@@ -1306,7 +1246,7 @@ internal class AsrModelImportController(
         if (joinerPath.isNotBlank() && !canReadSavedUri(joinerPath)) {
             joinerPath = ""
             when (modelType) {
-                SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrConvFrontendPath("")
+                SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrConvFrontendPath("", qwenVariant)
                 SettingsManager.ASR_MODEL_HAAS -> settingsManager.setHaasJoinerPath("")
                 else -> settingsManager.setParakeetTdtJoinerPath("")
             }
@@ -1315,11 +1255,11 @@ internal class AsrModelImportController(
         if (tokensPath.isNotBlank() && !canReadSavedUri(tokensPath)) {
             tokensPath = ""
             when (modelType) {
-                SettingsManager.ASR_MODEL_SENSEVOICE -> settingsManager.setSenseVoiceTokensPath("")
+                SettingsManager.ASR_MODEL_SENSEVOICE -> settingsManager.setSenseVoiceTokensPath("", importModel.provider)
                 SettingsManager.ASR_MODEL_HAAS -> settingsManager.setHaasTokensPath("")
                 SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.setParakeetTdtTokensPath("")
                 SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> settingsManager.setParakeetCtcTokensPath("")
-                SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrTokenizerPath("")
+                SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrTokenizerPath("", qwenVariant)
                 else -> settingsManager.setWhisperTokensPath("")
             }
             discarded = true
@@ -1392,7 +1332,7 @@ internal class AsrModelImportController(
     private fun updateAsrModelUi() {
         val senseVoice = modelType == SettingsManager.ASR_MODEL_SENSEVOICE
         val senseVoiceNpu = senseVoice &&
-            settingsManager.getSenseVoiceProvider() == SettingsManager.SENSEVOICE_PROVIDER_NPU
+            importModel.provider == SettingsManager.SENSEVOICE_PROVIDER_NPU
         val haas = modelType == SettingsManager.ASR_MODEL_HAAS
         val parakeetTdt = modelType == SettingsManager.ASR_MODEL_PARAKEET_TDT
         val parakeetCtc = modelType == SettingsManager.ASR_MODEL_PARAKEET_CTC_JA
@@ -1404,7 +1344,7 @@ internal class AsrModelImportController(
             FunAsrNpu.fromFile(context, it)
         } else null
         val hasSelectedTokenizer = tokensPath.isNotBlank() &&
-            (!qwen3Asr || tokensPath == settingsManager.getSelectedQwen3AsrTokenizerPath())
+            (!qwen3Asr || tokensPath == settingsManager.getSelectedQwen3AsrTokenizerPath(qwenVariant))
         val hasSelectedModel = if (funAsrNpu) selectedNpu != null && encoderPath.isNotBlank()
             else encoderPath.isNotBlank() || decoderPath.isNotBlank() || joinerPath.isNotBlank() || hasSelectedTokenizer
         val alignerUi = if (qwen3Asr) {
@@ -1520,6 +1460,7 @@ internal class AsrModelImportController(
             showAsrProvider = senseVoice || funAsrNano,
             useAsrNpu = senseVoiceNpu || funAsrNpu,
             npuAvailable = qnnRuntimeAvailable && (!funAsrNano || FunAsrNpu.supportedDevice()),
+            qwenLargeSelected = importModel == AsrModelChoice.QWEN_LARGE,
             showParakeetVariant = parakeet,
             parakeetCtcSelected = parakeetCtc
         )
@@ -1562,10 +1503,10 @@ internal class AsrModelImportController(
             refreshForcedAlignerStatus()
         }
         if (includeNpu && modelType == SettingsManager.ASR_MODEL_SENSEVOICE &&
-            settingsManager.getSenseVoiceProvider() == SettingsManager.SENSEVOICE_PROVIDER_NPU
+            importModel.provider == SettingsManager.SENSEVOICE_PROVIDER_NPU
         ) {
-            val currentBinary = localFile(settingsManager.getSenseVoiceModelPath())
-            val currentTokens = localFile(settingsManager.getSenseVoiceTokensPath())
+            val currentBinary = localFile(settingsManager.getSenseVoiceModelPath(importModel.provider))
+            val currentTokens = localFile(settingsManager.getSenseVoiceTokensPath(importModel.provider))
             if (currentBinary?.isFile != true || currentBinary.length() == 0L ||
                 currentTokens?.isFile != true || currentTokens.length() == 0L
             ) {
@@ -1581,8 +1522,8 @@ internal class AsrModelImportController(
                 } else null
                 (internalModel ?: exportedModel)?.let { (seconds, files) ->
                     settingsManager.setSenseVoiceNpuDurationSeconds(seconds)
-                    settingsManager.setSenseVoiceModelPath(Uri.fromFile(files.first).toString())
-                    settingsManager.setSenseVoiceTokensPath(Uri.fromFile(files.second).toString())
+                    settingsManager.setSenseVoiceModelPath(Uri.fromFile(files.first).toString(), importModel.provider)
+                    settingsManager.setSenseVoiceTokensPath(Uri.fromFile(files.second).toString(), importModel.provider)
                     restored = true
                 }
             }
@@ -1628,9 +1569,7 @@ internal class AsrModelImportController(
         modelType == SettingsManager.ASR_MODEL_SENSEVOICE ||
             modelType == SettingsManager.ASR_MODEL_PARAKEET_CTC_JA
 
-    private fun isSenseVoiceNpu(): Boolean =
-        modelType == SettingsManager.ASR_MODEL_SENSEVOICE &&
-            settingsManager.getSenseVoiceProvider() == SettingsManager.SENSEVOICE_PROVIDER_NPU
+    private fun isSenseVoiceNpu(): Boolean = importModel == AsrModelChoice.SENSEVOICE_NPU
 
     private fun isQwen3Asr(): Boolean = modelType == SettingsManager.ASR_MODEL_QWEN3_ASR
 
@@ -1678,6 +1617,7 @@ internal class AsrModelImportController(
     }
 
     private companion object {
+        const val KEY_IMPORT_MODEL = "asr-import-model"
         const val KEY_WORK_ID = "asr-model-download-work-id"
     }
 }

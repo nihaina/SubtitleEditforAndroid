@@ -34,6 +34,7 @@ class WhisperRecognizer(
     qwen3AsrHotwords: String = "",
     senseVoiceProvider: String? = null,
     senseVoiceNpuDurationSeconds: Int? = null,
+    funAsrNpuPath: String? = null,
 ) {
 
     companion object {
@@ -43,7 +44,8 @@ class WhisperRecognizer(
 
     private val files = AsrModelFiles(context, contentResolver, encoderPath, decoderPath, joinerPath, tokensPath)
     private val backend = createAsrBackend(
-        modelType, language, tokenTimestampExperiment, qwen3AsrHotwords, senseVoiceProvider, senseVoiceNpuDurationSeconds
+        modelType, language, tokenTimestampExperiment, qwen3AsrHotwords,
+        senseVoiceProvider, senseVoiceNpuDurationSeconds, funAsrNpuPath,
     )
     internal var onHotwordsPrepared: HotwordsPrepared? = null
     private var vad: Vad? = null

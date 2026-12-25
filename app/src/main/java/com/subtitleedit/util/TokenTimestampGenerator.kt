@@ -104,6 +104,8 @@ class TokenTimestampGenerator(context: Context) {
             modelType = modelConfig.modelType,
             tokenTimestampExperiment = true,
             qwen3AsrHotwords = modelConfig.qwen3AsrHotwords,
+            senseVoiceProvider = modelConfig.senseVoiceProvider,
+            senseVoiceNpuDurationSeconds = modelConfig.senseVoiceNpuDurationSeconds,
         )
         return recognizer.recognize(
             audioFile = pcmFile,
@@ -317,6 +319,8 @@ class TokenTimestampGenerator(context: Context) {
         val tokensPath: String = "",
         val forcedAlignerPath: String = "",
         val qwen3AsrHotwords: String = "",
+        val senseVoiceProvider: String? = null,
+        val senseVoiceNpuDurationSeconds: Int? = null,
     )
 
     companion object {
@@ -327,12 +331,15 @@ class TokenTimestampGenerator(context: Context) {
                 (settingsManager.getAsrModelType() != SettingsManager.ASR_MODEL_QWEN3_ASR ||
                     isQwen3ForcedAlignerConfigured(context, settingsManager))
 
-        fun isConfigured(context: Context): Boolean {
+        fun isConfigured(
+            context: Context,
+            model: AsrModelChoice = AsrModelChoice.current(SettingsManager.getInstance(context)),
+        ): Boolean {
             val settings = SettingsManager.getInstance(context.applicationContext)
-            if (settings.getAsrModelType() == SettingsManager.ASR_MODEL_QWEN3_ASR) {
-                return isQwen3AsrConfigured(context, settings)
+            if (model.type == SettingsManager.ASR_MODEL_QWEN3_ASR) {
+                return isQwen3AsrConfigured(context, settings, requireNotNull(model.variant))
             }
-            return isConfigured(context, currentModelConfig(settings))
+            return isConfigured(context, currentModelConfig(settings, model))
         }
 
         internal fun isSenseVoiceConfigured(context: Context): Boolean {
@@ -370,7 +377,6 @@ class TokenTimestampGenerator(context: Context) {
         }
 
         fun isQwen3ForcedAlignerConfigured(context: Context, settingsManager: SettingsManager): Boolean {
-            if (settingsManager.getAsrModelType() != SettingsManager.ASR_MODEL_QWEN3_ASR) return false
             val path = settingsManager.getQwen3ForcedAlignerPath()
             if (path.isBlank()) return false
             val uri = Uri.parse(path)
@@ -385,9 +391,9 @@ class TokenTimestampGenerator(context: Context) {
         private fun isQwen3AsrConfigured(
             context: Context,
             settings: SettingsManager,
+            variant: String,
         ): Boolean {
             if (!isQwen3ForcedAlignerConfigured(context, settings)) return false
-            val variant = settings.getQwen3AsrModelVariant()
             val modelFiles = listOf(
                 settings.getQwen3AsrEncoderPath(variant),
                 settings.getQwen3AsrDecoderPath(variant),
@@ -414,51 +420,26 @@ class TokenTimestampGenerator(context: Context) {
             "vocab.json",
         )
 
-        private fun currentModelConfig(settings: SettingsManager): ModelConfig =
-            when (val modelType = settings.getAsrModelType()) {
-                SettingsManager.ASR_MODEL_SENSEVOICE -> ModelConfig(
-                    modelType = modelType,
-                    encoderPath = settings.getSenseVoiceModelPath(),
-                    tokensPath = settings.getSenseVoiceTokensPath()
-                )
-                SettingsManager.ASR_MODEL_HAAS -> ModelConfig(
-                    modelType = modelType,
-                    encoderPath = settings.getHaasEncoderPath(),
-                    decoderPath = settings.getHaasDecoderPath(),
-                    joinerPath = settings.getHaasJoinerPath(),
-                    tokensPath = settings.getHaasTokensPath(),
-                )
-                SettingsManager.ASR_MODEL_PARAKEET_TDT -> ModelConfig(
-                    modelType = modelType,
-                    encoderPath = settings.getParakeetTdtEncoderPath(),
-                    decoderPath = settings.getParakeetTdtDecoderPath(),
-                    joinerPath = settings.getParakeetTdtJoinerPath(),
-                    tokensPath = settings.getParakeetTdtTokensPath()
-                )
-                SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> ModelConfig(
-                    modelType = modelType,
-                    encoderPath = settings.getParakeetCtcModelPath(),
-                    tokensPath = settings.getParakeetCtcTokensPath()
-                )
-                SettingsManager.ASR_MODEL_FUNASR_NANO -> ModelConfig(
-                    modelType = modelType,
-                    encoderPath = settings.getFunAsrNanoModelPath(),
-                    qwen3AsrHotwords = settings.getFunAsrNanoHotwords(),
-                )
-                SettingsManager.ASR_MODEL_QWEN3_ASR -> {
-                    val variant = settings.getQwen3AsrModelVariant()
-                    ModelConfig(
-                        modelType = modelType,
-                        encoderPath = settings.getQwen3AsrEncoderPath(variant),
-                        decoderPath = settings.getQwen3AsrDecoderPath(variant),
-                        joinerPath = settings.getQwen3AsrConvFrontendPath(variant),
-                        tokensPath = settings.getQwen3AsrTokenizerPath(variant),
-                        forcedAlignerPath = settings.getQwen3ForcedAlignerPath(),
-                        qwen3AsrHotwords = settings.getQwen3AsrHotwords(),
-                    )
-                }
-                else -> ModelConfig(modelType = SettingsManager.ASR_MODEL_WHISPER)
-            }
+        private fun currentModelConfig(
+            settings: SettingsManager,
+            model: AsrModelChoice = AsrModelChoice.current(settings),
+        ): ModelConfig {
+            if (model == AsrModelChoice.WHISPER) return ModelConfig(modelType = model.type)
+            val paths = model.paths(settings)
+            return ModelConfig(
+                modelType = model.type,
+                encoderPath = paths.encoder,
+                decoderPath = paths.decoder,
+                joinerPath = paths.joiner,
+                tokensPath = paths.tokens,
+                forcedAlignerPath = if (model.variant != null) settings.getQwen3ForcedAlignerPath() else "",
+                qwen3AsrHotwords = when (model.type) {
+                    SettingsManager.ASR_MODEL_FUNASR_NANO -> settings.getFunAsrNanoHotwords()
+                    SettingsManager.ASR_MODEL_QWEN3_ASR -> settings.getQwen3AsrHotwords()
+                    else -> ""
+                },
+            )
+        }
 
         private fun isConfigured(context: Context, config: ModelConfig): Boolean {
             if (config.modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {

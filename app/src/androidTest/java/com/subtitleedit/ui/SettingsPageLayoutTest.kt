@@ -18,6 +18,7 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -59,6 +60,45 @@ class SettingsPageLayoutTest {
     @Test fun materialSettingsKeepBottomActionsAndScrollAfterStateRestoration() = checkLayout(true)
 
     @Test fun legacySettingsKeepBottomActionsAndScrollAfterStateRestoration() = checkLayout(false)
+
+    @Test fun editorSettingsSlideIntoBothPagesAndReverseOnToolbarAndSystemBack() {
+        compose.setContent {
+            SubtitleEditComposeTheme {
+                EditorSettingsPage(EditorGeneralSettings(), {}, WaveformSettings(), {}) {}
+            }
+        }
+        fun node(id: Int) = compose.onNodeWithText(compose.activity.getString(id))
+        fun left(id: Int) = node(id).getUnclippedBoundsInRoot().left
+        val homeLeft = left(R.string.editor_settings)
+        compose.mainClock.autoAdvance = false
+        try {
+            for (page in listOf(R.string.editor_general, R.string.editor_waveform)) {
+                node(page).performClick()
+                compose.mainClock.advanceTimeBy(64)
+                assertTrue(left(R.string.editor_settings) < homeLeft)
+                compose.mainClock.advanceTimeBy(400)
+                node(R.string.editor_settings).assertDoesNotExist()
+                val detail = if (page == R.string.editor_general) R.string.editor_new_duration
+                    else R.string.waveform_auto_generate
+                val pageLeft = left(detail)
+                if (page == R.string.editor_general) {
+                    compose.onNodeWithContentDescription(compose.activity.getString(R.string.tools_navigate_back))
+                        .performClick()
+                } else {
+                    compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+                }
+                compose.mainClock.advanceTimeBy(64)
+                assertTrue(left(R.string.editor_settings) < homeLeft)
+                assertTrue(left(detail) > pageLeft)
+                compose.mainClock.advanceTimeBy(400)
+                assertEquals(homeLeft, left(R.string.editor_settings))
+                node(R.string.editor_general).assertIsDisplayed()
+                node(R.string.editor_waveform).assertIsDisplayed()
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
 
     @Test fun editorGeneralHasSeparateDurationsPlaybackAndConditionalBackupOptions() {
         val settings = mutableStateOf(EditorGeneralSettings())
