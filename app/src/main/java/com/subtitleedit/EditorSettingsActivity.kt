@@ -10,12 +10,18 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -279,7 +285,7 @@ private fun EditorAppearancePage(settings: EditorAppearanceSettings, update: (Ed
         }
         item { SectionHeader(stringResource(R.string.editor_appearance_list),
             Modifier.padding(top = 20.dp, bottom = AppSpacing.CardGap)) }
-        settingsGroupItems("appearance-list", 3, true) { index ->
+        settingsGroupItems("appearance-list", 6, true) { index ->
             when (index) {
                 0 -> SettingsPageRow(true, stringResource(R.string.editor_list_style),
                     value = listStyles.first { it.id == settings.compactList }.label,
@@ -295,6 +301,19 @@ private fun EditorAppearancePage(settings: EditorAppearanceSettings, update: (Ed
                     value = indexPositions.first { it.id == settings.subtitleIndexRight }.label,
                     description = stringResource(R.string.editor_index_position_description)) {
                     dialog = R.string.editor_index_position
+                }
+                3 -> SettingsPageRow(true, stringResource(R.string.editor_appearance_list_info),
+                    description = stringResource(R.string.editor_list_info_dialog_description)) {
+                    dialog = R.string.editor_appearance_list_info
+                }
+                4 -> SettingsPageRow(true, stringResource(R.string.editor_appearance_selected_info),
+                    description = stringResource(R.string.editor_selected_info_dialog_description)) {
+                    dialog = R.string.editor_appearance_selected_info
+                }
+                5 -> SettingsPageRow(true, stringResource(R.string.editor_action_direction),
+                    value = actionDirections.first { it.id == settings.actionButtonsHorizontal }.label,
+                    description = stringResource(R.string.editor_action_direction_description)) {
+                    dialog = R.string.editor_action_direction
                 }
             }
         }
@@ -324,63 +343,32 @@ private fun EditorAppearancePage(settings: EditorAppearanceSettings, update: (Ed
                 }
             }
         }
-        item { SectionHeader(stringResource(R.string.editor_appearance_list_info),
-            Modifier.padding(top = 20.dp, bottom = AppSpacing.CardGap)) }
-        settingsGroupItems("appearance-list-info", 4, true) { index ->
-            when (index) {
-                0 -> SettingsPageSwitchRow(true, stringResource(R.string.editor_show_timestamps),
-                    stringResource(R.string.editor_show_timestamps_description), settings.listShowTimestamps) {
-                    update(settings.copy(listShowTimestamps = it))
-                }
-                1 -> SettingsPageSwitchRow(true, stringResource(R.string.editor_show_index),
-                    stringResource(R.string.editor_show_index_description), settings.listShowIndex) {
-                    update(settings.copy(listShowIndex = it))
-                }
-                2 -> SettingsPageSwitchRow(true, stringResource(R.string.editor_show_jump),
-                    stringResource(R.string.editor_show_jump_description), settings.listShowJump) {
-                    update(settings.copy(listShowJump = it))
-                }
-                3 -> SettingsPageSwitchRow(true, stringResource(R.string.editor_show_set_time),
-                    stringResource(R.string.editor_show_set_time_description), settings.listShowSetTime) {
-                    update(settings.copy(listShowSetTime = it))
-                }
-            }
-        }
-        item { SectionHeader(stringResource(R.string.editor_appearance_selected_info),
-            Modifier.padding(top = 20.dp, bottom = AppSpacing.CardGap)) }
-        settingsGroupItems("appearance-selected-info", 4, true) { index ->
-            when (index) {
-                0 -> SettingsPageSwitchRow(true, stringResource(R.string.editor_show_timestamps),
-                    stringResource(R.string.editor_selected_info_description), settings.selectedShowTimestamps) {
-                    update(settings.copy(selectedShowTimestamps = it))
-                }
-                1 -> SettingsPageSwitchRow(true, stringResource(R.string.editor_show_index),
-                    stringResource(R.string.editor_selected_info_description), settings.selectedShowIndex) {
-                    update(settings.copy(selectedShowIndex = it))
-                }
-                2 -> SettingsPageSwitchRow(true, stringResource(R.string.editor_show_jump),
-                    stringResource(R.string.editor_selected_info_description), settings.selectedShowJump) {
-                    update(settings.copy(selectedShowJump = it))
-                }
-                3 -> SettingsPageSwitchRow(true, stringResource(R.string.editor_show_set_time),
-                    stringResource(R.string.editor_selected_info_description), settings.selectedShowSetTime) {
-                    update(settings.copy(selectedShowSetTime = it))
-                }
-            }
-        }
-        item { SectionHeader(stringResource(R.string.editor_appearance_actions),
-            Modifier.padding(top = 20.dp, bottom = AppSpacing.CardGap)) }
-        settingsGroupItems("appearance-actions", 1, true) {
-            SettingsPageRow(true, stringResource(R.string.editor_action_direction),
-                value = actionDirections.first { it.id == settings.actionButtonsHorizontal }.label,
-                description = stringResource(R.string.editor_action_direction_description)) {
-                dialog = R.string.editor_action_direction
-            }
-        }
     }
     val field = dialog ?: return
     val close = { dialog = null }
-    if (field == R.string.editor_action_direction) {
+    if (field == R.string.editor_appearance_list_info) {
+        EditorInfoVisibilityDialog(
+            title = stringResource(field),
+            timestamps = settings.listShowTimestamps, index = settings.listShowIndex,
+            jump = settings.listShowJump, setTime = settings.listShowSetTime,
+            onDismiss = close
+        ) { timestamps, index, jump, setTime ->
+            update(settings.copy(listShowTimestamps = timestamps, listShowIndex = index,
+                listShowJump = jump, listShowSetTime = setTime))
+            close()
+        }
+    } else if (field == R.string.editor_appearance_selected_info) {
+        EditorInfoVisibilityDialog(
+            title = stringResource(field),
+            timestamps = settings.selectedShowTimestamps, index = settings.selectedShowIndex,
+            jump = settings.selectedShowJump, setTime = settings.selectedShowSetTime,
+            onDismiss = close
+        ) { timestamps, index, jump, setTime ->
+            update(settings.copy(selectedShowTimestamps = timestamps, selectedShowIndex = index,
+                selectedShowJump = jump, selectedShowSetTime = setTime))
+            close()
+        }
+    } else if (field == R.string.editor_action_direction) {
         ChoiceDialog(stringResource(field), actionDirections, settings.actionButtonsHorizontal, true, close) {
             update(settings.copy(actionButtonsHorizontal = it))
             close()
@@ -423,6 +411,48 @@ private fun EditorAppearancePage(settings: EditorAppearanceSettings, update: (Ed
             })
             close()
         }
+    }
+}
+
+@Composable
+private fun EditorInfoVisibilityDialog(
+    title: String,
+    timestamps: Boolean,
+    index: Boolean,
+    jump: Boolean,
+    setTime: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (Boolean, Boolean, Boolean, Boolean) -> Unit
+) {
+    var showTimestamps by rememberSaveable(title) { mutableStateOf(timestamps) }
+    var showIndex by rememberSaveable(title) { mutableStateOf(index) }
+    var showJump by rememberSaveable(title) { mutableStateOf(jump) }
+    var showSetTime by rememberSaveable(title) { mutableStateOf(setTime) }
+    AppDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                EditorInfoCheckbox(stringResource(R.string.editor_show_timestamps), showTimestamps) { showTimestamps = it }
+                EditorInfoCheckbox(stringResource(R.string.editor_show_index), showIndex) { showIndex = it }
+                EditorInfoCheckbox(stringResource(R.string.editor_show_jump), showJump) { showJump = it }
+                EditorInfoCheckbox(stringResource(R.string.editor_show_set_time), showSetTime) { showSetTime = it }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(showTimestamps, showIndex, showJump, showSetTime) }) {
+                Text(stringResource(R.string.confirm))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } }
+    )
+}
+
+@Composable
+private fun EditorInfoCheckbox(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Checkbox(checked = checked, onCheckedChange = onCheckedChange)
+        Text(label)
     }
 }
 

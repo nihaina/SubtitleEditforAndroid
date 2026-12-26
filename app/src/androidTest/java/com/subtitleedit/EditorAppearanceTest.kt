@@ -33,7 +33,7 @@ class EditorAppearanceTest {
                 row(R.string.editor_list_compact).performClick()
                 compose.onNodeWithText(context.getString(R.string.editor_appearance_list_info)).assertExists()
                 compose.onNodeWithText(context.getString(R.string.editor_appearance_selected_info)).assertExists()
-                compose.onNodeWithText(context.getString(R.string.editor_appearance_actions)).assertExists()
+                compose.onNodeWithText(context.getString(R.string.editor_action_direction)).assertExists()
                 fun editHeight(title: Int, invalid: String, valid: String) {
                     row(title).performClick()
                     compose.onNode(hasSetTextAction()).performTextReplacement(invalid)
