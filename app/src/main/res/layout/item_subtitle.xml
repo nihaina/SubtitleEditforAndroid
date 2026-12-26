@@ -46,6 +46,7 @@
 
             <!-- 时间轴 -->
             <LinearLayout
+                android:id="@+id/subtitleTimeRow"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal">
@@ -64,6 +65,7 @@
                     tools:text="00:00:01,500" />
                 
                 <TextView
+                    android:id="@+id/tvTimeSeparator"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="@string/item_subtitle_text_01"
@@ -119,6 +121,7 @@
 
         <!-- 操作按钮容器 -->
         <LinearLayout
+                android:id="@+id/subtitleActions"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:orientation="vertical"

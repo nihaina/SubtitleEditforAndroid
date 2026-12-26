@@ -95,6 +95,25 @@ class SubtitleAdapter(
             notifyAllItemsChanged(PAYLOAD_APPEARANCE)
         }
 
+    internal var listShowTimestamps = true
+        set(value) { if (value != field) { field = value; notifyAllItemsChanged(PAYLOAD_APPEARANCE) } }
+    internal var listShowIndex = true
+        set(value) { if (value != field) { field = value; notifyAllItemsChanged(PAYLOAD_APPEARANCE) } }
+    internal var listShowJump = true
+        set(value) { if (value != field) { field = value; notifyAllItemsChanged(PAYLOAD_APPEARANCE) } }
+    internal var listShowSetTime = true
+        set(value) { if (value != field) { field = value; notifyAllItemsChanged(PAYLOAD_APPEARANCE) } }
+    internal var selectedShowTimestamps = true
+        set(value) { if (value != field) { field = value; notifyAllItemsChanged(PAYLOAD_APPEARANCE) } }
+    internal var selectedShowIndex = true
+        set(value) { if (value != field) { field = value; notifyAllItemsChanged(PAYLOAD_APPEARANCE) } }
+    internal var selectedShowJump = true
+        set(value) { if (value != field) { field = value; notifyAllItemsChanged(PAYLOAD_APPEARANCE) } }
+    internal var selectedShowSetTime = true
+        set(value) { if (value != field) { field = value; notifyAllItemsChanged(PAYLOAD_APPEARANCE) } }
+    internal var actionButtonsHorizontal = false
+        set(value) { if (value != field) { field = value; notifyAllItemsChanged(PAYLOAD_APPEARANCE) } }
+
     override fun getItemViewType(position: Int): Int = if (compactList) TYPE_COMPACT else TYPE_CARD
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): SubtitleViewHolder {
@@ -131,10 +150,11 @@ class SubtitleAdapter(
         if (PAYLOAD_TIME_CONFLICT in payloads) holder.bindTimeColors(currentList, position)
         if (PAYLOAD_INDEX in payloads) holder.bindIndex(getItem(position).index)
         if (PAYLOAD_SELECTION in payloads) holder.itemView.isSelected = isSelected(position)
+        if (PAYLOAD_SELECTION in payloads) holder.bindAppearance(isSelected(position))
         if (PAYLOAD_SEARCH_HIGHLIGHT in payloads) holder.bindSearchHighlight(getItem(position), position)
         else if (PAYLOAD_PLAYING in payloads || PAYLOAD_SELECTION in payloads) holder.bindBackground(position)
         if (PAYLOAD_SUBTITLE_LINES in payloads) holder.bindSubtitleLines()
-        if (PAYLOAD_APPEARANCE in payloads) holder.bindAppearance()
+        if (PAYLOAD_APPEARANCE in payloads) holder.bindAppearance(isSelected(position))
     }
 
     fun toggleSelection(position: Int) {
@@ -401,6 +421,9 @@ class SubtitleAdapter(
         private val tvEndTime: TextView = itemView.findViewById(R.id.tvEndTime)
         private val tvFormatMetadata: TextView = itemView.findViewById(R.id.tvFormatMetadata)
         private val tvSubtitleText: TextView = itemView.findViewById(R.id.tvSubtitleText)
+        private val timeRow: View = itemView.findViewById(R.id.subtitleTimeRow)
+        private val timeSeparator: View = itemView.findViewById(R.id.tvTimeSeparator)
+        private val actions: LinearLayout = itemView.findViewById(R.id.subtitleActions)
         private val btnJumpToTime: ImageView = itemView.findViewById(R.id.btnJumpToTime)
         private val btnSetTime: ImageView = itemView.findViewById(R.id.btnSetTime)
 
@@ -495,10 +518,62 @@ class SubtitleAdapter(
             if (tvSubtitleText.maxLines != subtitleLines) tvSubtitleText.maxLines = subtitleLines
         }
 
-        fun bindAppearance() {
+        fun bindAppearance(isSelected: Boolean) {
             tvStartTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, listTimeFontSizeSp.toFloat())
             tvEndTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, listTimeFontSizeSp.toFloat())
             tvSubtitleText.setTextSize(TypedValue.COMPLEX_UNIT_SP, listSubtitleFontSizeSp.toFloat())
+            val showTimestamps = if (isSelected) selectedShowTimestamps else listShowTimestamps
+            val showIndex = if (isSelected) selectedShowIndex else listShowIndex
+            val showJump = if (isSelected) selectedShowJump else listShowJump
+            val showSetTime = if (isSelected) selectedShowSetTime else listShowSetTime
+            val contentContainer = tvFormatMetadata.parent as? LinearLayout
+            val timeContainer = timeRow as? LinearLayout
+            val outerRow = contentContainer?.parent as? LinearLayout
+            contentContainer?.visibility = if (showTimestamps || tvFormatMetadata.visibility == View.VISIBLE) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+            if (!showTimestamps && contentContainer != null) {
+                if (isCompact && timeContainer != null) {
+                    if (tvSubtitleText.parent !== timeContainer) {
+                        contentContainer.removeView(tvSubtitleText)
+                        timeContainer.addView(tvSubtitleText, timeContainer.indexOfChild(actions).coerceAtLeast(0))
+                    }
+                    tvSubtitleText.layoutParams = (tvSubtitleText.layoutParams as LinearLayout.LayoutParams).apply {
+                        width = 0
+                        height = LinearLayout.LayoutParams.WRAP_CONTENT
+                        weight = 1f
+                        topMargin = 0
+                    }
+                } else if (outerRow != null && tvSubtitleText.parent !== outerRow) {
+                    contentContainer.removeView(tvSubtitleText)
+                    outerRow.addView(tvSubtitleText, outerRow.indexOfChild(actions).coerceAtLeast(0))
+                    tvSubtitleText.layoutParams = (tvSubtitleText.layoutParams as LinearLayout.LayoutParams).apply {
+                        width = 0
+                        height = LinearLayout.LayoutParams.WRAP_CONTENT
+                        weight = 1f
+                        marginStart = 8 * itemView.resources.displayMetrics.density.roundToInt()
+                        topMargin = 0
+                    }
+                }
+            } else if (showTimestamps && contentContainer != null && tvSubtitleText.parent !== contentContainer) {
+                (tvSubtitleText.parent as? ViewGroup)?.removeView(tvSubtitleText)
+                contentContainer.addView(tvSubtitleText)
+                tvSubtitleText.layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = 4 * itemView.resources.displayMetrics.density.roundToInt() }
+            }
+            timeRow.visibility = if (showTimestamps || (isCompact && tvSubtitleText.parent === timeContainer)) View.VISIBLE else View.GONE
+            timeSeparator.visibility = if (showTimestamps) View.VISIBLE else View.GONE
+            tvStartTime.visibility = if (showTimestamps) View.VISIBLE else View.GONE
+            tvEndTime.visibility = if (showTimestamps) View.VISIBLE else View.GONE
+            tvIndex.visibility = if (showIndex) View.VISIBLE else View.GONE
+            btnJumpToTime.visibility = if (hasPlayableMedia && showJump) View.VISIBLE else View.GONE
+            btnSetTime.visibility = if (hasPlayableMedia && showSetTime) View.VISIBLE else View.GONE
+            actions.visibility = if (btnJumpToTime.visibility == View.VISIBLE ||
+                btnSetTime.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+            actions.orientation = if (actionButtonsHorizontal) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             if (isCompact) {
                 val minTimeSize = maxOf(6, listTimeFontSizeSp - 4)
                 tvStartTime.setAutoSizeTextTypeUniformWithConfiguration(
@@ -508,17 +583,16 @@ class SubtitleAdapter(
                     minTimeSize, listTimeFontSizeSp, 1, TypedValue.COMPLEX_UNIT_SP
                 )
                 val index = tvIndex.layoutParams as? FrameLayout.LayoutParams
-                val content = tvSubtitleText.parent as? LinearLayout
-                if (index != null && content != null) {
-                    val margin = (36 * itemView.resources.displayMetrics.density).roundToInt()
+                if (index != null && contentContainer != null) {
+                    val margin = if (showIndex) (36 * itemView.resources.displayMetrics.density).roundToInt() else 0
                     index.gravity = if (subtitleIndexRight) Gravity.END or Gravity.CENTER_VERTICAL
                         else Gravity.START or Gravity.CENTER_VERTICAL
                     index.marginEnd = 0
-                    content.layoutParams = (content.layoutParams as FrameLayout.LayoutParams).apply {
+                    contentContainer.layoutParams = (contentContainer.layoutParams as FrameLayout.LayoutParams).apply {
                         marginStart = if (subtitleIndexRight) 0 else margin
                         marginEnd = if (subtitleIndexRight) margin else 0
                     }
-                    content.requestLayout()
+                    contentContainer.requestLayout()
                 }
             } else {
                 val row = tvIndex.parent as? ViewGroup
@@ -536,7 +610,6 @@ class SubtitleAdapter(
         fun bind(entry: SubtitleEntry, position: Int, isSelected: Boolean) {
             bindIndex(entry.index)
             bindSubtitleLines()
-            bindAppearance()
 
             // 设置时间轴
             tvStartTime.text = TimeUtils.formatForInput(entry.startTime)
@@ -547,11 +620,10 @@ class SubtitleAdapter(
             }.joinToString(" · ")
             tvFormatMetadata.text = formatMetadata
             tvFormatMetadata.visibility = if (formatMetadata.isBlank()) View.GONE else View.VISIBLE
+            bindAppearance(isSelected)
             bindTimeColors(currentList, position)
 
             // 根据是否为音频文件模式控制按钮显示
-            btnJumpToTime.visibility = if (hasPlayableMedia) View.VISIBLE else View.GONE
-            btnSetTime.visibility = if (hasPlayableMedia) View.VISIBLE else View.GONE
             itemView.isSelected = isSelected
             bindSearchHighlight(entry, position)
         }

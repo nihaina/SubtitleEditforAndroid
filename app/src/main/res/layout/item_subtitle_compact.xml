@@ -33,6 +33,7 @@
         android:paddingBottom="4dp">
 
         <LinearLayout
+            android:id="@+id/subtitleTimeRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:baselineAligned="false"
@@ -45,6 +46,7 @@
                 tools:text="00:00:02.360" />
 
             <TextView
+                android:id="@+id/tvTimeSeparator"
                 android:layout_width="16dp"
                 android:layout_height="wrap_content"
                 android:gravity="center"
@@ -57,18 +59,26 @@
                 style="@style/EditorCompactTime"
                 tools:text="00:00:03.840" />
 
-            <ImageButton
-                android:id="@+id/btnJumpToTime"
-                style="@style/EditorCompactAction"
-                android:contentDescription="@string/item_subtitle_contentdescription_02"
-                android:src="@android:drawable/ic_media_play" />
-
-            <ImageButton
-                android:id="@+id/btnSetTime"
-                style="@style/EditorCompactAction"
+            <LinearLayout
+                android:id="@+id/subtitleActions"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
                 android:layout_marginEnd="12dp"
-                android:contentDescription="@string/item_subtitle_contentdescription_03"
-                android:src="@android:drawable/ic_menu_edit" />
+                android:orientation="vertical">
+                <ImageButton
+                    android:id="@+id/btnJumpToTime"
+                    style="@style/EditorCompactAction"
+                    android:visibility="visible"
+                    android:contentDescription="@string/item_subtitle_contentdescription_02"
+                    android:src="@android:drawable/ic_media_play" />
+
+                <ImageButton
+                    android:id="@+id/btnSetTime"
+                    style="@style/EditorCompactAction"
+                    android:visibility="visible"
+                    android:contentDescription="@string/item_subtitle_contentdescription_03"
+                    android:src="@android:drawable/ic_menu_edit" />
+            </LinearLayout>
         </LinearLayout>
 
         <TextView

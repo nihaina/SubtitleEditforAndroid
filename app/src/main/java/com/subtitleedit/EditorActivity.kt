@@ -1299,6 +1299,15 @@ class EditorActivity : AppCompatActivity() {
         subtitleAdapter.listTimeFontSizeSp = appearance.listTimeFontSizeSp
         subtitleAdapter.listSubtitleFontSizeSp = appearance.listSubtitleFontSizeSp
         subtitleAdapter.subtitleIndexRight = appearance.subtitleIndexRight
+        subtitleAdapter.listShowTimestamps = appearance.listShowTimestamps
+        subtitleAdapter.listShowIndex = appearance.listShowIndex
+        subtitleAdapter.listShowJump = appearance.listShowJump
+        subtitleAdapter.listShowSetTime = appearance.listShowSetTime
+        subtitleAdapter.selectedShowTimestamps = appearance.selectedShowTimestamps
+        subtitleAdapter.selectedShowIndex = appearance.selectedShowIndex
+        subtitleAdapter.selectedShowJump = appearance.selectedShowJump
+        subtitleAdapter.selectedShowSetTime = appearance.selectedShowSetTime
+        subtitleAdapter.actionButtonsHorizontal = appearance.actionButtonsHorizontal
         if (::documentViews.isInitialized) documentViews.source.setTextSizeSp(appearance.sourceFontSizeSp)
     }
 

@@ -162,7 +162,7 @@ class EditorMediaComposeTest {
             assertTrue(bounds.right < thumbLeft)
             assertEquals(12 * density, (list.width - bounds.right).toFloat(), 1f)
             val play = compact.findViewById<View>(R.id.btnJumpToTime)
-            assertEquals(play.right, pencil.left)
+            assertEquals(play.left, pencil.left)
             assertTrue(list.canScrollVertically(1))
             list.showDragThumb()
             val bitmap = Bitmap.createBitmap(list.width, list.height, Bitmap.Config.ARGB_8888)

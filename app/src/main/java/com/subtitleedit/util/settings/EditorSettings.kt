@@ -33,6 +33,15 @@ private const val KEY_LIST_TIME_FONT_SIZE = "editor_list_time_font_size_sp"
 private const val KEY_LIST_SUBTITLE_FONT_SIZE = "editor_list_subtitle_font_size_sp"
 private const val KEY_SOURCE_FONT_SIZE = "editor_source_font_size_sp"
 private const val KEY_SUBTITLE_INDEX_RIGHT = "editor_subtitle_index_right"
+private const val KEY_LIST_SHOW_TIMESTAMPS = "editor_list_show_timestamps"
+private const val KEY_LIST_SHOW_INDEX = "editor_list_show_index"
+private const val KEY_LIST_SHOW_JUMP = "editor_list_show_jump"
+private const val KEY_LIST_SHOW_SET_TIME = "editor_list_show_set_time"
+private const val KEY_SELECTED_SHOW_TIMESTAMPS = "editor_selected_show_timestamps"
+private const val KEY_SELECTED_SHOW_INDEX = "editor_selected_show_index"
+private const val KEY_SELECTED_SHOW_JUMP = "editor_selected_show_jump"
+private const val KEY_SELECTED_SHOW_SET_TIME = "editor_selected_show_set_time"
+private const val KEY_ACTION_BUTTONS_HORIZONTAL = "editor_action_buttons_horizontal"
 private const val KEY_CONFIRM_DELETE = "editor_confirm_delete"
 private const val KEY_REMOVE_BLANKS = "editor_remove_blank_on_open"
 private const val KEY_AUTO_OPEN_VIDEO = "editor_auto_open_video"
@@ -59,7 +68,16 @@ internal data class EditorAppearanceSettings(
     val listTimeFontSizeSp: Int = DEFAULT_LIST_TIME_FONT_SIZE,
     val listSubtitleFontSizeSp: Int = DEFAULT_LIST_SUBTITLE_FONT_SIZE,
     val sourceFontSizeSp: Int = DEFAULT_SOURCE_FONT_SIZE,
-    val subtitleIndexRight: Boolean = false
+    val subtitleIndexRight: Boolean = false,
+    val listShowTimestamps: Boolean = true,
+    val listShowIndex: Boolean = true,
+    val listShowJump: Boolean = true,
+    val listShowSetTime: Boolean = true,
+    val selectedShowTimestamps: Boolean = true,
+    val selectedShowIndex: Boolean = true,
+    val selectedShowJump: Boolean = true,
+    val selectedShowSetTime: Boolean = true,
+    val actionButtonsHorizontal: Boolean = false
 ) {
     init {
         require(videoHeightDp in VIDEO_HEIGHTS && waveformHeightDp in WAVEFORM_HEIGHTS && subtitleLines in LINE_COUNTS &&
@@ -123,7 +141,16 @@ internal class EditorSettings(private val prefs: SharedPreferences) {
                 .coerceIn(EditorAppearanceSettings.LIST_SUBTITLE_FONT_SIZES),
             sourceFontSizeSp = prefs.getInt(KEY_SOURCE_FONT_SIZE, appearanceDefaults.sourceFontSizeSp)
                 .coerceIn(EditorAppearanceSettings.SOURCE_FONT_SIZES),
-            subtitleIndexRight = prefs.getBoolean(KEY_SUBTITLE_INDEX_RIGHT, appearanceDefaults.subtitleIndexRight)
+            subtitleIndexRight = prefs.getBoolean(KEY_SUBTITLE_INDEX_RIGHT, appearanceDefaults.subtitleIndexRight),
+            listShowTimestamps = prefs.getBoolean(KEY_LIST_SHOW_TIMESTAMPS, appearanceDefaults.listShowTimestamps),
+            listShowIndex = prefs.getBoolean(KEY_LIST_SHOW_INDEX, appearanceDefaults.listShowIndex),
+            listShowJump = prefs.getBoolean(KEY_LIST_SHOW_JUMP, appearanceDefaults.listShowJump),
+            listShowSetTime = prefs.getBoolean(KEY_LIST_SHOW_SET_TIME, appearanceDefaults.listShowSetTime),
+            selectedShowTimestamps = prefs.getBoolean(KEY_SELECTED_SHOW_TIMESTAMPS, appearanceDefaults.selectedShowTimestamps),
+            selectedShowIndex = prefs.getBoolean(KEY_SELECTED_SHOW_INDEX, appearanceDefaults.selectedShowIndex),
+            selectedShowJump = prefs.getBoolean(KEY_SELECTED_SHOW_JUMP, appearanceDefaults.selectedShowJump),
+            selectedShowSetTime = prefs.getBoolean(KEY_SELECTED_SHOW_SET_TIME, appearanceDefaults.selectedShowSetTime),
+            actionButtonsHorizontal = prefs.getBoolean(KEY_ACTION_BUTTONS_HORIZONTAL, appearanceDefaults.actionButtonsHorizontal)
         )
         set(value) {
             prefs.edit()
@@ -136,6 +163,15 @@ internal class EditorSettings(private val prefs: SharedPreferences) {
                 .putInt(KEY_LIST_SUBTITLE_FONT_SIZE, value.listSubtitleFontSizeSp)
                 .putInt(KEY_SOURCE_FONT_SIZE, value.sourceFontSizeSp)
                 .putBoolean(KEY_SUBTITLE_INDEX_RIGHT, value.subtitleIndexRight)
+                .putBoolean(KEY_LIST_SHOW_TIMESTAMPS, value.listShowTimestamps)
+                .putBoolean(KEY_LIST_SHOW_INDEX, value.listShowIndex)
+                .putBoolean(KEY_LIST_SHOW_JUMP, value.listShowJump)
+                .putBoolean(KEY_LIST_SHOW_SET_TIME, value.listShowSetTime)
+                .putBoolean(KEY_SELECTED_SHOW_TIMESTAMPS, value.selectedShowTimestamps)
+                .putBoolean(KEY_SELECTED_SHOW_INDEX, value.selectedShowIndex)
+                .putBoolean(KEY_SELECTED_SHOW_JUMP, value.selectedShowJump)
+                .putBoolean(KEY_SELECTED_SHOW_SET_TIME, value.selectedShowSetTime)
+                .putBoolean(KEY_ACTION_BUTTONS_HORIZONTAL, value.actionButtonsHorizontal)
                 .apply()
         }
 
@@ -283,6 +319,15 @@ internal class EditorSettings(private val prefs: SharedPreferences) {
         field(KEY_LIST_SUBTITLE_FONT_SIZE, { appearance.listSubtitleFontSizeSp }) { it in EditorAppearanceSettings.LIST_SUBTITLE_FONT_SIZES }
         field(KEY_SOURCE_FONT_SIZE, { appearance.sourceFontSizeSp }) { it in EditorAppearanceSettings.SOURCE_FONT_SIZES }
         field(KEY_SUBTITLE_INDEX_RIGHT, { appearance.subtitleIndexRight })
+        field(KEY_LIST_SHOW_TIMESTAMPS, { appearance.listShowTimestamps })
+        field(KEY_LIST_SHOW_INDEX, { appearance.listShowIndex })
+        field(KEY_LIST_SHOW_JUMP, { appearance.listShowJump })
+        field(KEY_LIST_SHOW_SET_TIME, { appearance.listShowSetTime })
+        field(KEY_SELECTED_SHOW_TIMESTAMPS, { appearance.selectedShowTimestamps })
+        field(KEY_SELECTED_SHOW_INDEX, { appearance.selectedShowIndex })
+        field(KEY_SELECTED_SHOW_JUMP, { appearance.selectedShowJump })
+        field(KEY_SELECTED_SHOW_SET_TIME, { appearance.selectedShowSetTime })
+        field(KEY_ACTION_BUTTONS_HORIZONTAL, { appearance.actionButtonsHorizontal })
         field(KEY_CONFIRM_DELETE, { general.confirmDelete })
         field(KEY_REMOVE_BLANKS, { general.removeBlanks })
         field(KEY_AUTO_OPEN_VIDEO, { general.autoOpenVideo })

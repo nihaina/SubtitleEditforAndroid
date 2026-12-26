@@ -70,7 +70,10 @@ class SettingsModulesTest {
         val configured = EditorAppearanceSettings(
             215, 144, 5, compactList = true,
             interfaceFontSizeSp = 16, listTimeFontSizeSp = 11,
-            listSubtitleFontSizeSp = 18, sourceFontSizeSp = 17, subtitleIndexRight = true
+            listSubtitleFontSizeSp = 18, sourceFontSizeSp = 17, subtitleIndexRight = true,
+            listShowTimestamps = false, listShowIndex = false, listShowJump = false,
+            listShowSetTime = false, selectedShowTimestamps = false, selectedShowIndex = false,
+            selectedShowJump = false, selectedShowSetTime = false, actionButtonsHorizontal = true
         )
         editor.appearance = configured
         val backup = snapshots.exportSettingsSnapshot().filterKeys { it.startsWith("editor_") }
