@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:clickable="true"
+    android:focusable="true"
+    android:foreground="?attr/selectableItemBackground">
+
+    <!-- Center the index across the complete cue, including metadata and wrapped lines. -->
+    <TextView
+        android:id="@+id/tvIndex"
+        android:layout_width="36dp"
+        android:layout_height="32dp"
+        android:layout_gravity="start|center_vertical"
+        android:autoSizeMaxTextSize="13sp"
+        android:autoSizeMinTextSize="7dp"
+        android:autoSizeStepGranularity="1dp"
+        android:autoSizeTextType="uniform"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:paddingHorizontal="1dp"
+        android:textColor="@color/on_surface_variant"
+        android:textStyle="bold"
+        tools:text="18" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="36dp"
+        android:orientation="vertical"
+        android:paddingBottom="4dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:baselineAligned="false"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvStartTime"
+                style="@style/EditorCompactTime"
+                tools:text="00:00:02.360" />
+
+            <TextView
+                android:layout_width="16dp"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="@string/item_subtitle_text_01"
+                android:textColor="@color/on_surface_variant"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/tvEndTime"
+                style="@style/EditorCompactTime"
+                tools:text="00:00:03.840" />
+
+            <ImageButton
+                android:id="@+id/btnJumpToTime"
+                style="@style/EditorCompactAction"
+                android:contentDescription="@string/item_subtitle_contentdescription_02"
+                android:src="@android:drawable/ic_media_play" />
+
+            <ImageButton
+                android:id="@+id/btnSetTime"
+                style="@style/EditorCompactAction"
+                android:layout_marginEnd="12dp"
+                android:contentDescription="@string/item_subtitle_contentdescription_03"
+                android:src="@android:drawable/ic_menu_edit" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvFormatMetadata"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="?attr/selectableItemBackground"
+            android:ellipsize="end"
+            android:fontFamily="monospace"
+            android:maxLines="1"
+            android:paddingHorizontal="4dp"
+            android:textColor="@color/on_surface_variant"
+            android:textSize="11sp"
+            android:visibility="gone"
+            tools:text="ID: intro · line:90% align:start" />
+
+        <TextView
+            android:id="@+id/tvSubtitleText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="?attr/selectableItemBackground"
+            android:ellipsize="end"
+            android:gravity="center_vertical"
+            android:maxLines="2"
+            android:minHeight="24dp"
+            android:paddingHorizontal="4dp"
+            android:textColor="@color/on_surface"
+            android:textSize="14sp"
+            tools:text="我们再往前走一点。" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_gravity="bottom"
+        android:alpha="0.6"
+        android:background="@color/outline_variant" />
+</FrameLayout>

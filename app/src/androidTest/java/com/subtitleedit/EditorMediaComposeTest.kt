@@ -6,8 +6,10 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.os.SystemClock
+import android.view.ContextThemeWrapper
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.View
 import android.widget.TextView
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -22,10 +24,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.ReturnCode
+import com.subtitleedit.adapter.SubtitleAdapter
+import com.subtitleedit.editor.EditorDocumentViews
 import com.subtitleedit.editor.EditorMediaType
 import com.subtitleedit.editor.EditorMediaViews
 import com.subtitleedit.editor.EditorPlaybackController
 import com.subtitleedit.editor.EditorWaveformController
+import com.subtitleedit.model.SubtitleEntry
+import com.subtitleedit.ui.components.AppScrollbarStyle
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.TimeUtils
 import com.subtitleedit.util.settings.EditorAppearanceSettings
@@ -106,6 +112,177 @@ class EditorMediaComposeTest {
             } finally {
                 event.recycle()
             }
+        }
+    }
+
+    @Test fun compactRowsFillTheWidthAndShrinkIconsWithoutShrinkingTouchTargets() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val themed = ContextThemeWrapper(context, R.style.Theme_SubtitleEditforAndroid)
+            val document = EditorDocumentViews(themed)
+            val list = document.list
+            list.itemAnimator = null
+            val adapter = SubtitleAdapter({ _, _ -> }, { _, _ -> }, { _, _, _ -> },
+                { _, _ -> }, { _, _ -> }, { _, _ -> }, hasPlayableMedia = true)
+            list.layoutManager = LinearLayoutManager(themed)
+            list.adapter = adapter
+            adapter.submitList(List(30) { i -> SubtitleEntry(i + 1, i * 2000L, i * 2000L + 1600, "第 ${i + 1} 条字幕") })
+            adapter.toggleSelection(2)
+            val density = themed.resources.displayMetrics.density
+            fun render(compact: Boolean): View {
+                adapter.compactList = compact
+                document.updateListInset(hasMedia = true, compact = compact)
+                fun spec(dp: Int) = View.MeasureSpec.makeMeasureSpec((dp * density).toInt(), View.MeasureSpec.EXACTLY)
+                list.measure(spec(360), spec(360))
+                list.layout(0, 0, list.measuredWidth, list.measuredHeight)
+                return requireNotNull(list.findViewHolderForAdapterPosition(0)).itemView
+            }
+            fun assertButtonSize(row: View, id: Int, iconSizeDp: Int) {
+                val button = row.findViewById<View>(id)
+                assertEquals(32 * density, button.width.toFloat(), 1f)
+                assertEquals(32 * density, button.height.toFloat(), 1f)
+                val iconWidth = button.width - button.paddingLeft - button.paddingRight
+                val iconHeight = button.height - button.paddingTop - button.paddingBottom
+                assertEquals(iconSizeDp * density, iconWidth.toFloat(), 1.5f)
+                assertEquals(iconSizeDp * density, iconHeight.toFloat(), 1.5f)
+            }
+            val ids = listOf(R.id.btnJumpToTime, R.id.btnSetTime)
+            val card = render(false)
+            for (id in ids) assertButtonSize(card, id, 32)
+            val margin = card.left
+            assertTrue(margin > 0)
+            val compact = render(true)
+            assertEquals(0, compact.left)
+            assertEquals(list.width, compact.right)
+            for (id in ids) assertButtonSize(compact, id, 28)
+            val pencil = compact.findViewById<View>(R.id.btnSetTime)
+            val bounds = Rect()
+            pencil.getDrawingRect(bounds)
+            list.offsetDescendantRectToMyCoords(pencil, bounds)
+            val thumbLeft = list.width - (AppScrollbarStyle.EdgeMargin + AppScrollbarStyle.ThumbWidth) * density
+            assertTrue(bounds.right < thumbLeft)
+            assertEquals(12 * density, (list.width - bounds.right).toFloat(), 1f)
+            val play = compact.findViewById<View>(R.id.btnJumpToTime)
+            assertEquals(play.right, pencil.left)
+            assertTrue(list.canScrollVertically(1))
+            list.showDragThumb()
+            val bitmap = Bitmap.createBitmap(list.width, list.height, Bitmap.Config.ARGB_8888)
+            list.draw(android.graphics.Canvas(bitmap))
+            bitmap.recycle()
+            val now = SystemClock.uptimeMillis()
+            val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, bounds.exactCenterX(), bounds.exactCenterY(), 0)
+            try {
+                assertFalse(list.onInterceptTouchEvent(down))
+                down.setLocation(bounds.right - 1f, bounds.exactCenterY())
+                assertFalse(list.onInterceptTouchEvent(down))
+                down.setLocation(thumbLeft + AppScrollbarStyle.ThumbWidth * density / 2, bounds.exactCenterY())
+                assertTrue(list.onInterceptTouchEvent(down))
+            } finally { down.recycle() }
+            assertEquals(margin, render(false).left)
+        }
+    }
+
+    @Test fun compactListCentersTheNumberAcrossTheEntireCueAndKeepsSelectionWhenSwitching() {
+        val settings = SettingsManager.getInstance(context)
+        val old = settings.editorAppearance
+        val source = "WEBVTT\n\n00:00:00.000 --> 00:00:01.600\nFirst\n\n" +
+            "intro\n00:00:02.000 --> 00:00:03.600\nSecond\n\n" +
+            "00:00:04.000 --> 00:00:05.600\nThird\nContinued\n"
+        fun list(a: EditorActivity) = a.findViewById<RecyclerView>(R.id.rvSubtitles)
+        fun row(a: EditorActivity, i: Int) = list(a).findViewHolderForAdapterPosition(i)?.itemView
+        fun assertCentered(item: View, child: View) {
+            val location = IntArray(2)
+            item.getLocationInWindow(location)
+            val middle = location[1] + item.height / 2f
+            child.getLocationInWindow(location)
+            assertEquals(middle, location[1] + child.height / 2f, 1f)
+            if (child is TextView) assertEquals(android.view.Gravity.CENTER, child.gravity)
+        }
+        try {
+            settings.editorAppearance = EditorAppearanceSettings()
+            withMedia(false) { scenario ->
+                scenario.onActivity { it.parseTestSubtitle(source, "compact.vtt") }
+                scenario.await { list(it).adapter?.itemCount == 3 && row(it, 2) != null }
+                var cardHeight = 0
+                scenario.onActivity { cardHeight = requireNotNull(row(it, 0)).height }
+                fun switchStyle(compact: Boolean) {
+                    scenario.moveToState(Lifecycle.State.CREATED)
+                    settings.editorAppearance = settings.editorAppearance.copy(compactList = compact)
+                    scenario.moveToState(Lifecycle.State.RESUMED)
+                    scenario.await {
+                        val item = row(it, 2) ?: return@await false
+                        !list(it).hasPendingAdapterUpdates() && item.height > 0 &&
+                            (item is com.google.android.material.card.MaterialCardView) != compact
+                    }
+                }
+                switchStyle(true)
+                var multipleHeight = 0
+                scenario.onActivity { activity ->
+                    val single = requireNotNull(row(activity, 0))
+                    assertTrue(single.height < cardHeight)
+                    for (i in 0..2) {
+                        val item = requireNotNull(row(activity, i))
+                        val index = item.findViewById<TextView>(R.id.tvIndex)
+                        assertCentered(item, index)
+                        assertEquals((i + 1).toString(), index.text.toString())
+                        assertEquals(i == 1, item.findViewById<View>(R.id.tvFormatMetadata).isShown)
+                        val jump = item.findViewById<View>(R.id.btnJumpToTime)
+                        val set = item.findViewById<View>(R.id.btnSetTime)
+                        assertTrue(jump.isShown && set.isShown && jump.right <= set.left)
+                        assertEquals(jump.top, set.top)
+                        for (id in listOf(R.id.tvStartTime, R.id.tvEndTime)) {
+                            val time = item.findViewById<TextView>(id)
+                            assertEquals(time.length(), time.layout.getLineEnd(0))
+                        }
+                    }
+                    val multi = requireNotNull(row(activity, 2))
+                    multipleHeight = multi.height
+                    assertTrue(multipleHeight > single.height)
+                    assertTrue(multi.performClick())
+                }
+                scenario.await { row(it, 2)?.isSelected == true }
+                scenario.onActivity {
+                    val item = requireNotNull(row(it, 2))
+                    assertEquals(multipleHeight, item.height)
+                    val index = item.findViewById<TextView>(R.id.tvIndex)
+                    assertTrue(index.isShown)
+                    assertCentered(item, index)
+                    assertEquals("3", index.text.toString())
+                    assertEquals(it.getColor(R.color.surface_container_highest),
+                        (item.background as android.graphics.drawable.ColorDrawable).color)
+                }
+                switchStyle(false)
+                var selectedHeight = 0
+                scenario.onActivity {
+                    assertEquals(setOf(2), (list(it).adapter as SubtitleAdapter).getSelectedPositions())
+                    val item = requireNotNull(row(it, 2))
+                    assertTrue(item.isSelected)
+                    assertTrue(item.findViewById<View>(R.id.tvIndex).isShown)
+                    assertEquals(it.getColor(R.color.surface_container_highest),
+                        (item.background as android.graphics.drawable.ColorDrawable).color)
+                    selectedHeight = item.height
+                    item.performClick()
+                    assertFalse(model(it).hasUnsavedChanges)
+                }
+                scenario.await { row(it, 2)?.isSelected == false }
+                scenario.onActivity { assertEquals(selectedHeight, requireNotNull(row(it, 2)).height) }
+
+                scenario.moveToState(Lifecycle.State.CREATED)
+                settings.editorAppearance = settings.editorAppearance.copy(compactList = true, subtitleIndexRight = true)
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                scenario.await {
+                    val item = row(it, 0) ?: return@await false
+                    !list(it).hasPendingAdapterUpdates() && item.findViewById<View>(R.id.tvIndex).right >= item.width - 1
+                }
+                scenario.onActivity {
+                    val item = requireNotNull(row(it, 0))
+                    val index = item.findViewById<View>(R.id.tvIndex)
+                    val text = item.findViewById<View>(R.id.tvSubtitleText)
+                    assertTrue(index.right >= item.width - 1)
+                    assertTrue(text.right <= index.left)
+                }
+            }
+        } finally {
+            settings.editorAppearance = old
         }
     }
 

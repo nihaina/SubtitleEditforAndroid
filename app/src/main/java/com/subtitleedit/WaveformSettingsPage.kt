@@ -38,29 +38,51 @@ internal fun WaveformSettingsPage(settings: WaveformSettings, update: (WaveformS
     val original = stringResource(R.string.waveform_original)
     val rates = WaveformSettings.SAMPLE_RATES.map { AppOption(it, if (it == 0) original else "$it Hz") }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(AppSpacing.Page)) {
-        item { SectionHeader(stringResource(R.string.waveform_interaction), Modifier.padding(bottom = AppSpacing.CardGap)) }
-        settingsGroupItems("interaction", 7, true) { index ->
+        item { SectionHeader(stringResource(R.string.waveform_display), Modifier.padding(bottom = AppSpacing.CardGap)) }
+        settingsGroupItems("display", 3, true) { index ->
             when (index) {
                 0 -> SettingsPageSwitchRow(true, stringResource(R.string.waveform_auto_generate),
-                    checked = settings.autoGenerate) { update(settings.copy(autoGenerate = it)) }
-                1 -> SettingsPageSwitchRow(true, stringResource(R.string.waveform_overlap),
-                    checked = settings.collision == WaveformCollision.ALLOW) {
+                    stringResource(R.string.waveform_auto_generate_description), settings.autoGenerate) {
+                    update(settings.copy(autoGenerate = it))
+                }
+                1 -> SettingsPageRow(true, stringResource(R.string.waveform_font_size),
+                    value = "${settings.fontSizePx} px",
+                    description = stringResource(R.string.waveform_font_size_description)) {
+                    dialog = R.string.waveform_font_size
+                }
+                2 -> SettingsPageSwitchRow(true, stringResource(R.string.waveform_grid),
+                    stringResource(R.string.waveform_grid_description), settings.showGrid) {
+                    update(settings.copy(showGrid = it))
+                }
+            }
+        }
+        item { SectionHeader(stringResource(R.string.waveform_subtitle_editing),
+            Modifier.padding(top = 20.dp, bottom = AppSpacing.CardGap)) }
+        settingsGroupItems("subtitle-editing", 2, true) { index ->
+            when (index) {
+                0 -> SettingsPageSwitchRow(true, stringResource(R.string.waveform_overlap),
+                    stringResource(R.string.waveform_overlap_description), settings.collision == WaveformCollision.ALLOW) {
                     update(settings.copy(collision = if (it) WaveformCollision.ALLOW else WaveformCollision.LIMIT))
                 }
-                2 -> SettingsPageSwitchRow(true, stringResource(R.string.editor_trim_neighbors),
-                    checked = settings.collision == WaveformCollision.TRIM) {
+                1 -> SettingsPageSwitchRow(true, stringResource(R.string.editor_trim_neighbors),
+                    stringResource(R.string.waveform_trim_description), settings.collision == WaveformCollision.TRIM) {
                     update(settings.copy(collision = if (it) WaveformCollision.TRIM else WaveformCollision.LIMIT))
                 }
-                3 -> SettingsPageRow(true, stringResource(R.string.waveform_tap_action),
-                    value = taps.first { it.id == settings.tapAction }.label, valueBelow = true) {
+            }
+        }
+        item { SectionHeader(stringResource(R.string.waveform_playback),
+            Modifier.padding(top = 20.dp, bottom = AppSpacing.CardGap)) }
+        settingsGroupItems("playback", 2, true) { index ->
+            when (index) {
+                0 -> SettingsPageRow(true, stringResource(R.string.waveform_tap_action),
+                    value = taps.first { it.id == settings.tapAction }.label,
+                    description = stringResource(R.string.waveform_tap_action_description), valueBelow = true) {
                     dialog = R.string.waveform_tap_action
                 }
-                4 -> SettingsPageRow(true, stringResource(R.string.waveform_font_size),
-                    value = "${settings.fontSizePx} px") { dialog = R.string.waveform_font_size }
-                5 -> SettingsPageSwitchRow(true, stringResource(R.string.waveform_seek_on_drag),
-                    checked = settings.seekOnDrag) { update(settings.copy(seekOnDrag = it)) }
-                6 -> SettingsPageSwitchRow(true, stringResource(R.string.waveform_grid),
-                    checked = settings.showGrid) { update(settings.copy(showGrid = it)) }
+                1 -> SettingsPageSwitchRow(true, stringResource(R.string.waveform_seek_on_drag),
+                    stringResource(R.string.waveform_seek_on_drag_description), settings.seekOnDrag) {
+                    update(settings.copy(seekOnDrag = it))
+                }
             }
         }
         item { SectionHeader(stringResource(R.string.waveform_audio),
@@ -68,11 +90,20 @@ internal fun WaveformSettingsPage(settings: WaveformSettings, update: (WaveformS
         settingsGroupItems("extraction", if (settings.audioFormat.hasBitrate) 3 else 2, true) { index ->
             when (index) {
                 0 -> SettingsPageRow(true, stringResource(R.string.waveform_audio_format),
-                    value = settings.audioFormat.label) { dialog = R.string.waveform_audio_format }
+                    value = settings.audioFormat.label,
+                    description = stringResource(R.string.waveform_audio_format_description), valueBelow = true) {
+                    dialog = R.string.waveform_audio_format
+                }
                 1 -> SettingsPageRow(true, stringResource(R.string.waveform_audio_rate),
-                    value = rates.first { it.id == settings.sampleRate }.label) { dialog = R.string.waveform_audio_rate }
+                    value = rates.first { it.id == settings.sampleRate }.label,
+                    description = stringResource(R.string.waveform_audio_rate_description), valueBelow = true) {
+                    dialog = R.string.waveform_audio_rate
+                }
                 2 -> SettingsPageRow(true, stringResource(R.string.waveform_audio_bitrate),
-                    value = "${settings.bitrateKbps}k") { dialog = R.string.waveform_audio_bitrate }
+                    value = "${settings.bitrateKbps}k",
+                    description = stringResource(R.string.waveform_audio_bitrate_description), valueBelow = true) {
+                    dialog = R.string.waveform_audio_bitrate
+                }
             }
         }
     }

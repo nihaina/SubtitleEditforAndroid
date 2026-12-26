@@ -5,12 +5,17 @@ import android.text.Spannable
 import android.text.SpannableString
 import android.text.style.BackgroundColorSpan
 import android.text.style.StyleSpan
+import android.util.TypedValue
+import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.Gravity
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
@@ -22,6 +27,7 @@ import com.subtitleedit.util.TimeUtils
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * 字幕列表适配器
@@ -53,6 +59,14 @@ class SubtitleAdapter(
     private val selectedEntries: MutableSet<SubtitleEntry> =
         Collections.newSetFromMap(IdentityHashMap())
 
+    internal var compactList = false
+        set(value) {
+            if (value == field) return
+            field = value
+            // A style change replaces the row hierarchy, not the document or selection.
+            if (itemCount > 0) notifyItemRangeChanged(0, itemCount)
+        }
+
     internal var subtitleLines = 2
         set(value) {
             if (value == field) return
@@ -60,10 +74,34 @@ class SubtitleAdapter(
             notifyAllItemsChanged(PAYLOAD_SUBTITLE_LINES)
         }
 
+    internal var listTimeFontSizeSp = 12
+        set(value) {
+            if (value == field) return
+            field = value
+            notifyAllItemsChanged(PAYLOAD_APPEARANCE)
+        }
+
+    internal var listSubtitleFontSizeSp = 14
+        set(value) {
+            if (value == field) return
+            field = value
+            notifyAllItemsChanged(PAYLOAD_APPEARANCE)
+        }
+
+    internal var subtitleIndexRight = false
+        set(value) {
+            if (value == field) return
+            field = value
+            notifyAllItemsChanged(PAYLOAD_APPEARANCE)
+        }
+
+    override fun getItemViewType(position: Int): Int = if (compactList) TYPE_COMPACT else TYPE_CARD
+
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): SubtitleViewHolder {
+        val compact = viewType == TYPE_COMPACT
         val view = LayoutInflater.from(parent.context)
-            .inflate(R.layout.item_subtitle, parent, false)
-        return SubtitleViewHolder(view)
+            .inflate(if (compact) R.layout.item_subtitle_compact else R.layout.item_subtitle, parent, false)
+        return SubtitleViewHolder(view, compact)
     }
 
     override fun onBindViewHolder(holder: SubtitleViewHolder, position: Int) {
@@ -84,17 +122,19 @@ class SubtitleAdapter(
     override fun onBindViewHolder(holder: SubtitleViewHolder, position: Int, payloads: MutableList<Any>) {
         if (payloads.isEmpty() || payloads.any {
                 it != PAYLOAD_PLAYING && it != PAYLOAD_SELECTION && it != PAYLOAD_TIME_CONFLICT &&
-                    it != PAYLOAD_INDEX && it != PAYLOAD_SEARCH_HIGHLIGHT && it != PAYLOAD_SUBTITLE_LINES
+                    it != PAYLOAD_INDEX && it != PAYLOAD_SEARCH_HIGHLIGHT && it != PAYLOAD_SUBTITLE_LINES &&
+                    it != PAYLOAD_APPEARANCE
             }) {
             onBindViewHolder(holder, position)
             return
         }
         if (PAYLOAD_TIME_CONFLICT in payloads) holder.bindTimeColors(currentList, position)
         if (PAYLOAD_INDEX in payloads) holder.bindIndex(getItem(position).index)
-        if (PAYLOAD_PLAYING in payloads) holder.bindBackground(position)
+        if (PAYLOAD_SELECTION in payloads) holder.itemView.isSelected = isSelected(position)
         if (PAYLOAD_SEARCH_HIGHLIGHT in payloads) holder.bindSearchHighlight(getItem(position), position)
-        if (PAYLOAD_SELECTION in payloads) holder.bindSelection(isSelected(position))
+        else if (PAYLOAD_PLAYING in payloads || PAYLOAD_SELECTION in payloads) holder.bindBackground(position)
         if (PAYLOAD_SUBTITLE_LINES in payloads) holder.bindSubtitleLines()
+        if (PAYLOAD_APPEARANCE in payloads) holder.bindAppearance()
     }
 
     fun toggleSelection(position: Int) {
@@ -111,7 +151,10 @@ class SubtitleAdapter(
     }
 
     companion object {
+        private const val TYPE_CARD = 0
+        private const val TYPE_COMPACT = 1
         private const val PAYLOAD_SUBTITLE_LINES = "subtitle_lines"
+        private const val PAYLOAD_APPEARANCE = "subtitle_appearance"
         const val PAYLOAD_SELECTION = "selection"
         const val PAYLOAD_PLAYING   = "playing"
         const val PAYLOAD_TIME_CONFLICT = "time_conflict"
@@ -351,14 +394,13 @@ class SubtitleAdapter(
         if (oldPosition >= 0) notifyItemChanged(oldPosition, PAYLOAD_PLAYING)
     }
     
-    inner class SubtitleViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
-        private val contentContainer: View = (itemView as ViewGroup).getChildAt(0)
+    inner class SubtitleViewHolder(itemView: View, compact: Boolean) : RecyclerView.ViewHolder(itemView) {
+        private val isCompact = compact
         private val tvIndex: TextView = itemView.findViewById(R.id.tvIndex)
         private val tvStartTime: TextView = itemView.findViewById(R.id.tvStartTime)
         private val tvEndTime: TextView = itemView.findViewById(R.id.tvEndTime)
         private val tvFormatMetadata: TextView = itemView.findViewById(R.id.tvFormatMetadata)
         private val tvSubtitleText: TextView = itemView.findViewById(R.id.tvSubtitleText)
-        private val ivSelected: ImageView = itemView.findViewById(R.id.ivSelected)
         private val btnJumpToTime: ImageView = itemView.findViewById(R.id.btnJumpToTime)
         private val btnSetTime: ImageView = itemView.findViewById(R.id.btnSetTime)
 
@@ -370,6 +412,7 @@ class SubtitleAdapter(
                 if (position != RecyclerView.NO_POSITION) toggleSelection(position)
             }
             itemView.setOnLongClickListener { withCurrentEntry(onItemLongClick) }
+            if (compact) tvSubtitleText.setOnLongClickListener { withCurrentEntry(onItemLongClick) }
             tvFormatMetadata.setOnClickListener { onFormatMetadataClick?.let { withCurrentEntry(it) } }
             tvStartTime.setOnClickListener { withCurrentEntry { row, position -> onTimeClick(row, position, true) } }
             tvEndTime.setOnClickListener { withCurrentEntry { row, position -> onTimeClick(row, position, false) } }
@@ -399,26 +442,21 @@ class SubtitleAdapter(
             tvIndex.text = String.format(Locale.getDefault(), "%d", index)
         }
 
-        /**
-         * 只刷新选中状态（用于 payload 刷新）
-         */
-        fun bindSelection(isSelected: Boolean) {
-            ivSelected.visibility = if (isSelected) View.VISIBLE else View.GONE
-            contentContainer.alpha = if (isSelected) 0.6f else 1.0f
-        }
-
-        /**
-         * 只刷新播放高亮背景（用于 payload 刷新）
-         */
+        /** Shade selected rows without hiding the search/playback color or dimming the text. */
         fun bindBackground(position: Int) {
-            itemView.setBackgroundColor(
-                when {
-                    position == searchHighlightPosition && searchQuery.isNotEmpty() ->
-                        ContextCompat.getColor(itemView.context, R.color.primary_container)
-                    position == currentPlayingPosition -> ContextCompat.getColor(itemView.context, R.color.playing_highlight)
-                    else -> android.graphics.Color.TRANSPARENT
-                }
-            )
+            val context = itemView.context
+            val highlight = when {
+                position == searchHighlightPosition && searchQuery.isNotEmpty() -> R.color.primary_container
+                position == currentPlayingPosition -> R.color.playing_highlight
+                else -> null
+            }
+            val background = when {
+                highlight == null && !itemView.isSelected -> android.graphics.Color.TRANSPARENT
+                highlight == null -> context.getColor(R.color.surface_container_highest)
+                itemView.isSelected -> ColorUtils.blendARGB(context.getColor(highlight), context.getColor(R.color.on_surface), 0.14f)
+                else -> context.getColor(highlight)
+            }
+            itemView.setBackgroundColor(background)
         }
 
         fun bindSearchHighlight(entry: SubtitleEntry, position: Int) {
@@ -457,9 +495,48 @@ class SubtitleAdapter(
             if (tvSubtitleText.maxLines != subtitleLines) tvSubtitleText.maxLines = subtitleLines
         }
 
+        fun bindAppearance() {
+            tvStartTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, listTimeFontSizeSp.toFloat())
+            tvEndTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, listTimeFontSizeSp.toFloat())
+            tvSubtitleText.setTextSize(TypedValue.COMPLEX_UNIT_SP, listSubtitleFontSizeSp.toFloat())
+            if (isCompact) {
+                val minTimeSize = maxOf(6, listTimeFontSizeSp - 4)
+                tvStartTime.setAutoSizeTextTypeUniformWithConfiguration(
+                    minTimeSize, listTimeFontSizeSp, 1, TypedValue.COMPLEX_UNIT_SP
+                )
+                tvEndTime.setAutoSizeTextTypeUniformWithConfiguration(
+                    minTimeSize, listTimeFontSizeSp, 1, TypedValue.COMPLEX_UNIT_SP
+                )
+                val index = tvIndex.layoutParams as? FrameLayout.LayoutParams
+                val content = tvSubtitleText.parent as? LinearLayout
+                if (index != null && content != null) {
+                    val margin = (36 * itemView.resources.displayMetrics.density).roundToInt()
+                    index.gravity = if (subtitleIndexRight) Gravity.END or Gravity.CENTER_VERTICAL
+                        else Gravity.START or Gravity.CENTER_VERTICAL
+                    index.marginEnd = 0
+                    content.layoutParams = (content.layoutParams as FrameLayout.LayoutParams).apply {
+                        marginStart = if (subtitleIndexRight) 0 else margin
+                        marginEnd = if (subtitleIndexRight) margin else 0
+                    }
+                    content.requestLayout()
+                }
+            } else {
+                val row = tvIndex.parent as? ViewGroup
+                if (row != null) {
+                    val current = row.indexOfChild(tvIndex)
+                    val target = if (subtitleIndexRight) row.childCount - 1 else 0
+                    if (current >= 0 && current != target) {
+                        row.removeView(tvIndex)
+                        row.addView(tvIndex, target.coerceIn(0, row.childCount))
+                    }
+                }
+            }
+        }
+
         fun bind(entry: SubtitleEntry, position: Int, isSelected: Boolean) {
             bindIndex(entry.index)
             bindSubtitleLines()
+            bindAppearance()
 
             // 设置时间轴
             tvStartTime.text = TimeUtils.formatForInput(entry.startTime)
@@ -475,9 +552,8 @@ class SubtitleAdapter(
             // 根据是否为音频文件模式控制按钮显示
             btnJumpToTime.visibility = if (hasPlayableMedia) View.VISIBLE else View.GONE
             btnSetTime.visibility = if (hasPlayableMedia) View.VISIBLE else View.GONE
+            itemView.isSelected = isSelected
             bindSearchHighlight(entry, position)
-
-            bindSelection(isSelected)
         }
     }
 

@@ -28,6 +28,9 @@ class EditorAppearanceTest {
                 compose.onNodeWithText("180 dp").assertIsDisplayed()
                 compose.onNodeWithText("185 dp").assertIsDisplayed()
                 compose.onNodeWithText("2 行").assertIsDisplayed()
+                row(R.string.editor_list_cards).assertIsDisplayed()
+                row(R.string.editor_list_style).performClick()
+                row(R.string.editor_list_compact).performClick()
                 fun editHeight(title: Int, invalid: String, valid: String) {
                     row(title).performClick()
                     compose.onNode(hasSetTextAction()).performTextReplacement(invalid)
@@ -43,11 +46,15 @@ class EditorAppearanceTest {
                     compose.onNode(hasText("$lines 行") and hasAnyAncestor(isDialog())).assertIsDisplayed()
                 }
                 compose.onNodeWithText("5 行").performClick()
-                assertEquals(EditorAppearanceSettings(215, 150, 5), manager.editorAppearance)
+                assertEquals(EditorAppearanceSettings(215, 150, 5, compactList = true), manager.editorAppearance)
                 scenario.recreate()
                 compose.onNodeWithText("215 dp").assertIsDisplayed()
                 compose.onNodeWithText("150 dp").assertIsDisplayed()
                 compose.onNodeWithText("5 行").assertIsDisplayed()
+                row(R.string.editor_list_compact).assertIsDisplayed()
+                row(R.string.editor_list_style).performClick()
+                row(R.string.editor_list_cards).performClick()
+                assertEquals(EditorAppearanceSettings(215, 150, 5), manager.editorAppearance)
             }
         } finally {
             manager.editorAppearance = original

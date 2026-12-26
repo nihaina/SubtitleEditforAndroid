@@ -194,24 +194,19 @@ private fun EditorActions(menu: EditorMenuController, navigateUp: () -> Unit) {
         Modifier.fillMaxWidth().height(actionHeight).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        EditorActionIcon(
-            if (state.selecting) R.drawable.ic_close else R.drawable.ic_back,
-            if (state.selecting) "取消选择" else "返回", onClick = navigateUp
-        )
-        Spacer(Modifier.weight(1f))
         if (state.selecting) {
+            EditorActionIcon(R.drawable.ic_close, "取消选择", onClick = navigateUp)
+            Spacer(Modifier.weight(1f))
             EditorActionIcon(R.drawable.ic_select_all, "全选") { menu.handle(Action.SELECT_ALL) }
             EditorActionIcon(R.drawable.ic_select_range, "区间选择") { menu.handle(Action.SELECT_RANGE) }
         } else {
-            state.translation?.let { translation ->
-                TranslationButton(translation, !state.transitioning) { menu.handle(Action.TEXT_TRANSLATION) }
-            }
-            ActionMenu(R.drawable.ic_file, stringResource(R.string.menu_file), menu) { choose ->
+            ActionMenu(null, stringResource(R.string.menu_file), menu) { choose ->
                 Command(R.string.menu_new) { choose(Action.NEW) }
                 Command(R.string.menu_open) { choose(Action.OPEN) }
                 Command(R.string.menu_save) { choose(Action.SAVE) }
                 Command(R.string.menu_save_as) { choose(Action.SAVE_AS) }
                 Command(R.string.menu_encoding) { choose(Action.ENCODING) }
+                Command(R.string.menu_exit) { choose(Action.EXIT) }
             }
         }
         key(state.selecting) {
@@ -228,6 +223,12 @@ private fun EditorActions(menu: EditorMenuController, navigateUp: () -> Unit) {
                     Command(R.string.menu_save_draft) { choose(Action.SAVE_DRAFT) }
                     Command(R.string.menu_drafts) { choose(Action.DRAFTS) }
                 }
+            }
+        }
+        if (!state.selecting) {
+            state.translation?.let { translation ->
+                Spacer(Modifier.weight(1f))
+                TranslationButton(translation, !state.transitioning) { menu.handle(Action.TEXT_TRANSLATION) }
             }
         }
     }
@@ -293,7 +294,7 @@ private fun TranslationButton(translation: Translation, enabled: Boolean, onClic
 private fun EditorActionIcon(@DrawableRes icon: Int, label: String, enabled: Boolean = true, onClick: () -> Unit) {
     IconButton(onClick = onClick, enabled = enabled) {
         val tint = when (icon) {
-            R.drawable.ic_file, R.drawable.ic_page_translation_active -> Color.Unspecified
+            R.drawable.ic_page_translation_active -> Color.Unspecified
             else -> LocalContentColor.current
         }
         Icon(painterResource(icon), contentDescription = label, modifier = Modifier.size(24.dp), tint = tint)

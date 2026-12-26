@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="EditorCompactTime">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">32dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:gravity">start|center_vertical</item>
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:textColor">@color/primary</item>
+        <item name="android:paddingHorizontal">4dp</item>
+        <item name="android:background">?attr/selectableItemBackground</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:autoSizeTextType">uniform</item>
+        <item name="android:autoSizeMinTextSize">8dp</item>
+        <item name="android:autoSizeMaxTextSize">12sp</item>
+        <item name="android:autoSizeStepGranularity">0.5dp</item>
+    </style>
+
+    <style name="EditorSubtitleAction">
+        <item name="android:layout_width">32dp</item>
+        <item name="android:layout_height">32dp</item>
+        <item name="android:background">?attr/selectableItemBackgroundBorderless</item>
+        <item name="android:scaleType">centerInside</item>
+        <item name="android:visibility">gone</item>
+    </style>
+
+    <style name="EditorCompactAction" parent="EditorSubtitleAction">
+        <item name="android:padding">2dp</item>
+    </style>
+</resources>

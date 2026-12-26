@@ -430,6 +430,7 @@ internal fun SettingsPageRow(
     value: String? = null,
     valueBelow: Boolean = false,
     showArrow: Boolean = false,
+    description: String = "",
     onClick: () -> Unit
 ) {
     if (!useMaterial3Visuals) {
@@ -443,7 +444,7 @@ internal fun SettingsPageRow(
     val secondaryText = if (light) Color(0xFF68758A) else colors.onSurfaceVariant
     val source = remember { MutableInteractionSource() }
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = if (valueBelow) 80.dp else 68.dp)
+        modifier = Modifier.fillMaxWidth().heightIn(min = if (valueBelow || description.isNotBlank()) 84.dp else 68.dp)
             .clip(settingsTileShape(source)).background(tile)
             .clickable(interactionSource = source, indication = LocalIndication.current, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -462,6 +463,10 @@ internal fun SettingsPageRow(
         }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = primaryText)
+            if (description.isNotBlank()) Text(
+                description, modifier = Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall,
+                color = secondaryText, maxLines = 2, overflow = TextOverflow.Ellipsis
+            )
             if (valueBelow && !value.isNullOrEmpty()) Text(
                 value, modifier = Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall,
                 color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis

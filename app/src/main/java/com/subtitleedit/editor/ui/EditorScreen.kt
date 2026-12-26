@@ -68,7 +68,7 @@ internal fun EditorScreen(
                     factory = { document },
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     update = {
-                        it.updateListInset(hasMedia)
+                        it.updateListInset(hasMedia, appearance.compactList)
                         it.importantForAccessibility = if (fullscreen) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                             else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                     }

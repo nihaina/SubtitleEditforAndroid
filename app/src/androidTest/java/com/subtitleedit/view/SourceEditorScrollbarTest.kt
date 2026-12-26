@@ -73,6 +73,24 @@ class SourceEditorScrollbarTest {
         }
     }
 
+    @Test fun touchingRightEdgeOutsideThumbDoesNotStartThumbDrag() = onMain {
+        val editor = editor((1..120).joinToString("\n") { "line $it" })
+        editor.showDragThumb()
+        val geometry = DraggableRecyclerView::class.java.getDeclaredMethod("calculateThumbGeometry")
+            .apply { isAccessible = true }.invoke(editor)!!
+        val trackTop = number(geometry, "getTrackTop").toFloat()
+        val thumbTop = number(geometry, "getThumbTop").toFloat()
+        val thumbHeight = number(geometry, "getThumbHeight").toFloat()
+        val outsideY = if (thumbTop > 40f) trackTop + 8f else trackTop + thumbTop + thumbHeight + 8f
+        val now = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, editor.width - 1f, outsideY, 0)
+        try {
+            assertTrue("Content outside the thumb must remain available to the list", !editor.onInterceptTouchEvent(down))
+        } finally {
+            down.recycle()
+        }
+    }
+
     @Test fun heightMappingWeightsWrappedRowsAndReachesTheLastRow() {
         val source = listOf("long wrapped row ".repeat(3_000))
             .plus((1..80).map { "short $it" }).joinToString("\n")

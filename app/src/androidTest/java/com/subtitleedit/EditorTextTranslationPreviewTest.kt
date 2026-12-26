@@ -40,12 +40,12 @@ class EditorTextTranslationPreviewTest {
     @get:Rule val compose = createEmptyComposeRule()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
-    @Test fun translationActionPrecedesTheFileMenuForPlainTextOnly() {
+    @Test fun translationActionFollowsTheEditorMenusForPlainTextOnly() {
         withDocument(".txt", "This is a plain text file.\n") { scenario ->
-            assertToolbarActionPrecedesFileMenu(scenario)
+            assertTranslationFollowsMenus(scenario)
         }
         withDocument(".md", "# An English heading\n\nA short paragraph.\n") { scenario ->
-            assertToolbarActionPrecedesFileMenu(scenario)
+            assertTranslationFollowsMenus(scenario)
         }
         withDocument(".srt", "1\n00:00:00,000 --> 00:00:01,000\nThis is a subtitle.\n") { scenario ->
             assertActionHidden(scenario, SubtitleFormat.SRT)
@@ -174,12 +174,14 @@ class EditorTextTranslationPreviewTest {
         }
     }
 
-    private fun assertToolbarActionPrecedesFileMenu(scenario: ActivityScenario<EditorActivity>) {
+    private fun assertTranslationFollowsMenus(scenario: ActivityScenario<EditorActivity>) {
         await(scenario) { ViewModelProvider(it)[EditorViewModel::class.java].documentLoaded }
         awaitTranslationAction()
         val action = compose.onNodeWithContentDescription(translationLabel()).assertIsDisplayed()
-        val file = compose.onNodeWithContentDescription(context.getString(R.string.menu_file)).assertIsDisplayed()
-        assertTrue(action.fetchSemanticsNode().boundsInRoot.right <= file.fetchSemanticsNode().boundsInRoot.left)
+        val file = compose.onNodeWithText(context.getString(R.string.menu_file)).assertIsDisplayed()
+        val edit = compose.onNodeWithText(context.getString(R.string.menu_edit)).assertIsDisplayed()
+        assertTrue(file.fetchSemanticsNode().boundsInRoot.right <= edit.fetchSemanticsNode().boundsInRoot.left)
+        assertTrue(edit.fetchSemanticsNode().boundsInRoot.right <= action.fetchSemanticsNode().boundsInRoot.left)
     }
 
     private fun assertActionHidden(scenario: ActivityScenario<EditorActivity>, format: SubtitleFormat) {

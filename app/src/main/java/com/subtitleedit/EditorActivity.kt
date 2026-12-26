@@ -13,7 +13,10 @@ import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -404,23 +407,32 @@ class EditorActivity : AppCompatActivity() {
         )
         setContent {
             SubtitleEditComposeTheme {
-                EditorScreen(
-                    model = stateModel,
-                    appearance = appearance,
-                    menu = editorMenu,
-                    search = searchController,
-                    document = documentViews,
-                    surfaces = mediaViews,
-                    playback = playbackController,
-                    waveform = waveformController,
-                    video = videoFullscreenController,
-                    coordinatePicker = coordinatePicker,
-                    actions = mediaActions,
-                    loading = renderer.loading,
-                    navigateUp = {
-                        if (!textTranslationPreview.close()) editorCoordinator.onNavigateUp()
-                    }
-                )
+                val baseDensity = LocalDensity.current
+                CompositionLocalProvider(
+                    LocalDensity provides Density(
+                        baseDensity.density,
+                        baseDensity.fontScale * appearance.interfaceFontSizeSp.toFloat() /
+                            EditorAppearanceSettings.DEFAULT_INTERFACE_FONT_SIZE
+                    )
+                ) {
+                    EditorScreen(
+                        model = stateModel,
+                        appearance = appearance,
+                        menu = editorMenu,
+                        search = searchController,
+                        document = documentViews,
+                        surfaces = mediaViews,
+                        playback = playbackController,
+                        waveform = waveformController,
+                        video = videoFullscreenController,
+                        coordinatePicker = coordinatePicker,
+                        actions = mediaActions,
+                        loading = renderer.loading,
+                        navigateUp = {
+                            if (!textTranslationPreview.close()) editorCoordinator.onNavigateUp()
+                        }
+                    )
+                }
             }
         }
         editorCoordinator.bindNavigation()
@@ -502,6 +514,7 @@ class EditorActivity : AppCompatActivity() {
             EditorMenuController.Action.SAVE -> documents.saveFile()
             EditorMenuController.Action.SAVE_AS -> documents.saveFile(saveAs = true)
             EditorMenuController.Action.ENCODING -> documents.showEncodingDialog()
+            EditorMenuController.Action.EXIT -> editorCoordinator.onNavigateUp()
             EditorMenuController.Action.SOURCE_VIEW -> source.toggleSourceView()
             EditorMenuController.Action.MERGE -> rows.showMergeSubtitlesDialog()
             EditorMenuController.Action.SEARCH -> searchController.show()
@@ -1281,7 +1294,12 @@ class EditorActivity : AppCompatActivity() {
 
     private fun refreshAppearance() {
         appearance = SettingsManager.getInstance(this).editorAppearance
+        subtitleAdapter.compactList = appearance.compactList
         subtitleAdapter.subtitleLines = appearance.subtitleLines
+        subtitleAdapter.listTimeFontSizeSp = appearance.listTimeFontSizeSp
+        subtitleAdapter.listSubtitleFontSizeSp = appearance.listSubtitleFontSizeSp
+        subtitleAdapter.subtitleIndexRight = appearance.subtitleIndexRight
+        if (::documentViews.isInitialized) documentViews.source.setTextSizeSp(appearance.sourceFontSizeSp)
     }
 
     override fun onStart() {

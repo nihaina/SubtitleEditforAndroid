@@ -249,27 +249,91 @@ private fun EditorSettingsDestination(
 @Composable
 private fun EditorAppearancePage(settings: EditorAppearanceSettings, update: (EditorAppearanceSettings) -> Unit) {
     var dialog by rememberSaveable { mutableStateOf<Int?>(null) }
+    val listStyles = listOf(
+        AppOption(false, stringResource(R.string.editor_list_cards)),
+        AppOption(true, stringResource(R.string.editor_list_compact))
+    )
+    val indexPositions = listOf(
+        AppOption(false, stringResource(R.string.editor_index_left)),
+        AppOption(true, stringResource(R.string.editor_index_right))
+    )
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(AppSpacing.Page)) {
-        settingsGroupItems("appearance", 3, true) { index ->
+        item { SectionHeader(stringResource(R.string.editor_appearance_media), Modifier.padding(bottom = AppSpacing.CardGap)) }
+        settingsGroupItems("appearance-media", 2, true) { index ->
             when (index) {
                 0 -> SettingsPageRow(true, stringResource(R.string.editor_video_height),
-                    value = stringResource(R.string.editor_height_value, settings.videoHeightDp)) {
+                    value = stringResource(R.string.editor_height_value, settings.videoHeightDp),
+                    description = stringResource(R.string.editor_video_height_description)) {
                     dialog = R.string.editor_video_height
                 }
                 1 -> SettingsPageRow(true, stringResource(R.string.editor_waveform_height),
-                    value = stringResource(R.string.editor_height_value, settings.waveformHeightDp)) {
+                    value = stringResource(R.string.editor_height_value, settings.waveformHeightDp),
+                    description = stringResource(R.string.editor_waveform_height_description)) {
                     dialog = R.string.editor_waveform_height
                 }
-                2 -> SettingsPageRow(true, stringResource(R.string.editor_subtitle_lines),
-                    value = stringResource(R.string.editor_subtitle_line_count, settings.subtitleLines)) {
+            }
+        }
+        item { SectionHeader(stringResource(R.string.editor_appearance_list),
+            Modifier.padding(top = 20.dp, bottom = AppSpacing.CardGap)) }
+        settingsGroupItems("appearance-list", 3, true) { index ->
+            when (index) {
+                0 -> SettingsPageRow(true, stringResource(R.string.editor_list_style),
+                    value = listStyles.first { it.id == settings.compactList }.label,
+                    description = stringResource(R.string.editor_list_style_description)) {
+                    dialog = R.string.editor_list_style
+                }
+                1 -> SettingsPageRow(true, stringResource(R.string.editor_subtitle_lines),
+                    value = stringResource(R.string.editor_subtitle_line_count, settings.subtitleLines),
+                    description = stringResource(R.string.editor_subtitle_lines_description)) {
                     dialog = R.string.editor_subtitle_lines
+                }
+                2 -> SettingsPageRow(true, stringResource(R.string.editor_index_position),
+                    value = indexPositions.first { it.id == settings.subtitleIndexRight }.label,
+                    description = stringResource(R.string.editor_index_position_description)) {
+                    dialog = R.string.editor_index_position
+                }
+            }
+        }
+        item { SectionHeader(stringResource(R.string.editor_appearance_fonts),
+            Modifier.padding(top = 20.dp, bottom = AppSpacing.CardGap)) }
+        settingsGroupItems("appearance-fonts", 4, true) { index ->
+            when (index) {
+                0 -> SettingsPageRow(true, stringResource(R.string.editor_interface_font_size),
+                    value = stringResource(R.string.editor_font_size_value, settings.interfaceFontSizeSp),
+                    description = stringResource(R.string.editor_interface_font_size_description)) {
+                    dialog = R.string.editor_interface_font_size
+                }
+                1 -> SettingsPageRow(true, stringResource(R.string.editor_source_font_size),
+                    value = stringResource(R.string.editor_font_size_value, settings.sourceFontSizeSp),
+                    description = stringResource(R.string.editor_source_font_size_description)) {
+                    dialog = R.string.editor_source_font_size
+                }
+                2 -> SettingsPageRow(true, stringResource(R.string.editor_list_time_font_size),
+                    value = stringResource(R.string.editor_font_size_value, settings.listTimeFontSizeSp),
+                    description = stringResource(R.string.editor_list_time_font_size_description)) {
+                    dialog = R.string.editor_list_time_font_size
+                }
+                3 -> SettingsPageRow(true, stringResource(R.string.editor_list_subtitle_font_size),
+                    value = stringResource(R.string.editor_font_size_value, settings.listSubtitleFontSizeSp),
+                    description = stringResource(R.string.editor_list_subtitle_font_size_description)) {
+                    dialog = R.string.editor_list_subtitle_font_size
                 }
             }
         }
     }
     val field = dialog ?: return
     val close = { dialog = null }
-    if (field == R.string.editor_subtitle_lines) {
+    if (field == R.string.editor_list_style) {
+        ChoiceDialog(stringResource(field), listStyles, settings.compactList, true, close) {
+            update(settings.copy(compactList = it))
+            close()
+        }
+    } else if (field == R.string.editor_index_position) {
+        ChoiceDialog(stringResource(field), indexPositions, settings.subtitleIndexRight, true, close) {
+            update(settings.copy(subtitleIndexRight = it))
+            close()
+        }
+    } else if (field == R.string.editor_subtitle_lines) {
         val choices = EditorAppearanceSettings.LINE_COUNTS.map {
             AppOption(it, stringResource(R.string.editor_subtitle_line_count, it))
         }
@@ -278,9 +342,23 @@ private fun EditorAppearancePage(settings: EditorAppearanceSettings, update: (Ed
             close()
         }
     } else {
-        val video = field == R.string.editor_video_height
-        EditorNumberDialog(field, if (video) settings.videoHeightDp else settings.waveformHeightDp, close) {
-            update(if (video) settings.copy(videoHeightDp = it) else settings.copy(waveformHeightDp = it))
+        val initial = when (field) {
+            R.string.editor_video_height -> settings.videoHeightDp
+            R.string.editor_waveform_height -> settings.waveformHeightDp
+            R.string.editor_interface_font_size -> settings.interfaceFontSizeSp
+            R.string.editor_list_time_font_size -> settings.listTimeFontSizeSp
+            R.string.editor_list_subtitle_font_size -> settings.listSubtitleFontSizeSp
+            else -> settings.sourceFontSizeSp
+        }
+        EditorNumberDialog(field, initial, close) {
+            update(when (field) {
+                R.string.editor_video_height -> settings.copy(videoHeightDp = it)
+                R.string.editor_waveform_height -> settings.copy(waveformHeightDp = it)
+                R.string.editor_interface_font_size -> settings.copy(interfaceFontSizeSp = it)
+                R.string.editor_list_time_font_size -> settings.copy(listTimeFontSizeSp = it)
+                R.string.editor_list_subtitle_font_size -> settings.copy(listSubtitleFontSizeSp = it)
+                else -> settings.copy(sourceFontSizeSp = it)
+            })
             close()
         }
     }
@@ -291,9 +369,17 @@ internal fun EditorNumberDialog(field: Int, initial: Int, onDismiss: () -> Unit,
     var text by rememberSaveable(field) { mutableStateOf(initial.toString()) }
     val allowZero = field == R.string.editor_backup_retention
     val font = field == R.string.waveform_font_size
+    val appearanceFont = field == R.string.editor_interface_font_size ||
+        field == R.string.editor_list_time_font_size ||
+        field == R.string.editor_list_subtitle_font_size ||
+        field == R.string.editor_source_font_size
     val range = when {
         field == R.string.editor_video_height -> EditorAppearanceSettings.VIDEO_HEIGHTS
         field == R.string.editor_waveform_height -> EditorAppearanceSettings.WAVEFORM_HEIGHTS
+        field == R.string.editor_interface_font_size -> EditorAppearanceSettings.INTERFACE_FONT_SIZES
+        field == R.string.editor_list_time_font_size -> EditorAppearanceSettings.LIST_TIME_FONT_SIZES
+        field == R.string.editor_list_subtitle_font_size -> EditorAppearanceSettings.LIST_SUBTITLE_FONT_SIZES
+        field == R.string.editor_source_font_size -> EditorAppearanceSettings.SOURCE_FONT_SIZES
         font -> WaveformSettings.FONT_SIZES
         allowZero -> 0..Int.MAX_VALUE
         else -> 1..Int.MAX_VALUE
@@ -318,6 +404,8 @@ internal fun EditorNumberDialog(field: Int, initial: Int, onDismiss: () -> Unit,
                         val hint = stringResource(R.string.editor_height_hint, range.first, range.last, default)
                         Text(if (waveform) hint + "\n" + stringResource(R.string.editor_waveform_height_hint) else hint)
                     } else if (font) Text(stringResource(R.string.waveform_font_hint, range.first, range.last))
+                    else if (appearanceFont) Text(stringResource(R.string.editor_font_size_hint,
+                        range.first, range.last))
                     else if (number == null) Text(stringResource(if (allowZero) R.string.editor_nonnegative_number
                         else R.string.editor_positive_number))
                     else if (allowZero) Text(stringResource(R.string.editor_backup_retention_hint))

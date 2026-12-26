@@ -297,6 +297,11 @@ class SourceEditorView @JvmOverloads constructor(
         onEditorSelectionChanged = ::onEditorSelectionChanged
     )
 
+    fun setTextSizeSp(size: Int) {
+        lineAdapter.setTextSizeSp(size)
+        scrollHeights.invalidate()
+    }
+
     private val scrollHeights = SourceScrollHeightIndex(this, lines)
 
     protected override fun onScrollThumbDragStateChanged(dragging: Boolean) {

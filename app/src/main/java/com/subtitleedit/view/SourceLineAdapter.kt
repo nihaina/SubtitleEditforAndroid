@@ -5,6 +5,7 @@ import android.text.Editable
 import android.text.TextPaint
 import android.text.TextWatcher
 import android.text.style.BackgroundColorSpan
+import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -50,6 +51,7 @@ internal class SourceLineAdapter(
     private var gutterNumberPaint: TextPaint? = null
     private var gutterHorizontalPaddingPx = 0
     private var gutterWidthPx = 0
+    private var textSizeSp = 14
 
     init {
         setHasStableIds(true)
@@ -86,6 +88,7 @@ internal class SourceLineAdapter(
             holder.bindHighlights(highlightsForLine(position))
         }
         if (payloads.contains(PAYLOAD_ENABLED)) holder.bindEnabled(editorEnabled)
+        if (payloads.contains(PAYLOAD_TEXT_SIZE)) holder.bindTextSize(textSizeSp)
         if (payloads.contains(PAYLOAD_TEXT)) {
             holder.bind(lines[position], position, editorEnabled, highlightsForLine(position))
         }
@@ -96,6 +99,16 @@ internal class SourceLineAdapter(
         if (editorEnabled == enabled) return
         editorEnabled = enabled
         notifyItemRangeChanged(0, itemCount, PAYLOAD_ENABLED)
+    }
+
+    fun setTextSizeSp(value: Int) {
+        if (value == textSizeSp) return
+        textSizeSp = value
+        gutterNumberPaint?.textSize = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP, value.toFloat(), context.resources.displayMetrics
+        )
+        setLineCount(lines.size)
+        notifyItemRangeChanged(0, itemCount, PAYLOAD_TEXT_SIZE)
     }
 
     fun refreshHighlights() {
@@ -301,6 +314,7 @@ internal class SourceLineAdapter(
             bindGutterWidth(gutterWidthPx)
             bindIndex(position)
             bindEnabled(enabled)
+            bindTextSize(textSizeSp)
             binding = true
             try {
                 if (editor.text?.toString() != line.text) {
@@ -336,6 +350,11 @@ internal class SourceLineAdapter(
 
         fun bindEnabled(enabled: Boolean) {
             editor.isEnabled = enabled
+        }
+
+        fun bindTextSize(sizeSp: Int) {
+            editor.setSourceTextSizeSp(sizeSp)
+            lineNumber.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp.toFloat())
         }
 
         fun bindHighlights(highlights: List<SourceLineHighlight>) {
@@ -399,6 +418,7 @@ internal class SourceLineAdapter(
         const val PAYLOAD_ENABLED = "source_enabled"
         const val PAYLOAD_FOCUS = "source_focus"
         const val PAYLOAD_GUTTER = "source_gutter"
+        const val PAYLOAD_TEXT_SIZE = "source_text_size"
     }
 
     private fun computeGutterWidth(lineCount: Int): Int {

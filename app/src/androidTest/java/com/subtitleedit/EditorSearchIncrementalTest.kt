@@ -3,6 +3,7 @@ package com.subtitleedit
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
 import android.view.MotionEvent
+import android.view.View
 import androidx.lifecycle.ViewModelProvider
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -257,6 +258,56 @@ class EditorSearchIncrementalTest {
         h.controller.onDocumentChanged(listOf(0))
         assertEquals(0, h.input.reads)
         assertTrue(h.engine.results.isEmpty())
+    }
+
+    @Test fun compactRowsFitNarrowScreensAndRetainHighlightsAfterSelection() = withActivity { activity ->
+        val h = Harness(activity, listOf(
+            SubtitleEntry(100_031, 1000, 3000, "needle\n2\n3\n4\n5\n6"),
+            SubtitleEntry(100_032, 2000, 4000, "next")
+        ))
+        val adapter = h.adapter
+        adapter.compactList = true
+        adapter.subtitleLines = 5
+        adapter.setHasPlayableMedia(true)
+        val holder = adapter.onCreateViewHolder(h.document.list, adapter.getItemViewType(0))
+        adapter.onBindViewHolder(holder, 0)
+        val item = holder.itemView
+        val width = (296 * activity.resources.displayMetrics.density).toInt()
+        item.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        item.layout(0, 0, width, item.measuredHeight)
+        for (id in listOf(R.id.tvIndex, R.id.tvStartTime, R.id.tvEndTime)) {
+            val label = item.findViewById<TextView>(id)
+            assertEquals(label.length(), label.layout.getLineEnd(0))
+            assertTrue(label.paint.measureText(label.text.toString()) <= label.width - label.paddingStart - label.paddingEnd)
+        }
+        val body = item.findViewById<TextView>(R.id.tvSubtitleText)
+        assertEquals(5, body.lineCount)
+        assertEquals(activity.getColor(R.color.error), item.findViewById<TextView>(R.id.tvEndTime).currentTextColor)
+        fun checkBackground(payload: String, color: Int) {
+            adapter.onBindViewHolder(holder, 0, mutableListOf(payload))
+            val expected = if (color == R.color.surface_container_highest) activity.getColor(color)
+                else androidx.core.graphics.ColorUtils.blendARGB(activity.getColor(color), activity.getColor(R.color.on_surface), 0.14f)
+            assertTrue(item.isSelected)
+            assertEquals(expected, (item.background as android.graphics.drawable.ColorDrawable).color)
+        }
+        adapter.toggleSelection(0)
+        checkBackground(SubtitleAdapter.PAYLOAD_SELECTION, R.color.surface_container_highest)
+        adapter.highlightCurrentPlaying(0)
+        checkBackground(SubtitleAdapter.PAYLOAD_PLAYING, R.color.playing_highlight)
+        adapter.highlightSearchResult(0, "needle")
+        checkBackground(SubtitleAdapter.PAYLOAD_SEARCH_HIGHLIGHT, R.color.primary_container)
+        assertTrue(body.text is Spanned)
+        adapter.clearSearchHighlight()
+        checkBackground(SubtitleAdapter.PAYLOAD_SEARCH_HIGHLIGHT, R.color.playing_highlight)
+        adapter.clearPlayingHighlight()
+        checkBackground(SubtitleAdapter.PAYLOAD_PLAYING, R.color.surface_container_highest)
+        adapter.setHasPlayableMedia(false)
+        adapter.onBindViewHolder(holder, 1)
+        assertFalse(item.isSelected)
+        assertEquals(View.GONE, item.findViewById<View>(R.id.btnJumpToTime).visibility)
+        assertEquals(View.GONE, item.findViewById<View>(R.id.btnSetTime).visibility)
+        assertEquals(View.VISIBLE, item.findViewById<View>(R.id.tvIndex).visibility)
     }
 
     @Test fun highlightChangesTouchOnlyOldAndNewRowsAndKeepPlaybackAndTextSpansCorrect() = withActivity { activity ->

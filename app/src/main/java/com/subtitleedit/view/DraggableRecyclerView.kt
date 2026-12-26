@@ -3,9 +3,11 @@ package com.subtitleedit.view
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.MotionEvent
+import android.view.View
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.subtitleedit.ui.components.AppScrollbarStyle
@@ -28,6 +30,8 @@ open class DraggableRecyclerView @JvmOverloads constructor(
     private val thumbWidthPx     = AppScrollbarStyle.ThumbWidth * density
     private val thumbMarginPx    = AppScrollbarStyle.EdgeMargin * density
     private val touchZonePx      = AppScrollbarStyle.TouchWidth * density
+    internal var thumbTouchExclusionId = View.NO_ID
+    private val exclusionBounds = Rect()
     private val thumbMinHeightPx = AppScrollbarStyle.MinThumbHeight * density
 
     /** Use a stable drag handle when visible-row counts cannot describe the content height. */
@@ -119,7 +123,7 @@ open class DraggableRecyclerView @JvmOverloads constructor(
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN &&
-            isInThumbTouchZone(ev.x) && canDragThumb()) {
+            isInThumbTouchZone(ev.x, ev.y) && canDragThumb()) {
             stopScroll()   // RecyclerView 公开方法，直接调用
             return true
         }
@@ -130,7 +134,7 @@ open class DraggableRecyclerView @JvmOverloads constructor(
         when (ev.actionMasked) {
 
             MotionEvent.ACTION_DOWN -> {
-                if (isInThumbTouchZone(ev.x) && canDragThumb()) {
+                if (isInThumbTouchZone(ev.x, ev.y) && canDragThumb()) {
                     stopScroll()
                     // Treat every DOWN as a fresh drag transaction. In particular, discard a
                     // coalesced MOVE target left by an interrupted gesture before the new finger
@@ -292,8 +296,20 @@ open class DraggableRecyclerView @JvmOverloads constructor(
     // 辅助计算
     // ──────────────────────────────────────────────
 
-    private fun isInThumbTouchZone(x: Float) =
-        x >= width - touchZonePx
+    private fun isInThumbTouchZone(x: Float, y: Float): Boolean {
+        if (x < width - touchZonePx) return false
+        val geometry = calculateThumbGeometry()
+        if (!geometry.hasScrollRange()) return false
+        val thumbTop = geometry.trackTop + geometry.thumbTop
+        if (y < thumbTop || y > thumbTop + geometry.thumbHeight) return false
+        // An edge button owns its taps except directly on the visible scroll thumb.
+        if (thumbTouchExclusionId == View.NO_ID || (thumbAlpha > 0 && thumbRect.contains(x, y))) return true
+        val button = findChildViewUnder(x, y)?.findViewById<View>(thumbTouchExclusionId) ?: return true
+        if (button.visibility != View.VISIBLE) return true
+        button.getDrawingRect(exclusionBounds)
+        offsetDescendantRectToMyCoords(button, exclusionBounds)
+        return !exclusionBounds.contains(x.toInt(), y.toInt())
+    }
 
     private fun canDragThumb(): Boolean =
         calculateThumbGeometry().hasScrollRange()

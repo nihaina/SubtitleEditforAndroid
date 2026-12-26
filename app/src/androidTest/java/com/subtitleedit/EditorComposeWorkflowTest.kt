@@ -90,7 +90,7 @@ class EditorComposeWorkflowTest {
     private fun input(index: Int, value: String) =
         compose.onAllNodes(hasSetTextAction())[index].performTextReplacement(value)
     private fun fileMenu(item: Int) {
-        compose.onNodeWithContentDescription(context.getString(R.string.menu_file)).performClick()
+        compose.onNodeWithText(context.getString(R.string.menu_file)).performClick()
         click(context.getString(item))
     }
 
@@ -128,11 +128,14 @@ class EditorComposeWorkflowTest {
                 }
                 val title = compose.onNodeWithText(file.name).assertIsDisplayed().fetchSemanticsNode().boundsInWindow
                 val info = compose.onNodeWithText("格式：SRT | 条目数：3").assertIsDisplayed().fetchSemanticsNode().boundsInWindow
-                val back = compose.onNodeWithContentDescription("返回").fetchSemanticsNode().boundsInWindow
+                compose.onNodeWithContentDescription("返回").assertDoesNotExist()
+                val fileButton = compose.onNodeWithText(context.getString(R.string.menu_file))
+                    .assertIsDisplayed().fetchSemanticsNode().boundsInWindow
                 val edit = compose.onNodeWithText(context.getString(R.string.menu_edit)).fetchSemanticsNode().boundsInWindow
                 assertTrue(title.right < info.left)
                 assertEquals(title.center.y, info.center.y, 1f)
-                assertTrue(title.bottom <= back.top && info.bottom <= edit.top)
+                assertTrue(title.bottom <= fileButton.top && info.bottom <= edit.top)
+                assertTrue(fileButton.right <= edit.left && edit.right < info.left)
                 scenario.onActivity { activity ->
                     val listTop = IntArray(2).also { list(activity).getLocationInWindow(it) }[1]
                     val metrics = activity.resources.displayMetrics
@@ -162,6 +165,32 @@ class EditorComposeWorkflowTest {
         } finally {
             file.delete()
         }
+    }
+
+    @Test fun fileExitFollowsEncodingAndConfirmsUnsavedChanges() = editor { scenario ->
+        scenario.onActivity {
+            val entry = model(it).subtitleEntries.first()
+            assertTrue(it.edits.commitSingleEdit(EditorEntryEdit.Text(entry.stableId, "changed")))
+        }
+        compose.onNodeWithText(context.getString(R.string.menu_file)).performClick()
+        val encoding = compose.onNodeWithText(context.getString(R.string.menu_encoding)).assertIsDisplayed()
+        val exit = compose.onNodeWithText(context.getString(R.string.menu_exit)).assertIsDisplayed()
+        assertTrue(encoding.fetchSemanticsNode().boundsInRoot.bottom <= exit.fetchSemanticsNode().boundsInRoot.top)
+        exit.performClick()
+        compose.onNodeWithText("是否保存更改？").assertIsDisplayed()
+        click(context.getString(R.string.cancel))
+        scenario.onActivity {
+            assertFalse(it.isFinishing)
+            assertEquals("changed", model(it).subtitleEntries.first().text)
+        }
+        fileMenu(R.string.menu_exit)
+        click("不保存")
+        compose.waitUntil(5000) { scenario.state == androidx.lifecycle.Lifecycle.State.DESTROYED }
+    }
+
+    @Test fun fileExitClosesAnUnmodifiedEditor() = editor { scenario ->
+        fileMenu(R.string.menu_exit)
+        compose.waitUntil(5000) { scenario.state == androidx.lifecycle.Lifecycle.State.DESTROYED }
     }
 
     @Test fun longFileNamePausesAtBothEndsAndScrollsIntoTheNextCopy() {

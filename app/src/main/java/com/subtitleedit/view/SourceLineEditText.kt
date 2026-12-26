@@ -48,6 +48,17 @@ internal class SourceLineEditText @JvmOverloads constructor(
         isLongClickable = false
     }
 
+    internal fun setSourceTextSizeSp(size: Int) {
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, size.toFloat())
+        wrapMarkerPaint.textSize = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP, size.toFloat(), resources.displayMetrics
+        )
+        wrapContinuationMarginPx =
+            (wrapMarkerPaint.measureText(leftWrapMarker) + resources.displayMetrics.density * 4f)
+                .roundToInt()
+        invalidate()
+    }
+
     /**
      * SourceEditorView owns long-press selection. Returning true here prevents TextView's
      * Editor from starting its native selection ActionMode/handle drag underneath the document
@@ -65,7 +76,7 @@ internal class SourceLineEditText @JvmOverloads constructor(
     }
     private val leftWrapMarker = "↳"
     private val rightWrapMarker = "↲"
-    internal val wrapContinuationMarginPx =
+    internal var wrapContinuationMarginPx =
         (wrapMarkerPaint.measureText(leftWrapMarker) + resources.displayMetrics.density * 4f)
             .roundToInt()
     private val backgroundHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG)

@@ -21,7 +21,7 @@ internal data class EditorMenuState(
 
 internal class EditorMenuController(private val onAction: (Action) -> Unit) {
     enum class Action {
-        UNDO, REDO, NEW, OPEN, SAVE, SAVE_AS, ENCODING, SOURCE_VIEW, TEXT_TRANSLATION,
+        UNDO, REDO, NEW, OPEN, SAVE, SAVE_AS, ENCODING, EXIT, SOURCE_VIEW, TEXT_TRANSLATION,
         MERGE, SEARCH, SELECT_ALL, SELECT_RANGE, SAVE_DRAFT, DRAFTS
     }
 

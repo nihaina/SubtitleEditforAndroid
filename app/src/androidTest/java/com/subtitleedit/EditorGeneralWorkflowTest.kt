@@ -2,7 +2,6 @@ package com.subtitleedit
 
 import android.content.Context
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.Lifecycle
@@ -32,7 +31,7 @@ class EditorGeneralWorkflowTest {
     @Test fun newAndInsertedDurationsAreIndependentAndDeleteCanSkipConfirmation() {
         settings.editorGeneral = EditorGeneralSettings(newDurationMs = 4200, insertDurationMs = 1250, confirmDelete = false)
         ActivityScenario.launch(EditorActivity::class.java).use { scenario ->
-            compose.onNodeWithContentDescription(context.getString(R.string.menu_file)).performClick()
+            compose.onNodeWithText(context.getString(R.string.menu_file)).performClick()
             compose.onNodeWithText(context.getString(R.string.menu_new)).performClick()
             scenario.onActivity {
                 val model = ViewModelProvider(it)[EditorViewModel::class.java]

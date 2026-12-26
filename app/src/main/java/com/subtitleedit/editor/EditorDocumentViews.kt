@@ -36,10 +36,14 @@ internal class EditorDocumentViews(context: Context) : FrameLayout(context) {
         addView(sourceContainer)
     }
 
-    fun updateListInset(hasMedia: Boolean) {
+    fun updateListInset(hasMedia: Boolean, compact: Boolean) {
         // The media panel already leaves space before the first subtitle.
         val top = if (hasMedia) 0 else listInset
-        if (list.paddingTop != top) list.updatePadding(top = top)
+        val side = if (compact) 0 else listInset
+        if (list.paddingTop != top || list.paddingLeft != side || list.paddingRight != side) {
+            list.updatePadding(left = side, top = top, right = side)
+        }
+        list.thumbTouchExclusionId = if (compact && hasMedia) R.id.btnSetTime else View.NO_ID
     }
 
     fun showSource(visible: Boolean) {

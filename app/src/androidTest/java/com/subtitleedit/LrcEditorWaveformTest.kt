@@ -2,7 +2,6 @@ package com.subtitleedit
 
 import android.content.Context
 import android.content.Intent
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -62,7 +61,7 @@ class LrcEditorWaveformTest {
                 it.source.toggleSourceView()
             }
             awaitEditor(scenario) { !ViewModelProvider(it)[EditorViewModel::class.java].isSourceViewMode }
-            compose.onNodeWithContentDescription(context.getString(R.string.menu_file)).performClick()
+            compose.onNodeWithText(context.getString(R.string.menu_file)).performClick()
             compose.onNodeWithText(context.getString(R.string.menu_save)).performClick()
             compose.waitUntil(10_000L) { marker.trim() !in lyrics.readText() && "[00:02.00]" !in lyrics.readText() }
             scenario.onActivity { it.finish() }

@@ -75,7 +75,7 @@ open class DraggableScrollView @JvmOverloads constructor(
     // ──────────────────────────────────────────────
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN && isInThumbTouchZone(ev.x)) {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN && isInThumbTouchZone(ev.x, ev.y)) {
             // ① 立即终止惯性 —— 必须在 intercept 阶段就做，否则 fling 继续跑
             stopFling()
             // ② 声明自己处理，后续事件直接进 onTouchEvent
@@ -88,7 +88,7 @@ open class DraggableScrollView @JvmOverloads constructor(
         when (ev.actionMasked) {
 
             MotionEvent.ACTION_DOWN -> {
-                if (isInThumbTouchZone(ev.x)) {
+                if (isInThumbTouchZone(ev.x, ev.y)) {
                     stopFling()
                     isDraggingThumb = true
                     dragOffsetY = ev.y - computeThumbTop()
@@ -184,8 +184,16 @@ open class DraggableScrollView @JvmOverloads constructor(
     // ──────────────────────────────────────────────
 
     /** 触摸点是否在右侧触摸区 */
-    private fun isInThumbTouchZone(x: Float) =
-        x >= width - paddingRight - touchZonePx
+    private fun isInThumbTouchZone(x: Float, y: Float): Boolean {
+        if (x < width - paddingRight - touchZonePx) return false
+        val scrollRange = computeVerticalScrollRange().toFloat()
+        val scrollExtent = computeVerticalScrollExtent().toFloat()
+        if (scrollRange <= scrollExtent) return false
+        val trackHeight = (height - paddingTop - paddingBottom).toFloat()
+        val thumbHeight = computeThumbHeight()
+        val thumbTop = computeThumbTop()
+        return y >= paddingTop + thumbTop && y <= paddingTop + thumbTop + thumbHeight
+    }
 
     /**
      * thumb 顶部在视口内的 Y 偏移（相对于 paddingTop，不含 scrollY）。

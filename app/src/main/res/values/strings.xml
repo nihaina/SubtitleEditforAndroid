@@ -203,6 +203,7 @@
     <string name="menu_file">文件</string>
     <string name="menu_edit">编辑</string>
     <string name="menu_encoding">编码</string>
+    <string name="menu_exit">退出</string>
     <string name="menu_new">新建</string>
     <string name="menu_open">打开</string>
     <string name="menu_save">保存</string>
@@ -806,7 +807,6 @@
     <string name="dialog_create_archive_text_06">压缩成功后删除源文件</string>
     <string name="item_log_section_text_01" translatable="false">▶</string>
     <string name="item_subtitle_text_01" translatable="false">→</string>
-    <string name="item_subtitle_contentdescription_01" translatable="false">selected</string>
     <string name="item_subtitle_contentdescription_02">跳转到字幕时间</string>
     <string name="item_subtitle_contentdescription_03">设置字幕时间</string>
     <string name="item_translation_preview_contentdescription_01">应用此行翻译</string>

@@ -66,7 +66,12 @@ class SettingsModulesTest {
 
     @Test fun editorAppearanceDefaultsAndBackupValidation() {
         assertEquals(EditorAppearanceSettings(180, 185, 2), editor.appearance)
-        val configured = EditorAppearanceSettings(215, 144, 5)
+        assertFalse(editor.appearance.compactList)
+        val configured = EditorAppearanceSettings(
+            215, 144, 5, compactList = true,
+            interfaceFontSizeSp = 16, listTimeFontSizeSp = 11,
+            listSubtitleFontSizeSp = 18, sourceFontSizeSp = 17, subtitleIndexRight = true
+        )
         editor.appearance = configured
         val backup = snapshots.exportSettingsSnapshot().filterKeys { it.startsWith("editor_") }
         snapshots.resetToDefaults()
