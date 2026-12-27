@@ -310,6 +310,63 @@ class EditorSearchIncrementalTest {
         assertEquals(View.VISIBLE, item.findViewById<View>(R.id.tvIndex).visibility)
     }
 
+    @Test fun waveformSelectedRowsUseSelectedInfoWithoutListSelection() = withActivity { activity ->
+        val h = Harness(activity, listOf(SubtitleEntry(1, 1000, 3000, "waveform row")))
+        val adapter = h.adapter
+        adapter.compactList = true
+        adapter.setHasPlayableMedia(true)
+        adapter.selectedShowTimestamps = false
+        adapter.selectedShowIndex = false
+        adapter.selectedWaveformPositions = setOf(0)
+        val holder = adapter.onCreateViewHolder(h.document.list, adapter.getItemViewType(0))
+        adapter.onBindViewHolder(holder, 0)
+        val item = holder.itemView
+        assertFalse(item.isSelected)
+        assertEquals(View.GONE, item.findViewById<View>(R.id.tvStartTime).visibility)
+        assertEquals(View.GONE, item.findViewById<View>(R.id.tvIndex).visibility)
+        assertEquals(View.VISIBLE, item.findViewById<View>(R.id.tvSubtitleText).visibility)
+        assertTrue(item.findViewById<View>(R.id.tvSubtitleText).parent === item.findViewById<View>(R.id.subtitleTimeRow))
+    }
+
+    @Test fun cardRowsKeepTextImmediatelyBelowTimestampRowAndActionsAtTop() = withActivity { activity ->
+        val h = Harness(activity, listOf(SubtitleEntry(1, 1000, 3000, "card row")))
+        val adapter = h.adapter
+        adapter.setHasPlayableMedia(true)
+        adapter.actionButtonsHorizontal = false
+        val holder = adapter.onCreateViewHolder(h.document.list, adapter.getItemViewType(0))
+        adapter.onBindViewHolder(holder, 0)
+        val item = holder.itemView
+        val width = (360 * activity.resources.displayMetrics.density).toInt()
+        item.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        item.layout(0, 0, width, item.measuredHeight)
+        val time = item.findViewById<View>(R.id.subtitleTimeRow)
+        val text = item.findViewById<View>(R.id.tvSubtitleText)
+        val actions = item.findViewById<View>(R.id.subtitleActions)
+        fun bounds(view: View): android.graphics.Rect = android.graphics.Rect().also {
+            view.getDrawingRect(it)
+            (item as android.view.ViewGroup).offsetDescendantRectToMyCoords(view, it)
+        }
+        val timeBounds = bounds(time)
+        val textBounds = bounds(text)
+        val actionBounds = bounds(actions)
+        assertEquals(timeBounds.bottom + (4 * activity.resources.displayMetrics.density).toInt(), textBounds.top)
+        val contentCenter = (timeBounds.top + textBounds.bottom) / 2f
+        val actionCenter = (actionBounds.top + actionBounds.bottom) / 2f
+        assertEquals(item.height / 2f, contentCenter, 1f)
+        assertEquals(contentCenter, actionCenter, 1f)
+
+        adapter.actionButtonsHorizontal = true
+        adapter.onBindViewHolder(holder, 0)
+        item.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        item.layout(0, 0, width, item.measuredHeight)
+        val horizontalTimeBounds = bounds(time)
+        val horizontalActionBounds = bounds(actions)
+        assertEquals(horizontalTimeBounds.top, horizontalActionBounds.top)
+        assertTrue(item.findViewById<View>(R.id.btnSetTime).left > item.findViewById<View>(R.id.btnJumpToTime).left)
+    }
+
     @Test fun highlightChangesTouchOnlyOldAndNewRowsAndKeepPlaybackAndTextSpansCorrect() = withActivity { activity ->
         val h = Harness(activity, listOf(SubtitleEntry(text = "needle zero"), SubtitleEntry(text = "needle one")))
         val adapter = h.adapter

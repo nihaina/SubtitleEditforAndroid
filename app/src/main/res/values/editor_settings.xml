@@ -14,7 +14,9 @@
     <string name="editor_appearance_fonts">字体大小</string>
     <string name="editor_appearance_list_info">列表视图信息显示</string>
     <string name="editor_appearance_selected_info">选中字幕信息显示</string>
-    <string name="editor_appearance_actions">时间按钮布局</string>
+    <string name="editor_appearance_actions">控件排列方向</string>
+    <string name="editor_list_info_dialog_description">点击后设置列表中显示的时间戳、序号和时间按钮。</string>
+    <string name="editor_selected_info_dialog_description">点击后设置选中字幕覆盖显示的时间戳、序号和时间按钮。</string>
     <string name="editor_list_style">列表显示样式</string>
     <string name="editor_list_cards">原版卡片</string>
     <string name="editor_list_compact">紧凑列表</string>
@@ -41,7 +43,7 @@
     <string name="editor_show_set_time">字幕开始时间设置按钮</string>
     <string name="editor_show_set_time_description">显示将字幕开始时间设为当前播放位置的按钮。</string>
     <string name="editor_selected_info_description">仅影响当前选中的字幕，并优先于列表视图信息显示设置。</string>
-    <string name="editor_action_direction">进度按钮排列方向</string>
+    <string name="editor_action_direction">控件排列方向</string>
     <string name="editor_action_vertical">纵向</string>
     <string name="editor_action_horizontal">横向</string>
     <string name="editor_action_direction_description">统一普通卡片和紧凑列表中两个时间按钮的排列方向。</string>

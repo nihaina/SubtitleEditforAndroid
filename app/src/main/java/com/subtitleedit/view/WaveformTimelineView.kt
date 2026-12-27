@@ -441,6 +441,7 @@ class WaveformTimelineView @JvmOverloads constructor(
         spectrogramRequested.clear()
         spectrogramRetryAfterMs = LongArray(0)
         totalChunks = 0
+        selectedIndices = emptySet()
         isInitialized = false
     }
 
@@ -1649,6 +1650,7 @@ class WaveformTimelineView @JvmOverloads constructor(
         browsingAway = false
         this.durationMs = durationMs
         this.subtitles = subtitles.toMutableList()
+        selectedIndices = emptySet()
         this.limitedPlaybackIndex = null
         onLimitedPlaybackRangeChange?.invoke(null)
         this.totalChunks = ((durationMs + CHUNK_DURATION_MS - 1) / CHUNK_DURATION_MS).toInt()
@@ -1755,6 +1757,8 @@ class WaveformTimelineView @JvmOverloads constructor(
     fun setSelectedIndices(indices: Set<Int>) {
         selectedIndices = indices; invalidate()
     }
+
+    fun getSelectedIndices(): Set<Int> = selectedIndices
 
     fun setSubtitles(list: List<SubtitleEntry>) {
         finishSubtitleDrag()

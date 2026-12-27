@@ -669,6 +669,7 @@ class EditorActivity : AppCompatActivity() {
             currentPlaybackPositionMs = { playbackController.currentPositionMs },
             onSubtitleDrag = ::handleWaveformDrag,
             onSelectedIndexChanged = { index -> source.scrollToWaveformEntry(index) },
+            onSelectedIndicesChanged = { indices -> subtitleAdapter.selectedWaveformPositions = indices },
             onTimestampInserted = { start, end -> rows.insertSubtitleFromTimestamp(start, end) },
             onCollapsed = {
                 videoFullscreenController.resetMixedDisplay()

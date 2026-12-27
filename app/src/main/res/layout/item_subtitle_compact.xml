@@ -29,6 +29,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginStart="36dp"
+        android:layout_marginEnd="0dp"
         android:orientation="vertical"
         android:paddingBottom="4dp">
 
@@ -59,26 +60,6 @@
                 style="@style/EditorCompactTime"
                 tools:text="00:00:03.840" />
 
-            <LinearLayout
-                android:id="@+id/subtitleActions"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="12dp"
-                android:orientation="vertical">
-                <ImageButton
-                    android:id="@+id/btnJumpToTime"
-                    style="@style/EditorCompactAction"
-                    android:visibility="visible"
-                    android:contentDescription="@string/item_subtitle_contentdescription_02"
-                    android:src="@android:drawable/ic_media_play" />
-
-                <ImageButton
-                    android:id="@+id/btnSetTime"
-                    style="@style/EditorCompactAction"
-                    android:visibility="visible"
-                    android:contentDescription="@string/item_subtitle_contentdescription_03"
-                    android:src="@android:drawable/ic_menu_edit" />
-            </LinearLayout>
         </LinearLayout>
 
         <TextView
@@ -108,6 +89,28 @@
             android:textColor="@color/on_surface"
             android:textSize="14sp"
             tools:text="我们再往前走一点。" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/subtitleActions"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="end|top"
+        android:layout_marginEnd="12dp"
+        android:orientation="vertical">
+        <ImageButton
+            android:id="@+id/btnJumpToTime"
+            style="@style/EditorCompactAction"
+            android:visibility="visible"
+            android:contentDescription="@string/item_subtitle_contentdescription_02"
+            android:src="@android:drawable/ic_media_play" />
+
+        <ImageButton
+            android:id="@+id/btnSetTime"
+            style="@style/EditorCompactAction"
+            android:visibility="visible"
+            android:contentDescription="@string/item_subtitle_contentdescription_03"
+            android:src="@android:drawable/ic_menu_edit" />
     </LinearLayout>
 
     <View

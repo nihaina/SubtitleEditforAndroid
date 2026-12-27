@@ -36,6 +36,7 @@ internal class EditorWaveformController(
     private val currentPlaybackPositionMs: () -> Long,
     private val onSubtitleDrag: (EditorWaveformDragEvent) -> Boolean,
     private val onSelectedIndexChanged: (Int) -> Unit,
+    private val onSelectedIndicesChanged: (Set<Int>) -> Unit = {},
     private val onTimestampInserted: (Long, Long) -> Unit,
     private val onCollapsed: () -> Unit,
     private val showMessage: (String) -> Unit
@@ -109,6 +110,7 @@ internal class EditorWaveformController(
         refreshSettings()
         timeline.onSubtitleDragListener = onSubtitleDrag
         timeline.onSelectedIndicesChangeListener = { indices ->
+            onSelectedIndicesChanged(indices)
             indices.firstOrNull()?.let(onSelectedIndexChanged)
         }
 
@@ -196,6 +198,7 @@ internal class EditorWaveformController(
         audioSource = source
         hasAudioTrack = true
         timeline.initialize(durationMs, subtitles)
+        onSelectedIndicesChanged(emptySet())
         updateGeneration()
 
         // Only quick transcription needs the file hash. It never gates timeline rendering.
@@ -215,12 +218,14 @@ internal class EditorWaveformController(
         resetSession()
         hasAudioTrack = false
         timeline.initialize(durationMs, subtitles)
+        onSelectedIndicesChanged(emptySet())
         updateGeneration()
     }
 
     fun setSubtitles(subtitles: List<SubtitleEntry>) {
         if (!hasPlayableMedia) return
         timeline.setSubtitles(subtitles)
+        onSelectedIndicesChanged(emptySet())
     }
 
     fun selectSubtitleIndex(index: Int): Boolean {
@@ -236,11 +241,13 @@ internal class EditorWaveformController(
     fun setSubtitlesPreserveSelection(subtitles: List<SubtitleEntry>) {
         if (!hasPlayableMedia) return
         timeline.setSubtitlesPreserveSelection(subtitles)
+        onSelectedIndicesChanged(timeline.getSelectedIndices())
     }
 
     fun setSubtitlesKeepSelection(subtitles: List<SubtitleEntry>, selectedIndex: Int) {
         if (!hasPlayableMedia) return
         timeline.setSubtitlesKeepSelection(subtitles, selectedIndex)
+        onSelectedIndicesChanged(timeline.getSelectedIndices())
     }
 
     fun getAudioCacheKey(file: File): String? =
@@ -248,22 +255,28 @@ internal class EditorWaveformController(
 
     fun replaceSubtitleRange(startIndex: Int, removedCount: Int, inserted: List<SubtitleEntry>): Boolean {
         if (!hasPlayableMedia) return true
-        return timeline.replaceSubtitleRange(startIndex, removedCount, inserted)
+        return timeline.replaceSubtitleRange(startIndex, removedCount, inserted).also {
+            if (it) onSelectedIndicesChanged(timeline.getSelectedIndices())
+        }
     }
 
     fun setSubtitlesAfterDelete(subtitles: List<SubtitleEntry>, deletedIndices: Set<Int>) {
         if (!hasPlayableMedia) return
         timeline.setSubtitlesAfterDelete(subtitles, deletedIndices)
+        onSelectedIndicesChanged(timeline.getSelectedIndices())
     }
 
     fun removeSubtitleIndices(deletedIndices: Set<Int>): Boolean {
         if (!hasPlayableMedia) return true
-        return timeline.removeSubtitleIndices(deletedIndices)
+        return timeline.removeSubtitleIndices(deletedIndices).also {
+            if (it) onSelectedIndicesChanged(timeline.getSelectedIndices())
+        }
     }
 
     fun release() {
         resetSession()
         timeline.release()
+        onSelectedIndicesChanged(emptySet())
     }
 
     private fun resetSession() {

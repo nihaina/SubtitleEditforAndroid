@@ -77,7 +77,7 @@ internal data class EditorAppearanceSettings(
     val selectedShowIndex: Boolean = true,
     val selectedShowJump: Boolean = true,
     val selectedShowSetTime: Boolean = true,
-    val actionButtonsHorizontal: Boolean = false
+    val actionButtonsHorizontal: Boolean = true
 ) {
     init {
         require(videoHeightDp in VIDEO_HEIGHTS && waveformHeightDp in WAVEFORM_HEIGHTS && subtitleLines in LINE_COUNTS &&
