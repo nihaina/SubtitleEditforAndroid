@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="speech_to_subtitle_recognition_model">识别模型</string>
+    <string name="speech_to_subtitle_choose_model">选择识别模型</string>
+    <string name="speech_to_subtitle_models_imported">已导入（%1$d）</string>
+    <string name="speech_to_subtitle_models_missing">未导入（%1$d）</string>
+    <string name="speech_to_subtitle_single_language">仅支持%1$s</string>
+    <string name="speech_to_subtitle_model_languages">自动检测 · 可选 %1$d 种语言</string>
+    <string name="speech_to_subtitle_tdt_languages">自动检测 · 25 种欧洲语言</string>
     <string name="speech_to_subtitle_qwen_aligner_required">请先导入 Qwen3-ASR 和 ForcedAligner 模型</string>
     <string name="speech_to_subtitle_timestamp_experiment_required">实验打轴需要先在模型设置中配置当前非 Whisper ASR 模型</string>
     <string name="speech_to_subtitle_missing_inputs">请先选择文件和模型</string>

@@ -9,6 +9,7 @@ import android.widget.Toast
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.work.WorkInfo
+import com.subtitleedit.feature.ui.SpeechModelOptionsUi
 import com.subtitleedit.feature.ui.SpeechToSubtitleDialogUi
 import com.subtitleedit.feature.ui.SpeechToSubtitleFileUi
 import com.subtitleedit.feature.ui.SpeechToSubtitleUiState
@@ -82,6 +83,7 @@ internal class SpeechToSubtitleViewModel(
 
     private var selectedMediaFiles: List<SelectedMediaFile> = emptyList()
     private val supportedModels = AsrModelChoice.supported(application)
+    private var modelOptionsJob: Job? = null
     private var model = AsrModelChoice.current(settingsManager)
     private val modelType get() = model.type
     private lateinit var paths: AsrModelPaths
@@ -116,7 +118,6 @@ internal class SpeechToSubtitleViewModel(
     init {
         setState {
             copy(
-                modelOptions = supportedModels.map { AppOption(it, it.label) },
                 saveToSourceDirectory = settingsManager.isSaveToSourceDirectoryEnabled(OUTPUT_DIRECTORY_KEY),
             )
         }
@@ -127,7 +128,22 @@ internal class SpeechToSubtitleViewModel(
     fun onResume() {
         resumed = true
         if (!isConverting) loadSavedModel(resetOutputDirectory = false)
+        refreshModelOptions()
         deliverResult()
+    }
+
+    private fun refreshModelOptions() {
+        // Some variants check files on disk. Keep that work out of composition and the main thread.
+        modelOptionsJob?.cancel()
+        modelOptionsJob = viewModelScope.launch {
+            val options = withContext(Dispatchers.IO) {
+                val (imported, missing) = supportedModels.partition { choice ->
+                    choice.isImported(app, choice.paths(settingsManager))
+                }
+                SpeechModelOptionsUi(imported, missing)
+            }
+            setState { copy(modelOptions = options) }
+        }
     }
 
     fun onPause() {

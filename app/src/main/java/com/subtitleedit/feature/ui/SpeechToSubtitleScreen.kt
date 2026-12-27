@@ -3,7 +3,6 @@ package com.subtitleedit.feature.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,7 +18,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,7 +27,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.subtitleedit.R
 import com.subtitleedit.ui.components.AppAlertDialog
@@ -60,7 +57,7 @@ data class SpeechToSubtitleFileUi(
 )
 
 data class SpeechToSubtitleUiState(
-    val modelOptions: List<AppOption<AsrModelChoice>> = emptyList(),
+    val modelOptions: SpeechModelOptionsUi? = null,
     val selectedModel: AsrModelChoice = AsrModelChoice.SENSEVOICE,
     val languageOptions: List<AppOption<String>> = emptyList(),
     val formatOptions: List<AppOption<String>> = emptyList(),
@@ -157,12 +154,10 @@ fun SpeechToSubtitleScreen(
                 enabled = canModifyFiles,
                 onClick = onSelectFiles
             )
-            SpeechToSubtitleOptionRow(
-                label = stringResource(R.string.speech_to_subtitle_recognition_model),
-                iconRes = R.drawable.ic_model,
-                value = state.selectedModel.label,
+            SpeechModelPicker(
+                selected = state.selectedModel,
                 options = state.modelOptions,
-                enabled = canModifyFiles,
+                enabled = !state.isConverting && state.dialog == null,
                 onSelected = onModelSelected
             )
             SpeechToSubtitleOptionRow(
@@ -296,7 +291,7 @@ fun SpeechToSubtitleScreen(
     }
 }
 
-/** A settings-tile-styled dropdown row for selecting a model, language or format. */
+/** A settings-tile-styled dropdown row for selecting a language or format. */
 @Composable
 private fun <T> SpeechToSubtitleOptionRow(
     label: String,

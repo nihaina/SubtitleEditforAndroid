@@ -5,12 +5,17 @@ import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -67,6 +72,9 @@ class SpeechModelChoiceTest {
         compose.waitUntil(10_000) { compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    private fun option(choice: AsrModelChoice) =
+        compose.onNode(hasText(choice.label) and hasAnyAncestor(isDialog()))
+
     @Test fun pickerUpdatesLanguageWarningAndSettingsWithoutLosingFiles() = isolated {
         AsrModelChoice.WHISPER.select(settings)
         settings.clearWhisperModelPaths()
@@ -88,27 +96,63 @@ class SpeechModelChoiceTest {
             assertTrue(row.fetchSemanticsNode().boundsInRoot.bottom <=
                 compose.onNodeWithText(language).fetchSemanticsNode().boundsInRoot.top)
             compose.onNodeWithText(start).assertIsNotEnabled()
-            row.performClick()
+            row.assertIsEnabled().performClick()
+            compose.onNodeWithText(app.getString(R.string.speech_to_subtitle_choose_model)).assertIsDisplayed()
             for (choice in AsrModelChoice.supported(app)) {
-                compose.onAllNodesWithText(choice.label)[0].assertExists()
+                option(choice).assertIsEnabled()
             }
-            compose.onNodeWithText(AsrModelChoice.PARAKEET_CTC.label).performClick()
+            option(AsrModelChoice.WHISPER).assertIsSelected()
+            option(AsrModelChoice.PARAKEET_CTC).assertIsNotSelected().performScrollTo().performClick()
+            option(AsrModelChoice.PARAKEET_CTC).assertIsSelected()
+            option(AsrModelChoice.WHISPER).assertIsNotSelected()
+            assertEquals(AsrModelChoice.WHISPER, AsrModelChoice.current(settings))
+            compose.onNodeWithText(app.getString(R.string.confirm)).performClick()
+            compose.onNode(isDialog()).assertDoesNotExist()
             compose.onNodeWithText("日语").assertIsNotEnabled()
             compose.onNodeWithText(warning).assertDoesNotExist()
             compose.onNodeWithText("source.wav").assertExists()
             compose.onNodeWithText(start).assertIsEnabled()
             assertEquals(AsrModelChoice.PARAKEET_CTC, AsrModelChoice.current(settings))
             row.performClick()
-            compose.onNodeWithText("Whisper").performClick()
+            option(AsrModelChoice.PARAKEET_CTC).assertIsSelected()
+            option(AsrModelChoice.WHISPER).performScrollTo().performClick()
+            assertEquals(AsrModelChoice.PARAKEET_CTC, AsrModelChoice.current(settings))
+            compose.onNodeWithText(warning).assertDoesNotExist()
+            compose.onNodeWithText(start).assertIsEnabled()
+            compose.onNodeWithText(app.getString(R.string.confirm)).performClick()
             compose.onNodeWithText(warning).assertIsDisplayed()
             compose.onNodeWithText(start).assertIsNotEnabled()
             compose.onNodeWithText(language).assertIsEnabled()
+            assertEquals(AsrModelChoice.WHISPER, AsrModelChoice.current(settings))
             compose.onNodeWithContentDescription(app.getString(R.string.activity_settings_text_03)).performClick()
             awaitText(app.getString(R.string.activity_whisper_settings_title))
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             awaitText(picker)
             compose.onNodeWithText("source.wav").assertExists()
             compose.onNodeWithText("Whisper").assertExists()
+        }
+    }
+
+    @Test fun modelDialogKeepsSelectionOnCancelAndBack() = isolated {
+        AsrModelChoice.QWEN_LARGE.select(settings)
+        val picker = app.getString(R.string.speech_to_subtitle_recognition_model)
+        ActivityScenario.launch(SpeechToSubtitleActivity::class.java).use { scenario ->
+            compose.onNodeWithText(picker).performClick()
+            option(AsrModelChoice.QWEN_LARGE).assertIsSelected()
+            option(AsrModelChoice.QWEN_SMALL).assertIsNotSelected().performScrollTo().performClick()
+            assertEquals(AsrModelChoice.QWEN_LARGE, AsrModelChoice.current(settings))
+            scenario.recreate()
+            option(AsrModelChoice.QWEN_SMALL).assertIsSelected()
+            compose.onNodeWithText(app.getString(R.string.cancel)).performClick()
+            compose.onNode(isDialog()).assertDoesNotExist()
+            assertEquals(AsrModelChoice.QWEN_LARGE, AsrModelChoice.current(settings))
+
+            compose.onNodeWithText(picker).performClick()
+            option(AsrModelChoice.WHISPER).performScrollTo().performClick()
+            assertEquals(AsrModelChoice.QWEN_LARGE, AsrModelChoice.current(settings))
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            compose.onNode(isDialog()).assertDoesNotExist()
+            assertEquals(AsrModelChoice.QWEN_LARGE, AsrModelChoice.current(settings))
         }
     }
 
