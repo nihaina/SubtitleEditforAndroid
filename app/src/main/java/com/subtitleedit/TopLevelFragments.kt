@@ -586,6 +586,7 @@ private fun openTool(context: Context, destination: ToolDestination) {
         ToolDestination.SPEECH_TO_SUBTITLE -> SpeechToSubtitleActivity::class.java
         ToolDestination.TRANSCRIPT_MATCH -> TranscriptMatchActivity::class.java
         ToolDestination.MEDIA_CONVERT -> MediaConvertActivity::class.java
+        ToolDestination.REALTIME_SUBTITLE -> RealtimeSubtitleActivity::class.java
     }
     context.openActivity(activity)
 }

@@ -42,7 +42,8 @@ enum class ToolDestination {
     VOCAL_SEPARATION,
     SPEECH_TO_SUBTITLE,
     TRANSCRIPT_MATCH,
-    MEDIA_CONVERT
+    MEDIA_CONVERT,
+    REALTIME_SUBTITLE,
 }
 
 private data class ToolItem(
@@ -102,6 +103,13 @@ private val toolItems = listOf(
         R.drawable.ic_media_convert,
         R.string.activity_tools_contentdescription_05,
         ToolDestination.MEDIA_CONVERT
+    ),
+    ToolItem(
+        R.string.realtime_subtitle_title,
+        R.string.realtime_subtitle_tool_description,
+        R.drawable.ic_speech_to_subtitle,
+        R.string.realtime_subtitle_title,
+        ToolDestination.REALTIME_SUBTITLE
     ),
 )
 

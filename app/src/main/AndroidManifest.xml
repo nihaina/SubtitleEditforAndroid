@@ -17,7 +17,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
@@ -63,6 +66,11 @@
             android:name=".player.PlayerMediaNotificationService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback|connectedDevice" />
+
+        <service
+            android:name=".player.RealtimeSubtitleService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection|microphone" />
 
         <!-- Keep llama.cpp in its own process so a native model failure cannot
              terminate the subtitle editor UI process. -->
@@ -232,6 +240,11 @@
             
         <activity
             android:name=".ToolsActivity"
+            android:exported="false"
+            android:theme="@style/Theme.SubtitleEditforAndroid.Compose" />
+
+        <activity
+            android:name=".RealtimeSubtitleActivity"
             android:exported="false"
             android:theme="@style/Theme.SubtitleEditforAndroid.Compose" />
             

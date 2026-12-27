@@ -17,9 +17,11 @@ class ToolsActivityTest {
     @Test fun standaloneToolsCanScrollToLastToolAndBack() {
         val first = compose.onNodeWithText(compose.activity.getString(R.string.activity_tools_text_01))
         val last = compose.onNodeWithText(compose.activity.getString(R.string.activity_tools_contentdescription_05))
+        val realtime = compose.onNodeWithText(compose.activity.getString(R.string.realtime_subtitle_title))
 
         first.assertIsDisplayed().assertHasClickAction()
         last.performScrollTo().assertIsDisplayed().assertHasClickAction()
+        realtime.performScrollTo().assertIsDisplayed().assertHasClickAction()
         first.performScrollTo().assertIsDisplayed()
     }
 }

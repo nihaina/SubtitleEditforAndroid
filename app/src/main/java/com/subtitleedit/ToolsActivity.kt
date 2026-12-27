@@ -36,6 +36,7 @@ class ToolsActivity : AppComposeActivity() {
             ToolDestination.SPEECH_TO_SUBTITLE -> SpeechToSubtitleActivity::class.java
             ToolDestination.TRANSCRIPT_MATCH -> TranscriptMatchActivity::class.java
             ToolDestination.MEDIA_CONVERT -> MediaConvertActivity::class.java
+            ToolDestination.REALTIME_SUBTITLE -> RealtimeSubtitleActivity::class.java
         }
         startActivity(Intent(this, activity))
     }
