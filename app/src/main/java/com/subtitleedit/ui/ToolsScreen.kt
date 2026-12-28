@@ -107,7 +107,7 @@ private val toolItems = listOf(
     ToolItem(
         R.string.realtime_subtitle_title,
         R.string.realtime_subtitle_tool_description,
-        R.drawable.ic_speech_to_subtitle,
+        R.drawable.ic_realtime_subtitle,
         R.string.realtime_subtitle_title,
         ToolDestination.REALTIME_SUBTITLE
     ),
@@ -160,7 +160,7 @@ private fun MaterialToolCard(item: ToolItem, onClick: () -> Unit, modifier: Modi
                 painter = painterResource(item.icon),
                 contentDescription = stringResource(item.iconDescription),
                 modifier = Modifier.size(36.dp),
-                tint = if (light) Color(0xFF303139) else colors.onSurface
+                tint = primaryText
             )
         }
         Spacer(Modifier.width(16.dp))

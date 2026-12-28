@@ -15,8 +15,12 @@ import android.widget.TextView
 import kotlin.math.roundToInt
 
 /** Draws both overlay variants, leaving each window in charge of position and interaction. */
-internal class PlayerOverlayCaptionView(context: Context, private val compact: Boolean = false) : FrameLayout(context) {
-    private val label = CueTextView(context)
+internal class PlayerOverlayCaptionView(
+    context: Context,
+    private val compact: Boolean = false,
+    followLatest: Boolean = false,
+) : FrameLayout(context) {
+    private val label = CueTextView(context, followLatest)
     private var style: PlayerFloatingSubtitleStyle? = null
 
     init {
@@ -66,17 +70,20 @@ internal class PlayerOverlayCaptionView(context: Context, private val compact: B
         requestLayout()
     }
 
-    private class CueTextView(context: Context) : TextView(context) {
+    private class CueTextView(context: Context, private val followLatest: Boolean) : TextView(context) {
         var outlineColor = 0
         var scrollEnabled = false
         var cue: PlayerOverlaySubtitleCue? = null
         private var shouldScroll = false
         private var viewportHeight = 0
+        private var latestOffset = 0
 
         init {
             includeFontPadding = false
-            maxLines = 3
-            ellipsize = TextUtils.TruncateAt.END
+            if (!followLatest) {
+                maxLines = 3
+                ellipsize = TextUtils.TruncateAt.END
+            }
             textAlignment = TEXT_ALIGNMENT_GRAVITY
             val outlinePadding = context.captionPixels(1)
             setPadding(outlinePadding, outlinePadding, outlinePadding, outlinePadding)
@@ -84,7 +91,7 @@ internal class PlayerOverlayCaptionView(context: Context, private val compact: B
 
         fun updateWrapping() {
             // Only a soft-wrapped single cue scrolls. Keep explicit multi-line lyrics readable.
-            val value = scrollEnabled && cue?.timing != null && text.none { it == '\n' || it == '\r' }
+            val value = !followLatest && scrollEnabled && cue?.timing != null && text.none { it == '\n' || it == '\r' }
             if (shouldScroll != value) {
                 shouldScroll = value
                 maxLines = if (value) Int.MAX_VALUE else 3
@@ -96,6 +103,20 @@ internal class PlayerOverlayCaptionView(context: Context, private val compact: B
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             val layout = layout
+            if (followLatest && layout != null) {
+                // Live recognition revises the tail of an utterance. Keep whole, recent
+                // lines visible even before VAD closes a long segment.
+                val available = measuredHeight - paddingTop - paddingBottom
+                var first = layout.lineCount - 1
+                val bottom = layout.getLineBottom(first)
+                while (first > 0 && bottom - layout.getLineTop(first - 1) <= available) first--
+                latestOffset = layout.getLineTop(first)
+                if (latestOffset != 0) {
+                    val visibleHeight = bottom - latestOffset + paddingTop + paddingBottom
+                    setMeasuredDimension(measuredWidth, minOf(measuredHeight, visibleHeight))
+                }
+                return
+            }
             viewportHeight = if (shouldScroll && layout != null && layout.lineCount > 1) {
                 val last = layout.lineCount - 1
                 layout.getLineBottom(last) - layout.getLineTop(last)
@@ -109,7 +130,7 @@ internal class PlayerOverlayCaptionView(context: Context, private val compact: B
             val scroll = viewportHeight > 0 && layout.lineCount > 1
             val progress = if (scroll) cue?.progressAt(SystemClock.elapsedRealtime()) ?: 0f else 0f
             val lastLineTop = if (scroll) layout.getLineTop(layout.lineCount - 1) else 0
-            val scrollOffset = progress * lastLineTop
+            val scrollOffset = latestOffset + progress * lastLineTop
             val saved = canvas.save()
             canvas.clipRect(0, 0, width, height)
             canvas.translate(paddingLeft.toFloat(), paddingTop - scrollOffset)

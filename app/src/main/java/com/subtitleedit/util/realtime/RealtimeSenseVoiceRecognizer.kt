@@ -17,6 +17,7 @@ internal class RealtimeSenseVoiceRecognizer(
     tokensPath: String,
     provider: String,
     npuDurationSeconds: Int,
+    val language: String,
 ) : Closeable {
     private val files = AsrModelFiles(
         context = context.applicationContext,
@@ -28,7 +29,7 @@ internal class RealtimeSenseVoiceRecognizer(
     )
     private val backend = createAsrBackend(
         modelType = SettingsManager.ASR_MODEL_SENSEVOICE,
-        language = "自动检测",
+        language = language,
         // The floating caption needs the complete text for both partial and final
         // updates. Token timestamps are unnecessary here and can drop short partials
         // when an offline stream has no stable token boundaries yet.

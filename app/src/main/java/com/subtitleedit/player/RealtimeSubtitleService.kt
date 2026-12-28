@@ -1,6 +1,5 @@
 package com.subtitleedit.player
 
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -15,31 +14,34 @@ import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
-import android.provider.Settings
+import android.os.Looper
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.k2fsa.sherpa.onnx.SileroVadModelConfig
 import com.k2fsa.sherpa.onnx.SpeechSegment
 import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
 import com.subtitleedit.R
-import com.subtitleedit.RealtimeSubtitleActivity
 import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.asr.ASR_SAMPLE_RATE
 import com.subtitleedit.util.asr.AsrModelFiles
 import com.subtitleedit.util.realtime.RealtimeSenseVoiceRecognizer
+import com.subtitleedit.util.realtime.RealtimeTranscript
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.ClosedReceiveChannelException
+import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -47,22 +49,31 @@ import java.util.concurrent.atomic.AtomicBoolean
 class RealtimeSubtitleService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val stopping = AtomicBoolean(false)
-    private val preferences by lazy { PlayerPreferences.getInstance(this) }
+    private val preferences by lazy { RealtimeSubtitlePreferences(getSharedPreferences("realtime_subtitle", MODE_PRIVATE)) }
+    @Volatile private lateinit var options: RealtimeSubtitleOptions
     private lateinit var overlay: RealtimeSubtitleFloatingWindow
     private var sessionJob: kotlinx.coroutines.Job? = null
     private var source = SOURCE_SYSTEM
     private var projection: MediaProjection? = null
+    private val projectionCallback = object : MediaProjection.Callback() {
+        override fun onStop() = requestStop()
+    }
+    private var transcript = RealtimeTranscript()
 
     override fun onCreate() {
         super.onCreate()
+        options = preferences.options
         overlay = RealtimeSubtitleFloatingWindow(
             context = this,
-            initialPosition = preferences.floatingSubtitlePosition,
-            onPositionChanged = { preferences.floatingSubtitlePosition = it },
-            onStop = ::stopSelf,
-            onFontSizeDelta = { delta ->
-                val style = preferences.floatingSubtitleStyle
-                preferences.floatingSubtitleStyle = style.copy(fontSize = style.fontSize + delta)
+            initialPlacement = preferences.placement,
+            onPlacementChanged = { preferences.placement = it },
+            onStop = ::requestStop,
+            onOptionsChanged = { updated ->
+                if (options.language != updated.language && sessionJob?.isActive == true) {
+                    currentText = getString(statusText(source))
+                }
+                options = updated
+                preferences.options = updated
                 renderStatus(currentText)
             },
         )
@@ -70,14 +81,18 @@ class RealtimeSubtitleService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            stopSelf()
+            requestStop()
             return START_NOT_STICKY
         }
-        if (sessionJob?.isActive == true) return START_NOT_STICKY
+        if (stopping.get() || sessionJob?.isActive == true) return START_NOT_STICKY
+        if (!transcript.isEmpty) {
+            requestStop()
+            return START_NOT_STICKY
+        }
 
         source = intent?.getStringExtra(EXTRA_SOURCE)?.takeIf { it == SOURCE_MICROPHONE } ?: SOURCE_SYSTEM
         startAsForeground(source)
-        stopping.set(false)
+        transcript = RealtimeTranscript()
         renderStatus(getString(statusText(source)))
 
         val resultCode = intent?.getIntExtra(EXTRA_PROJECTION_RESULT_CODE, 0) ?: 0
@@ -92,100 +107,152 @@ class RealtimeSubtitleService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun requestStop() {
+        if (!stopping.compareAndSet(false, true)) return
+        overlay.beginFinishing()
+        scope.launch {
+            // Let capture flush VAD and close its channel. Cancelling the job here
+            // would lose both the last utterance and any queued final decodes.
+            val job = sessionJob
+            if (job != null) {
+                renderStatus(getString(R.string.realtime_subtitle_finishing))
+                job.join()
+            }
+            if (transcript.isEmpty) {
+                Toast.makeText(this@RealtimeSubtitleService, R.string.realtime_subtitle_empty, Toast.LENGTH_SHORT).show()
+                stopSelf()
+            } else {
+                promptSave()
+            }
+        }
+    }
+
+    private fun promptSave(error: String? = null) {
+        updateSavingNotification(R.string.realtime_subtitle_save_title)
+        if (!overlay.askToSave(error, ::stopSelf, ::saveTranscript)) {
+            Toast.makeText(this, R.string.realtime_subtitle_overlay_permission_required, Toast.LENGTH_LONG).show()
+            stopSelf()
+        }
+    }
+
+    private fun saveTranscript(includeTimes: Boolean) {
+        options = options.copy(includeTimes = includeTimes)
+        preferences.options = options
+        updateSavingNotification(R.string.realtime_subtitle_saving)
+        scope.launch {
+            val file = try {
+                withContext(Dispatchers.IO) {
+                    val directory = SettingsManager.getInstance(this@RealtimeSubtitleService).getSoftwareDirectory()
+                    transcript.save(directory, includeTimes)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promptSave(e.message.orEmpty())
+                return@launch
+            }
+            Toast.makeText(this@RealtimeSubtitleService,
+                getString(R.string.realtime_subtitle_saved, file.absolutePath), Toast.LENGTH_LONG).show()
+            stopSelf()
+        }
+    }
+
     private suspend fun runSession(source: String, resultCode: Int, projectionData: Intent?) {
         val settings = SettingsManager.getInstance(this)
+        val (detector, vadFiles) = createVad(settings)
+        try {
+            projection = createProjectionIfNeeded(source, resultCode, projectionData)
+            projection?.registerCallback(projectionCallback, Handler(Looper.getMainLooper()))
+            val recorder = createAudioRecord(source, projection)
+            val segments = Channel<SpeechSegment>(capacity = 8)
+            val partialSpeech = PartialSpeechBuffer()
+            try {
+                coroutineScope {
+                    launch(Dispatchers.IO) {
+                        try {
+                            captureAudio(recorder, detector, segments, partialSpeech)
+                        } finally {
+                            segments.close()
+                        }
+                    }
+                    launch(Dispatchers.Default) {
+                        recognizeSpeech(settings, segments, partialSpeech)
+                    }
+                }
+            } finally {
+                recorder.stopSafely()
+                recorder.release()
+            }
+        } finally {
+            detector.release()
+            vadFiles?.close()
+            projection?.unregisterCallback(projectionCallback)
+            projection?.stop()
+            projection = null
+        }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private suspend fun recognizeSpeech(
+        settings: SettingsManager,
+        segments: Channel<SpeechSegment>,
+        partialSpeech: PartialSpeechBuffer,
+    ) {
         val provider = settings.getSenseVoiceProvider()
         val modelPath = settings.getSenseVoiceModelPath(provider)
         val tokensPath = settings.getSenseVoiceTokensPath(provider)
-        val engine = RealtimeSenseVoiceRecognizer(
-            context = this,
-            contentResolver = contentResolver,
-            modelPath = modelPath,
-            tokensPath = tokensPath,
-            provider = provider,
-            npuDurationSeconds = settings.getSenseVoiceNpuDurationSeconds(),
-        )
-        var vadFiles: AsrModelFiles? = null
-        val vad = try {
-            createVad(settings).also { vadFiles = it.second }
-        } catch (error: Exception) {
-            engine.close()
-            throw error
-        }
-        val detector = vad.first
-        val projection = createProjectionIfNeeded(source, resultCode, projectionData)
-        this.projection = projection
-        val recorder = try {
-            createAudioRecord(source, projection)
-        } catch (error: Exception) {
-            projection?.stop()
-            detector.release()
-            vadFiles?.close()
-            engine.close()
-            throw error
-        }
-        val segments = Channel<SpeechSegment>(capacity = 8)
-        val partialSpeech = PartialSpeechBuffer()
+        val duration = settings.getSenseVoiceNpuDurationSeconds()
+        var engine: RealtimeSenseVoiceRecognizer? = null
+        var lastPreviewVersion = 0L
         try {
-            coroutineScope {
-                val captureJob = launch(Dispatchers.IO) {
-                    try {
-                        captureAudio(recorder, detector, segments, partialSpeech)
-                    } finally {
-                        segments.close()
-                    }
+            while (currentCoroutineContext().isActive) {
+                // Select atomically so a preview timer cannot cancel an already received segment.
+                val result = select<ChannelResult<SpeechSegment>?> {
+                    segments.onReceiveCatching { it }
+                    onTimeout(PREVIEW_INTERVAL_MS) { null }
                 }
-                val recognitionJob = launch(Dispatchers.Default) {
-                    var closed = false
-                    var lastPreviewVersion = 0L
-                    while (!closed) {
-                        val segment = try {
-                            withTimeoutOrNull(PREVIEW_INTERVAL_MS) {
-                                segments.receive()
-                            }
-                        } catch (_: ClosedReceiveChannelException) {
-                            closed = true
-                            null
-                        }
-                        if (closed) continue
-                        if (segment == null) {
-                            val snapshot = partialSpeech.snapshot()
-                            if (snapshot != null && snapshot.version != lastPreviewVersion &&
-                                snapshot.samples.size >= MIN_PREVIEW_SAMPLES
-                            ) {
-                                lastPreviewVersion = snapshot.version
-                                recognizeAndRender(engine, snapshot.samples)
-                            }
-                            continue
-                        }
-                        ensureActive()
-                        recognizeAndRender(engine, segment.samples)
-                    }
+                if (result?.isClosed == true) break
+                if (result == null && stopping.get()) continue
+
+                // SenseVoice binds the language when opening the model. Only this worker
+                // may replace it, between decodes, while capture and VAD keep running.
+                val language = options.language.label
+                if (engine?.language != language) {
+                    engine?.close()
+                    engine = null
+                    engine = RealtimeSenseVoiceRecognizer(
+                        this, contentResolver, modelPath, tokensPath, provider, duration, language,
+                    )
+                    lastPreviewVersion = 0L
                 }
-                joinAll(captureJob, recognitionJob)
+                val segment = result?.getOrNull()
+                if (segment != null) {
+                    recognizeAndRender(engine, segment.samples, segment.start)
+                } else {
+                    val snapshot = partialSpeech.snapshot() ?: continue
+                    if (snapshot.version == lastPreviewVersion || snapshot.samples.size < MIN_PREVIEW_SAMPLES) continue
+                    lastPreviewVersion = snapshot.version
+                    recognizeAndRender(engine, snapshot.samples)
+                }
             }
         } finally {
-            recorder.stopSafely()
-            recorder.release()
-            detector.release()
-            vadFiles?.close()
-            engine.close()
-            projection?.stop()
-            this.projection = null
+            engine?.close()
         }
     }
 
     private suspend fun recognizeAndRender(
         engine: RealtimeSenseVoiceRecognizer,
         samples: FloatArray,
+        finalStartSample: Long? = null,
     ) {
         val text = engine.recognize(samples)
             .asSequence()
             .map { it.text }
             .joinToString("")
             .trim()
+        if (finalStartSample != null) transcript.append(finalStartSample, samples.size, text)
         if (text.isNotEmpty()) withContext(Dispatchers.Main.immediate) {
-            if (!stopping.get()) renderStatus(text)
+            if (!stopping.get() && engine.language == options.language.label) renderStatus(text)
         }
     }
 
@@ -200,6 +267,7 @@ class RealtimeSubtitleService : Service() {
         try {
             while (currentCoroutineContext().isActive && !stopping.get()) {
                 val count = recorder.read(pcm, 0, pcm.size, AudioRecord.READ_BLOCKING)
+                if (count <= 0 && stopping.get()) break
                 if (count < 0) error(getString(R.string.realtime_subtitle_audio_init_failed))
                 if (count == 0) continue
                 val samples = FloatArray(count) { index -> pcm[index] / 32768f }
@@ -209,10 +277,12 @@ class RealtimeSubtitleService : Service() {
                 }
                 drainVad(vad, output, partialSpeech)
             }
-            vad.flush()
-            drainVad(vad, output, partialSpeech)
         } finally {
             recorder.stopSafely()
+            if (currentCoroutineContext().isActive) {
+                vad.flush()
+                drainVad(vad, output, partialSpeech)
+            }
         }
     }
 
@@ -354,9 +424,23 @@ class RealtimeSubtitleService : Service() {
 
     private fun renderStatus(text: String) {
         currentText = text
-        if (!Settings.canDrawOverlays(this)) return
-        overlay.render(text = text, style = preferences.floatingSubtitleStyle)
+        overlay.render(text, options, listening = text == getString(statusText(source)))
     }
+
+    private fun updateSavingNotification(message: Int) {
+        val manager = getSystemService(NotificationManager::class.java)
+        if (manager.areNotificationsEnabled()) {
+            manager.notify(NOTIFICATION_ID, notification(message).build())
+        }
+    }
+
+    private fun notification(message: Int) = NotificationCompat.Builder(this, CHANNEL_ID)
+        .setSmallIcon(R.drawable.ic_speech_to_subtitle)
+        .setContentTitle(getString(R.string.realtime_subtitle_title))
+        .setContentText(getString(message))
+        .setOnlyAlertOnce(true)
+        .setOngoing(true)
+        .setCategory(NotificationCompat.CATEGORY_SERVICE)
 
     private fun startAsForeground(source: String) {
         val manager = getSystemService(NotificationManager::class.java)
@@ -369,12 +453,7 @@ class RealtimeSubtitleService : Service() {
             Intent(this, RealtimeSubtitleService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_speech_to_subtitle)
-            .setContentTitle(getString(R.string.realtime_subtitle_title))
-            .setContentText(getString(statusText(source)))
-            .setOngoing(true)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+        val notification = notification(statusText(source))
             .addAction(R.drawable.ic_stop, getString(R.string.realtime_subtitle_stop), stopIntent)
             .build()
         if (Build.VERSION.SDK_INT >= 29) {
@@ -427,7 +506,7 @@ class RealtimeSubtitleService : Service() {
         const val SOURCE_MICROPHONE = "microphone"
         private const val CHANNEL_ID = "realtime_subtitle"
         private const val NOTIFICATION_ID = 4301
-        private const val SAMPLE_RATE = 16_000
+        private const val SAMPLE_RATE = ASR_SAMPLE_RATE
         private const val PREVIEW_INTERVAL_MS = 200L
         private const val MIN_PREVIEW_SAMPLES = SAMPLE_RATE / 4
     }

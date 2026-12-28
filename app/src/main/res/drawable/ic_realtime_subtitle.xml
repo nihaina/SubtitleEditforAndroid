@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- Transparent caption cutouts preserve the card background under any icon tint. -->
+    <path
+        android:fillColor="#000000"
+        android:fillType="evenOdd"
+        android:pathData="M4,4H20A2,2 0,0 1,22 6V18A2,2 0,0 1,20 20H4A2,2 0,0 1,2 18V6A2,2 0,0 1,4 4Z
+            M5,13H13.5A0.85,0.85 0,0 1,13.5 14.7H5A0.85,0.85 0,0 1,5 13Z
+            M16.5,13H18.5A0.85,0.85 0,0 1,18.5 14.7H16.5A0.85,0.85 0,0 1,16.5 13Z
+            M5,15.8H7A0.85,0.85 0,0 1,7 17.5H5A0.85,0.85 0,0 1,5 15.8Z
+            M10,15.8H18.5A0.85,0.85 0,0 1,18.5 17.5H10A0.85,0.85 0,0 1,10 15.8Z" />
+</vector>

@@ -1,61 +1,76 @@
 package com.subtitleedit.player
 
+import android.app.Activity
+import android.app.Dialog
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Point
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
-import android.hardware.input.InputManager
 import android.os.Build
 import android.provider.Settings
 import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.View.MeasureSpec
 import android.view.ViewConfiguration
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
 import android.view.WindowManager
-import android.widget.ImageButton
 import android.widget.LinearLayout
-import android.widget.TextView
-import androidx.core.content.ContextCompat
 import com.subtitleedit.R
+import com.subtitleedit.util.AsrLanguageCatalog
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Floating caption window with the controls dedicated to realtime subtitles. */
+/** One application overlay. The caption remains the same view when its controls fold away. */
 internal class RealtimeSubtitleFloatingWindow(
-    context: Context,
-    initialPosition: PlayerFloatingSubtitlePosition?,
-    private val onPositionChanged: (PlayerFloatingSubtitlePosition) -> Unit,
+    private val context: Context,
+    initialPlacement: RealtimeWindowPlacement,
+    private val onPlacementChanged: (RealtimeWindowPlacement) -> Unit,
     private val onStop: () -> Unit,
-    private val onFontSizeDelta: (Int) -> Unit,
+    private val onOptionsChanged: (RealtimeSubtitleOptions) -> Unit,
 ) {
-    private val app = context.applicationContext
+    // An activity can host the same panel in its own window without overlay permission.
+    private val windowType = if (context is Activity) WindowManager.LayoutParams.TYPE_APPLICATION
+        else WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+    private fun canShow() = context is Activity || Settings.canDrawOverlays(context)
     private var overlay: Overlay? = null
-    private var position = initialPosition
+    private var dialog: Dialog? = null
+    private var placement = initialPlacement
     private var captionText = ""
-    private var style = PlayerFloatingSubtitleStyle()
+    private var options = RealtimeSubtitleOptions()
     private var expanded = true
+    private var finishing = false
 
-    fun render(text: String, style: PlayerFloatingSubtitleStyle) {
-        if (!Settings.canDrawOverlays(app)) {
+    fun render(text: String, options: RealtimeSubtitleOptions, listening: Boolean = false) {
+        if (!canShow()) {
             hide()
             return
         }
         val current = overlay
-        val measureAgain = captionText != text || this.style != style
+        val changed = this.options != options
+        val textChanged = captionText != text
+        this.options = options
         captionText = text
-        this.style = style
-        if (current != null && current.root.parent != null) {
-            updateContent(current, measureAgain)
-        } else {
+        if (current == null || current.root.parent == null) {
             attach()
+        } else {
+            current.root.caption.setCaption(text, null)
+            if (changed) current.root.applyOptions()
+            if (changed || (!expanded && textChanged)) updatePlacement(current)
         }
+        overlay?.root?.caption?.alpha = if (listening && options.opacity >= 60) 0.6f else 1f
     }
 
     fun hide() {
+        dialog?.dismiss()
+        dialog = null
         val current = overlay ?: return
         overlay = null
         try {
@@ -67,17 +82,19 @@ internal class RealtimeSubtitleFloatingWindow(
 
     private fun attach() {
         try {
-            val display = app.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
-                ?: return
-            val windowContext = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                app.createDisplayContext(display).createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
+            val windowContext = if (context !is Activity && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val display = context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
+                    ?: return
+                context.createDisplayContext(display).createWindowContext(windowType, null)
             } else {
-                app
+                context
             }
             val manager = windowContext.getSystemService(WindowManager::class.java) ?: return
             val root = RealtimeCaptionLayout(windowContext)
             val current = Overlay(manager, root, createLayoutParams())
-            updateContent(current, measureAgain = true)
+            root.caption.setCaption(captionText, null)
+            root.applyOptions()
+            updatePlacement(current)
             manager.addView(root, current.params)
             overlay = current
         } catch (_: WindowManager.BadTokenException) {
@@ -91,13 +108,12 @@ internal class RealtimeSubtitleFloatingWindow(
 
     @Suppress("RtlHardcoded")
     private fun createLayoutParams() = WindowManager.LayoutParams(
-        WindowManager.LayoutParams.WRAP_CONTENT,
-        WindowManager.LayoutParams.WRAP_CONTENT,
-        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WRAP_CONTENT, WRAP_CONTENT,
+        windowType,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
         PixelFormat.TRANSLUCENT,
     ).apply {
-        setTitle(WINDOW_TITLE)
+        setTitle("RealtimeSubtitle")
         gravity = Gravity.TOP or Gravity.LEFT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             fitInsetsTypes = systemInsets()
@@ -117,32 +133,29 @@ internal class RealtimeSubtitleFloatingWindow(
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.R)
     private fun systemInsets() = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
 
-    private fun updateContent(current: Overlay, measureAgain: Boolean) {
-        // The dedicated window supplies the dark panel background. Keep the
-        // reused caption renderer transparent inside that panel.
-        current.root.caption.applyStyle(style.copy(backgroundColorArgb = Color.TRANSPARENT))
-        current.root.caption.setCaption(captionText, null)
-        current.root.caption.visibility = if (captionText.isEmpty()) View.GONE else View.VISIBLE
-        current.root.controls.setExpanded(expanded)
-        if (!measureAgain) return
-        current.params.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-        current.params.alpha = 1f
-        updatePlacement(current)
-    }
-
     private fun updatePlacement(current: Overlay) {
         val root = current.root
         val screen = usableSize(current.manager)
-        current.params.width = (screen.x - root.context.pixels(24)).coerceIn(1, root.context.pixels(640))
-        root.measure(View.MeasureSpec.makeMeasureSpec(current.params.width, View.MeasureSpec.EXACTLY), 0)
-        current.travelY = (screen.y - root.measuredHeight).coerceAtLeast(0)
+        current.screenWidth = screen.x.coerceAtLeast(1)
         current.screenHeight = screen.y.coerceAtLeast(1)
-        current.params.x = (screen.x - current.params.width).coerceAtLeast(0) / 2
-        current.params.y = if (position == null) {
-            (current.travelY - root.context.pixels(DEFAULT_BOTTOM_SPACING_DP)).coerceAtLeast(0)
+        val preferredWidth = if (placement.widthDp > 0) root.context.captionPixels(placement.widthDp)
+            else minOf(screen.x - root.context.captionPixels(32), root.context.captionPixels(640))
+        val width = preferredWidth.coerceIn(current.minWidth, current.screenWidth)
+        val height = if (expanded) {
+            root.context.captionPixels(placement.heightDp).coerceIn(current.minHeight, current.screenHeight)
         } else {
-            (current.screenHeight * position!!.y).roundToInt().coerceIn(0, current.travelY)
+            // Allow the strip to grow for a second line, including enlarged system fonts.
+            root.context.captionPixels((options.fontSize * root.resources.configuration.fontScale * 3).roundToInt() + 8)
         }
+        root.measure(
+            MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(height.coerceAtMost(current.screenHeight), if (expanded) MeasureSpec.EXACTLY else MeasureSpec.AT_MOST),
+        )
+        current.params.width = width
+        current.params.height = root.measuredHeight
+        // Anchor both modes at the same point, even if the panel has to move inwards at an edge.
+        current.params.x = (current.screenWidth * placement.centerX - width / 2f).roundToInt().coerceIn(0, current.travelX)
+        current.params.y = (current.screenHeight * placement.centerY - root.measuredHeight / 2f).roundToInt().coerceIn(0, current.travelY)
         applyLayout(current)
     }
 
@@ -157,169 +170,250 @@ internal class RealtimeSubtitleFloatingWindow(
         }
     }
 
+    fun beginFinishing() {
+        finishing = true
+        dialog?.dismiss()
+        dialog = null
+    }
+
+    fun askToSave(error: String?, onDiscard: () -> Unit, onSave: (Boolean) -> Unit): Boolean =
+        openSettings(RealtimeSubtitleSettingsPage.SAVE, error, onDiscard) {
+            options = it
+            onSave(it.includeTimes)
+        }
+
+    private fun openSettings(
+        page: RealtimeSubtitleSettingsPage,
+        saveError: String? = null,
+        onDiscard: () -> Unit = {},
+        onConfirm: (RealtimeSubtitleOptions) -> Unit = onOptionsChanged,
+    ): Boolean {
+        val current = overlay ?: return false
+        if (finishing && page != RealtimeSubtitleSettingsPage.SAVE) return false
+        if (dialog?.isShowing == true || !canShow()) return false
+        try {
+            val sheet = realtimeSubtitleDialog(
+                current.root.context, page, options, current.screenWidth, windowType, saveError, onDiscard, onConfirm,
+            )
+            sheet.setOnDismissListener { if (dialog === sheet) dialog = null }
+            sheet.show()
+            dialog = sheet
+            if (page == RealtimeSubtitleSettingsPage.SAVE) current.root.visibility = View.GONE
+            return true
+        } catch (_: WindowManager.BadTokenException) {
+            hide()
+        } catch (_: WindowManager.InvalidDisplayException) {
+            hide()
+        } catch (_: SecurityException) {
+            hide()
+        }
+        return false
+    }
+
     private fun toggleExpanded() {
+        val current = overlay ?: return
         expanded = !expanded
-        overlay?.let { updateContent(it, measureAgain = true) }
+        current.root.applyOptions()
+        updatePlacement(current)
     }
 
     private inner class RealtimeCaptionLayout(context: Context) : LinearLayout(context) {
-        val caption = PlayerOverlayCaptionView(context)
-        val controls = RealtimeSubtitleFloatingControls(context)
+        val caption = PlayerOverlayCaptionView(context, compact = true, followLatest = true)
+        private val panel = GradientDrawable()
+        private val controls = RealtimeSubtitleControls(context)
         private val dragSlop = ViewConfiguration.get(context).scaledTouchSlop
         private var drag: DragState? = null
+        private var resize: EdgeResize? = null
 
         init {
             orientation = VERTICAL
-            background = roundedBackground(0xFF202020.toInt(), 28)
-            addView(controls.header, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            addView(caption, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            addView(controls.divider, LayoutParams(MATCH_PARENT, dp(1)))
-            addView(controls.footer, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            controls.expand.setOnClickListener { toggleExpanded() }
-            controls.font.setOnClickListener { onFontSizeDelta(FONT_SIZE_STEP) }
-            controls.font.setOnLongClickListener {
-                onFontSizeDelta(-FONT_SIZE_STEP)
-                true
-            }
+            background = panel
+            addView(controls.header, LayoutParams(MATCH_PARENT, context.captionPixels(40)))
+            addView(caption)
+            addView(controls.divider, LayoutParams(MATCH_PARENT, 1).apply {
+                marginStart = context.captionPixels(16)
+                marginEnd = marginStart
+            })
+            addView(controls.footer, LayoutParams(MATCH_PARENT, context.captionPixels(68)))
+            controls.collapse.setOnClickListener { toggleExpanded() }
+            controls.font.setOnClickListener { openSettings(RealtimeSubtitleSettingsPage.APPEARANCE) }
+            controls.language.setOnClickListener { openSettings(RealtimeSubtitleSettingsPage.LANGUAGE) }
             controls.stop.setOnClickListener { onStop() }
-            controls.handle.setOnTouchListener { _, event -> handleDrag(event) }
-            caption.setOnTouchListener { _, event -> handleDrag(event) }
+            controls.header.setOnTouchListener { view, event -> handleDrag(view, event) }
+            caption.setOnClickListener { toggleExpanded() }
+            caption.setOnTouchListener { view, event -> handleDrag(view, event) }
         }
 
-        private fun handleDrag(event: MotionEvent): Boolean {
+        fun applyOptions() {
+            val visible = if (expanded) VISIBLE else GONE
+            controls.header.visibility = visible
+            controls.divider.visibility = visible
+            controls.footer.visibility = visible
+            controls.language.text = if (options.language == AsrLanguageCatalog.automatic) {
+                context.getString(R.string.realtime_subtitle_auto)
+            } else options.language.label
+            panel.cornerRadius = context.captionPixels(if (expanded) 28 else 7).toFloat()
+            panel.setColor(options.backgroundColor)
+            controls.setContrast(options.opacity < 60)
+            caption.layoutParams = if (expanded) LayoutParams(MATCH_PARENT, 0, 1f).apply {
+                marginStart = context.captionPixels(10)
+                marginEnd = marginStart
+            } else LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+            caption.applyStyle(
+                PlayerFloatingSubtitleStyle(
+                    fontSize = options.fontSize,
+                    leftMarginPercent = 0,
+                    backgroundColorArgb = Color.TRANSPARENT,
+                    outlineColorArgb = if (options.opacity < 40) 0x99000000.toInt() else Color.TRANSPARENT,
+                ),
+                force = true,
+            )
+            caption.contentDescription = context.getString(
+                if (expanded) R.string.realtime_subtitle_collapse else R.string.realtime_subtitle_expand,
+            )
+        }
+
+        // Give buttons and subtitle taps their usual events until an edge actually moves.
+        override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
             val current = this@RealtimeSubtitleFloatingWindow.overlay ?: return false
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    drag = DragState(event.rawX, event.rawY, current.params.y)
-                    return true
+                    resize = if (expanded) current.edgeAt(event) else null
                 }
+                MotionEvent.ACTION_MOVE -> return resize?.let { resizeWindow(current, it, event) } == true
+                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> resize = null
+            }
+            return false
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            val state = resize ?: return super.onTouchEvent(event)
+            val current = this@RealtimeSubtitleFloatingWindow.overlay ?: return false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_MOVE -> resizeWindow(current, state, event)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    resize = null
+                    if (state.moved) onPlacementChanged(placement)
+                }
+            }
+            return true
+        }
+
+        private fun resizeWindow(current: Overlay, edge: EdgeResize, event: MotionEvent): Boolean {
+            val dx = (event.rawX - edge.rawX).roundToInt()
+            val dy = (event.rawY - edge.rawY).roundToInt()
+            if (!edge.moved && abs(dx * edge.horizontal) <= dragSlop && abs(dy * edge.vertical) <= dragSlop) return false
+            edge.moved = true
+            val start = edge.bounds
+            val params = current.params
+            // Each edge moves independently. The opposite edge remains under the same screen coordinate.
+            val left = if (edge.horizontal < 0) (start.left + dx).coerceIn(0, start.right - current.minWidth) else start.left
+            val right = if (edge.horizontal > 0) (start.right + dx).coerceIn(start.left + current.minWidth, current.screenWidth) else start.right
+            val top = if (edge.vertical < 0) (start.top + dy).coerceIn(0, start.bottom - current.minHeight) else start.top
+            val bottom = if (edge.vertical > 0) (start.bottom + dy).coerceIn(start.top + current.minHeight, current.screenHeight) else start.bottom
+            params.x = left
+            params.y = top
+            params.width = right - left
+            params.height = bottom - top
+            val density = resources.displayMetrics.density
+            placement = placement.copy(
+                centerX = current.centerX,
+                centerY = current.centerY,
+                widthDp = if (edge.horizontal != 0) (params.width / density).roundToInt() else placement.widthDp,
+                heightDp = if (edge.vertical != 0) (params.height / density).roundToInt() else placement.heightDp,
+            )
+            applyLayout(current)
+            return true
+        }
+
+        private fun handleDrag(view: View, event: MotionEvent): Boolean {
+            val current = this@RealtimeSubtitleFloatingWindow.overlay ?: return false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> drag = DragState(event.rawX, event.rawY, current.params.x, current.params.y)
                 MotionEvent.ACTION_MOVE -> {
                     val state = drag ?: return false
                     val dx = (event.rawX - state.startX).roundToInt()
                     val dy = (event.rawY - state.startY).roundToInt()
                     if (abs(dx) > dragSlop || abs(dy) > dragSlop) state.moved = true
                     if (!state.moved) return true
+                    val x = (state.windowX + dx).coerceIn(0, current.travelX)
                     val y = (state.windowY + dy).coerceIn(0, current.travelY)
-                    if (y != current.params.y) {
+                    if (x != current.params.x || y != current.params.y) {
+                        current.params.x = x
                         current.params.y = y
-                        position = PlayerFloatingSubtitlePosition(y.toFloat() / current.screenHeight)
+                        placement = placement.copy(centerX = current.centerX, centerY = current.centerY)
                         applyLayout(current)
                     }
-                    return true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    val state = drag
+                    val state = drag ?: return false
                     drag = null
-                    if (state?.moved == true) position?.let(onPositionChanged)
-                    return true
+                    if (state.moved) onPlacementChanged(placement)
+                    else if (event.actionMasked == MotionEvent.ACTION_UP && view === caption) view.performClick()
                 }
             }
-            return false
+            return true
         }
 
-        private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
+        override fun onConfigurationChanged(newConfig: Configuration) {
+            super.onConfigurationChanged(newConfig)
+            drag = null
+            resize = null
+            post {
+                val current = this@RealtimeSubtitleFloatingWindow.overlay ?: return@post
+                if (current.root !== this || parent == null) return@post
+                applyOptions()
+                updatePlacement(current)
+                dialog?.window?.setLayout(context.realtimeDialogWidth(usableSize(current.manager).x), WRAP_CONTENT)
+            }
+        }
     }
 
-    private class RealtimeSubtitleFloatingControls(private val context: Context) {
-        val header = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(8), dp(10), dp(4))
-        }
-        val footer = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(6), dp(10), dp(10))
-        }
-        val divider = View(context).apply { setBackgroundColor(0x553F3F3F) }
-        val expand = textButton("↗", "展开或收起实时字幕控件")
-        val font = textButton("Tᵀ", "调整字幕字号")
-        val handle = View(context).apply {
-            background = roundedBackground(0xFF888888.toInt(), 8)
-        }
-        val language = textButton("自动", "字幕翻译暂未启用").apply { isEnabled = false; alpha = 0.7f }
-        val stop = iconButton(R.drawable.ic_stop, "停止实时字幕").apply {
-            background = roundedBackground(0xFFFFFFFF.toInt(), 100)
-            imageTintList = ContextCompat.getColorStateList(context, android.R.color.black)
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-        }
-
-        init {
-            header.addView(expand, buttonParams())
-            header.addView(font, buttonParams())
-            header.addView(handle, LinearLayout.LayoutParams(dp(88), dp(8)).apply {
-                weight = 1f
-                marginStart = dp(24)
-                marginEnd = dp(24)
-            })
-            header.addView(language, LinearLayout.LayoutParams(WRAP_CONTENT, dp(48)))
-            footer.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-            footer.addView(stop, LinearLayout.LayoutParams(dp(56), dp(56)))
-        }
-
-        fun setExpanded(expanded: Boolean) {
-            val visibility = if (expanded) View.VISIBLE else View.GONE
-            divider.visibility = visibility
-            footer.visibility = visibility
-        }
-
-        private fun buttonParams() = LinearLayout.LayoutParams(dp(48), dp(48)).apply {
-            marginStart = dp(2)
-            marginEnd = dp(2)
-        }
-
-        private fun textButton(text: String, description: String) = TextView(context).apply {
-            this.text = text
-            this.contentDescription = description
-            setTextColor(0xFFFFFFFF.toInt())
-            textSize = 19f
-            gravity = Gravity.CENTER
-            background = roundedBackground(0x443F3F3F, 24)
-            isClickable = true
-            isFocusable = true
-        }
-
-        private fun iconButton(icon: Int, description: String) = ImageButton(context).apply {
-            setImageResource(icon)
-            contentDescription = description
-            imageTintList = ContextCompat.getColorStateList(context, android.R.color.white)
-            background = roundedBackground(0x443F3F3F, 24)
-            isClickable = true
-            isFocusable = true
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-        }
-
-        private fun dp(value: Int) = (value * context.resources.displayMetrics.density).roundToInt()
-    }
-
-    private data class Overlay(
+    private class Overlay(
         val manager: WindowManager,
         val root: RealtimeCaptionLayout,
         val params: WindowManager.LayoutParams,
     ) {
-        var travelY = 0
+        var screenWidth = 1
         var screenHeight = 1
+        val minWidth get() = minOf(screenWidth, root.context.captionPixels(208))
+        val minHeight get() = minOf(screenHeight, root.context.captionPixels(160))
+        val travelX get() = (screenWidth - params.width).coerceAtLeast(0)
+        val travelY get() = (screenHeight - params.height).coerceAtLeast(0)
+        val centerX get() = (params.x + params.width / 2f) / screenWidth
+        val centerY get() = (params.y + params.height / 2f) / screenHeight
+
+        fun edgeAt(event: MotionEvent): EdgeResize? {
+            val inset = root.context.captionPixels(14)
+            fun side(offset: Float, size: Int) = when {
+                offset <= inset -> -1
+                offset >= size - inset -> 1
+                else -> 0
+            }
+            val horizontal = side(event.x, params.width)
+            val vertical = side(event.y, params.height)
+            if (horizontal == 0 && vertical == 0) return null
+            return EdgeResize(
+                event.rawX, event.rawY, horizontal, vertical,
+                Rect(params.x, params.y, params.x + params.width, params.y + params.height),
+            )
+        }
     }
+
+    private data class EdgeResize(
+        val rawX: Float,
+        val rawY: Float,
+        val horizontal: Int,
+        val vertical: Int,
+        val bounds: Rect,
+        var moved: Boolean = false,
+    )
 
     private data class DragState(
         val startX: Float,
         val startY: Float,
+        val windowX: Int,
         val windowY: Int,
         var moved: Boolean = false,
     )
-
-    private companion object {
-        const val WINDOW_TITLE = "RealtimeSubtitle"
-        const val DEFAULT_BOTTOM_SPACING_DP = 48
-        const val FONT_SIZE_STEP = 2
-        const val MATCH_PARENT = LinearLayout.LayoutParams.MATCH_PARENT
-        const val WRAP_CONTENT = LinearLayout.LayoutParams.WRAP_CONTENT
-
-        fun Context.pixels(dp: Int) = (dp * resources.displayMetrics.density).roundToInt()
-
-        fun roundedBackground(color: Int, radiusDp: Int) = GradientDrawable().apply {
-            cornerRadius = radiusDp.toFloat()
-            setColor(color)
-        }
-    }
 }
