@@ -94,6 +94,7 @@ htmlcov/
 *.safetensors
 *.safetensors.index.json
 *.gguf
+*.litertlm
 !app/src/main/assets/silero_vad.onnx
 
 # Local Qwen export/validation reports can include input paths and transcripts

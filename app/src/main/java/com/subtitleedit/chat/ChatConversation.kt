@@ -1,6 +1,7 @@
 package com.subtitleedit.chat
 
 import android.content.Context
+import com.subtitleedit.localllm.LocalLlmInput
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -33,7 +34,8 @@ class ChatConversation(
     suspend fun sendUserMessage(
         content: String,
         onEvent: (ChatBackend.Event) -> Unit = {},
-        isCancelled: () -> Boolean = { false }
+        isCancelled: () -> Boolean = { false },
+        inputs: List<LocalLlmInput> = emptyList(),
     ): ChatBackend.SendResult = historyMutex.withLock {
         val result = if (localBackend != null) {
             check(tools.isEmpty()) { "本地 LLM 暂不支持工具调用" }
@@ -41,9 +43,11 @@ class ChatConversation(
                 conversation = history.toList(),
                 userContent = content,
                 onEvent = onEvent,
-                isCancelled = isCancelled
+                isCancelled = isCancelled,
+                inputs = inputs,
             )
         } else {
+            require(inputs.isEmpty()) { "图片和音频输入仅用于本地 Gemma 4" }
             compactApiContextIfNeeded(
                 userContent = content,
                 isCancelled = isCancelled

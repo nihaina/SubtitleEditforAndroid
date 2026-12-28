@@ -2,8 +2,11 @@ package com.subtitleedit.chat
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -11,14 +14,55 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.core.content.FileProvider
 import com.subtitleedit.AppComposeActivity
+import com.subtitleedit.R
+import com.subtitleedit.filepicker.AppFilePickerContracts
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
+import com.subtitleedit.util.OverwritingToast
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /** A standalone chat screen backed entirely by [ChatConversation]. */
 class ChatActivity : AppComposeActivity() {
     private val viewModel: ChatViewModel by viewModels()
+    private val images = registerForActivityResult(AppFilePickerContracts.OpenMultipleDocuments()) {
+        viewModel.addAttachments(it, audio = false)
+    }
+    private val audio = registerForActivityResult(AppFilePickerContracts.OpenMultipleDocuments()) {
+        viewModel.addAttachments(it, audio = true)
+    }
+    private val camera = registerForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        val photo = viewModel.pendingPhoto ?: return@registerForActivityResult
+        viewModel.pendingPhoto = null
+        if (success) viewModel.addAttachments(listOf(Uri.fromFile(photo)), audio = false, photo = photo)
+        else photo.delete()
+    }
+    private val recorder = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (it.resultCode == RESULT_OK) {
+            it.data?.data?.let { uri -> viewModel.addAttachments(listOf(uri), audio = true) }
+        }
+    }
+
+    private fun addMedia(action: ChatMediaAction) {
+        try {
+            when (action) {
+                ChatMediaAction.IMAGES -> images.launch(arrayOf("image/*"))
+                ChatMediaAction.AUDIO -> audio.launch(arrayOf("audio/*"))
+                ChatMediaAction.CAMERA -> {
+                    val photo = File.createTempFile("chat-photo-", ".jpg", cacheDir)
+                    viewModel.pendingPhoto = photo
+                    camera.launch(FileProvider.getUriForFile(this, "$packageName.provider", photo))
+                }
+                ChatMediaAction.RECORD -> recorder.launch(Intent(MediaStore.Audio.Media.RECORD_SOUND_ACTION))
+            }
+        } catch (_: Exception) {
+            viewModel.pendingPhoto?.delete()
+            viewModel.pendingPhoto = null
+            OverwritingToast.makeText(this, getString(R.string.chat_capture_unavailable), android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,6 +83,10 @@ class ChatActivity : AppComposeActivity() {
                     messages = state.messages,
                     listState = chatListState,
                     inputText = state.inputText,
+                    allowMedia = state.allowMedia,
+                    attachments = state.attachments,
+                    onAddMedia = ::addMedia,
+                    onRemoveMedia = viewModel::removeAttachment,
                     isSending = state.isSending,
                     historySessions = state.historySessions,
                     showHistoryDialog = state.showHistoryDialog,

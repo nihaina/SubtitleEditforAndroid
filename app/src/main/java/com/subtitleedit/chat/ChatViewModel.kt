@@ -1,20 +1,27 @@
 package com.subtitleedit.chat
 
 import android.app.Application
+import android.net.Uri
 import android.widget.Toast
 import androidx.lifecycle.viewModelScope
 import com.subtitleedit.AppViewModel
 import com.subtitleedit.R
+import com.subtitleedit.util.AiProviderConfig
+import com.subtitleedit.util.UriDisplayName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 internal data class ChatUiState(
     val providerSubtitle: String = "",
     val messages: List<ChatUiMessage> = emptyList(),
     val inputText: String = "",
+    val allowMedia: Boolean = false,
+    val attachments: List<ChatAttachment> = emptyList(),
     val isSending: Boolean = false,
     val historySessions: List<ChatHistoryStore.SessionSummary> = emptyList(),
     val showHistoryDialog: Boolean = false,
@@ -50,6 +57,7 @@ internal class ChatViewModel(
     private var conversation: ChatConversation? = null
     private var currentSessionId: String? = null
     private var sendJob: Job? = null
+    var pendingPhoto: File? = null
 
     /** Last list position reported by the screen; streamed text only follows when at the bottom. */
     @Volatile
@@ -77,6 +85,7 @@ internal class ChatViewModel(
         conversation = newConversation(config)
         setState {
             copy(
+                allowMedia = config.backendConfig.providerId == AiProviderConfig.LOCAL,
                 providerSubtitle = string(
                     R.string.chat_provider_subtitle,
                     config.providerName,
@@ -88,6 +97,34 @@ internal class ChatViewModel(
     }
 
     fun setInputText(text: String) = setState { copy(inputText = text) }
+
+    fun addAttachments(uris: List<Uri>, audio: Boolean, photo: File? = null) {
+        if (!currentState.allowMedia || currentState.isSending || uris.isEmpty()) {
+            photo?.delete()
+            return
+        }
+        val owner = conversation
+        viewModelScope.launch {
+            val items = withContext(Dispatchers.IO) {
+                uris.map { uri ->
+                    val label = if (photo != null) string(R.string.chat_photo) else UriDisplayName.of(app, uri)
+                    ChatAttachment(uri, label, audio, photo)
+                }
+            }
+            if (owner !== conversation || currentState.isSending) photo?.delete()
+            else setState { copy(attachments = (attachments + items).distinctBy { it.uri }) }
+        }
+    }
+
+    fun removeAttachment(item: ChatAttachment) {
+        item.temporaryPhoto?.delete()
+        setState { copy(attachments = attachments - item) }
+    }
+
+    private fun clearAttachments() {
+        currentState.attachments.forEach { it.temporaryPhoto?.delete() }
+        setState { copy(attachments = emptyList()) }
+    }
 
     fun setListAtBottom(atBottom: Boolean) {
         listAtBottom = atBottom
@@ -105,16 +142,21 @@ internal class ChatViewModel(
             return
         }
         val content = currentState.inputText.trim()
-        if (content.isBlank()) return
-        append(ChatUiMessage.User(content))
-        setState { copy(inputText = "") }
+        val attachments = currentState.attachments
+        if (content.isBlank() && attachments.isEmpty()) return
+        val displayText = (attachments.map { "[${it.name}]" } + listOfNotNull(content.takeIf { it.isNotBlank() }))
+            .joinToString("\n")
+        append(ChatUiMessage.User(displayText))
+        setState { copy(inputText = "", attachments = emptyList()) }
         val assistantIndex = currentState.messages.size
         append(ChatUiMessage.Assistant())
         setSending(true)
         sendJob = viewModelScope.launch {
             var waitingForVisualCompletion = false
             try {
-                val result = conversation.sendUserMessage(content, onEvent = ::handleBackendEvent)
+                val result = withGemmaMedia(app, attachments) { parts ->
+                    conversation.sendUserMessage(content, onEvent = ::handleBackendEvent, inputs = parts)
+                }
                 finishAssistantResponse(
                     assistantIndex = assistantIndex,
                     finalText = result.text,
@@ -122,7 +164,11 @@ internal class ChatViewModel(
                     generationMs = result.generationMs,
                 ) { setSending(false) }
                 waitingForVisualCompletion = true
-                saveCurrentConversation(content, result.messages)
+                // History stores only the displayed attachment names, never private media or URIs.
+                val saved = if (attachments.isEmpty()) result.messages else result.messages.map {
+                    if (it.role == "user") it.copy(content = displayText) else it
+                }
+                saveCurrentConversation(displayText, saved)
             } catch (_: CancellationException) {
                 clearPendingStreamUpdates()
                 assistantAt(assistantIndex)?.streaming = false
@@ -133,6 +179,7 @@ internal class ChatViewModel(
                 append(ChatUiMessage.Status(error.message ?: string(R.string.chat_failed_default)))
                 setSending(false)
             } finally {
+                attachments.forEach { it.temporaryPhoto?.delete() }
                 sendJob = null
                 if (!waitingForVisualCompletion) setSending(false)
             }
@@ -141,6 +188,7 @@ internal class ChatViewModel(
 
     fun startNewConversation() {
         val config = configuration ?: return
+        clearAttachments()
         sendJob?.cancel()
         clearPendingStreamUpdates()
         conversation?.cancel()
@@ -311,6 +359,7 @@ internal class ChatViewModel(
 
     private fun openLoadedHistory(session: ChatHistoryStore.Session) {
         val config = configuration ?: return
+        clearAttachments()
         sendJob?.cancel()
         clearPendingStreamUpdates()
         conversation?.cancel()
@@ -396,6 +445,8 @@ internal class ChatViewModel(
     }
 
     override fun onCleared() {
+        pendingPhoto?.delete()
+        clearAttachments()
         // Page is finishing for real (not a configuration change).
         clearPendingStreamUpdates()
         sendJob?.cancel()

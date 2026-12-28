@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -27,6 +28,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
@@ -66,6 +68,10 @@ internal fun ChatScreen(
     messages: List<ChatUiMessage>,
     listState: LazyListState,
     inputText: String,
+    allowMedia: Boolean,
+    attachments: List<ChatAttachment>,
+    onAddMedia: (ChatMediaAction) -> Unit,
+    onRemoveMedia: (ChatAttachment) -> Unit,
     isSending: Boolean,
     historySessions: List<ChatHistoryStore.SessionSummary>,
     showHistoryDialog: Boolean,
@@ -145,38 +151,68 @@ internal fun ChatScreen(
         },
         bottomBar = {
             Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    OutlinedTextField(
-                        value = inputText,
-                        onValueChange = onInputTextChange,
-                        enabled = !isSending,
-                        placeholder = { Text(stringResource(R.string.chat_input_hint)) },
-                        shape = MaterialTheme.shapes.small,
-                        minLines = 1,
-                        maxLines = 6,
+                Column {
+                    if (attachments.isNotEmpty()) {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(attachments, key = { it.uri.toString() }) { attachment ->
+                                InputChip(
+                                    selected = true,
+                                    onClick = { onRemoveMedia(attachment) },
+                                    label = {
+                                        Text(
+                                            attachment.name, modifier = Modifier.widthIn(max = 180.dp),
+                                            maxLines = 1, overflow = TextOverflow.MiddleEllipsis
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Image(
+                                            painterResource(R.drawable.ic_close),
+                                            stringResource(R.string.chat_remove_media, attachment.name),
+                                            modifier = Modifier.size(18.dp),
+                                            colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurface)
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 56.dp, max = 168.dp),
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Sentences,
-                            imeAction = ImeAction.Send
-                        ),
-                        keyboardActions = KeyboardActions(onSend = { onSendOrStop() })
-                    )
-                    IconButton(onClick = onSendOrStop, modifier = Modifier.width(48.dp)) {
-                        Image(
-                            painter = painterResource(if (isSending) R.drawable.ic_stop else R.drawable.ic_send),
-                            contentDescription = stringResource(
-                                if (isSending) R.string.chat_stop_generation else R.string.chat_send_message
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        if (allowMedia) ChatMediaMenu(!isSending, onAddMedia)
+                        OutlinedTextField(
+                            value = inputText,
+                            onValueChange = onInputTextChange,
+                            enabled = !isSending,
+                            placeholder = { Text(stringResource(R.string.chat_input_hint)) },
+                            shape = MaterialTheme.shapes.small,
+                            minLines = 1,
+                            maxLines = 6,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 56.dp, max = 168.dp),
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Sentences,
+                                imeAction = ImeAction.Send
                             ),
-                            colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary)
+                            keyboardActions = KeyboardActions(onSend = { onSendOrStop() })
                         )
+                        IconButton(onClick = onSendOrStop, modifier = Modifier.width(48.dp)) {
+                            Image(
+                                painter = painterResource(if (isSending) R.drawable.ic_stop else R.drawable.ic_send),
+                                contentDescription = stringResource(
+                                    if (isSending) R.string.chat_stop_generation else R.string.chat_send_message
+                                ),
+                                colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary)
+                            )
+                        }
                     }
                 }
             }
@@ -231,6 +267,37 @@ internal fun ChatScreen(
                 TextButton(onClick = onClearHistory) { Text(stringResource(R.string.chat_clear_history)) }
             }
         )
+    }
+}
+
+internal enum class ChatMediaAction(val label: Int) {
+    IMAGES(R.string.chat_select_images),
+    AUDIO(R.string.chat_select_audio),
+    CAMERA(R.string.chat_take_photo),
+    RECORD(R.string.chat_record_audio)
+}
+
+@Composable
+private fun ChatMediaMenu(enabled: Boolean, select: (ChatMediaAction) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(enabled = enabled, onClick = { expanded = true }) {
+            Image(
+                painterResource(R.drawable.ic_add), stringResource(R.string.chat_add_media),
+                colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary)
+            )
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            ChatMediaAction.entries.forEach { action ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(action.label)) },
+                    onClick = {
+                        expanded = false
+                        select(action)
+                    }
+                )
+            }
+        }
     }
 }
 

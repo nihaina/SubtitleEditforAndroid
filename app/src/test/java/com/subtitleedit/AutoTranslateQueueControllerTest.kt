@@ -222,6 +222,37 @@ class AutoTranslateQueueControllerTest {
         assertTrue(queue.snapshot().files.isEmpty())
     }
 
+    @Test fun localFilesKeepOneSlotUntilCompletionOrPauseEvenWithUnlimitedConcurrency() = runBlocking {
+        withTimeout(5_000) {
+            val ids = listOf("A", "B", "C")
+            val queue = queue(*ids.map(::file).toTypedArray())
+            queue.prepare(ids.toSet(), configuration.copy(punctuationEnabled = true, punctuationProvider = "local"))
+            val release = ids.associateWith { CompletableDeferred<Unit>() }
+            val started = Channel<String>(Channel.UNLIMITED)
+            val batch = async {
+                queue.runPendingFiles(0, usesLocalModel = { it.punctuationProvider == "local" }) { id ->
+                    queue.runFile(id, requirePrepared = true, onStop = {}) { execution ->
+                        started.send(id)
+                        release.getValue(id).await()
+                        queue.progress(execution, execution.initial.copy(status = "COMPLETED"))
+                    }
+                }
+            }
+            assertEquals("A", started.receive())
+            yield()
+            assertTrue(started.tryReceive().isFailure)
+            assertEquals(listOf("RUNNING", "WAITING", "WAITING"), queue.snapshot().files.map { it.status })
+            release.getValue("A").complete(Unit)
+            assertEquals("B", started.receive())
+            assertTrue(started.tryReceive().isFailure)
+            queue.pause("B")
+            assertEquals("C", started.receive())
+            release.getValue("C").complete(Unit)
+            batch.await()
+            assertEquals("PAUSED", queue.snapshot().files.single().status)
+        }
+    }
+
     @Test fun parallelBatchStartsInListOrderAndFillsFreedSlots() = runBlocking {
         withTimeout(5_000) {
             val ids = listOf("A", "B", "C", "D", "E")

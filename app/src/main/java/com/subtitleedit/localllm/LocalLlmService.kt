@@ -4,316 +4,345 @@ import android.app.Service
 import android.content.Intent
 import android.os.Debug
 import android.os.IBinder
-import android.os.ParcelFileDescriptor
 import android.util.Log
+import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Content
+import com.google.ai.edge.litertlm.Contents
+import com.google.ai.edge.litertlm.Conversation
+import com.google.ai.edge.litertlm.ConversationConfig
+import com.google.ai.edge.litertlm.Engine
+import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.ExperimentalApi
+import com.google.ai.edge.litertlm.ExperimentalFlags
+import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.MessageCallback
+import com.google.ai.edge.litertlm.ModelInfo
+import com.google.ai.edge.litertlm.RepetitionPenaltyConfig
+import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.ThinkingConfig
+import java.io.File
+import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ExecutorService
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.locks.ReentrantReadWriteLock
-import kotlin.concurrent.withLock
 
-/**
- * Owns the native model and its generation contexts. It is intentionally a
- * bound service in the dedicated :llama process; the JNI boundary and opaque
- * handle keep native model failures isolated from the editor UI process.
- */
+/** The :litertlm process owns one engine and at most one KV cache, including during cancellation. */
 class LocalLlmService : Service() {
-    private val executor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "local-llm-generation").apply { isDaemon = true }
-    }
-    private val parallelExecutor = Executors.newCachedThreadPool { runnable ->
-        Thread(runnable, "parallel-local-llm-generation").apply { isDaemon = true }
-    }
-    private val parallelSessions = ConcurrentHashMap<String, InferenceSession>()
-    private val requests = ConcurrentHashMap<Int, GenerationRequest>()
-    private val nextRequestId = AtomicInteger(1)
-    private val modelLock = ReentrantReadWriteLock(true)
-    @Volatile private var modelHandle = 0L
-    @Volatile private var modelKey: String? = null
-    @Volatile private var modelRepackEnabled = false
-    private var modelFd: ParcelFileDescriptor? = null
+    private val executor = Executors.newSingleThreadExecutor { Thread(it, "litertlm-generation") }
+    private val requests = ConcurrentHashMap<Int, Request>()
+    private val nextId = AtomicInteger()
+    @Volatile private var resident: Resident? = null
+    // Accessed only by the executor. Different clients never share a conversation.
+    private var previous: Turn? = null
+
+    private data class Model(val key: String, val contextSize: Int, val preferGpu: Boolean)
+    private class Resident(
+        val model: Model,
+        val file: LiteRtModelFileResolver.ModelFile,
+        val engine: Engine,
+        val backend: String,
+    )
+    private data class Turn(
+        val owner: String,
+        val messages: List<LocalChatMessage>,
+        val conversation: Conversation,
+    )
 
     private val binder = object : ILocalLlmService.Stub() {
         override fun loadModel(
-            requestedModelKey: String,
-            modelPath: String,
-            modelFd: ParcelFileDescriptor?,
-            repackEnabled: Boolean,
-            callback: ILocalLlmLoadCallback,
-        ): Int {
-            val loadId = nextRequestId.getAndIncrement().coerceAtLeast(1)
-            executor.execute {
-                try {
-                    val backendDirectory = LocalLlmBackendStager.resolve(this@LocalLlmService)
-                    modelLock.writeLock().withLock {
-                        if (
-                            modelHandle != 0L &&
-                            modelKey == requestedModelKey &&
-                            modelRepackEnabled == repackEnabled
-                        ) {
-                            // The descriptor is a binder-owned copy. The resident
-                            // descriptor remains held by the first successful load.
-                            modelFd?.close()
-                            reportLoadProgress(callback, 1f)
-                            reportLoadComplete(callback, 0, memoryBytesLocked(), "")
-                            return@withLock
-                        }
-
-                        unloadModelLocked()
-                        val loadPath = if (modelFd != null) {
-                            "/proc/self/fd/${modelFd.fd}"
-                        } else {
-                            modelPath
-                        }
-                        if (loadPath.isBlank()) {
-                            error("本地模型路径为空")
-                        }
-
-                        val handle = LocalLlmNative.loadModelWithProgress(
-                            loadPath,
-                            disableRepack = !repackEnabled,
-                            backendDirectory = backendDirectory,
-                            callback = object : LocalLlmNative.LoadCallback {
-                                override fun onProgress(progress: Float) {
-                                    reportLoadProgress(callback, progress)
-                                }
-                            },
-                        )
-                        if (handle == 0L) {
-                            error("llama.cpp 无法加载模型")
-                        }
-                        modelHandle = handle
-                        modelKey = requestedModelKey
-                        modelRepackEnabled = repackEnabled
-                        this@LocalLlmService.modelFd = modelFd
-                        reportLoadProgress(callback, 1f)
-                        reportLoadComplete(callback, 0, memoryBytesLocked(), "")
+            modelKey: String, contextSize: Int, preferGpu: Boolean, callback: ILocalLlmLoadCallback,
+        ): Int = submit { request ->
+            try {
+                val model = Model(modelKey, contextSize, preferGpu)
+                request.checkActive()
+                if (resident?.model != model) {
+                    release()
+                    callback.onProgress(0.01f)
+                    val loaded = load(model, request, callback)
+                    resident = loaded
+                    if (request.cancelled) {
+                        release()
+                        throw CancellationException()
                     }
-                } catch (t: Throwable) {
-                    modelFd?.close()
-                    Log.e(TAG, "Failed to load local model", t)
-                    reportLoadComplete(callback, 1, 0L, t.message ?: "无法加载本地模型")
                 }
+                callback.onProgress(1f)
+                callback.onComplete(checkNotNull(resident).backend, memoryBytes(), "")
+            } catch (error: Throwable) {
+                if (!request.cancelled) Log.e(TAG, "Model load failed", error)
+                runCatching { callback.onComplete("", 0L, error.message ?: "模型加载已取消") }
             }
-            return loadId
         }
+
+        override fun loadedBackend(modelKey: String, contextSize: Int, preferGpu: Boolean): String =
+            resident?.takeIf { it.model == Model(modelKey, contextSize, preferGpu) }?.backend.orEmpty()
+
+        override fun memoryBytes(): Long =
+            Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.totalPss * 1024L
 
         override fun generate(
-            requestedModelKey: String,
-            modelPath: String,
-            modelFd: ParcelFileDescriptor?,
-            repackEnabled: Boolean,
-            contextSize: Int,
-            temperature: Float,
-            topP: Float,
-            repetitionPenalty: Float,
-            thinkingBudget: Int,
-            roles: Array<String>,
-            contents: Array<String>,
-            thinkingEnabled: Boolean,
-            parallelSessionKey: String,
-            callback: ILocalLlmCallback,
-        ): Int {
-            if (roles.size != contents.size || roles.isEmpty()) {
-                modelFd?.close()
-                return 0
-            }
-
-            // Loading is explicitly controlled from AI settings. Generation only
-            // uses a model that is already resident and matches its configuration.
-            modelFd?.close()
-            val ownerHandle = modelHandle
-            if (ownerHandle == 0L || modelKey != requestedModelKey || modelRepackEnabled != repackEnabled) {
-                reportGenerationError(callback, "本地模型未加载，请先在 AI 设置中点击“加载”")
-                return 0
-            }
-
-            val session = parallelSessionKey.takeIf { it.isNotEmpty() }?.let { key ->
-                parallelSessions.computeIfAbsent(key) { InferenceSession() }
-            }
-            val requestId = nextRequestId.getAndIncrement().coerceAtLeast(1)
-            val request = GenerationRequest()
-            requests[requestId] = request
-            val generationExecutor = if (session == null) executor else parallelExecutor
-            generationExecutor.execute {
-                try {
-                    modelLock.readLock().withLock {
-                        check(modelHandle == ownerHandle && modelKey == requestedModelKey &&
-                            modelRepackEnabled == repackEnabled) {
-                            "本地模型已被另一请求替换"
-                        }
-                        fun generate(handle: Long) {
-                            check(handle != 0L) { "无法创建本地模型上下文" }
-                            if (!request.start(handle)) return
-                            try {
-                                val status = LocalLlmNative.generate(
-                                    handle = handle,
-                                    contextSize = contextSize.coerceIn(MIN_CONTEXT, MAX_CONTEXT),
-                                    temperature = temperature.coerceIn(0f, 2f),
-                                    topP = topP.coerceIn(0f, 1f),
-                                    repetitionPenalty = repetitionPenalty.coerceIn(1f, 2f),
-                                    thinkingBudget = thinkingBudget.coerceIn(64, contextSize.coerceIn(MIN_CONTEXT, MAX_CONTEXT)),
-                                    roles = roles,
-                                    contents = contents,
-                                    thinkingEnabled = thinkingEnabled,
-                                    callback = object : LocalLlmNative.Callback {
-                                        override fun onDelta(text: String) {
-                                            try {
-                                                callback.onDelta(text)
-                                            } catch (_: Throwable) {
-                                                request.cancel()
-                                            }
-                                        }
-
-                                        override fun onComplete(
-                                            status: Int,
-                                            response: String,
-                                            error: String,
-                                            outputTokens: Int,
-                                            generationMs: Long,
-                                        ) {
-                                            runCatching {
-                                                callback.onComplete(status, response, error, outputTokens, generationMs)
-                                            }
-                                        }
-                                    },
-                                )
-                                check(status == 0) { "本地模型生成失败" }
-                            } finally {
-                                request.finish()
-                            }
-                        }
-
-                        if (session == null) {
-                            generate(ownerHandle)
-                        } else synchronized(session) {
-                            if (!session.released && !request.cancelled) {
-                                if (session.handle == 0L) session.handle = LocalLlmNative.createSession(ownerHandle)
-                                generate(session.handle)
-                            }
-                        }
-                    }
-                } catch (t: Throwable) {
-                    Log.e(TAG, "Local generation failed", t)
-                    reportGenerationError(callback, t.message ?: "本地模型生成失败")
-                } finally {
-                    requests.remove(requestId)
+            modelKey: String, contextSize: Int, preferGpu: Boolean, conversationId: String,
+            temperature: Float, topP: Float, repetitionPenalty: Float, thinkingBudget: Int,
+            thinkingEnabled: Boolean, roles: Array<String>, contents: Array<String>,
+            inputTypes: Array<String>, inputValues: Array<String>, callback: ILocalLlmCallback,
+        ): Int = submit { request ->
+            try {
+                request.checkActive()
+                val loaded = resident
+                check(loaded != null && loaded.model == Model(modelKey, contextSize, preferGpu)) {
+                    "本地模型未加载或配置已更改，请先在 AI 设置中点击“加载”"
                 }
-            }
-            return requestId
-        }
-
-        override fun cancel(requestId: Int) {
-            requests[requestId]?.cancel()
-        }
-
-        override fun releaseSession(sessionKey: String) {
-            val session = parallelSessions[sessionKey] ?: return
-            session.released = true
-            parallelExecutor.execute {
-                modelLock.readLock().withLock {
-                    synchronized(session) {
-                        if (parallelSessions.remove(sessionKey, session)) session.close()
+                require(roles.size == contents.size && inputTypes.size == inputValues.size && inputTypes.isNotEmpty())
+                val history = roles.indices.map { LocalChatMessage(roles[it], contents[it]) }
+                val inputs = inputTypes.indices.map { index ->
+                    val value = inputValues[index]
+                    when (inputTypes[index]) {
+                        "text" -> Content.Text(value)
+                        "image" -> Content.ImageFile(value)
+                        "audio" -> Content.AudioFile(value)
+                        else -> error("不支持的多模态输入")
                     }
+                }
+                val config = ConversationConfig(
+                    systemInstruction = history.filter { it.role == "system" }.joinToString("\n") { it.content }
+                        .takeIf { it.isNotBlank() }?.let { Contents.of(Content.Text(it)) },
+                    initialMessages = history.filterNot { it.role == "system" }.map {
+                        val text = Contents.of(Content.Text(it.content))
+                        if (it.role == "assistant") Message.model(text) else Message.user(text)
+                    },
+                    samplerConfig = SamplerConfig(
+                        topK = 64, topP = topP.toDouble(), temperature = temperature.toDouble(),
+                    ),
+                    thinkingConfig = ThinkingConfig(thinkingEnabled, if (thinkingEnabled) thinkingBudget else -1),
+                )
+                generateTurn(
+                    loaded, conversationId, history, inputs, config, repetitionPenalty, request, callback,
+                )
+            } catch (error: Throwable) {
+                if (!request.cancelled) Log.e(TAG, "Generation failed", error)
+                runCatching {
+                    callback.onComplete(
+                        if (request.cancelled) 2 else 1,
+                        error.message ?: "本地生成已取消", 0, 0L,
+                    )
                 }
             }
         }
 
-        override fun isModelLoaded(requestedModelKey: String, repackEnabled: Boolean): Boolean =
-            modelHandle != 0L && modelKey == requestedModelKey && modelRepackEnabled == repackEnabled
-
-        override fun memoryBytes(): Long = memoryBytesLocked()
+        override fun cancel(requestId: Int) { requests[requestId]?.cancel() }
 
         override fun unload() {
-            executor.execute { unloadModel() }
+            requests.values.forEach { it.cancel() }
+            // Clients call this on IO and may immediately remove a cached model or reload it.
+            executor.submit { release() }.get()
         }
+    }
+
+    private fun submit(block: (Request) -> Unit): Int {
+        val id = nextId.incrementAndGet()
+        val request = Request()
+        requests[id] = request
+        executor.execute {
+            try { block(request) } finally { requests.remove(id) }
+        }
+        return id
     }
 
     override fun onBind(intent: Intent): IBinder = binder
 
     override fun onDestroy() {
         requests.values.forEach { it.cancel() }
-        executor.shutdownNow()
-        parallelExecutor.shutdownNow()
-        unloadModel()
+        executor.execute { release() }
+        executor.shutdown()
         super.onDestroy()
     }
 
-    private fun unloadModel() = modelLock.writeLock().withLock { unloadModelLocked() }
-
-    private fun unloadModelLocked() {
-        parallelSessions.values.forEach { it.close() }
-        parallelSessions.clear()
-        if (modelHandle != 0L) {
-            runCatching { LocalLlmNative.unloadModel(modelHandle) }
-        }
-        modelHandle = 0L
-        modelKey = null
-        modelRepackEnabled = false
-        modelFd?.close()
-        modelFd = null
+    private fun release() {
+        val loaded = resident
+        resident = null
+        runCatching { previous?.conversation?.close() }
+        previous = null
+        runCatching { loaded?.engine?.close() }
+        runCatching { loaded?.file?.close() }
     }
 
-    private class InferenceSession {
-        @Volatile var released = false
-        var handle = 0L
+    @OptIn(ExperimentalApi::class)
+    private fun load(model: Model, request: Request, callback: ILocalLlmLoadCallback): Resident {
+        val cache = File(cacheDir, "litertlm").apply { mkdirs() }
+        var lastError: Throwable? = null
+        var progress = 0
+        fun report(percent: Int) {
+            request.checkActive()
+            if (percent > progress) {
+                progress = percent
+                callback.onProgress(percent / 100f)
+            }
+        }
+        val backends = if (model.preferGpu) listOf(Backend.GPU(), Backend.CPU()) else listOf(Backend.CPU())
+        for (allowDirect in listOf(true, false)) {
+            request.checkActive()
+            val file = LiteRtModelFileResolver.resolve(this, model.key, allowDirect) { fraction ->
+                report(30 + (fraction * 45).toInt())
+            }
+            var retained = false
+            try {
+                val supportsMedia = try {
+                    ModelInfo.from(file.path).use { info ->
+                        val modes = info.inputModalities()
+                        info is ModelInfo.Llm && modes.text && modes.vision && modes.audio
+                    }
+                } catch (error: Exception) {
+                    if (!file.direct) throw error
+                    lastError = error
+                    continue
+                }
+                require(supportsMedia) { "请选择支持图片和音频的 Gemma 4 E2B 或 E4B 模型" }
+                for (backend in backends) {
+                    report((if (file.direct) 5 else 76) + (if (backend is Backend.CPU) 12 else 0))
+                    val candidate = Engine(
+                        EngineConfig(
+                            modelPath = file.path,
+                            backend = backend,
+                            visionBackend = backend,
+                            audioBackend = Backend.CPU(),
+                            maxNumTokens = model.contextSize,
+                            cacheDir = cache.absolutePath,
+                        )
+                    )
+                    try {
+                        ExperimentalFlags.enableBenchmark = true
+                        candidate.initialize()
+                        request.checkActive()
+                        if (file.direct) {
+                            LiteRtModelFileResolver.clearCopies(this)
+                        }
+                        Log.i(TAG, "Loaded ${backend.name}, procfs=${file.direct}, context=${model.contextSize}")
+                        retained = true
+                        return Resident(model, file, candidate, backend.name.uppercase())
+                    } catch (error: Throwable) {
+                        runCatching { candidate.close() }
+                        request.checkActive()
+                        lastError = error
+                        Log.w(TAG, "Load failed: ${backend.name}, procfs=${file.direct}", error)
+                    } finally {
+                        ExperimentalFlags.enableBenchmark = false
+                    }
+                }
+                if (!file.direct) break
+                Log.i(TAG, "procfs unavailable, falling back to a private model copy")
+            } finally {
+                if (!retained) file.close()
+            }
+        }
+        throw lastError ?: IllegalStateException("无法初始化 Gemma 4")
+    }
 
-        fun close() {
-            released = true
-            if (handle != 0L) LocalLlmNative.unloadModel(handle)
-            handle = 0L
+    @OptIn(ExperimentalApi::class)
+    private fun generateTurn(
+        loaded: Resident,
+        owner: String,
+        history: List<LocalChatMessage>,
+        inputs: List<Content>,
+        config: ConversationConfig,
+        penalty: Float,
+        request: Request,
+        callback: ILocalLlmCallback,
+    ) {
+        val prior = previous
+        previous = null
+        val conversation = if (prior != null && owner.isNotBlank() && prior.owner == owner &&
+            prior.messages == history && prior.conversation.getTokenCount() < loaded.model.contextSize * 3 / 4
+        ) {
+            prior.conversation
+        } else {
+            prior?.conversation?.close()
+            loaded.engine.createConversation(config)
+        }
+        try {
+            val stream = Stream(request, callback)
+            val start = System.nanoTime()
+            request.start(conversation) {
+                conversation.sendMessageStream(
+                    Contents.of(inputs), stream,
+                    repetitionPenaltyConfig = penalty.takeIf { it > 1f }?.let { RepetitionPenaltyConfig(it) },
+                    thinkingConfig = config.thinkingConfig,
+                )
+            }
+            // sendMessageStream schedules native work and returns immediately. Keep the executor
+            // occupied until the terminal callback, and never close on a JNI callback thread.
+            stream.awaitEnd()
+            request.detach()
+            request.checkActive()
+            val elapsed = (System.nanoTime() - start) / 1_000_000L
+            val tokens = runCatching { conversation.getBenchmarkInfo().lastDecodeTokenCount }
+                .getOrNull()?.takeIf { it > 0 } ?: stream.chunks
+            check(!stream.exhausted) { "本地模型上下文不足，请减少输入或增大上下文窗口" }
+            val prompt = inputs.filterIsInstance<Content.Text>().joinToString("\n") { it.text }
+            val updated = history + LocalChatMessage("user", prompt) + LocalChatMessage("assistant", stream.text.toString())
+            if (owner.isNotBlank()) previous = Turn(owner, updated, conversation)
+            callback.onComplete(0, "", tokens, elapsed)
+        } finally {
+            request.detach()
+            if (previous == null) runCatching { conversation.close() }
         }
     }
 
-    private class GenerationRequest {
+    private class Stream(
+        private val request: Request, private val callback: ILocalLlmCallback,
+    ) : MessageCallback {
+        private val done = CountDownLatch(1)
+        private var failure: Throwable? = null
+        val text = StringBuilder()
+        var chunks = 0
+        var exhausted = false
+
+        override fun onMessage(message: Message) {
+            if (request.cancelled) return
+            if (message.finishReason == "max_tokens") exhausted = true
+            val thought = message.channels["thought"].orEmpty()
+            val visible = message.toString()
+            if (thought.isEmpty() && visible.isEmpty()) return
+            chunks++
+            text.append(visible)
+            runCatching { callback.onDelta(visible, thought) }.onFailure { failure = it }
+        }
+
+        override fun onDone() = done.countDown()
+
+        override fun onError(throwable: Throwable) {
+            failure = throwable
+            done.countDown()
+        }
+
+        fun awaitEnd() {
+            done.await()
+            failure?.let { throw it }
+        }
+    }
+
+    /** cancelProcess and native deletion must never race. */
+    private class Request {
         @Volatile var cancelled = false
             private set
-        private var handle = 0L
+        private var active: Conversation? = null
 
-        @Synchronized fun start(handle: Long): Boolean {
-            if (cancelled) return false
-            LocalLlmNative.resetCancellation(handle)
-            this.handle = handle
-            return true
+        fun checkActive() { if (cancelled) throw CancellationException("本地任务已取消") }
+
+        @Synchronized fun start(conversation: Conversation, send: () -> Unit) {
+            checkActive()
+            active = conversation
+            send()
         }
 
-        @Synchronized fun finish() {
-            handle = 0L
-        }
+        @Synchronized fun detach() { active = null }
 
         @Synchronized fun cancel() {
             cancelled = true
-            if (handle != 0L) LocalLlmNative.cancel(handle)
+            runCatching { active?.cancelProcess() }
         }
     }
 
-    private fun reportGenerationError(callback: ILocalLlmCallback, error: String) {
-        runCatching { callback.onComplete(1, "", error, 0, 0L) }
-    }
-
-    private fun memoryBytesLocked(): Long {
-        val memoryInfo = Debug.MemoryInfo()
-        Debug.getMemoryInfo(memoryInfo)
-        return memoryInfo.totalPss.toLong() * 1024L
-    }
-
-    private fun reportLoadProgress(callback: ILocalLlmLoadCallback, progress: Float) {
-        runCatching { callback.onProgress(progress.coerceIn(0f, 1f)) }
-    }
-
-    private fun reportLoadComplete(
-        callback: ILocalLlmLoadCallback,
-        status: Int,
-        memoryBytes: Long,
-        error: String,
-    ) {
-        runCatching { callback.onComplete(status, memoryBytes, error) }
-    }
-
-    companion object {
-        private const val TAG = "LocalLlmService"
-        private const val MIN_CONTEXT = 1024
-        private const val MAX_CONTEXT = 32768
+    private companion object {
+        const val TAG = "LocalLlmService"
     }
 }

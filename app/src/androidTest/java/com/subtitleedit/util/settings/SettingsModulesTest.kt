@@ -138,7 +138,7 @@ class SettingsModulesTest {
         asr.setSenseVoiceModelPath("/models/cpu.onnx")
         asr.setSenseVoiceProvider(SettingsManager.SENSEVOICE_PROVIDER_NPU)
         asr.setSenseVoiceModelPath("/models/npu.bin")
-        llm.setLlmModelPath("/models/local.gguf")
+        llm.setLlmModelPath("/models/gemma-4-E2B-it.litertlm")
         ai.setAiSubtitleConcurrentFiles(0)
         assertFalse(vad.isVadUseBuiltInModel())
 
@@ -150,7 +150,7 @@ class SettingsModulesTest {
         assertEquals(SettingsManager.SENSEVOICE_PROVIDER_CPU, asr.getSenseVoiceProvider())
         assertEquals("/models/cpu.onnx", asr.getSenseVoiceModelPath(SettingsManager.SENSEVOICE_PROVIDER_CPU))
         assertEquals("/models/npu.bin", asr.getSenseVoiceModelPath(SettingsManager.SENSEVOICE_PROVIDER_NPU))
-        assertEquals("/models/local.gguf", llm.getLlmModelPath())
+        assertEquals("/models/gemma-4-E2B-it.litertlm", llm.getLlmModelPath())
         assertEquals(123, editor.getRecentSubtitleColors().first())
         assertFalse(prefs.contains("subtitle_color"))
         assertNull(files.getPersistedOutputDirectory("batch_convert"))

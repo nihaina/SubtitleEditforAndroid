@@ -34,6 +34,17 @@ for flavor in standard qnn; do
       exit 1
     fi
     native=$(grep '^native-code:' <<<"$manifest")
+    libs=$(unzip -Z1 "${apks[0]}" | grep '^lib/')
+    for arch in arm64-v8a x86_64; do
+      if [[ "$abi" == universal || "$abi" == "$arch" ]]; then
+        grep -Fxq "lib/$arch/liblitertlm_jni.so" <<<"$libs"
+        grep -Fxq "lib/$arch/libLiteRtClGlAccelerator.so" <<<"$libs"
+      fi
+    done
+    if grep -Eiq '^lib/(armeabi-v7a|x86)/liblitert' <<<"$libs"; then
+      echo "Unexpected 32-bit LiteRT libraries in ${apks[0]}" >&2
+      exit 1
+    fi
     if [[ "$abi" == universal ]]; then
       for arch in arm64-v8a armeabi-v7a x86 x86_64; do
         [[ "$native" == *"'$arch'"* ]]

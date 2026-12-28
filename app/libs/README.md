@@ -16,7 +16,7 @@
 
 通用 JNI 库按架构放在 [app/src/main/jniLibs](../src/main/jniLibs/)。每个 ABI 只保留 ONNX Runtime 的两个库、sherpa JNI 和 Qwen 分词器。应用通过 JNI 调用 sherpa，四个架构均不依赖独立的 C 或 C++ API 库。QNN 专用库支持 V68、V69、V73、V75、V79 和 V81，Standard 不打包这些库。
 
-ONNX Runtime 的上游 ZIP 的 SHA-256 为 `01518867f78241138b6aa25925802e843a4fa9085af8d303d49e35bbb52aff4d`。仓库中各文件的摘要单独记录在清单中。7-Zip、TagLib、llama.cpp 和 mpv 探测模块由 [CMake](../src/main/cpp/CMakeLists.txt) 构建。组件许可见[第三方声明](../../THIRD_PARTY_NOTICES.md)。
+ONNX Runtime 的上游 ZIP 的 SHA-256 为 `01518867f78241138b6aa25925802e843a4fa9085af8d303d49e35bbb52aff4d`。仓库中各文件的摘要单独记录在清单中。本地 Gemma 4 推理通过 Gradle 引入 LiteRT-LM。7-Zip、TagLib 和 mpv 探测模块由 [CMake](../src/main/cpp/CMakeLists.txt) 构建。组件许可见[第三方声明](../../THIRD_PARTY_NOTICES.md)。
 
 ## 检查和升级
 

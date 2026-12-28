@@ -48,10 +48,16 @@ internal class AiSettings(
     /**
      * 获取 AI 平台
      */
-    fun getAiProviders(): List<AiProviderConfig.Provider> = AiProviderConfig.providers + getCustomAiProviders()
+    fun getAiProviders(): List<AiProviderConfig.Provider> {
+        val providers = AiProviderConfig.providers + getCustomAiProviders()
+        return if (android.os.Process.is64Bit()) providers else providers.filterNot { it.isLocal }
+    }
 
-    fun getAiProviderConfig(provider: String): AiProviderConfig.Provider =
-        AiProviderConfig.getProvider(provider, getAiProviders())
+    fun getAiProviderConfig(provider: String): AiProviderConfig.Provider {
+        // A persisted local job must never fall through to a network provider on a 32-bit APK.
+        if (provider == AiProviderConfig.LOCAL) return AiProviderConfig.getProvider(provider)
+        return AiProviderConfig.getProvider(provider, getAiProviders())
+    }
 
     fun isLocalAiProvider(provider: String): Boolean = getAiProviderConfig(provider).isLocal
 

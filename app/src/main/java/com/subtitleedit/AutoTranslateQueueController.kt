@@ -145,6 +145,7 @@ internal class AutoTranslateQueueController(
     suspend fun runPendingFiles(
         concurrency: Int,
         legacyTarget: String? = null,
+        usesLocalModel: (AutoTranslateFileSnapshot) -> Boolean = { false },
         run: suspend (sessionId: String) -> Unit
     ) = withWorker {
         prepareLegacyWork(legacyTarget)
@@ -152,14 +153,20 @@ internal class AutoTranslateQueueController(
             coroutineScope {
                 val capacity = if (concurrency == 0) Int.MAX_VALUE else concurrency
                 val active = mutableMapOf<String, Job>()
+                var localOwner: String? = null
                 while (true) {
                     currentCoroutineContext().ensureActive()
                     active.values.removeAll { it.isCompleted }
-                    val next = snapshot().files.asSequence().filter {
-                        it.sessionId !in active && (it.queuedForRun || it.status == "RUNNING")
-                    }.take(capacity - active.size).toList()
-                    for (file in next) {
+                    // Reserve the local slot for the entire file, including both stages and output.
+                    if (localOwner !in active) localOwner = null
+                    for (file in snapshot().files) {
+                        if (active.size >= capacity) break
                         val id = file.sessionId
+                        if (id in active || (!file.queuedForRun && file.status != "RUNNING")) continue
+                        if (usesLocalModel(file)) {
+                            if (localOwner != null) break
+                            localOwner = id
+                        }
                         active[id] = launch(start = CoroutineStart.UNDISPATCHED) { run(id) }.also { job ->
                             job.invokeOnCompletion { queueChanged.trySend(Unit) }
                         }

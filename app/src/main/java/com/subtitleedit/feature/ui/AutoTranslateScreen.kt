@@ -344,6 +344,13 @@ private fun AutoTranslateConcurrencyDialog(count: Int, onConfirm: (Int) -> Unit,
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.auto_translate_concurrent_files)) },
         text = {
+            if (android.os.Process.is64Bit()) {
+                Text(
+                    stringResource(R.string.auto_translate_local_serial),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Column(Modifier.selectableGroup()) {
                 choices.forEach { (value, label) ->
                     Row(

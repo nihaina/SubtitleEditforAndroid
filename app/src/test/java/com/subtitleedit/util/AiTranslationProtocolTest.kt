@@ -290,17 +290,17 @@ class AiTranslationProtocolTest {
     }
 
     @Test
-    fun indexTranslateUserContent_omitsFormatSuffix() {
+    fun gemmaUserContent_preservesCustomPromptAndFormatSuffix() {
         val subtitles = listOf(testSubtitle(1, "hello"))
 
         assertEquals(
-            "帮我翻译成中文\n" +
+            "帮我翻译成中文，以原格式输出\n只返回译文\n" +
                 "<start>\n[1]hello\n<end>",
             buildTranslationUserContent(
                 subtitles,
                 "中文",
-                sequenceOnly = true,
-                indexTranslate = true
+                customPrompt = "只返回译文",
+                sequenceOnly = true
             )
         )
     }

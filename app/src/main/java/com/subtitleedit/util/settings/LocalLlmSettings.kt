@@ -3,18 +3,12 @@ package com.subtitleedit.util.settings
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
-import com.subtitleedit.util.SettingsManager.Companion.LLM_MODEL_CUSTOM
-import com.subtitleedit.util.SettingsManager.Companion.LLM_MODEL_FAMILIES
-import com.subtitleedit.util.SettingsManager.Companion.LLM_MODEL_GEMMA4
-import com.subtitleedit.util.SettingsManager.Companion.LLM_MODEL_INDEX_TRANSLATE
 import com.subtitleedit.util.SettingsSnapshotFields
 import com.subtitleedit.util.UriDisplayName
 
-private const val KEY_LLM_MODEL_PATH_INDEX_TRANSLATE = "llm_model_path_index_translate"
-private const val KEY_LLM_MODEL_PATH_GEMMA4 = "llm_model_path_gemma4"
-private const val KEY_LLM_MODEL_PATH_CUSTOM = "llm_model_path_custom"
-private const val KEY_LLM_MODEL_FAMILY = "llm_model_family"
-private const val KEY_LLM_REPACK_ENABLED = "llm_repack_enabled"
+private const val KEY_LLM_MODEL_PATH = "llm_model_path_litertlm_gemma4"
+private const val KEY_LLM_MODEL_LABEL = "llm_model_label_litertlm"
+private const val KEY_LLM_PREFER_GPU = "llm_prefer_gpu"
 internal const val KEY_LLM_CONTEXT_SIZE = "llm_context_size"
 internal const val KEY_LLM_THINKING_BUDGET = "llm_thinking_budget"
 private const val KEY_LLM_TEMPERATURE = "llm_temperature"
@@ -22,70 +16,30 @@ private const val KEY_LLM_TOP_P = "llm_top_p"
 private const val KEY_LLM_REPETITION_PENALTY = "llm_repetition_penalty"
 
 internal class LocalLlmSettings(private val prefs: SharedPreferences, private val appContext: Context) {
-    fun getLlmModelPath(): String = getLlmModelPath(getLlmModelFamily())
+    fun getLlmModelPath(): String = prefs.getString(KEY_LLM_MODEL_PATH, "").orEmpty()
 
-    /** Returns the selected path for a specific local LLM family. */
-    fun getLlmModelPath(family: String): String {
-        val key = llmModelPathKey(family) ?: return ""
-        return prefs.getString(key, "") ?: ""
-    }
-
-    /** Returns the selected local LLM family. */
-    fun getLlmModelFamily(): String {
-        val stored = prefs.getString(KEY_LLM_MODEL_FAMILY, null)
-            ?.takeIf(LLM_MODEL_FAMILIES::contains)
-        if (stored != null) return stored
-
-        return LLM_MODEL_INDEX_TRANSLATE
-    }
-
-    fun setLlmModelFamily(family: String) {
-        val normalized = family.trim().lowercase()
-        require(normalized in LLM_MODEL_FAMILIES) { "不支持的 LLM 模型类型" }
-        prefs.edit().putString(KEY_LLM_MODEL_FAMILY, normalized).apply()
-    }
-
-    /** Infers a model family from a persisted file/content URI, when the name is recognizable. */
-    fun inferLlmModelFamily(path: String): String? {
-        val normalized = path.lowercase()
-        return when {
-            normalized.contains("gemma-4") || normalized.contains("gemma4") -> LLM_MODEL_GEMMA4
-            normalized.contains("index-translate") || normalized.contains("index_translate") ->
-                LLM_MODEL_INDEX_TRANSLATE
-            else -> null
-        }
-    }
-
-    /** User-visible name of the currently selected local LLM model. */
     fun getLlmModelDisplayName(): String {
         val path = getLlmModelPath().takeIf(String::isNotBlank) ?: return ""
-        return UriDisplayName.of(appContext, Uri.parse(path))
+        // Provider queries can involve network IO. Selection resolves the display name once on IO.
+        val cached = prefs.getString(KEY_LLM_MODEL_LABEL, null)
+        if (cached != null && cached.startsWith("$path\n")) return cached.substringAfter('\n')
+        return Uri.parse(path).lastPathSegment?.substringAfterLast('/').orEmpty().ifBlank { "Gemma 4" }
     }
 
-    fun setLlmModelPath(path: String) = setLlmModelPath(getLlmModelFamily(), path)
-
-    fun setLlmModelPath(family: String, path: String) {
-        val key = llmModelPathKey(family) ?: return
-        prefs.edit().putString(key, path).apply()
+    fun setLlmModelPath(path: String) {
+        val label = if (path.isBlank()) null else UriDisplayName.of(appContext, Uri.parse(path))
+        prefs.edit().putString(KEY_LLM_MODEL_PATH, path)
+            .putString(KEY_LLM_MODEL_LABEL, label?.let { "$path\n$it" }).apply()
     }
 
-    fun clearLlmModelPath() = clearLlmModelPath(getLlmModelFamily())
-
-    fun clearLlmModelPath(family: String) {
-        llmModelPathKey(family)?.let { key -> prefs.edit().remove(key).apply() }
+    fun clearLlmModelPath() {
+        prefs.edit().remove(KEY_LLM_MODEL_PATH).remove(KEY_LLM_MODEL_LABEL).apply()
     }
 
-    private fun llmModelPathKey(family: String): String? = when (family) {
-        LLM_MODEL_INDEX_TRANSLATE -> KEY_LLM_MODEL_PATH_INDEX_TRANSLATE
-        LLM_MODEL_GEMMA4 -> KEY_LLM_MODEL_PATH_GEMMA4
-        LLM_MODEL_CUSTOM -> KEY_LLM_MODEL_PATH_CUSTOM
-        else -> null
-    }
+    fun isLlmGpuPreferred(): Boolean = prefs.getBoolean(KEY_LLM_PREFER_GPU, true)
 
-    fun isLlmRepackEnabled(): Boolean = prefs.getBoolean(KEY_LLM_REPACK_ENABLED, true)
-
-    fun setLlmRepackEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_LLM_REPACK_ENABLED, enabled).apply()
+    fun setLlmGpuPreferred(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_LLM_PREFER_GPU, enabled).apply()
     }
 
     fun getLlmContextSize(): Int = prefs.getInt(KEY_LLM_CONTEXT_SIZE, 2048)
@@ -129,13 +83,10 @@ internal class LocalLlmSettings(private val prefs: SharedPreferences, private va
         prefs.edit().putFloat(KEY_LLM_REPETITION_PENALTY, value.coerceIn(1f, 2f)).apply()
     }
 
-    fun modelPathGroups(): List<List<String>> = buildList {
-        LLM_MODEL_FAMILIES.forEach { add(listOfNotNull(llmModelPathKey(it))) }
-    }
+    fun modelPathGroups() = listOf(listOf(KEY_LLM_MODEL_PATH))
 
     fun registerFields(fields: SettingsSnapshotFields) = with(fields) {
-        field(KEY_LLM_MODEL_FAMILY, ::getLlmModelFamily) { it in LLM_MODEL_FAMILIES }
-        field(KEY_LLM_REPACK_ENABLED, ::isLlmRepackEnabled)
+        field(KEY_LLM_PREFER_GPU, ::isLlmGpuPreferred)
         field(KEY_LLM_CONTEXT_SIZE, ::getLlmContextSize) { it in 1024..32768 }
         field(KEY_LLM_THINKING_BUDGET, ::getLlmThinkingBudget) { it in 64..32768 }
         field(KEY_LLM_TEMPERATURE, ::getLlmTemperature) { it in 0f..2f }

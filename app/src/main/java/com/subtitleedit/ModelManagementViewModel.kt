@@ -15,6 +15,7 @@ import com.subtitleedit.util.Qwen3ForcedAlignerModelFiles
 import com.subtitleedit.util.SenseVoiceNpuModelImporter
 import com.subtitleedit.util.FunAsrNpu
 import com.subtitleedit.util.FunAsrNpuCache
+import com.subtitleedit.localllm.GemmaModelSelection
 import com.subtitleedit.util.SettingsManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -36,6 +37,14 @@ internal data class ModelManagementUiState(
     val deletingModelKey: String? = null,
     val dialog: ModelManagementDialogUi? = null
 )
+
+/** Keep legacy files visible for storage management without offering them for inference. */
+internal fun llmDirectoryCategory(file: File, llm: String, other: String): String? = when {
+    !file.isFile -> null
+    file.extension.equals("litertlm", ignoreCase = true) -> llm
+    file.extension.equals("gguf", ignoreCase = true) -> other
+    else -> null
+}
 
 /**
  * Model management page: installed model list/export/delete plus the ASR and
@@ -364,10 +373,10 @@ internal class ModelManagementViewModel(
                             }
                         }
                         file.isDirectory && file.name == ModelDownloader.LLM_DIRECTORY_NAME -> {
-                            file.listFiles().orEmpty().filter { it.isFile && it.extension.equals("gguf", ignoreCase = true) }
-                                .forEach { model ->
-                                    items += ModelItem(llm, model.name, model, calculateSize(model))
-                                }
+                            for (model in file.listFiles().orEmpty()) {
+                                val category = llmDirectoryCategory(model, llm, other) ?: continue
+                                items += ModelItem(category, model.name, model, calculateSize(model))
+                            }
                         }
                         else -> {
                             items += ModelItem(other, file.name, file, calculateSize(file))
@@ -504,11 +513,8 @@ internal class ModelManagementViewModel(
         }
     }
 
-    private fun clearSettingsReferencing(target: File) {
-        SettingsManager.LLM_MODEL_FAMILIES.forEach { family ->
-            val llmPath = settingsManager.getLlmModelPath(family)
-            if (pointsInsideTarget(llmPath, target)) settingsManager.clearLlmModelPath(family)
-        }
+    private suspend fun clearSettingsReferencing(target: File) {
+        if (pointsInsideTarget(settingsManager.getLlmModelPath(), target)) GemmaModelSelection.select(app, null)
         val whisperPaths = listOf(
             settingsManager.getWhisperEncoderPath(),
             settingsManager.getWhisperDecoderPath(),

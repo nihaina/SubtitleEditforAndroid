@@ -153,37 +153,21 @@
     <string name="model_mgmt_asr_section_label">ASR模型</string>
     <string name="model_mgmt_llm_section_label">LLM模型</string>
     <string name="model_mgmt_llm_title">LLM 模型</string>
-    <string name="model_mgmt_llm_title_index_translate">Index-Translate 模型</string>
-    <string name="model_mgmt_llm_title_gemma4">Gemma4 模型</string>
+    <string name="model_mgmt_llm_title_gemma4">Gemma 4 模型</string>
     <string name="model_mgmt_llm_file_label">模型文件</string>
-    <string name="model_mgmt_llm_select_file">选择 GGUF 模型</string>
-    <string name="model_mgmt_llm_hint">支持手动导入其他 GGUF 文件；选择本地平台后可用于聊天、翻译和标点预测。</string>
-    <string name="model_mgmt_llm_switch_type">切换模型</string>
-    <string name="model_mgmt_llm_type_index_translate">Index-Translate</string>
-    <string name="model_mgmt_llm_type_gemma4">Gemma4</string>
-    <string name="model_mgmt_llm_type_custom">自定义</string>
-    <string name="model_mgmt_llm_select_type_title">选择 LLM 模型</string>
-    <string name="model_mgmt_llm_title_custom">自定义 LLM 模型</string>
+    <string name="model_mgmt_llm_select_file">选择 LiteRT-LM 模型</string>
+    <string name="model_mgmt_llm_system_document">通过系统文件选择器导入</string>
+    <string name="model_mgmt_llm_hint">请选择 Gemma 4 E2B 或 E4B 的 .litertlm 文件。聊天支持图片和音频，AI 字幕使用本地模型时逐个处理文件。</string>
     <string name="model_mgmt_llm_help_title">LLM 模型说明</string>
-    <string name="model_mgmt_llm_help_index_translate">注意：该系列模型只适用于翻译，不适用于标点预测。\n\nIndex-Translate 2B 适用于快速翻译场景，速度快，稳定性较差，适用于编辑字幕时的临时翻译。不建议用于批量翻译，如有必要，请开启思考模式\n\nIndex-Translate 9B 适用于大规模稳定翻译，速度较慢，稳定性高，指令约束效果好，适用于一键翻译。\n\n模型项目地址：\nhttps://index-translate.bilibili.com/?p=/site/home.html</string>
-    <string name="model_mgmt_llm_help_gemma4">Gemma4 的翻译效果很好，但指令遵循较弱。如果用于标点预测和一键翻译，建议开启思考模式。\n\nGemma4 E2B 兼顾速度和质量，适用于大多数场景。\n\nGemma4 E4B 速度较慢、质量较高，翻译效果很好。\n\n模型地址：\nhttps://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf\nhttps://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf</string>
-    <string name="model_mgmt_llm_help_custom">自定义模型由用户自行导入。模型的能力、速度和兼容性取决于所选 GGUF 模型。</string>
-    <string name="model_mgmt_llm_custom_select_title">选择本地 LLM 模型</string>
-    <string name="model_mgmt_llm_custom_empty">软件目录内无模型文件。
-
-请将模型文件放置到以下目录：
-%1$s
-
-或者自行选择文件导入。</string>
-    <string name="model_mgmt_llm_custom_file_unavailable">模型文件不存在或为空，请重新扫描模型目录。</string>
+    <string name="model_mgmt_llm_help_gemma4">选定模型后，请在 AI 设置中加载。优先直接读取所选文件，文件提供方不支持直读时会在应用缓存中保存副本。\n\nGemma 4 E2B 适用于 8 GB 及以上内存设备。\n\nGemma 4 E4B 适用于 12 GB 及以上内存设备，质量更高但占用更多内存。\n\n模型地址：\nhttps://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm\nhttps://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm</string>
     <string name="model_mgmt_llm_download_title">一键下载 LLM 模型</string>
     <string name="model_mgmt_llm_download_message">将下载并导入 %1$s。
 
 文件存放至：
 %2$s
 
-约占用 %3$s 存储空间。</string>
-    <string name="model_mgmt_llm_pick_gguf">请选择以 .gguf 结尾的 LLM 模型文件</string>
+%3$s。</string>
+    <string name="model_mgmt_llm_pick_litertlm">请选择以 .litertlm 结尾的 Gemma 4 LiteRT-LM 模型文件</string>
     <string name="model_mgmt_llm_model_empty">LLM 模型文件为空</string>
     <string name="model_mgmt_llm_model_unreadable">无法读取 LLM 模型文件</string>
     <string name="model_mgmt_llm_model_selected">LLM 模型已选择</string>

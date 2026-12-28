@@ -3,6 +3,7 @@ package com.subtitleedit.di
 import android.app.Application
 import android.net.Uri
 import com.subtitleedit.AutoTranslateQueueController
+import com.subtitleedit.localllm.GemmaModelSelection
 import com.subtitleedit.AutoTranslateQueueStore
 import com.subtitleedit.nativebridge.DefaultNativeMediaEngine
 import com.subtitleedit.nativebridge.NativeMediaEngine
@@ -100,12 +101,7 @@ internal class AppDependencies(application: Application) {
         optionId: String,
         onProgress: (ModelDownloader.Progress) -> Unit
     ): File = ModelDownloader.downloadLlmModel(optionId, onProgress).also { file ->
-        val settings = SettingsManager.getInstance(appContext)
-        settings.setLlmModelPath(Uri.fromFile(file).toString())
-        ModelDownloader.LLM_MODELS
-            .firstOrNull { it.id == optionId }
-            ?.familyId
-            ?.let(settings::setLlmModelFamily)
+        GemmaModelSelection.select(appContext, Uri.fromFile(file))
     }
 
     suspend fun downloadQwen3ForcedAligner(onProgress: (ModelDownloader.Progress) -> Unit): File {

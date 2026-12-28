@@ -45,6 +45,14 @@ internal class AiSettingsViewModel(
     private var authenticationInProgress = false
     private var pendingSensitiveAction: SensitiveAction? = null
     @Volatile private var localModelOperation = 0L
+    private var localLoadJob: Job? = null
+    private var lastLocalModel = localModelConfig()
+
+    private data class LocalModelConfig(val path: String, val contextSize: Int, val preferGpu: Boolean)
+
+    private fun localModelConfig() = LocalModelConfig(
+        settingsManager.getLlmModelPath(), settingsManager.getLlmContextSize(), settingsManager.isLlmGpuPreferred()
+    )
     private val modelFetchJobs = mutableMapOf<AiModelTarget, Job>()
 
     /** Applies [transform] and persists the fields it changed. */
@@ -61,59 +69,35 @@ internal class AiSettingsViewModel(
         AiKeyAccessSession.reset()
     }
 
-    /** Refresh the model label after returning from model management. */
+    /** Check the model URI and the engine settings, even if the displayed filename is unchanged. */
     fun onResume() {
-        val modelName = settingsManager.getLlmModelDisplayName()
-        val modelPath = settingsManager.getLlmModelPath()
-        val modelChanged = modelName != currentState.localModelName
-        if (modelChanged) {
-            ++localModelOperation
+        val config = localModelConfig()
+        if (lastLocalModel != config) {
+            localLoadJob?.cancel()
+            lastLocalModel = config
             setState {
                 copy(
-                    localModelName = modelName,
-                    localModelLoaded = false,
-                    localModelLoading = false,
-                    localModelLoadProgress = null,
-                    localModelMemoryBytes = 0L,
-                    localModelStatus = ""
+                    localModelName = settingsManager.getLlmModelDisplayName(),
+                    localModelLoaded = false, localModelLoading = false, localModelLoadProgress = null,
+                    localModelMemoryBytes = 0L, localModelStatus = ""
                 )
             }
-            // A newly selected or removed file must not leave the previous
-            // resident model consuming memory under a stale configuration.
-            if (modelPath.isNotBlank()) {
-                viewModelScope.launch(Dispatchers.IO) { LocalLlmEngine.unload(app) }
-            }
         }
-        refreshLocalModelState()
-    }
-
-    private fun refreshLocalModelState() {
-        val modelPath = settingsManager.getLlmModelPath()
-        if (modelPath.isBlank()) {
-            viewModelScope.launch(Dispatchers.IO) { LocalLlmEngine.unload(app) }
-            setState {
-                copy(
-                    localModelLoaded = false,
-                    localModelLoading = false,
-                    localModelLoadProgress = null,
-                    localModelMemoryBytes = 0L
-                )
-            }
-            return
-        }
-        val repackEnabled = settingsManager.isLlmRepackEnabled()
+        if (currentState.localModelLoading) return
+        val operation = ++localModelOperation
         viewModelScope.launch(Dispatchers.IO) {
-            val loaded = LocalLlmEngine.isModelLoaded(app, modelPath, repackEnabled)
+            val backend = LocalLlmEngine.loadedBackend(app, config.path, config.contextSize, config.preferGpu)
+            val loaded = backend.isNotEmpty()
             val memory = if (loaded) LocalLlmEngine.memoryBytes(app) else 0L
-            if (currentState.localModelLoading) return@launch
-            if (!loaded) LocalLlmEngine.unload(app)
+            if (operation != localModelOperation) return@launch
+            if (!loaded) LocalLlmEngine.unload()
+            if (operation != localModelOperation) return@launch
             setState {
                 copy(
                     localModelLoaded = loaded,
-                    localModelLoading = false,
                     localModelLoadProgress = if (loaded) 100 else null,
                     localModelMemoryBytes = memory,
-                    localModelStatus = ""
+                    localModelStatus = backend
                 )
             }
         }
@@ -126,7 +110,8 @@ internal class AiSettingsViewModel(
             return
         }
         if (currentState.localModelLoading) return
-        val repackEnabled = settingsManager.isLlmRepackEnabled()
+        val contextSize = settingsManager.getLlmContextSize()
+        val preferGpu = settingsManager.isLlmGpuPreferred()
         val operation = ++localModelOperation
         setState {
             copy(
@@ -137,9 +122,9 @@ internal class AiSettingsViewModel(
                 localModelStatus = ""
             )
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        localLoadJob = viewModelScope.launch(Dispatchers.IO) {
             val result = try {
-                LocalLlmEngine.load(app, modelPath, repackEnabled) { progress ->
+                LocalLlmEngine.load(app, modelPath, contextSize, preferGpu) { progress ->
                     if (operation != localModelOperation) return@load
                     setState {
                         copy(
@@ -148,6 +133,8 @@ internal class AiSettingsViewModel(
                         )
                     }
                 }
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Throwable) {
                 LocalLlmEngine.LoadResult(false, error = error.message ?: "无法加载本地模型")
             }
@@ -159,7 +146,7 @@ internal class AiSettingsViewModel(
                         localModelLoaded = true,
                         localModelLoadProgress = 100,
                         localModelMemoryBytes = result.memoryBytes,
-                        localModelStatus = ""
+                        localModelStatus = result.backend
                     )
                 }
             } else {
@@ -179,9 +166,11 @@ internal class AiSettingsViewModel(
 
     fun unloadLocalModel() {
         if (!currentState.localModelLoaded && !currentState.localModelLoading) return
-        ++localModelOperation
+        val operation = ++localModelOperation
+        localLoadJob?.cancel()
         viewModelScope.launch(Dispatchers.IO) {
-            LocalLlmEngine.unload(app)
+            LocalLlmEngine.unload()
+            if (operation != localModelOperation) return@launch
             setState {
                 copy(
                     localModelLoading = false,
@@ -559,7 +548,7 @@ internal class AiSettingsViewModel(
                         } else {
                             ""
                         },
-                        localRepackEnabled = settingsManager.isLlmRepackEnabled(),
+                        localPreferGpu = settingsManager.isLlmGpuPreferred(),
                         localContextSize = settingsManager.getLlmContextSize(),
                         localThinkingBudget = settingsManager.getLlmThinkingBudget(),
                         localTemperature = settingsManager.getLlmTemperature(),

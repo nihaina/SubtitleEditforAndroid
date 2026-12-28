@@ -98,27 +98,8 @@ data class DemucsModelImportUiState(
 data class LlmModelImportUiState(
     val modelValue: String = "",
     val hasModel: Boolean = false,
-    val modelFamily: LlmModelFamily = LlmModelFamily.INDEX_TRANSLATE,
-    val showModelDownload: Boolean = true,
-    val showModelReset: Boolean = false,
     val actionsEnabled: Boolean = true
 )
-
-/** Model family used to select one-click download variants for local LLMs. */
-enum class LlmModelFamily(val labelRes: Int, val titleRes: Int) {
-    INDEX_TRANSLATE(
-        R.string.model_mgmt_llm_type_index_translate,
-        R.string.model_mgmt_llm_title_index_translate
-    ),
-    GEMMA4(
-        R.string.model_mgmt_llm_type_gemma4,
-        R.string.model_mgmt_llm_title_gemma4
-    ),
-    CUSTOM(
-        R.string.model_mgmt_llm_type_custom,
-        R.string.model_mgmt_llm_title_custom
-    )
-}
 
 enum class ForcedAlignerImportStatus {
     NOT_CONFIGURED,
@@ -172,8 +153,8 @@ enum class DemucsModelImportAction {
 
 enum class LlmModelImportAction {
     Configure,
-    SelectModelType,
     SelectModel,
+    SelectDocument,
     DownloadModel,
     ResetModel,
     ShowGuide
@@ -476,7 +457,7 @@ private fun LlmModelImportCard(
         Row(verticalAlignment = Alignment.Top) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = stringResource(state.modelFamily.titleRes),
+                    text = stringResource(R.string.model_mgmt_llm_title_gemma4),
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     softWrap = false,
@@ -500,44 +481,25 @@ private fun LlmModelImportCard(
                     )
                 }
             }
-            Column(
-                modifier = Modifier.padding(start = 12.dp),
-                horizontalAlignment = Alignment.End
+            TextButton(
+                onClick = { onAction(LlmModelImportAction.Configure) },
+                enabled = state.actionsEnabled,
+                modifier = Modifier.padding(start = 12.dp).height(36.dp)
             ) {
-                TextButton(
-                    onClick = { onAction(LlmModelImportAction.Configure) },
-                    enabled = state.actionsEnabled,
-                    modifier = Modifier.height(36.dp)
-                ) {
-                    Text(
-                        stringResource(R.string.activity_model_settings_text_08),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-                TonalPillButton(
-                    onClick = { onAction(LlmModelImportAction.SelectModelType) },
-                    enabled = state.actionsEnabled,
-                    modifier = Modifier.height(36.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp)
-                ) {
-                    Text(
-                        stringResource(R.string.model_mgmt_llm_switch_type),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
+                Text(
+                    stringResource(R.string.activity_model_settings_text_08),
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
-        // Full card width (not the column beside the config / switch buttons), so the
-        // "select GGUF model" label is not clipped.
         ModelSelectRow(
             selectLabel = stringResource(R.string.model_mgmt_llm_select_file),
             onSelect = { onAction(LlmModelImportAction.SelectModel) },
             enabled = state.actionsEnabled,
             fillSelectButton = true,
-            showDownload = state.showModelDownload,
-            showReset = state.showModelReset,
+            showDownload = !state.hasModel,
+            showReset = state.hasModel,
             downloadDescription = stringResource(R.string.model_mgmt_llm_download_title),
             onDownload = { onAction(LlmModelImportAction.DownloadModel) },
             onReset = { onAction(LlmModelImportAction.ResetModel) },
@@ -549,7 +511,13 @@ private fun LlmModelImportCard(
             color = settingsSecondaryTextColor(),
             modifier = Modifier.padding(top = 8.dp)
         )
-        HelpLink(onClick = { onAction(LlmModelImportAction.ShowGuide) })
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(
+                enabled = state.actionsEnabled,
+                onClick = { onAction(LlmModelImportAction.SelectDocument) }
+            ) { Text(stringResource(R.string.model_mgmt_llm_system_document)) }
+            HelpLink(onClick = { onAction(LlmModelImportAction.ShowGuide) })
+        }
     }
 }
 

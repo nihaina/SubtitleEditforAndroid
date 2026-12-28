@@ -33,13 +33,5 @@
     <init>(byte[], java.lang.String, java.lang.String, java.lang.String);
 }
 
-# local_llama_jni.cpp resolves the callback methods on the implementing classes.
--keep interface com.subtitleedit.localllm.LocalLlmNative$Callback { *; }
--keep interface com.subtitleedit.localllm.LocalLlmNative$LoadCallback { *; }
--keepclassmembers class * implements com.subtitleedit.localllm.LocalLlmNative$Callback {
-    void onDelta(java.lang.String);
-    void onComplete(int, java.lang.String, java.lang.String, int, long);
-}
--keepclassmembers class * implements com.subtitleedit.localllm.LocalLlmNative$LoadCallback {
-    void onProgress(float);
-}
+# LiteRT-LM resolves JNI configuration fields and callbacks by name.
+-keep class com.google.ai.edge.litertlm.** { *; }

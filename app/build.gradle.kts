@@ -61,8 +61,26 @@ registerApkExport("qnnDebug", "qnn/debug", artifactSuffix = "qnn", arm64Only = t
 registerApkExport("standardRelease", "standard/release")
 registerApkExport("qnnRelease", "qnn/release", artifactSuffix = "qnn", arm64Only = true)
 
+val liteRtLm = "com.google.ai.edge.litertlm:litertlm-android:0.21.0"
+
+// The AARs publish their notices alongside classes.jar, outside Android's merged assets.
+fun packagedNotices(coordinate: String) = configurations.detachedConfiguration(
+    dependencies.create("$coordinate@aar")
+).elements.map { archives -> zipTree(archives.single().asFile) }
+
+val liteRtLmNotices = packagedNotices(liteRtLm)
+// LiteRT's API, YNNPACK and GPU AARs carry identical notices.
+val liteRtNotices = packagedNotices("com.google.ai.edge.litert:litert-api:2.5.0")
 val archiveLicenseAssetsDir = layout.buildDirectory.dir("generated/archiveLicenseAssets")
 val generateArchiveLicenseAssets by tasks.registering(Sync::class) {
+    from(liteRtLmNotices) {
+        include("LICENSE", "THIRD_PARTY_NOTICE.txt")
+        into("licenses/litertlm")
+    }
+    from(liteRtNotices) {
+        include("LICENSE", "THIRD_PARTY_NOTICE.txt")
+        into("licenses/litert")
+    }
     from("src/main/cpp/third_party/onnxruntime/LICENSE") {
         into("licenses")
         rename { "onnxruntime-LICENSE.txt" }
@@ -117,8 +135,8 @@ android {
         versionName = "1.3.0"
 
         ndk {
-            // The local llama.cpp runtime is built for 64-bit ARM and x86.
-            // 32-bit ABIs keep the stub runtime and hide the LLM import UI.
+            // LiteRT-LM supplies the 64-bit Gemma 4 runtime. The existing
+            // 32-bit APK variants remain buildable without local LLM support.
             abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
         }
 
@@ -126,19 +144,12 @@ android {
 
         externalNativeBuild {
             cmake {
-                targets("subtitleedit_7zip", "subtitleedit_llama", "subtitleedit_mpv_probe", "subtitleedit_tags", "subtitleedit_funasr")
-                // Keep native inference optimized even when the Android
-                // debug variant is used for UI iteration. LMPlayground uses
-                // the same policy; an unoptimized ggml build can be an order
-                // of magnitude slower on-device.
+                targets("subtitleedit_7zip", "subtitleedit_mpv_probe", "subtitleedit_tags", "subtitleedit_funasr")
+                // Keep native inference optimized for both debug and release.
                 arguments(
                     "-DANDROID_STL=c++_static",
                     "-DCMAKE_BUILD_TYPE=Release",
                 )
-                // CI checks out the pinned KleidiAI sources before invoking CMake.
-                providers.gradleProperty("kleidiaiSourceDir").orNull?.let { sourceDir ->
-                    arguments("-DFETCHCONTENT_SOURCE_DIR_KLEIDIAI=$sourceDir")
-                }
             }
         }
     }
@@ -209,11 +220,13 @@ android {
             useLegacyPackaging = false
         }
         jniLibs {
-            // Keep native libraries uncompressed in the APK. The local llama
-            // runtime stages only CPU backend variants to its cache when an
-            // Android version does not expose uncompressed APK entries through
-            // nativeLibraryDir, avoiding extraction of the complete runtime.
+            // Keep native libraries uncompressed in the APK.
             useLegacyPackaging = false
+            // LiteRT-LM has no 32-bit engine. Omit the companion AAR libraries on these splits.
+            excludes += setOf(
+                "**/armeabi-v7a/libLiteRt.so", "**/armeabi-v7a/libLiteRtClGlAccelerator.so",
+                "**/armeabi-v7a/liblitert_jni.so",
+            )
             keepDebugSymbols += setOf("**/libQnn*.so")
             // The JNI bridge links directly to ONNX Runtime on every supported ABI.
             excludes += setOf("**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-cxx-api.so")
@@ -297,6 +310,8 @@ dependencies {
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
+    // LiteRT-LM Gemma 4 runtime used by the local model backend.
+    implementation(liteRtLm)
     implementation("com.google.mlkit:language-id:17.0.6")
 
     // FFmpegKitNext is built locally because upstream does not publish Android artifacts.

@@ -33,14 +33,10 @@ class AiTranslationConversation(
     /** Stable ID for one editor translation operation, including all split batches and retries. */
     private val historySessionId: String = UUID.randomUUID().toString(),
     private val historyTitle: String? = null,
-    localParallelSessionKey: String? = null
 ) {
     private val settingsManager = SettingsManager.getInstance(context)
     private val providerConfig = settingsManager.getAiProviderConfig(provider)
     private val localProvider = providerConfig.isLocal
-    private val indexTranslate2bModel = localProvider &&
-        settingsManager.getLlmModelFamily() == SettingsManager.LLM_MODEL_INDEX_TRANSLATE &&
-        isIndexTranslate2b(settingsManager)
 
     data class TranslationRunResult(
         val translations: List<String>,
@@ -70,13 +66,12 @@ class AiTranslationConversation(
             } else {
                 ""
             },
-            localRepackEnabled = settingsManager.isLlmRepackEnabled(),
+            localPreferGpu = settingsManager.isLlmGpuPreferred(),
             localContextSize = settingsManager.getLlmContextSize(),
             localThinkingBudget = settingsManager.getLlmThinkingBudget(),
             localTemperature = settingsManager.getLlmTemperature(),
             localTopP = settingsManager.getLlmTopP(),
             localRepetitionPenalty = settingsManager.getLlmRepetitionPenalty(),
-            localParallelSessionKey = localParallelSessionKey
         ),
         tools = if (localProvider) emptyList() else ChatTools.create(context.applicationContext),
         initialMessages = if (localProvider) {
@@ -97,14 +92,6 @@ class AiTranslationConversation(
             addAll(messages.filter { it.role == "system" })
             addAll(messages.subList(lastUserIndex, messages.size).filter { it.role != "system" })
         }
-    }
-
-    private fun isIndexTranslate2b(settings: SettingsManager): Boolean {
-        // Downloaded and manually selected Index GGUF files expose their size in the
-        // display name. Only an explicit 2B match opts into the short prompt.
-        val model2bPattern = Regex("(?i)(^|[^a-z0-9])2b([^a-z0-9]|$)")
-        return model2bPattern.containsMatchIn(settings.getLlmModelDisplayName()) ||
-            model2bPattern.containsMatchIn(settings.getLlmModelPath())
     }
 
     fun cancel() = conversation.cancel()
@@ -149,7 +136,7 @@ class AiTranslationConversation(
         return runCatching {
             if (isPaused() || isCancelled()) throw CancellationException("翻译已取消")
             val streamed = StringBuilder()
-            val prompt = buildTextTranslationUserContent(text, targetLanguage, customPrompt, indexTranslate2bModel)
+            val prompt = buildTextTranslationUserContent(text, targetLanguage, customPrompt)
             val reasoning = StringBuilder()
             recordUserPrompt(prompt, historyTitle ?: "翻译为$targetLanguage")
             val result = try {
@@ -554,7 +541,6 @@ class AiTranslationConversation(
             format = subtitleFormat,
             sequenceOnly = localProvider,
             includeBlockMarkers = true,
-            indexTranslate = indexTranslate2bModel
         )
         val historyTitleForRequest = historyTitle ?: "翻译为$targetLanguage · ${batch.size} 条字幕"
         recordUserPrompt(userContent, historyTitleForRequest)

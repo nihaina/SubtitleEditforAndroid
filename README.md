@@ -71,7 +71,7 @@
 ### 4. AI 翻译与本地大模型
 
 - **云端 AI 翻译**：支持自定义 AI 服务平台、API Key、模型名称与目标语言；采用顺序发送与上下文延续策略，支持在编辑器内对选中字幕进行即时翻译预览，也可在「AI 字幕处理」中对多个字幕文件一键批量翻译。
-- **本地离线 LLM**：集成 `llama.cpp` 独立进程运行时（`:llama`），支持导入 GGUF 格式本地大模型进行离线对话与辅助处理，避免主界面受模型推理异常影响。
+- **本地离线 LLM** 在 64 位设备上通过 LiteRT-LM 独立进程运行 Gemma 4 E2B 和 E4B，支持文字、图片和音频输入，以及离线字幕翻译与标点预测。
 - **页面翻译**：在「设置 → 页面翻译」中选择谷歌翻译（默认，无需密钥）或百度翻译（需填写通用翻译 API 的 APP ID 和密钥）。预览时会将待翻译的名称或文本发送给所选服务，原文件和文件名保持不变。
 
 ### 5. 音视频处理与格式转换
@@ -104,6 +104,14 @@
 两个版本的 Android 应用 ID 均为 `com.TusmugiSub`（区分大小写）。原包 `com.subtitleedit` 可以与新包共存。安装新包不会自动继承旧应用的设置、模型和私有文件。迁移时请先保留旧应用，导出设置并备份需要的文件，在新应用中导入和核对后再决定是否卸载旧版。
 
 ---
+
+### 离线 Gemma 4
+
+在「模型管理」中下载 Gemma 4 E2B（约 2.59 GB）或 E4B（约 3.66 GB），也可手动选择对应的 `.litertlm` 文件。系统文档选择器导入的文件会优先通过文件描述符读取。若文档提供方不支持直读，首次加载时需要额外的模型副本空间。引擎还会生成可再生的加速缓存。
+
+在「AI 设置」中选择本地服务并加载模型。默认优先使用 GPU，初始化失败时自动尝试 CPU。修改加速方式或上下文大小后需要重新加载。在聊天输入框旁点击「+」可添加图片或最长 30 秒的音频。聊天记录只保存附件名称和对话文字，重新打开记录后需要重新添加原始附件才能再次分析。
+
+使用本地模型的字幕文件按队列顺序逐个处理，云端文件仍遵循「同时处理文件数」。32 位 APK 保留其他功能，不提供本地 Gemma 4 推理。
 
 ## 本地构建
 
@@ -181,7 +189,7 @@ Windows 包与 Android 包内的 libtheora 版本不同。已准备好 FFmpegKit
 
 人声分离：[github.com/demixr/demixr-app](https://github.com/demixr/demixr-app)
 
-本地llm：[github.com/andriydruk/LMPlayground](https://github.com/andriydruk/LMPlayground)
+本地推理使用 [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM)，模型配置与多模态聊天参考 [Google AI Edge Gallery](https://github.com/google-ai-edge/gallery)。
 
 页面翻译参考：[沙拉查词](https://github.com/crimx/ext-saladict)
 

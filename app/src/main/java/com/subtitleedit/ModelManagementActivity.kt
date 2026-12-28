@@ -21,9 +21,14 @@ class ModelManagementActivity : AppComposeActivity() {
     private val viewModel: ModelManagementViewModel by viewModels()
 
     private val documentPickers = ModelPickTarget.entries.associateWith { target ->
-        registerForActivityResult(AppFilePickerContracts.OpenDocument()) { uri ->
+        val extensions = if (target == ModelPickTarget.LLM_MODEL) setOf("litertlm") else emptySet()
+        registerForActivityResult(AppFilePickerContracts.OpenDocument(extensions)) { uri ->
             uri?.let { viewModel.onDocumentPicked(target, it) }
         }
+    }
+
+    private val llmDocumentPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { viewModel.onDocumentPicked(ModelPickTarget.LLM_MODEL, it) }
     }
 
     private val tokenizerFolderPicker = registerForActivityResult(
@@ -107,6 +112,7 @@ class ModelManagementActivity : AppComposeActivity() {
         when (event) {
             is ModelManagementEvent.PickDocument ->
                 documentPickers.getValue(event.target).launch(event.target.mimeTypes)
+            ModelManagementEvent.PickLlmDocument -> llmDocumentPicker.launch(arrayOf("*/*"))
             ModelManagementEvent.PickQwen3Tokenizer -> tokenizerFolderPicker.launch(null)
             ModelManagementEvent.PickFunAsrNanoDirectory -> funAsrNanoFolderPicker.launch(null)
             ModelManagementEvent.PickForcedAligner -> forcedAlignerPicker.launch(arrayOf("*/*"))

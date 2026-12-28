@@ -4,28 +4,28 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import com.subtitleedit.util.PickedUriAccess
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.SavedStateHandle
 import com.subtitleedit.feature.ui.LlmModelImportAction
-import com.subtitleedit.feature.ui.LlmModelFamily
 import com.subtitleedit.feature.ui.LlmModelImportUiState
+import com.subtitleedit.localllm.GemmaModelSelection
 import com.subtitleedit.task.TaskStatus
 import com.subtitleedit.util.ModelDownloader
+import com.subtitleedit.util.PickedUriAccess
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.UriDisplayName
-import com.subtitleedit.work.ModelDownloadWorker
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
-import java.io.File
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /** LLM file selection and download UI; inference is handled by the chat/translation backend. */
@@ -63,51 +63,54 @@ internal class LlmModelImportController(
 
     fun refresh() {
         val path = settings.getLlmModelPath()
-        val uri = path.takeIf(String::isNotBlank)?.let(Uri::parse)
-        val familyId = settings.getLlmModelFamily()
-        val family = familyFromId(familyId)
-        val detectedFamily = settings.inferLlmModelFamily(path)
-        val modelMatchesFamily = familyId == SettingsManager.LLM_MODEL_CUSTOM ||
-            detectedFamily == null || detectedFamily == familyId
         _state.value = _state.value.copy(
-            modelValue = uri?.let(::displayName).orEmpty(),
-            hasModel = uri != null,
-            modelFamily = family,
-            showModelDownload = uri == null || !modelMatchesFamily,
-            showModelReset = uri != null
+            modelValue = settings.getLlmModelDisplayName(),
+            hasModel = path.isNotBlank()
         )
     }
 
     fun onDocumentPicked(target: ModelPickTarget, uri: Uri) {
-        if (target != ModelPickTarget.LLM_MODEL) return
-        val name = displayName(uri)
-        if (!name.endsWith(".gguf", ignoreCase = true)) {
-            host.showToast(R.string.model_mgmt_llm_pick_gguf, duration = Toast.LENGTH_LONG)
-            return
-        }
-        try {
-            PickedUriAccess.retainPermission(context, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            context.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
-                check(descriptor.statSize != 0L) { host.text(R.string.model_mgmt_llm_model_empty) }
-            } ?: error(host.text(R.string.model_mgmt_llm_model_unreadable))
-            settings.setLlmModelPath(uri.toString())
-            refresh()
-            host.showToast(R.string.model_mgmt_llm_model_selected)
-        } catch (error: Exception) {
-            host.showToast(
-                R.string.model_mgmt_select_file_failed,
-                error.message ?: host.text(R.string.model_mgmt_llm_model_unreadable),
-                duration = Toast.LENGTH_LONG
-            )
+        if (target != ModelPickTarget.LLM_MODEL || !_state.value.actionsEnabled) return
+        _state.value = _state.value.copy(actionsEnabled = false)
+        host.scope.launch {
+            try {
+                val valid = withContext(Dispatchers.IO) {
+                    val name = displayName(uri)
+                    if (!name.endsWith(".litertlm", true)) return@withContext false
+                    context.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+                        check(descriptor.statSize != 0L) { host.text(R.string.model_mgmt_llm_model_empty) }
+                    } ?: error(host.text(R.string.model_mgmt_llm_model_unreadable))
+                    PickedUriAccess.retainPermission(context, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    true
+                }
+                if (!valid) {
+                    host.showToast(R.string.model_mgmt_llm_pick_litertlm, duration = Toast.LENGTH_LONG)
+                    return@launch
+                }
+                GemmaModelSelection.select(context, uri)
+                refresh()
+                onModelsChanged()
+                host.showToast(R.string.model_mgmt_llm_model_selected)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                host.showToast(
+                    R.string.model_mgmt_select_file_failed,
+                    error.message ?: host.text(R.string.model_mgmt_llm_model_unreadable),
+                    duration = Toast.LENGTH_LONG
+                )
+            } finally {
+                _state.value = _state.value.copy(actionsEnabled = true)
+            }
         }
     }
 
     fun onAction(action: LlmModelImportAction) {
         when (action) {
-            LlmModelImportAction.SelectModelType -> showLlmModelPicker()
             LlmModelImportAction.SelectModel -> host.sendEvent(
                 ModelManagementEvent.PickDocument(ModelPickTarget.LLM_MODEL)
             )
+            LlmModelImportAction.SelectDocument -> host.sendEvent(ModelManagementEvent.PickLlmDocument)
             LlmModelImportAction.DownloadModel -> showDownloadOptions()
             LlmModelImportAction.ResetModel -> confirmResetModel()
             LlmModelImportAction.Configure -> host.sendEvent(ModelManagementEvent.OpenLlmSettings)
@@ -116,14 +119,9 @@ internal class LlmModelImportController(
     }
 
     private fun showModelGuide() {
-        val messageRes = when (settings.getLlmModelFamily()) {
-            SettingsManager.LLM_MODEL_INDEX_TRANSLATE -> R.string.model_mgmt_llm_help_index_translate
-            SettingsManager.LLM_MODEL_GEMMA4 -> R.string.model_mgmt_llm_help_gemma4
-            else -> R.string.model_mgmt_llm_help_custom
-        }
         showMessageDialog(
             title = host.text(R.string.model_mgmt_llm_help_title),
-            message = host.text(messageRes),
+            message = host.text(R.string.model_mgmt_llm_help_gemma4),
             confirmLabel = host.text(R.string.model_mgmt_ok)
         )
     }
@@ -149,11 +147,7 @@ internal class LlmModelImportController(
 
     private fun showDownloadOptions() {
         if (downloadJob?.isActive == true) return
-        if (settings.getLlmModelFamily() == SettingsManager.LLM_MODEL_CUSTOM) {
-            showCustomModelOptions()
-            return
-        }
-        val options = currentModelOptions()
+        val options = ModelDownloader.LLM_MODELS
         if (options.isEmpty()) return
         val labels = options.map { option ->
             host.text(
@@ -165,92 +159,6 @@ internal class LlmModelImportController(
         showOptionsDialog(host.text(R.string.model_mgmt_llm_download_title), labels) { index ->
             options.getOrNull(index)?.let(::confirmDownload)
         }
-    }
-
-    private fun showCustomModelOptions() {
-        val directory = File(ModelDownloader.modelsDirectory(), ModelDownloader.LLM_DIRECTORY_NAME)
-        val files = directory.listFiles()
-            ?.filter { it.isFile && it.extension.equals("gguf", ignoreCase = true) && it.length() > 0L }
-            ?.sortedBy { it.name.lowercase() }
-            .orEmpty()
-        if (files.isEmpty()) {
-            showMessageDialog(
-                title = host.text(R.string.model_mgmt_llm_custom_select_title),
-                message = host.text(
-                    R.string.model_mgmt_llm_custom_empty,
-                    directory.absolutePath
-                ),
-                confirmLabel = host.text(R.string.model_mgmt_ok),
-                dismissLabel = host.text(R.string.cancel),
-                auxiliaryLabel = host.text(R.string.model_mgmt_llm_select_file),
-                onAuxiliary = {
-                    host.sendEvent(ModelManagementEvent.PickDocument(ModelPickTarget.LLM_MODEL))
-                }
-            )
-            return
-        }
-        val labels = files.map { file ->
-            host.text(
-                R.string.model_mgmt_option_with_size,
-                file.name,
-                formatModelSize(file.length())
-            )
-        }
-        showOptionsDialog(
-            host.text(R.string.model_mgmt_llm_custom_select_title),
-            labels
-        ) { index -> files.getOrNull(index)?.let(::importCustomModel) }
-    }
-
-    private fun importCustomModel(file: File) {
-        if (!file.isFile || file.length() <= 0L) {
-            showMessageDialog(
-                title = host.text(R.string.model_mgmt_llm_custom_select_title),
-                message = host.text(R.string.model_mgmt_llm_custom_file_unavailable),
-                confirmLabel = host.text(R.string.model_mgmt_ok)
-            )
-            return
-        }
-        settings.setLlmModelFamily(SettingsManager.LLM_MODEL_CUSTOM)
-        settings.setLlmModelPath(Uri.fromFile(file).toString())
-        refresh()
-        onModelsChanged()
-        host.showToast(R.string.model_mgmt_llm_model_selected)
-    }
-
-    private fun showLlmModelPicker() {
-        val families = LlmModelFamily.entries
-        val labels = families.map { host.text(it.labelRes) }
-        val selected = families.indexOf(_state.value.modelFamily).coerceAtLeast(0)
-        showOptionsDialog(
-            host.text(R.string.model_mgmt_llm_select_type_title),
-            labels,
-            selectedIndex = selected
-        ) { index ->
-            families.getOrNull(index)?.let { family ->
-                if (family != _state.value.modelFamily) {
-                    settings.setLlmModelFamily(family.toSettingsId())
-                    refresh()
-                }
-            }
-        }
-    }
-
-    private fun currentModelOptions(): List<ModelDownloader.LlmModelOption> {
-        val familyId = settings.getLlmModelFamily()
-        return ModelDownloader.LLM_MODELS.filter { it.familyId == familyId }
-    }
-
-    private fun familyFromId(id: String): LlmModelFamily = when (id) {
-        SettingsManager.LLM_MODEL_GEMMA4 -> LlmModelFamily.GEMMA4
-        SettingsManager.LLM_MODEL_CUSTOM -> LlmModelFamily.CUSTOM
-        else -> LlmModelFamily.INDEX_TRANSLATE
-    }
-
-    private fun LlmModelFamily.toSettingsId(): String = when (this) {
-        LlmModelFamily.GEMMA4 -> SettingsManager.LLM_MODEL_GEMMA4
-        LlmModelFamily.CUSTOM -> SettingsManager.LLM_MODEL_CUSTOM
-        LlmModelFamily.INDEX_TRANSLATE -> SettingsManager.LLM_MODEL_INDEX_TRANSLATE
     }
 
     private fun confirmDownload(option: ModelDownloader.LlmModelOption) {
@@ -414,18 +322,11 @@ internal class LlmModelImportController(
             confirmLabel = host.text(R.string.model_mgmt_reset),
             dismissLabel = host.text(R.string.cancel),
             onConfirm = {
-                val oldUri = settings.getLlmModelPath().takeIf(String::isNotBlank)?.let(Uri::parse)
-                settings.clearLlmModelPath()
-                oldUri?.takeIf { it.scheme == "content" }?.let { uri ->
-                    runCatching {
-                        context.contentResolver.releasePersistableUriPermission(
-                            uri,
-                            Intent.FLAG_GRANT_READ_URI_PERMISSION
-                        )
-                    }
+                host.scope.launch {
+                    GemmaModelSelection.select(context, null)
+                    refresh()
+                    host.showToast(R.string.model_mgmt_llm_reset_done)
                 }
-                refresh()
-                host.showToast(R.string.model_mgmt_llm_reset_done)
             }
         )
     }

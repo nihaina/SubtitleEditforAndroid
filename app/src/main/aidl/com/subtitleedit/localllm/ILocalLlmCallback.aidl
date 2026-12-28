@@ -1,7 +1,7 @@
 package com.subtitleedit.localllm;
 
-/** Receives streamed text and the terminal status of one generation. */
+/** Stream only deltas across Binder. Long final responses need no second transaction. */
 interface ILocalLlmCallback {
-    void onDelta(String text);
-    void onComplete(int status, String response, String error, int outputTokens, long generationMs);
+    void onDelta(String text, String reasoning);
+    void onComplete(int status, String error, int outputTokens, long generationMs);
 }

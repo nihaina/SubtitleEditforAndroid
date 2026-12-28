@@ -40,15 +40,6 @@ jobs:
         if: matrix.check == 'release'
         run: bash native/verify-prebuilt.sh
 
-      # Match KLEIDIAI_COMMIT_TAG in llama.cpp/ggml/src/ggml-cpu/CMakeLists.txt.
-      - name: Check out KleidiAI v1.24.0 for the native build
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ARM-software/kleidiai
-          ref: 0b2ee513397578a272a4e8a6c12589ef6534371c # v1.24.0
-          path: build/ci-deps/kleidiai
-          persist-credentials: false
-
       - name: Set up JDK 17
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -80,7 +71,6 @@ jobs:
         if: matrix.check == 'debug'
         run: |
           bash ./gradlew --no-daemon --stacktrace --max-workers=2 \
-            -PkleidiaiSourceDir="$GITHUB_WORKSPACE/build/ci-deps/kleidiai" \
             :app:assembleStandardDebug :app:assembleQnnDebug
 
       # Hosted runners have no local signing.properties. Exercise R8, resource
@@ -90,7 +80,6 @@ jobs:
         run: |
           bash ./gradlew --no-daemon --stacktrace --max-workers=2 \
             '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' \
-            -PkleidiaiSourceDir="$GITHUB_WORKSPACE/build/ci-deps/kleidiai" \
             :app:assembleStandardRelease :app:assembleQnnRelease
           bash .github/scripts/verify-release.sh
 
@@ -98,7 +87,6 @@ jobs:
         if: matrix.check == 'device'
         run: |
           bash ./gradlew --no-daemon --stacktrace --max-workers=2 \
-            -PkleidiaiSourceDir="$GITHUB_WORKSPACE/build/ci-deps/kleidiai" \
             -PciDeviceTests=true -Pandroid.injected.build.abi=x86_64 \
             :app:assembleStandardDebug :app:assembleStandardDebugAndroidTest \
             -x :app:exportStandardDebugApks

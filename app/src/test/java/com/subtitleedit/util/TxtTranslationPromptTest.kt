@@ -14,10 +14,10 @@ class TxtTranslationPromptTest {
     }
 
     @Test
-    fun indexTranslate2bUsesExistingShortInstruction() {
+    fun gemmaKeepsTheOriginalFormatInstruction() {
         assertEquals(
-            "帮我翻译成中文\n\n<start>\nHello world.\n<end>",
-            buildTextTranslationUserContent("Hello world.", "中文", indexTranslate = true)
+            "帮我翻译成中文，以原格式输出\n\n<start>\nHello world.\n<end>",
+            buildTextTranslationUserContent("Hello world.", "中文")
         )
     }
 }

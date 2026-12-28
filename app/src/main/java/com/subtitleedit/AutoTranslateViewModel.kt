@@ -111,7 +111,6 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
         val keys get() = checkNotNull(assignedKeys)
         var execution: AutoTranslateQueueController.Execution? = null
         var queuedForRun = false
-        var localParallelSessionKey: String? = null
         val fileSizeLabel by lazy { FileUtils.formatFileSize(fileSize) }
         var displayedRow: AutoTranslateFileUi? = null
         var status = FileStatus.WAITING
@@ -313,12 +312,16 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
     internal suspend fun runPersistedQueueForWork(legacyTarget: String? = null) = withContext(Dispatchers.IO) {
         val output = outputDirectoryUri ?: Uri.fromFile(getTranslateOutputDirectory())
         val concurrentFiles = settingsManager.getAiSubtitleConcurrentFiles()
-        queueController.runPendingFiles(concurrentFiles, legacyTarget) { sessionId ->
-            runQueuedFile(sessionId, output, concurrentFiles != 1)
-        }
+        queueController.runPendingFiles(concurrentFiles, legacyTarget, usesLocalModel = { file ->
+            // A resumed job keeps its own providers even after a settings change.
+            (file.translationEnabled && settingsManager.isLocalAiProvider(
+                file.translationConfig?.provider ?: settingsManager.getAiTranslationProvider()
+            )) || (file.punctuationEnabled && !file.punctuationPredictionCompleted &&
+                settingsManager.isLocalAiProvider(file.punctuationProvider ?: settingsManager.getAiPunctuationProvider()))
+        }) { sessionId -> runQueuedFile(sessionId, output) }
     }
 
-    private suspend fun runQueuedFile(sessionId: String, output: Uri, parallel: Boolean) {
+    private suspend fun runQueuedFile(sessionId: String, output: Uri) {
         val activeFile = AtomicReference<AutoTranslateFile?>()
         queueController.runFile(sessionId, requirePrepared = true, onStop = { reason ->
             activeFile.get()?.let { file ->
@@ -339,16 +342,13 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
                 val file = restoreFile(initial, keys)
                 file.execution = execution
                 activeFile.set(file)
-                runAssignedFile(file, output, parallel)
+                runAssignedFile(file, output)
             }
         }
     }
 
-    private suspend fun runAssignedFile(file: AutoTranslateFile, output: Uri, parallel: Boolean) {
+    private suspend fun runAssignedFile(file: AutoTranslateFile, output: Uri) {
         val keys = file.keys
-        val useLocalModel = (file.punctuationEnabledForRun && settingsManager.isLocalAiProvider(keys.punctuationProvider)) ||
-            (file.translationEnabledForRun && settingsManager.isLocalAiProvider(keys.translationProvider))
-        if (parallel && useLocalModel) file.localParallelSessionKey = UUID.randomUUID().toString()
         if (file.punctuationResumeConversationPending || file.translationResumeHistoryPending) {
             val store = ChatHistoryStore(app)
             if (file.punctuationResumeConversationPending) {
@@ -365,11 +365,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
         file.translationBatchSize = file.translationBatchSize ?: config?.provider?.let(settingsManager::getAiSubtitlesPerRequest)
         file.status = FileStatus.RUNNING
         persistQueueSnapshot(file)
-        try {
-            processFile(file, config, output, file.overwriteOutput)
-        } finally {
-            file.localParallelSessionKey?.let(LocalLlmEngine::releaseSession)
-        }
+        processFile(file, config, output, file.overwriteOutput)
     }
 
     private fun startPersistedQueueRefresh() {
@@ -435,9 +431,10 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
         if (needsLocalModel()) {
             val modelPath = settingsManager.getLlmModelPath()
             if (modelPath.isBlank()) return toast(R.string.ai_local_model_required)
-            val repackEnabled = settingsManager.isLlmRepackEnabled()
             viewModelScope.launch(Dispatchers.IO) {
-                val loaded = LocalLlmEngine.isModelLoaded(app, modelPath, repackEnabled)
+                val loaded = LocalLlmEngine.loadedBackend(
+                    app, modelPath, settingsManager.getLlmContextSize(), settingsManager.isLlmGpuPreferred()
+                ).isNotBlank()
                 withContext(Dispatchers.Main) {
                     if (!loaded) {
                         toast(R.string.ai_local_model_not_loaded)
@@ -650,7 +647,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
         } else if (file.punctuationConversation == null && (apiKeys.values.isEmpty() || model.isBlank() || baseUrl.isBlank())) {
             throw IllegalArgumentException(string(R.string.ai_processing_configuration_required))
         }
-        val conversation = file.punctuationConversation ?: aiTranslationService.createConversation(app, provider, apiKeys, model, "", settingsManager.getAiPunctuationCustomPrompt(), baseUrl, document.format, settingsManager.getAiPunctuationReasoningLevel(provider), "punctuation_${file.sessionId}", string(R.string.auto_translate_punctuation_history_title, file.fileName), settingsManager.isAiLocalPunctuationThinkingEnabled(), file.punctuationHistoryMessages, file.localParallelSessionKey).also { file.punctuationConversation = it }
+        val conversation = file.punctuationConversation ?: aiTranslationService.createConversation(app, provider, apiKeys, model, "", settingsManager.getAiPunctuationCustomPrompt(), baseUrl, document.format, settingsManager.getAiPunctuationReasoningLevel(provider), "punctuation_${file.sessionId}", string(R.string.auto_translate_punctuation_history_title, file.fileName), settingsManager.isAiLocalPunctuationThinkingEnabled(), file.punctuationHistoryMessages).also { file.punctuationConversation = it }
         file.activeConversation = conversation
         var preserveConversation = file.punctuationResumeConversationPending
         val punctuated = session.run(
@@ -753,8 +750,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
             "punctuation_${file.sessionId}",
             string(R.string.auto_translate_punctuation_history_title, file.fileName),
             settingsManager.isAiLocalPunctuationThinkingEnabled(),
-            file.punctuationHistoryMessages,
-            file.localParallelSessionKey
+            file.punctuationHistoryMessages
         ).also { file.punctuationConversation = it }
         file.activeConversation = conversation
         var preserveConversation = file.punctuationResumeConversationPending
@@ -831,8 +827,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
             file.sessionId,
             string(R.string.auto_translate_translation_history_title, file.fileName, config.targetLanguage),
             config.thinkingEnabled,
-            file.translationHistoryMessages,
-            file.localParallelSessionKey
+            file.translationHistoryMessages
         ).also { file.translationConversation = it }
         file.activeConversation = translator
         var consecutiveErrors = 0
@@ -952,8 +947,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
             file.sessionId,
             string(R.string.auto_translate_translation_history_title, file.fileName, config.targetLanguage),
             config.thinkingEnabled,
-            file.translationHistoryMessages,
-            file.localParallelSessionKey
+            file.translationHistoryMessages
         ).also { file.translationConversation = it }
         file.activeConversation = translator
         var consecutiveErrors = 0

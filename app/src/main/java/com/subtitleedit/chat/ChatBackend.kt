@@ -131,7 +131,7 @@ class ChatBackend(
         }
     }
 
-    /** Marker used until the llama.cpp/LMPlayground runtime is linked into this app. */
+    /** Marker retained for callers that select the local conversation backend. */
     class LocalLlmBackendUnavailableException : IOException(
         "本地 LLM 请通过 ChatConversation 使用"
     )
@@ -472,8 +472,8 @@ class ChatBackend(
 
     private fun addReasoningParameters(body: JSONObject) {
         if (config.providerId == AiProviderConfig.LOCAL) {
-            // Index/Qwen GGUF chat templates use this flag; the native runtime
-            // will consume the same value when the LMPlayground backend lands.
+            // Local Gemma 4 thinking is configured by LiteRT-LM's
+            // ThinkingConfig rather than by an HTTP request body.
             body.put("enable_thinking", config.thinkingEnabled)
             return
         }
@@ -635,17 +635,16 @@ data class ChatBackendConfig(
     val baseUrl: String,
     val reasoningLevel: ChatReasoningLevel = ChatReasoningLevel.AUTO,
     val modelSupportsReasoning: Boolean = false,
-    /** Local Qwen/Index runtimes map this to the model's enable_thinking template flag. */
+    /** Gemma 4 maps this to LiteRT-LM's ThinkingConfig. */
     val thinkingEnabled: Boolean = true,
-    /** GGUF path and repack preference consumed by LocalLlmBackend. */
+    /** LiteRT-LM Gemma 4 model path and runtime settings consumed by LocalLlmBackend. */
     val localModelPath: String = "",
-    val localRepackEnabled: Boolean = true,
+    val localPreferGpu: Boolean = true,
     val localContextSize: Int = 2048,
     val localThinkingBudget: Int = 512,
     val localTemperature: Float = 0.8f,
     val localTopP: Float = 0.95f,
     val localRepetitionPenalty: Float = 1.0f,
-    val localParallelSessionKey: String? = null
 )
 
 enum class ChatReasoningLevel(val effort: String) {

@@ -140,7 +140,7 @@ class ToolModelWarningTest {
                 scenario.moveToState(Lifecycle.State.RESUMED)
                 compose.onNodeWithText(warning).assertExists()
                 scenario.moveToState(Lifecycle.State.STARTED)
-                settings.setLlmModelPath(folder.newFile("model.gguf").absolutePath)
+                settings.setLlmModelPath(folder.newFile("gemma-4-E2B-it.litertlm").absolutePath)
                 scenario.moveToState(Lifecycle.State.RESUMED)
                 compose.onNodeWithText(warning).assertDoesNotExist()
             }

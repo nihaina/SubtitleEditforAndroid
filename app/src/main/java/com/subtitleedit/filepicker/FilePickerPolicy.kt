@@ -70,7 +70,7 @@ internal object FilePickerPolicy {
         "ass" to "text/x-ssa", "ssa" to "text/x-ssa", "sub" to "text/plain",
         "txt" to "text/plain", "json" to "application/json", "jsonl" to "application/json",
         "onnx" to "application/octet-stream", "data" to "application/octet-stream",
-        "bin" to "application/octet-stream", "gguf" to "application/octet-stream",
+        "bin" to "application/octet-stream", "litertlm" to "application/octet-stream",
         "model" to "application/octet-stream", "mnn" to "application/octet-stream",
         "ttf" to "font/ttf", "otf" to "font/otf", "ttc" to "font/collection"
     )

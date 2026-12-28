@@ -64,17 +64,6 @@ class SettingsManager private constructor(context: Context) {
         const val ASR_MODEL_FUNASR_NANO = "funasr_nano"
         internal val FIXED_SEGMENT_SECONDS_RANGE = 1..30
 
-        /** Local LLM model families available from the model manager. */
-        const val LLM_MODEL_INDEX_TRANSLATE = "index_translate"
-        const val LLM_MODEL_GEMMA4 = "gemma4"
-        const val LLM_MODEL_CUSTOM = "custom"
-
-        val LLM_MODEL_FAMILIES = setOf(
-            LLM_MODEL_INDEX_TRANSLATE,
-            LLM_MODEL_GEMMA4,
-            LLM_MODEL_CUSTOM
-        )
-
         const val SENSEVOICE_PROVIDER_CPU = "cpu"
         const val SENSEVOICE_PROVIDER_NPU = "npu"
 
@@ -218,17 +207,11 @@ class SettingsManager private constructor(context: Context) {
 
     // 本地语言模型
     fun getLlmModelPath() = llm.getLlmModelPath()
-    fun getLlmModelPath(family: String) = llm.getLlmModelPath(family)
-    fun getLlmModelFamily() = llm.getLlmModelFamily()
-    fun setLlmModelFamily(family: String) = llm.setLlmModelFamily(family)
-    fun inferLlmModelFamily(path: String) = llm.inferLlmModelFamily(path)
     fun getLlmModelDisplayName() = llm.getLlmModelDisplayName()
     fun setLlmModelPath(path: String) = llm.setLlmModelPath(path)
-    fun setLlmModelPath(family: String, path: String) = llm.setLlmModelPath(family, path)
     fun clearLlmModelPath() = llm.clearLlmModelPath()
-    fun clearLlmModelPath(family: String) = llm.clearLlmModelPath(family)
-    fun isLlmRepackEnabled() = llm.isLlmRepackEnabled()
-    fun setLlmRepackEnabled(enabled: Boolean) = llm.setLlmRepackEnabled(enabled)
+    fun isLlmGpuPreferred() = llm.isLlmGpuPreferred()
+    fun setLlmGpuPreferred(enabled: Boolean) = llm.setLlmGpuPreferred(enabled)
     fun getLlmContextSize() = llm.getLlmContextSize()
     fun setLlmContextSize(size: Int) = llm.setLlmContextSize(size)
     fun getLlmThinkingBudget() = llm.getLlmThinkingBudget()

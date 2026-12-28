@@ -294,7 +294,7 @@ class SettingsBackupManagerTest {
         val settings = SettingsManager.getInstance(context)
         val original = LlmSettingsSnapshot.from(settings)
         try {
-            settings.setLlmRepackEnabled(false)
+            settings.setLlmGpuPreferred(false)
             settings.setLlmContextSize(8192)
             settings.setLlmThinkingBudget(1536)
             settings.setLlmTemperature(0.35f)
@@ -303,14 +303,14 @@ class SettingsBackupManagerTest {
 
             val backup = JSONObject(SettingsBackupManager.export(context))
                 .getJSONObject("settings")
-            assertTypedValue(backup, "llm_repack_enabled", "boolean", false)
+            assertTypedValue(backup, "llm_prefer_gpu", "boolean", false)
             assertTypedValue(backup, "llm_context_size", "int", 8192)
             assertTypedValue(backup, "llm_thinking_budget", "int", 1536)
             assertTypedValue(backup, "llm_temperature", "float", 0.35f)
             assertTypedValue(backup, "llm_top_p", "float", 0.72f)
             assertTypedValue(backup, "llm_repetition_penalty", "float", 1.25f)
 
-            settings.setLlmRepackEnabled(true)
+            settings.setLlmGpuPreferred(true)
             settings.setLlmContextSize(2048)
             settings.setLlmThinkingBudget(512)
             settings.setLlmTemperature(0.8f)
@@ -322,7 +322,7 @@ class SettingsBackupManagerTest {
                 .put("settings", backup)
                 .toString())
 
-            assertEquals(false, settings.isLlmRepackEnabled())
+            assertEquals(false, settings.isLlmGpuPreferred())
             assertEquals(8192, settings.getLlmContextSize())
             assertEquals(1536, settings.getLlmThinkingBudget())
             assertEquals(0.35f, settings.getLlmTemperature(), 0.0001f)
@@ -339,7 +339,7 @@ class SettingsBackupManagerTest {
         val settings = SettingsManager.getInstance(context)
         val original = LlmSettingsSnapshot.from(settings)
         try {
-            settings.setLlmRepackEnabled(false)
+            settings.setLlmGpuPreferred(false)
             settings.setLlmContextSize(8192)
             settings.setLlmThinkingBudget(1536)
             settings.setLlmTemperature(0.35f)
@@ -353,7 +353,7 @@ class SettingsBackupManagerTest {
 
             // A backup from before these settings existed does not overwrite
             // the current values; a fresh install still gets the getter defaults.
-            assertEquals(false, settings.isLlmRepackEnabled())
+            assertEquals(false, settings.isLlmGpuPreferred())
             assertEquals(8192, settings.getLlmContextSize())
             assertEquals(1536, settings.getLlmThinkingBudget())
             assertEquals(0.35f, settings.getLlmTemperature(), 0.0001f)
@@ -512,7 +512,7 @@ class SettingsBackupManagerTest {
     }
 
     private data class LlmSettingsSnapshot(
-        val repackEnabled: Boolean,
+        val preferGpu: Boolean,
         val contextSize: Int,
         val thinkingBudget: Int,
         val temperature: Float,
@@ -520,7 +520,7 @@ class SettingsBackupManagerTest {
         val repetitionPenalty: Float
     ) {
         fun restore(settings: SettingsManager) {
-            settings.setLlmRepackEnabled(repackEnabled)
+            settings.setLlmGpuPreferred(preferGpu)
             settings.setLlmContextSize(contextSize)
             settings.setLlmThinkingBudget(thinkingBudget)
             settings.setLlmTemperature(temperature)
@@ -530,7 +530,7 @@ class SettingsBackupManagerTest {
 
         companion object {
             fun from(settings: SettingsManager) = LlmSettingsSnapshot(
-                repackEnabled = settings.isLlmRepackEnabled(),
+                preferGpu = settings.isLlmGpuPreferred(),
                 contextSize = settings.getLlmContextSize(),
                 thinkingBudget = settings.getLlmThinkingBudget(),
                 temperature = settings.getLlmTemperature(),

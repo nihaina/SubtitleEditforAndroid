@@ -57,6 +57,14 @@
             android:name="libcdsprpc.so"
             android:required="false" />
 
+        <!-- Optional LiteRT-LM GPU dependencies. -->
+        <uses-native-library
+            android:name="libvndksupport.so"
+            android:required="false" />
+        <uses-native-library
+            android:name="libOpenCL.so"
+            android:required="false" />
+
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"
@@ -72,12 +80,12 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection|microphone" />
 
-        <!-- Keep llama.cpp in its own process so a native model failure cannot
+        <!-- Keep LiteRT-LM in its own process so a native model failure cannot
              terminate the subtitle editor UI process. -->
         <service
             android:name=".localllm.LocalLlmService"
             android:exported="false"
-            android:process=":llama" />
+            android:process=":litertlm" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -3,95 +3,70 @@ package com.subtitleedit.chat
 import android.content.Context
 import com.subtitleedit.localllm.LocalChatMessage
 import com.subtitleedit.localllm.LocalLlmEngine
+import com.subtitleedit.localllm.LocalLlmInput
+import com.subtitleedit.localllm.localPrompt
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.coroutineScope
 import java.io.IOException
+import java.util.UUID
 
-/** Chat adapter over the LMPlayground-style local llama.cpp service. */
+/** Chat adapter over the LiteRT-LM Gemma 4 service. */
 class LocalLlmBackend(
     private val context: Context,
     private val config: ChatBackendConfig,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    @Volatile private var activeRequest: kotlinx.coroutines.Deferred<LocalLlmEngine.GenerationResult>? = null
+    private val conversationId = UUID.randomUUID().toString()
+    @Volatile private var activeRequest: Deferred<LocalLlmEngine.GenerationResult>? = null
 
     suspend fun send(
         conversation: List<ChatBackend.ChatMessage>,
         userContent: String,
         onEvent: (ChatBackend.Event) -> Unit = {},
         isCancelled: () -> Boolean = { false },
-    ): ChatBackend.SendResult {
-        require(userContent.isNotBlank()) { "消息不能为空" }
-        if (config.localModelPath.isBlank()) throw IOException("未选择本地 LLM 模型")
-        if (!LocalLlmEngine.isModelLoaded(context, config.localModelPath, config.localRepackEnabled)) {
-            throw IOException("本地模型未加载，请先在 AI 设置中点击“加载”")
-        }
-
-        val requestMessages = buildList {
-            conversation.forEach { add(LocalChatMessage(it.role, it.content)) }
-            add(LocalChatMessage("user", userContent))
-        }
-        onEvent(
-            ChatBackend.Event.Request(
-                conversation + ChatBackend.ChatMessage("user", userContent),
-                1
-            )
-        )
-        val streamedRaw = StringBuilder()
-        val emittedReasoning = StringBuilder()
-        val emittedVisible = StringBuilder()
-        val deferred = scope.async {
+        inputs: List<LocalLlmInput> = emptyList(),
+    ): ChatBackend.SendResult = coroutineScope {
+        if (config.localModelPath.isBlank()) throw IOException("未选择本地 Gemma 4 模型")
+        val parts = localPrompt(userContent, inputs)
+        val user = ChatBackend.ChatMessage("user", parts.filterIsInstance<LocalLlmInput.Text>()
+            .joinToString("\n") { it.value })
+        onEvent(ChatBackend.Event.Request(conversation + user, 1))
+        val deferred = async(Dispatchers.IO, start = CoroutineStart.LAZY) {
             LocalLlmEngine.generate(
                 context = context,
                 modelPath = config.localModelPath,
-                repackEnabled = config.localRepackEnabled,
+                preferGpu = config.localPreferGpu,
                 contextSize = config.localContextSize,
                 thinkingBudget = config.localThinkingBudget,
                 temperature = config.localTemperature,
                 topP = config.localTopP,
                 repetitionPenalty = config.localRepetitionPenalty,
                 thinkingEnabled = config.thinkingEnabled,
-                conversation = requestMessages,
-                onDelta = { delta ->
-                    streamedRaw.append(delta)
-                    val parsed = parseThinking(streamedRaw.toString())
-                    if (parsed.reasoning.length > emittedReasoning.length) {
-                        val suffix = parsed.reasoning.substring(emittedReasoning.length)
-                        emittedReasoning.append(suffix)
-                        onEvent(ChatBackend.Event.ReasoningDelta(suffix))
-                    }
-                    if (parsed.visible.length > emittedVisible.length) {
-                        val suffix = parsed.visible.substring(emittedVisible.length)
-                        emittedVisible.append(suffix)
-                        onEvent(ChatBackend.Event.TextDelta(suffix))
-                    }
-                },
+                conversation = conversation.map { LocalChatMessage(it.role, it.content) },
+                conversationId = conversationId,
+                inputs = parts,
+                onDelta = { onEvent(ChatBackend.Event.TextDelta(it)) },
+                onReasoningDelta = { onEvent(ChatBackend.Event.ReasoningDelta(it)) },
                 isCancelled = isCancelled,
-                parallelSessionKey = config.localParallelSessionKey,
             )
         }
         activeRequest = deferred
-        return try {
+        try {
             val generation = deferred.await()
             if (isCancelled()) throw CancellationException("对话已取消")
-            val parsed = parseThinking(generation.text)
             ChatBackend.SendResult(
-                text = parsed.visible,
+                text = generation.text,
                 messages = listOf(
-                    ChatBackend.ChatMessage("user", userContent),
+                    user,
                     ChatBackend.ChatMessage(
                         role = "assistant",
-                        content = parsed.visible,
-                        reasoningContent = parsed.reasoning,
+                        content = generation.text,
+                        reasoningContent = generation.reasoning,
                         outputTokens = generation.outputTokens,
-                        generationMs = generation.generationMs
+                        generationMs = generation.generationMs,
                     ),
                 ),
                 isComplete = true,
@@ -99,20 +74,11 @@ class LocalLlmBackend(
                 generationMs = generation.generationMs,
             )
         } finally {
-            // Awaiting a Deferred owned by this backend does not cancel it when
-            // the caller is cancelled (for example, by WorkManager).
-            withContext(NonCancellable) { deferred.cancelAndJoin() }
             activeRequest = null
         }
     }
 
-    /** Cancels the child request, which triggers LocalLlmEngine's binder cancel path. */
     fun cancel() {
         activeRequest?.cancel()
     }
-
-    fun close() = scope.cancel()
-
-    private fun parseThinking(text: String): LocalLlmResponseParser.Parsed =
-        LocalLlmResponseParser.parse(text)
 }

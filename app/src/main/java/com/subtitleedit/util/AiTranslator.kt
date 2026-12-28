@@ -83,11 +83,9 @@ private val COMPLETE_ANGLE_TRANSLATION_BLOCK = Regex(
 private fun buildTranslationInstruction(
     targetLanguage: String,
     customPrompt: String,
-    indexTranslate: Boolean
 ): String =
     buildString {
-        append("帮我翻译成${targetLanguage}")
-        if (!indexTranslate) append("，以原格式输出")
+        append("帮我翻译成${targetLanguage}，以原格式输出")
         customPrompt.trim().takeIf { it.isNotEmpty() }?.let {
             append('\n')
             append(it)
@@ -110,8 +108,7 @@ internal fun buildTextTranslationUserContent(
     text: String,
     targetLanguage: String,
     customPrompt: String = "",
-    indexTranslate: Boolean = false
-): String = buildTranslationInstruction(targetLanguage, customPrompt, indexTranslate) + "\n\n<start>\n" + text + "\n<end>"
+): String = buildTranslationInstruction(targetLanguage, customPrompt) + "\n\n<start>\n" + text + "\n<end>"
 
 internal fun buildTimedSubtitleContent(
     subtitles: List<SubtitleEntry>,
@@ -150,9 +147,8 @@ internal fun buildTranslationUserContent(
     format: SubtitleFormat = SubtitleFormat.SRT,
     sequenceOnly: Boolean = false,
     includeBlockMarkers: Boolean = true,
-    indexTranslate: Boolean = false
 ): String = buildString {
-    append(buildTranslationInstruction(targetLanguage, customPrompt, indexTranslate))
+    append(buildTranslationInstruction(targetLanguage, customPrompt))
     append('\n')
     append(
         if (sequenceOnly) {

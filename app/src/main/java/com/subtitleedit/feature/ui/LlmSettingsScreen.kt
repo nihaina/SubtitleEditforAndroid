@@ -30,7 +30,7 @@ fun LlmSettingsScreen(
     settingsManager: SettingsManager,
     onNavigateBack: () -> Unit
 ) {
-    var repackEnabled by remember { mutableStateOf(settingsManager.isLlmRepackEnabled()) }
+    var preferGpu by remember { mutableStateOf(settingsManager.isLlmGpuPreferred()) }
     var contextSize by remember { mutableIntStateOf(settingsManager.getLlmContextSize()) }
     var thinkingBudget by remember { mutableIntStateOf(settingsManager.getLlmThinkingBudget()) }
     var temperature by remember { mutableFloatStateOf(settingsManager.getLlmTemperature()) }
@@ -47,12 +47,12 @@ fun LlmSettingsScreen(
     ) {
         ModelSettingsGroup(title = stringResource(R.string.llm_settings_section)) {
             SettingsTileSwitchRow(
-                title = stringResource(R.string.llm_settings_repack_title),
-                description = stringResource(R.string.llm_settings_repack_hint),
-                checked = repackEnabled,
+                title = stringResource(R.string.llm_settings_gpu_title),
+                description = stringResource(R.string.llm_settings_gpu_hint),
+                checked = preferGpu,
                 onCheckedChange = {
-                    repackEnabled = it
-                    settingsManager.setLlmRepackEnabled(it)
+                    preferGpu = it
+                    settingsManager.setLlmGpuPreferred(it)
                 },
             )
             SettingsTileCard(grouped = true) {

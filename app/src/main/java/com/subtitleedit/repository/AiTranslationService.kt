@@ -24,6 +24,5 @@ internal interface AiTranslationService {
         historyTitle: String? = null,
         thinkingEnabled: Boolean = reasoningLevel != AiProviderConfig.ReasoningLevel.OFF,
         initialMessages: List<ChatBackend.ChatMessage> = emptyList(),
-        localParallelSessionKey: String? = null
     ): AiTranslationConversation
 }
