@@ -15,9 +15,7 @@ import com.subtitleedit.R
 import com.subtitleedit.model.BrowserFileMetadata
 import com.subtitleedit.model.FileBrowserViewMode
 import com.subtitleedit.translation.DirectoryTranslationResult
-import com.subtitleedit.translation.FoxletPageTranslation
-import com.subtitleedit.translation.PageTranslationLanguage
-import com.subtitleedit.translation.PageTranslationModel
+import com.subtitleedit.translation.PageTranslationIssue
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -30,32 +28,38 @@ import org.junit.runner.RunWith
 class DirectoryTranslationDisplayTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun translationButtonReflectsNativeSupportAndOnlyRequestsPreviewAfterTap() {
+    @Test fun translationButtonReflectsOnlineSupportAndOnlyRequestsPreviewAfterTap() {
         val preview = DirectoryTranslationPreviewState()
         val enabled = mutableStateOf(false)
         compose.setContent {
             SubtitleEditComposeTheme { DirectoryTranslationButton(preview, enabled.value) }
         }
-        val supported = FoxletPageTranslation.isSupported
-        val label = text(if (supported) R.string.page_translation_show_preview else R.string.page_translation_unsupported)
+        val label = text(R.string.page_translation_show_preview)
         compose.waitUntil(5_000) {
             compose.onAllNodes(hasContentDescription(label)).fetchSemanticsNodes().isNotEmpty()
         }
         val button = compose.onNodeWithContentDescription(label)
         button.assertIsDisplayed().assertIsNotEnabled()
         compose.runOnIdle { enabled.value = true }
-        if (supported) {
-            compose.waitUntil(5_000) {
-                compose.onAllNodes(hasContentDescription(label) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
-            }
-            compose.runOnIdle { assertEquals(null, preview.request) }
-            button.performClick()
-            compose.onNodeWithContentDescription(text(R.string.page_translation_show_original)).assertIsDisplayed()
-            compose.runOnIdle { assertTrue(preview.enabled) }
-        } else {
-            button.assertIsNotEnabled()
-            compose.runOnIdle { assertEquals(null, preview.request) }
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasContentDescription(label) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
+        compose.runOnIdle { assertEquals(null, preview.request) }
+        button.performClick()
+        compose.onNodeWithContentDescription(text(R.string.page_translation_show_original)).assertIsDisplayed()
+        compose.runOnIdle { assertTrue(preview.enabled) }
+    }
+
+    @Test fun missingBaiduCredentialsOfferSettingsWithoutChangingFiles() {
+        val preview = DirectoryTranslationPreviewState().apply {
+            result = DirectoryTranslationResult(true, PageTranslationIssue.BAIDU_MISSING)
+        }
+        var opened = false
+        showDirectory(MainActivityScreenState(currentDirectory = compose.activity.cacheDir), preview) { opened = true }
+        val prompt = compose.onNodeWithText(text(R.string.page_translation_open_settings), substring = true)
+        prompt.assertIsDisplayed().performClick()
+        compose.runOnIdle { assertTrue(opened) }
+        prompt.assertDoesNotExist()
     }
 
     @Test fun allDirectoryViewsDisplayPreviewAndOpenTheOriginalEntries() {
@@ -102,65 +106,6 @@ class DirectoryTranslationDisplayTest {
         }
         compose.onNodeWithText(folder.name).assertIsDisplayed()
         compose.onNodeWithText(file.name).assertIsDisplayed()
-    }
-
-    @Test fun missingDetectedModelsShowATappableHintWithoutOpeningTheDialogAutomatically() {
-        val file = File(compose.activity.cacheDir, "Rain.txt")
-        val state = MainActivityScreenState(
-            currentDirectory = file.parentFile,
-            files = listOf(file),
-            fileMetadata = mapOf(file.absolutePath to BrowserFileMetadata(file, false, 0, 0)),
-        )
-        val preview = DirectoryTranslationPreviewState().apply {
-            setPreviewEnabled(true)
-            val token = beginRequest()
-            showName(token, file.absolutePath, "下雨.txt")
-            finishRequest(token)
-            result = DirectoryTranslationResult(
-                missingDetectedModels = setOf(PageTranslationModel(PageTranslationLanguage("da"), PageTranslationLanguage.ENGLISH)),
-            )
-        }
-        showDirectory(state, preview)
-
-        val attribution = compose.onNodeWithText(text(R.string.page_translation_attribution)).assertIsDisplayed()
-        val hint = compose.onNodeWithText(text(R.string.page_translation_missing_models_hint)).assertIsDisplayed()
-        val title = compose.onNodeWithText(text(R.string.page_translation_missing_models))
-        val attributionBounds = attribution.fetchSemanticsNode().boundsInRoot
-        val hintBounds = hint.fetchSemanticsNode().boundsInRoot
-        assertTrue(hintBounds.left > attributionBounds.left)
-        assertEquals(attributionBounds.center.y, hintBounds.center.y, 1f)
-        title.assertDoesNotExist()
-        compose.onNodeWithText("下雨.txt").assertIsDisplayed()
-
-        hint.performClick()
-        title.assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.page_translation_download_missing)).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.cancel)).performClick()
-        title.assertDoesNotExist()
-        hint.assertIsDisplayed().performClick()
-        title.assertIsDisplayed()
-    }
-
-    @Test fun missingRequiredModelsOfferSettingsEvenWhenNoNamesWereTranslated() {
-        val preview = DirectoryTranslationPreviewState().apply {
-            result = DirectoryTranslationResult(
-                missingRequiredModels = setOf(PageTranslationModel(PageTranslationLanguage.ENGLISH, PageTranslationLanguage.CHINESE)),
-            )
-        }
-        var settingsOpened = false
-        showDirectory(MainActivityScreenState(currentDirectory = compose.activity.cacheDir), preview) {
-            settingsOpened = true
-        }
-
-        val title = compose.onNodeWithText(text(R.string.page_translation_missing_models))
-        val hint = compose.onNodeWithText(text(R.string.page_translation_missing_models_hint))
-        title.assertDoesNotExist()
-        hint.assertIsDisplayed().performClick()
-        title.assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.page_translation_open_settings)).performClick()
-        compose.runOnIdle { assertTrue(settingsOpened) }
-        title.assertDoesNotExist()
-        hint.assertDoesNotExist()
     }
 
     private fun showDirectory(

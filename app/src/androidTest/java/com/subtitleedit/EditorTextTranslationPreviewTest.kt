@@ -16,7 +16,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.subtitleedit.editor.EditorMediaType
 import com.subtitleedit.editor.EditorMenuController
-import com.subtitleedit.translation.FoxletPageTranslation
+import com.subtitleedit.translation.TextTranslationCache
 import com.subtitleedit.translation.PageTranslationLanguage.Companion.CHINESE
 import com.subtitleedit.translation.PageTranslationLanguage.Companion.ENGLISH
 import com.subtitleedit.translation.PageTranslationOptions
@@ -24,14 +24,11 @@ import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.SubtitleParser.SubtitleFormat
 import com.subtitleedit.view.SourceEditorView
 import java.io.File
-import java.util.Locale
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -56,7 +53,6 @@ class EditorTextTranslationPreviewTest {
     }
 
     @Test fun translationButtonShowsProgressAndCanCancelWhileTranslating() {
-        assumeTrue("Foxlet must be available", FoxletPageTranslation.isSupported)
         ActivityScenario.launch(EditorActivity::class.java).use { scenario ->
             val actions = mutableListOf<EditorMenuController.Action>()
             val controller = EditorMenuController { actions.add(it) }
@@ -97,20 +93,16 @@ class EditorTextTranslationPreviewTest {
     }
 
     @Test fun previewUsesUnsavedChangesAndLeavesTheSourceIntact() {
-        assumeTrue("Foxlet must be available", FoxletPageTranslation.isSupported)
         val options = PageTranslationOptions(ENGLISH, CHINESE)
         val prefix = "\n".repeat(120)
         val suffix = "\n".repeat(120)
-        val editedLine = "It has been raining since yesterday afternoon."
+        val editedLine = "It has been raining since yesterday afternoon. ${System.nanoTime()}"
         val savedText = prefix + "The train crosses the bridge every day." + suffix
         val editedText = prefix + editedLine + suffix
-        val translatedText = runBlocking {
-            FoxletPageTranslation.openPreview(context, options, Locale.ENGLISH).use { session ->
-                if (session.missingModels(session.plan.requiredModels).isNotEmpty()) null
-                else prefix + session.translate(editedLine, ENGLISH).trim() + suffix
-            }
-        }
-        assumeTrue("Install the English to Chinese Foxlet language pack to verify the native preview", translatedText != null)
+        val translatedLine = "从昨天下午开始一直在下雨。"
+        val translatedText = prefix + translatedLine + suffix
+        TextTranslationCache(File(context.cacheDir, "text_translation"))
+            .put(options.cacheKey(ENGLISH), editedLine, translatedLine)
         val settings = SettingsManager.getInstance(context)
         val oldOptions = settings.getPageTranslationOptions()
         try {
@@ -163,10 +155,7 @@ class EditorTextTranslationPreviewTest {
         }
     }
 
-    private fun translationLabel() = context.getString(
-        if (FoxletPageTranslation.isSupported) R.string.editor_text_translation_preview
-        else R.string.page_translation_unsupported
-    )
+    private fun translationLabel() = context.getString(R.string.editor_text_translation_preview)
 
     private fun awaitTranslationAction() {
         compose.waitUntil(15_000) {

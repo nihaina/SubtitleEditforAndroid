@@ -2,9 +2,33 @@ package com.subtitleedit.translation
 
 import java.util.Locale
 
+internal enum class PageTranslationEngine(val id: String) {
+    GOOGLE("google"),
+    BAIDU("baidu");
+
+    val languages: List<PageTranslationLanguage>
+        get() = when (this) {
+            GOOGLE -> PageTranslationLanguage.googleLanguages
+            BAIDU -> PageTranslationLanguage.baiduLanguages
+        }
+
+    companion object {
+        fun fromId(id: String?): PageTranslationEngine = entries.firstOrNull { it.id == id } ?: GOOGLE
+    }
+}
+
 @JvmInline
 internal value class PageTranslationLanguage(val tag: String) {
     fun toLocale(): Locale = Locale.forLanguageTag(tag)
+
+    fun googleCode(): String = when (tag) {
+        "zh-Hans" -> "zh-CN"
+        "zh-Hant" -> "zh-TW"
+        "nb" -> "no"
+        else -> tag
+    }
+
+    fun baiduCode(): String = baiduCodes.getValue(tag)
 
     companion object {
         val CHINESE = PageTranslationLanguage("zh-Hans")
@@ -12,88 +36,62 @@ internal value class PageTranslationLanguage(val tag: String) {
         val JAPANESE = PageTranslationLanguage("ja")
         val ENGLISH = PageTranslationLanguage("en")
 
+        // Keep previously saved language tags, including Hebrew and Norwegian Bokmål.
+        val googleLanguages = listOf(
+            "af", "ar", "az", "bg", "bn", "bs", "ca", "cs", "da", "de", "el", "en", "es", "et", "eu",
+            "fa", "fi", "fr", "gl", "gu", "he", "hi", "hr", "hu", "id", "is", "it", "ja", "kn", "ko",
+            "lt", "lv", "ml", "mr", "ms", "nb", "nl", "pl", "pt", "ro", "ru", "sk", "sl", "sq", "sr",
+            "sv", "ta", "te", "th", "tr", "uk", "ur", "vi", "zh-Hans", "zh-Hant",
+        ).map(::PageTranslationLanguage)
+
+        private val baiduCodes = mapOf(
+            "zh-Hans" to "zh", "zh-Hant" to "cht", "en" to "en", "ja" to "jp", "ko" to "kor",
+            "fr" to "fra", "es" to "spa", "th" to "th", "ar" to "ara", "ru" to "ru", "pt" to "pt",
+            "de" to "de", "it" to "it", "el" to "el", "nl" to "nl", "pl" to "pl", "bg" to "bul",
+            "et" to "est", "da" to "dan", "fi" to "fin", "cs" to "cs", "ro" to "rom", "sl" to "slo",
+            "sv" to "swe", "hu" to "hu", "vi" to "vie",
+        )
+        val baiduLanguages = baiduCodes.keys.map(::PageTranslationLanguage)
+
         fun fromTag(tag: String?): PageTranslationLanguage? {
-            val locale = tag?.let(Locale::forLanguageTag)?.takeIf { it.language.isNotEmpty() } ?: return null
-            val normalized = locale.toLanguageTag()
-            return when (normalized) {
-                "zh" -> CHINESE
-                "no" -> PageTranslationLanguage("nb")
-                else -> PageTranslationLanguage(normalized)
+            val locale = tag?.let(Locale::forLanguageTag) ?: return null
+            val base = locale.toLanguageTag().substringBefore('-')
+            if (base == "zh") return when (locale.script) {
+                "Hant" -> TRADITIONAL_CHINESE
+                "Hans" -> CHINESE
+                "" -> if (locale.country in setOf("TW", "HK", "MO")) TRADITIONAL_CHINESE else CHINESE
+                else -> null
             }
+            if (locale.script == "Latn" && base in setOf("ja", "ko")) return null
+            val language = if (base == "no") "nb" else base
+            return googleLanguages.firstOrNull { it.tag == language }
         }
     }
-}
-
-internal data class PageTranslationModel(val source: PageTranslationLanguage, val target: PageTranslationLanguage) {
-    val id: String get() = "${source.tag}-${target.tag}"
 }
 
 internal data class PageTranslationOptions(
     val source: PageTranslationLanguage? = null,
     val target: PageTranslationLanguage = PageTranslationLanguage.CHINESE,
-)
+    val engine: PageTranslationEngine = PageTranslationEngine.GOOGLE,
+) {
+    fun normalized(): PageTranslationOptions = copy(
+        source = source?.takeIf { it in engine.languages },
+        target = target.takeIf { it in engine.languages } ?: PageTranslationLanguage.CHINESE,
+    )
 
-internal class PageTranslationCatalog(val models: Set<PageTranslationModel>) {
-    private val modelsById = models.associateBy(PageTranslationModel::id)
-    val sources = models.mapTo(linkedSetOf(), PageTranslationModel::source)
-    val targets = models.mapTo(linkedSetOf(), PageTranslationModel::target)
+    fun cacheKey(source: PageTranslationLanguage): String = "online-v1\n${engine.id}\n${source.tag}\n${target.tag}"
 
-    fun model(id: String?): PageTranslationModel? = modelsById[id]
-
-    fun route(source: PageTranslationLanguage, target: PageTranslationLanguage): List<PageTranslationModel>? {
-        if (source == target) return emptyList()
-        val direct = PageTranslationModel(source, target)
-        if (direct in models) return listOf(direct)
-        val first = PageTranslationModel(source, PageTranslationLanguage.ENGLISH)
-        val second = PageTranslationModel(PageTranslationLanguage.ENGLISH, target)
-        return if (first in models && second in models) listOf(first, second) else null
-    }
-
-    fun normalize(options: PageTranslationOptions): PageTranslationOptions {
-        val source = options.source?.takeIf { it in sources }
-        val availableTargets = targetsFor(source)
-        return PageTranslationOptions(
-            source = source,
-            target = options.target.takeIf { it in availableTargets }
-                ?: PageTranslationLanguage.CHINESE.takeIf { it in availableTargets }
-                ?: availableTargets.first(),
-        )
-    }
-
-    fun targetsFor(source: PageTranslationLanguage?): Set<PageTranslationLanguage> = if (source == null) targets else
-        targets.filterTo(linkedSetOf()) { route(source, it) != null }
-
-    fun plan(options: PageTranslationOptions, systemLocale: Locale): PageTranslationPlan {
-        val selection = normalize(options)
-        val systemLanguage = if (selection.source == null) systemLanguage(systemLocale)?.takeIf {
-            route(it, selection.target) != null
-        } else null
-        return PageTranslationPlan(selection, systemLanguage, this)
-    }
-
-    private fun systemLanguage(locale: Locale): PageTranslationLanguage? {
-        val tag = locale.toLanguageTag()
-        val base = tag.substringBefore('-')
-        val scriptTag = locale.script.takeIf(String::isNotEmpty)?.let { "$base-$it" }
-        return sequenceOf(tag, scriptTag, base)
-            .mapNotNull(PageTranslationLanguage::fromTag)
-            .firstOrNull { it in sources }
-    }
+    fun plan(locale: Locale) = PageTranslationPlan(
+        normalized(),
+        if (source == null) PageTranslationLanguage.fromTag(locale.toLanguageTag()) else null,
+    )
 }
 
 internal data class PageTranslationPlan(
     val options: PageTranslationOptions,
     val systemLanguage: PageTranslationLanguage?,
-    private val catalog: PageTranslationCatalog,
 ) {
-    private val requiredSources = options.source?.let(::setOf) ?: setOfNotNull(
-        PageTranslationLanguage.CHINESE, PageTranslationLanguage.JAPANESE, PageTranslationLanguage.ENGLISH,
-        systemLanguage,
-    )
-    val requiredModels: Set<PageTranslationModel> = requiredSources.flatMap { route(it).orEmpty() }.toSet()
-
-    fun route(source: PageTranslationLanguage): List<PageTranslationModel>? {
-        if (options.source != null && source != options.source) return null
-        return catalog.route(source, options.target)
-    }
+    fun canTranslate(source: PageTranslationLanguage): Boolean =
+        source != options.target && (options.source == null || source == options.source) &&
+            source in options.engine.languages
 }

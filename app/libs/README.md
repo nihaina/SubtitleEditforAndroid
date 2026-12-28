@@ -8,7 +8,6 @@
 | --- | --- | --- |
 | FFmpegKit Next `8.1.0-mpv5` | `app/libs/ffmpeg-kit-next-maven/` 中的 AAR 和 POM，包含 FFmpeg n8.1.2、编解码器与字幕渲染 | [构建、打包和测试](../../native/ffmpeg/README.md) |
 | mpv `0.41.0-ffmpeg8.1.2-9` | `app/libs/mpv-runtime-maven/` 中的 AAR 和 POM，播放与媒体探测复用上述 FFmpeg 库 | [构建、USB 输出与验证](../../native/mpv/README.md) |
-| Foxlet Translate `0.5.0` | [foxlet-v0.5.0.aar](foxlet-v0.5.0.aar) 包含上游 JVM SDK 和重新编译的四架构 `libfoxlet.so`，翻译模型按需下载 | [API 26 多架构构建](../../native/foxlet/README.md) |
 | ONNX Runtime `1.28.2` | `app/libs/onnxruntime-java-1.28.2.jar`、`libonnxruntime4j_jni.so` 和 `libonnxruntime.so`，供人声分离、对齐与识别使用 | [上游 Android 包](https://github.com/csukuangfj/onnxruntime-libs/releases/download/v1.28.2/onnxruntime-android-1.28.2.zip) |
 | sherpa-onnx `v2.0.3` | `libsherpa-onnx-jni.so` 和 [Kotlin API](../src/main/java/com/k2fsa/sherpa/onnx/) | [源码与补丁](#sherpa-onnx) |
 | Qwen 分词器 | `libqwen_tokenizer.so` 用于文本编码和时间戳定位 | [Rust 源码与构建](../../native/qwen-tokenizer/README.md) |

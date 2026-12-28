@@ -4,7 +4,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.subtitleedit.EditorEditHistory
-import com.subtitleedit.translation.FoxletPageTranslation
 
 /** A projection of the current document, history and selection for the compact app bar. */
 internal data class EditorMenuState(
@@ -16,7 +15,7 @@ internal data class EditorMenuState(
     val transitioning: Boolean = false,
     val translation: Translation? = null
 ) {
-    enum class Translation { UNSUPPORTED, READY, RUNNING, ACTIVE }
+    enum class Translation { READY, RUNNING, ACTIVE }
 }
 
 internal class EditorMenuController(private val onAction: (Action) -> Unit) {
@@ -45,7 +44,6 @@ internal class EditorMenuController(private val onAction: (Action) -> Unit) {
             undo?.description, redo?.description, sourceTransitioning,
             translation = when {
                 !sourceMode || !showTextTranslation -> null
-                !FoxletPageTranslation.isSupported -> EditorMenuState.Translation.UNSUPPORTED
                 textTranslationRunning -> EditorMenuState.Translation.RUNNING
                 textTranslationActive -> EditorMenuState.Translation.ACTIVE
                 else -> EditorMenuState.Translation.READY

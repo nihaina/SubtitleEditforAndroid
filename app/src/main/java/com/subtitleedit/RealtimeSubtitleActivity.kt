@@ -11,13 +11,23 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,13 +36,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.subtitleedit.ui.settings.SettingsIconBox
+import com.subtitleedit.ui.settings.SettingsTileCard
+import com.subtitleedit.ui.settings.SettingsTileGroup
+import com.subtitleedit.ui.settings.SettingsTileSection
+import com.subtitleedit.ui.settings.settingsPageBackground
+import com.subtitleedit.ui.settings.settingsPrimaryTextColor
+import com.subtitleedit.ui.settings.settingsSecondaryTextColor
 import com.subtitleedit.player.RealtimeSubtitleService
-import com.subtitleedit.ui.components.AppCard
-import com.subtitleedit.ui.components.AppPrimaryButton
 import com.subtitleedit.ui.components.AppToolScaffold
+import com.subtitleedit.ui.theme.AppSpacing
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 import com.subtitleedit.util.SettingsManager
 
@@ -160,59 +178,105 @@ private fun RealtimeSubtitleScreen(
     onOpenModels: () -> Unit,
     onStart: () -> Unit,
 ) {
+    val pageBackground = settingsPageBackground()
     AppToolScaffold(
         title = stringResource(R.string.realtime_subtitle_title),
         onBack = onBack,
+        contentBackground = pageBackground,
+        topBarContainerColor = pageBackground,
+        topBarScrolledContainerColor = pageBackground,
+        bottomBar = {
+            Box(Modifier.background(pageBackground)) {
+                Button(
+                    onClick = onStart,
+                    enabled = modelReady,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = AppSpacing.Page, vertical = AppSpacing.Inner)
+                        .height(56.dp),
+                    shape = CircleShape
+                ) {
+                    Text(
+                        stringResource(R.string.realtime_subtitle_start),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        }
     ) {
         Text(
             text = stringResource(R.string.realtime_subtitle_description),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = settingsSecondaryTextColor(),
         )
-        Text(
-            text = stringResource(R.string.realtime_subtitle_source_title),
-            style = MaterialTheme.typography.titleMedium,
-        )
-        RealtimeSubtitleSourceCard(
-            title = stringResource(R.string.realtime_subtitle_source_system),
-            description = stringResource(R.string.realtime_subtitle_source_system_description),
-            selected = source == RealtimeSubtitleService.SOURCE_SYSTEM,
-            onClick = { onSourceChanged(RealtimeSubtitleService.SOURCE_SYSTEM) },
-        )
-        RealtimeSubtitleSourceCard(
-            title = stringResource(R.string.realtime_subtitle_source_microphone),
-            description = stringResource(R.string.realtime_subtitle_source_microphone_description),
-            selected = source == RealtimeSubtitleService.SOURCE_MICROPHONE,
-            onClick = { onSourceChanged(RealtimeSubtitleService.SOURCE_MICROPHONE) },
-        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.Inner)) {
+            Text(
+                text = stringResource(R.string.realtime_subtitle_source_title),
+                modifier = Modifier.padding(horizontal = 4.dp),
+                style = MaterialTheme.typography.titleMedium,
+                color = settingsPrimaryTextColor(),
+            )
+            SettingsTileGroup {
+                RealtimeSubtitleSourceRow(
+                    title = stringResource(R.string.realtime_subtitle_source_system),
+                    description = stringResource(R.string.realtime_subtitle_source_system_description),
+                    iconRes = R.drawable.ic_file_audio,
+                    selected = source == RealtimeSubtitleService.SOURCE_SYSTEM,
+                    onClick = { onSourceChanged(RealtimeSubtitleService.SOURCE_SYSTEM) },
+                )
+                RealtimeSubtitleSourceRow(
+                    title = stringResource(R.string.realtime_subtitle_source_microphone),
+                    description = stringResource(R.string.realtime_subtitle_source_microphone_description),
+                    iconRes = R.drawable.ic_mic,
+                    selected = source == RealtimeSubtitleService.SOURCE_MICROPHONE,
+                    onClick = { onSourceChanged(RealtimeSubtitleService.SOURCE_MICROPHONE) },
+                )
+            }
+        }
+
         if (!modelReady) {
-            Text(
-                text = stringResource(R.string.realtime_subtitle_model_required),
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                text = stringResource(R.string.realtime_subtitle_open_model_management),
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.clickable(onClick = onOpenModels),
-                style = MaterialTheme.typography.labelLarge,
-            )
+            SettingsTileSection {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.Inner),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_info),
+                        contentDescription = null,
+                        modifier = Modifier.padding(start = 2.dp),
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.realtime_subtitle_model_required),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            text = stringResource(R.string.realtime_subtitle_open_model_management),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 4.dp).clickable(onClick = onOpenModels),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            }
         }
         if (message.isNotBlank()) {
-            Text(
-                text = message,
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            SettingsTileSection {
+                Text(
+                    text = message,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
         }
-        AppPrimaryButton(
-            text = stringResource(R.string.realtime_subtitle_start),
-            onClick = onStart,
-            enabled = modelReady,
-            modifier = Modifier.padding(top = 8.dp),
-        )
         Text(
             text = stringResource(R.string.realtime_subtitle_no_translation),
+            modifier = Modifier.padding(horizontal = 4.dp),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -220,27 +284,38 @@ private fun RealtimeSubtitleScreen(
 }
 
 @Composable
-private fun RealtimeSubtitleSourceCard(
+private fun RealtimeSubtitleSourceRow(
     title: String,
     description: String,
+    iconRes: Int,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    AppCard(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+    SettingsTileCard(
+        modifier = Modifier.selectable(
+            selected = selected,
+            role = Role.RadioButton,
+            onClick = onClick,
+        ),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        grouped = true,
+    ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            RadioButton(selected = selected, onClick = onClick)
+            SettingsIconBox(iconRes)
+            Spacer(Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(title, style = MaterialTheme.typography.bodyLarge)
                 Text(
                     description,
-                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(top = 2.dp),
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            RadioButton(selected = selected, onClick = null)
         }
     }
 }

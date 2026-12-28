@@ -6,16 +6,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -23,9 +18,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,15 +34,10 @@ import com.subtitleedit.R
 import com.subtitleedit.translation.DirectoryNamePreviewer
 import com.subtitleedit.translation.DirectoryTranslationEntry
 import com.subtitleedit.translation.DirectoryTranslationResult
-import com.subtitleedit.translation.FoxletPageTranslation
-import com.subtitleedit.translation.PageTranslationModel
-import com.subtitleedit.ui.components.AppDialog
-import com.subtitleedit.ui.settings.displayName
+import com.subtitleedit.translation.OnlinePageTranslation
 import com.subtitleedit.util.SettingsManager
-import com.subtitleedit.work.PageTranslationDownloadScheduler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Stable
@@ -106,7 +94,7 @@ internal fun rememberDirectoryTranslationPreview(
     val entriesKey = if (request != null && directoryPath != null && state.canTranslateDirectory()) {
         BrowserFileRefreshKey(state.files)
     } else null
-    val systemLocale = if (request != null) remember(configuration) { FoxletPageTranslation.systemLocale() } else null
+    val systemLocale = if (request != null) remember(configuration) { OnlinePageTranslation.systemLocale() } else null
 
     LaunchedEffect(preview, request, entriesKey, systemLocale) {
         if (entriesKey == null || systemLocale == null || request !== preview.request) return@LaunchedEffect
@@ -119,7 +107,7 @@ internal fun rememberDirectoryTranslationPreview(
                     DirectoryTranslationEntry(path, file.name, state.fileMetadata[path]?.isDirectory ?: file.isDirectory)
                 }
             }
-            val result = FoxletPageTranslation.openPreview(context, options, systemLocale).use { session ->
+            val result = OnlinePageTranslation.openPreview(context, options, systemLocale).use { session ->
                 previewer.preview(entries, session.plan, session) { path, name ->
                     preview.showName(token, path, name)
                 }
@@ -129,7 +117,8 @@ internal fun rememberDirectoryTranslationPreview(
             if (!hasTranslations) preview.setPreviewEnabled(false)
             preview.result = result
             val message = when {
-                result.missingRequiredModels.isNotEmpty() || result.missingDetectedModels.isNotEmpty() -> null
+                result.issue?.needsSettings == true -> null
+                result.issue != null -> result.issue.message
                 result.hasFailures -> R.string.page_translation_preview_failed
                 !hasTranslations -> R.string.page_translation_no_changes
                 else -> null
@@ -156,13 +145,21 @@ internal fun DirectoryTranslationStatus(
     isActive: Boolean,
     onOpenSettings: () -> Unit,
 ) {
-    val result = preview.result
-    val required = !result?.missingRequiredModels.isNullOrEmpty()
-    val models = if (required) result?.missingRequiredModels.orEmpty() else result?.missingDetectedModels.orEmpty()
     val hasTranslations by remember(preview) { derivedStateOf { preview.translatedNames.isNotEmpty() } }
-    if (!hasTranslations && models.isEmpty()) return
-
-    var dialogOpen by remember(preview, models, required, isActive) { mutableStateOf(false) }
+    val issue = preview.result?.issue
+    if (issue?.needsSettings == true) {
+        Text(
+            text = stringResource(issue.message) + " " + stringResource(R.string.page_translation_open_settings),
+            modifier = Modifier.fillMaxWidth().clickable(enabled = isActive, role = Role.Button) {
+                preview.setPreviewEnabled(false)
+                onOpenSettings()
+            }.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+            color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        return
+    }
+    if (!hasTranslations) return
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -173,110 +170,26 @@ internal fun DirectoryTranslationStatus(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.labelSmall,
         )
-        if (models.isNotEmpty()) {
-            Text(
-                text = stringResource(R.string.page_translation_missing_models_hint),
-                modifier = Modifier.clickable(enabled = isActive, role = Role.Button) { dialogOpen = true }
-                    .padding(start = 8.dp, top = 6.dp, bottom = 6.dp),
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.labelSmall,
-            )
-        }
     }
-    if (dialogOpen && isActive && models.isNotEmpty()) {
-        MissingDirectoryTranslationModelsDialog(
-            models = models,
-            required = required,
-            onDismiss = { dialogOpen = false },
-            onOpenSettings = {
-                dialogOpen = false
-                preview.setPreviewEnabled(false)
-                onOpenSettings()
-            },
-        )
-    }
-}
-
-@Composable
-private fun MissingDirectoryTranslationModelsDialog(
-    models: Set<PageTranslationModel>,
-    required: Boolean,
-    onDismiss: () -> Unit,
-    onOpenSettings: () -> Unit,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var enqueuing by remember(models) { mutableStateOf(false) }
-    val directions = models.map { it.displayName() }.joinToString("、")
-    val message = if (required) R.string.page_translation_missing_models_message
-    else R.string.page_translation_detected_models_message
-    AppDialog(
-        onDismissRequest = { if (!enqueuing) onDismiss() },
-        title = { Text(stringResource(R.string.page_translation_missing_models)) },
-        text = {
-            Text(
-                stringResource(message, directions),
-                modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
-            )
-        },
-        confirmButton = {
-            if (required) {
-                TextButton(onClick = onOpenSettings) { Text(stringResource(R.string.page_translation_open_settings)) }
-            } else {
-                TextButton(enabled = !enqueuing, onClick = {
-                    enqueuing = true
-                    scope.launch {
-                        try {
-                            val scheduler = PageTranslationDownloadScheduler(context.applicationContext)
-                            for (model in models) scheduler.enqueue(model)
-                            Toast.makeText(context, R.string.page_translation_detected_models_queued, Toast.LENGTH_SHORT).show()
-                            onDismiss()
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            Toast.makeText(context, R.string.page_translation_download_failed, Toast.LENGTH_SHORT).show()
-                        } finally {
-                            enqueuing = false
-                        }
-                    }
-                }) {
-                    Text(stringResource(R.string.page_translation_download_missing))
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(enabled = !enqueuing, onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-        },
-    )
 }
 
 @Composable
 internal fun DirectoryTranslationButton(preview: DirectoryTranslationPreviewState, enabled: Boolean) {
-    // The first capability check loads the native library. Keep the button in place while it runs.
-    val supported by produceState<Boolean?>(null) {
-        value = withContext(Dispatchers.IO) { FoxletPageTranslation.isSupported }
-    }
     val colors = IconButtonDefaults.iconToggleButtonColors()
     val description = stringResource(when {
-        supported == false -> R.string.page_translation_unsupported
         preview.enabled -> R.string.page_translation_show_original
         else -> R.string.page_translation_show_preview
     })
     IconToggleButton(
         checked = preview.enabled,
         onCheckedChange = preview::setPreviewEnabled,
-        enabled = enabled && supported == true,
-        // Keep the icon steady during directory loads and pager gestures while blocking taps.
-        colors = if (supported != false) colors.copy(
+        enabled = enabled,
+        colors = colors.copy(
             disabledContentColor = if (preview.enabled) colors.checkedContentColor else colors.contentColor,
-        ) else colors,
+        ),
         modifier = Modifier.semantics { contentDescription = description },
     ) {
-        if (preview.running) {
-            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-        } else {
-            val icon = if (preview.enabled) R.drawable.ic_page_translation_active else R.drawable.ic_page_translation
-            Icon(painterResource(icon), contentDescription = null)
-        }
+        val icon = if (preview.enabled) R.drawable.ic_page_translation_active else R.drawable.ic_page_translation
+        Icon(painterResource(icon), contentDescription = null)
     }
 }

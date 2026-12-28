@@ -10,18 +10,9 @@ The Fun-ASR-Nano JNI module uses [ONNX Runtime](https://github.com/microsoft/onn
 with the [MIT-licensed C and C++ headers](app/src/main/cpp/third_party/onnxruntime/LICENSE)
 from Microsoft. The APK includes the license in `assets/licenses/onnxruntime-LICENSE.txt`.
 
-## Foxlet Translate 0.5.0
-
-On-device directory-name translation uses [Foxlet Translate](https://github.com/yinvoke/foxlet-translate/tree/v0.5.0),
-licensed under MIT. The app [builds the native libraries for API 26](native/foxlet/README.md)
-and retains the upstream SDK, notices, native dependency licenses, and source
-references under `io/github/yinvoker/foxlet/licenses/`.
-It uses [Mozilla Firefox Translations models](https://github.com/mozilla/translations),
-licensed under MPL-2.0 and downloaded separately from Mozilla at the user's request.
-
 ## Google ML Kit Language Identification 17.0.6
 
-Automatic directory-name language detection uses the [bundled ML Kit Android SDK and model](https://developers.google.com/ml-kit/language/identification/android), subject to the [ML Kit terms](https://developers.google.com/ml-kit/terms). The input filename is processed on device. The SDK may collect identified language codes and other diagnostics as described in [Google's data disclosure](https://developers.google.com/ml-kit/android-data-disclosure).
+Automatic directory-name language detection uses the [bundled ML Kit Android SDK and model](https://developers.google.com/ml-kit/language/identification/android), subject to the [ML Kit terms](https://developers.google.com/ml-kit/terms). Language detection runs on device. When previewing translations, the app sends file names or text to the selected online translation service. The SDK may collect identified language codes and other diagnostics as described in [Google's data disclosure](https://developers.google.com/ml-kit/android-data-disclosure).
 
 ## chardet4j 78.1.0
 

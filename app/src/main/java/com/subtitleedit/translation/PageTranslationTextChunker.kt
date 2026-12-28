@@ -4,11 +4,10 @@ import com.subtitleedit.util.TxtTranslationSegmenter
 import java.text.BreakIterator
 import java.util.Locale
 
-/** Keeps each Foxlet request small while leaving subword tokenization to the model. */
-internal object FoxletTextChunker {
-    // Foxlet wraps model input at 127 SentencePiece tokens plus EOS. This is a separate,
-    // conservative request budget because the SDK does not expose the model's token count.
-    private const val MAX_CODE_POINTS = 96
+/** Keeps online translation requests small while preserving sentence and paragraph boundaries. */
+internal object PageTranslationTextChunker {
+    // Keep even four-byte code points within a 6 KiB URL after percent encoding.
+    const val MAX_CODE_POINTS = 480
     private const val BOUNDARY_LOOKAHEAD = 16
     private const val LINE_BREAK = "(?>\\r\\n|[\\r\\n\\u0085\\u2028])"
     private val paragraphBreak = Regex("$LINE_BREAK[ \\t]*+$LINE_BREAK|\\u2029")

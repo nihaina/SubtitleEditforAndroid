@@ -1,6 +1,7 @@
 package com.subtitleedit.util.settings
 
 import android.content.SharedPreferences
+import com.subtitleedit.translation.PageTranslationEngine
 import com.subtitleedit.translation.PageTranslationLanguage
 import com.subtitleedit.translation.PageTranslationOptions
 import com.subtitleedit.util.SettingsManager.Companion.AUTO_ENCODING
@@ -23,6 +24,7 @@ private const val KEY_TTS_ENGINE = "tts_engine"
 private const val KEY_TTS_LANGUAGE = "tts_language"
 internal const val KEY_PAGE_TRANSLATION_SOURCE = "page_translation_source"
 private const val KEY_PAGE_TRANSLATION_TARGET = "page_translation_target"
+private const val KEY_PAGE_TRANSLATION_ENGINE = "page_translation_engine"
 
 internal class GeneralSettings(private val prefs: SharedPreferences) {
     /**
@@ -100,13 +102,15 @@ internal class GeneralSettings(private val prefs: SharedPreferences) {
     }
 
     internal fun getPageTranslationOptions(): PageTranslationOptions = PageTranslationOptions(
+        engine = PageTranslationEngine.fromId(prefs.getString(KEY_PAGE_TRANSLATION_ENGINE, null)),
         source = PageTranslationLanguage.fromTag(prefs.getString(KEY_PAGE_TRANSLATION_SOURCE, null)),
         target = PageTranslationLanguage.fromTag(prefs.getString(KEY_PAGE_TRANSLATION_TARGET, null))
             ?: PageTranslationLanguage.CHINESE,
-    )
+    ).normalized()
 
     internal fun setPageTranslationOptions(options: PageTranslationOptions) {
         prefs.edit()
+            .putString(KEY_PAGE_TRANSLATION_ENGINE, options.engine.id)
             .putString(KEY_PAGE_TRANSLATION_SOURCE, options.source?.tag)
             .putString(KEY_PAGE_TRANSLATION_TARGET, options.target.tag)
             .apply()
@@ -121,6 +125,9 @@ internal class GeneralSettings(private val prefs: SharedPreferences) {
     }
 
     fun registerLanguageFields(fields: SettingsSnapshotFields) = with(fields) {
+        field(KEY_PAGE_TRANSLATION_ENGINE, { getPageTranslationOptions().engine.id }) {
+            PageTranslationEngine.entries.any { engine -> engine.id == it }
+        }
         field(KEY_TTS_ENGINE, ::getTtsEngine)
         field(KEY_TTS_LANGUAGE, ::getTtsLanguage) {
             it in setOf(TTS_LANGUAGE_AUTO, TTS_LANGUAGE_SYSTEM, TTS_LANGUAGE_CHINESE, TTS_LANGUAGE_JAPANESE, TTS_LANGUAGE_ENGLISH)

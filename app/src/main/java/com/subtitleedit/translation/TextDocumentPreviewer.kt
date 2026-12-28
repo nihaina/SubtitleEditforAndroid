@@ -7,8 +7,8 @@ import kotlinx.coroutines.ensureActive
 
 internal data class TextDocumentTranslationResult(
     val text: String,
-    val missingModels: Set<PageTranslationModel> = emptySet(),
     val hasFailures: Boolean = false,
+    val issue: PageTranslationIssue? = null,
     private val boundaries: List<TextTranslationBoundary> = emptyList(),
 ) {
     fun translatedOffset(sourceOffset: Int): Int {
@@ -37,8 +37,6 @@ internal class TextDocumentPreviewer {
         if (plan.options.source == plan.options.target) return TextDocumentTranslationResult(text)
 
         val segments = TxtTranslationSegmenter.split(text, wordStart = wordStart)
-        val missingModels = linkedSetOf<PageTranslationModel>()
-        val missingBySource = mutableMapOf<PageTranslationLanguage, Set<PageTranslationModel>>()
         val pendingOriginals = mutableListOf<TxtTranslationSegmenter.Segment>()
         val pendingTranslations = mutableListOf<String>()
         val boundaries = mutableListOf(TextTranslationBoundary(0, 0))
@@ -80,21 +78,16 @@ internal class TextDocumentPreviewer {
 
         for (segment in segments) {
             currentCoroutineContext().ensureActive()
+            if (session.issue != null) {
+                append(segment, null)
+                continue
+            }
             val original = segment.text
             val language = try {
                 val source = if (original.codePoints().anyMatch(Character::isLetter)) {
                     plan.options.source ?: session.identifyLanguage(original)
                 } else null
-                val route = source?.let(plan::route)
-                if (source != null && !route.isNullOrEmpty()) {
-                    val missing = missingBySource.getOrPut(source) { session.missingModels(route) }
-                    if (missing.isEmpty()) {
-                        source
-                    } else {
-                        missingModels += missing
-                        null
-                    }
-                } else null
+                source?.takeIf(plan::canTranslate)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -105,10 +98,10 @@ internal class TextDocumentPreviewer {
                 append(segment, null)
                 continue
             }
-            for (chunk in FoxletTextChunker.split(original, language.toLocale())) {
+            for (chunk in PageTranslationTextChunker.split(original, language.toLocale())) {
                 currentCoroutineContext().ensureActive()
                 val input = chunk.text.trim()
-                val translated = if (input.codePoints().anyMatch(Character::isLetter)) {
+                val translated = if (session.issue == null && input.codePoints().anyMatch(Character::isLetter)) {
                     try {
                         session.translateDocumentChunk(input, language).trim().also { check(it.isNotEmpty()) }
                             .takeUnless { it == input }
@@ -127,7 +120,10 @@ internal class TextDocumentPreviewer {
         val translatedText = output?.apply { appendTranslations() }?.toString() ?: text
         recordBoundary(text.length, translatedText.length)
         return TextDocumentTranslationResult(
-            translatedText, missingModels, hasFailures, if (translatedText == text) emptyList() else boundaries
+            text = translatedText,
+            hasFailures = hasFailures || session.issue != null,
+            issue = session.issue,
+            boundaries = if (translatedText == text) emptyList() else boundaries,
         )
     }
 }

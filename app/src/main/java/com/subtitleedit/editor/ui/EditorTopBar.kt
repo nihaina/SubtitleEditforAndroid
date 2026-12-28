@@ -273,7 +273,6 @@ private fun ActionMenu(
 @Composable
 private fun TranslationButton(translation: Translation, enabled: Boolean, onClick: () -> Unit) {
     val label = stringResource(when (translation) {
-        Translation.UNSUPPORTED -> R.string.page_translation_unsupported
         Translation.READY -> R.string.editor_text_translation_preview
         else -> R.string.editor_text_translation_show_original
     })
@@ -285,7 +284,7 @@ private fun TranslationButton(translation: Translation, enabled: Boolean, onClic
     } else {
         EditorActionIcon(
             if (translation == Translation.ACTIVE) R.drawable.ic_page_translation_active else R.drawable.ic_page_translation,
-            label, enabled && translation != Translation.UNSUPPORTED, onClick
+            label, enabled, onClick
         )
     }
 }

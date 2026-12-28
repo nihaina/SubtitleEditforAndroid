@@ -47,7 +47,8 @@ class SettingsManager private constructor(context: Context) {
         const val AUTO_ENCODING = "auto"
         private const val PREFS_NAME = "subtitle_edit_settings"
         private const val CREDENTIAL_PREFS_NAME = "subtitle_edit_credentials"
-
+        private const val KEY_PAGE_TRANSLATION_BAIDU_APP_ID = "page_translation_baidu_app_id"
+        private const val KEY_PAGE_TRANSLATION_BAIDU_SECRET_KEY = "page_translation_baidu_secret_key"
 
         const val THEME_LIGHT = "light"
         const val THEME_DARK = "dark"
@@ -138,6 +139,16 @@ class SettingsManager private constructor(context: Context) {
     internal fun getPageTranslationOptions() = general.getPageTranslationOptions()
     internal fun setPageTranslationOptions(options: PageTranslationOptions) =
         general.setPageTranslationOptions(options)
+    internal fun getPageTranslationBaiduAppId(): String =
+        credentialPrefs.getString(KEY_PAGE_TRANSLATION_BAIDU_APP_ID, "").orEmpty()
+    internal fun getPageTranslationBaiduSecretKey(): String =
+        credentialPrefs.getString(KEY_PAGE_TRANSLATION_BAIDU_SECRET_KEY, "").orEmpty()
+    internal fun setPageTranslationBaiduCredentials(appId: String, secretKey: String) {
+        credentialPrefs.edit()
+            .putString(KEY_PAGE_TRANSLATION_BAIDU_APP_ID, appId.trim())
+            .putString(KEY_PAGE_TRANSLATION_BAIDU_SECRET_KEY, secretKey.trim())
+            .apply()
+    }
 
     // 编辑器与播放
     internal var editorGeneral by editor::general

@@ -25,7 +25,6 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.subtitleedit.R
 import com.subtitleedit.model.BrowserFileMetadata
-import com.subtitleedit.translation.FoxletPageTranslation
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -85,7 +84,7 @@ class MainPageRecompositionTest {
     @Test fun translateIconKeepsItsAppearanceWhileTheNextDirectoryLoads() {
         val state = showPage(withTranslation = true)
         val button = translationButton()
-        if (FoxletPageTranslation.isSupported) button.assertIsEnabled()
+        button.assertIsEnabled()
         val before = button.captureToImage().asAndroidBitmap()
         compose.runOnIdle {
             state.value = state.value.copy(isDirectoryLoading = true, isDirectoryNavigationPending = true)
@@ -100,7 +99,7 @@ class MainPageRecompositionTest {
             )
         }
         button.assertIsDisplayed()
-        if (FoxletPageTranslation.isSupported) button.assertIsEnabled()
+        button.assertIsEnabled()
     }
 
     @Test fun translateButtonSlidesWithTheDirectoryToolbarDuringADrag() {
@@ -121,11 +120,11 @@ class MainPageRecompositionTest {
         }
         button.assertIsDisplayed()
         assertEquals(restingPosition, button.fetchSemanticsNode().boundsInRoot)
-        if (FoxletPageTranslation.isSupported) button.assertIsEnabled()
+        button.assertIsEnabled()
     }
 
     private fun translationButton() = compose.onNodeWithContentDescription(compose.activity.getString(
-        if (FoxletPageTranslation.isSupported) R.string.page_translation_show_preview else R.string.page_translation_unsupported
+        R.string.page_translation_show_preview
     ))
 
     private fun count(function: String) = calls.entries.filter { it.key.endsWith(".$function") }.sumOf { it.value.get() }

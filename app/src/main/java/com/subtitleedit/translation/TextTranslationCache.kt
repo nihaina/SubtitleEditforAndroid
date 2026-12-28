@@ -7,7 +7,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
-/** A disposable disk cache keyed by a digest of the model route and source text. */
+/** A disposable disk cache keyed by a digest of the translation engine, languages and source text. */
 internal class TextTranslationCache(private val directory: File) {
     fun get(routeKey: String, text: String): String? = synchronized(lock) {
         bestEffort {

@@ -42,6 +42,7 @@
 | <img src="docs/assets/screenshots/screen_09_media_library.png" alt="媒体库" width="220"> | <img src="docs/assets/screenshots/screen_10_stats.png" alt="听音数据统计" width="220"> |
 
 ---
+
 ## 主要功能详细说明
 
 ### 1. 字幕编辑与波形打轴
@@ -71,7 +72,7 @@
 
 - **云端 AI 翻译**：支持自定义 AI 服务平台、API Key、模型名称与目标语言；采用顺序发送与上下文延续策略，支持在编辑器内对选中字幕进行即时翻译预览，也可在「AI 字幕处理」中对多个字幕文件一键批量翻译。
 - **本地离线 LLM**：集成 `llama.cpp` 独立进程运行时（`:llama`），支持导入 GGUF 格式本地大模型进行离线对话与辅助处理，避免主界面受模型推理异常影响。
-- **离线文本与目录翻译**：集成 `foxlet-translate` 与 ML Kit 语言识别，下载对应语言包后，可在文件浏览时离线预览外语文件夹名称及文本内容译文。
+- **页面翻译**：在「设置 → 页面翻译」中选择谷歌翻译（默认，无需密钥）或百度翻译（需填写通用翻译 API 的 APP ID 和密钥）。预览时会将待翻译的名称或文本发送给所选服务，原文件和文件名保持不变。
 
 ### 5. 音视频处理与格式转换
 
@@ -182,7 +183,7 @@ Windows 包与 Android 包内的 libtheora 版本不同。已准备好 FFmpegKit
 
 本地llm：[github.com/andriydruk/LMPlayground](https://github.com/andriydruk/LMPlayground)
 
-页面离线翻译：[github.com/yinvoke/foxlet-translate](https://github.com/yinvoke/foxlet-translate)
+页面翻译参考：[沙拉查词](https://github.com/crimx/ext-saladict)
 
 ## ~~画饼~~后续更新规划
 

@@ -7,16 +7,15 @@ import kotlinx.coroutines.ensureActive
 internal data class DirectoryTranslationEntry(val path: String, val name: String, val isDirectory: Boolean)
 
 internal interface PageTranslationSession {
-    suspend fun missingModels(models: Collection<PageTranslationModel>): Set<PageTranslationModel>
+    val issue: PageTranslationIssue? get() = null
     suspend fun identifyLanguage(text: String): PageTranslationLanguage?
     suspend fun translate(text: String, source: PageTranslationLanguage): String
     suspend fun translateDocumentChunk(text: String, source: PageTranslationLanguage): String = translate(text, source)
 }
 
 internal data class DirectoryTranslationResult(
-    val missingRequiredModels: Set<PageTranslationModel> = emptySet(),
-    val missingDetectedModels: Set<PageTranslationModel> = emptySet(),
     val hasFailures: Boolean = false,
+    val issue: PageTranslationIssue? = null,
 )
 
 internal class DirectoryNamePreviewer(private val cacheSize: Int = 1024) {
@@ -35,14 +34,10 @@ internal class DirectoryNamePreviewer(private val cacheSize: Int = 1024) {
         onTranslated: (path: String, name: String) -> Unit,
     ): DirectoryTranslationResult {
         if (plan.options.source == plan.options.target) return DirectoryTranslationResult()
-        val requiredMissing = session.missingModels(plan.requiredModels)
-        if (requiredMissing.isNotEmpty()) return DirectoryTranslationResult(missingRequiredModels = requiredMissing)
-
-        val detectedMissing = linkedSetOf<PageTranslationModel>()
-        val missingBySource = mutableMapOf<PageTranslationLanguage, Set<PageTranslationModel>>()
         var hasFailures = false
         for (entry in entries) {
             currentCoroutineContext().ensureActive()
+            if (session.issue != null) break
             val prefix = entry.name.takeWhile { it == '.' }
             val name = entry.name.drop(prefix.length)
             val extensionStart = if (entry.isDirectory) -1 else name.lastIndexOf('.')
@@ -55,14 +50,9 @@ internal class DirectoryNamePreviewer(private val cacheSize: Int = 1024) {
                     cache[key] = it
                 }
                 val source = cached.source ?: continue
-                val route = plan.route(source)
-                if (route.isNullOrEmpty()) continue
-                val missing = missingBySource.getOrPut(source) { session.missingModels(route) }
-                if (missing.isNotEmpty()) {
-                    detectedMissing += missing
-                    continue
-                }
+                if (!plan.canTranslate(source)) continue
                 cached.translation ?: session.translate(stem, source).trim().also {
+                    if (session.issue != null) return DirectoryTranslationResult(true, session.issue)
                     check(it.isNotEmpty())
                     cache[key] = cached.copy(translation = it)
                 }
@@ -77,6 +67,6 @@ internal class DirectoryNamePreviewer(private val cacheSize: Int = 1024) {
                 onTranslated(entry.path, prefix + translated + name.substring(stem.length))
             }
         }
-        return DirectoryTranslationResult(missingDetectedModels = detectedMissing, hasFailures = hasFailures)
+        return DirectoryTranslationResult(hasFailures || session.issue != null, session.issue)
     }
 }

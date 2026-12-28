@@ -16,7 +16,7 @@ class TextDocumentPreviewerTest {
     private val previewer = TextDocumentPreviewer()
     private val noWordBoundary: (String, Int) -> Int = { _, _ -> -1 }
 
-    @Test fun preservesAiTextBlocksAndBoundsTheNativeRequests() = runBlocking {
+    @Test fun preservesAiTextBlocksAndBoundsOnlineRequests() = runBlocking {
         val source = "  " + "甲".repeat(760) + "\r\n\r\n" + "乙".repeat(39) + "。" + "丙".repeat(100) + "\t"
         val batch = TxtTranslationSession(source, noWordBoundary)
         assertEquals(2, batch.totalCount)
@@ -29,14 +29,13 @@ class TextDocumentPreviewerTest {
 
         assertEquals(expectedBlocks, session.identified)
         assertTrue(session.requests.size > expectedBlocks.size)
-        assertTrue(session.requests.all { (text, _) -> text.codePointCount(0, text.length) <= 96 })
-        assertEquals(listOf(setOf(ZH_EN)), session.modelChecks)
+        assertTrue(session.requests.all { (text, _) -> text.codePointCount(0, text.length) <= PageTranslationTextChunker.MAX_CODE_POINTS })
         assertTrue(result.text.startsWith("  Translation"))
         assertTrue(result.text.contains("\r\n\r\n"))
         assertTrue(result.text.endsWith("Translation\t"))
     }
 
-    @Test fun missingAndFailedChunksPreserveSourceWhileOtherChunksAreTranslated() = runBlocking {
+    @Test fun failedChunksPreserveSourceWhileOtherChunksAreTranslated() = runBlocking {
         val english = "A".repeat(800) + "\r\n"
         val french = "  É" + "e".repeat(799) + "\r\n\r\n"
         val frenchAgain = "É" + "f".repeat(799) + "\n"
@@ -44,7 +43,6 @@ class TextDocumentPreviewerTest {
         val japanese = "  こんばんは！\t"
         val original = english + french + frenchAgain + failing + japanese
         val session = FakeSession(
-            installedModels = setOf(EN_ZH, JA_EN),
             identifier = { text ->
                 when (text) {
                     french, frenchAgain -> FRENCH
@@ -56,7 +54,7 @@ class TextDocumentPreviewerTest {
                 when (text.first()) {
                     'A' -> "译文"
                     'こ' -> "晚上好！"
-                    else -> error("model unavailable")
+                    else -> error("translation failed")
                 }
             },
         )
@@ -65,11 +63,9 @@ class TextDocumentPreviewerTest {
 
         assertTrue(result.text.startsWith("译文"))
         assertTrue(result.text.endsWith("\r\n" + french + frenchAgain + failing + "  晚上好！\t"))
-        assertEquals(setOf(FR_EN), result.missingModels)
         assertTrue(result.hasFailures)
         assertEquals(listOf(english, french, frenchAgain, failing, japanese), session.identified)
-        assertEquals(setOf('A', 'B', 'こ'), session.requests.map { it.first.first() }.toSet())
-        assertEquals(listOf(setOf(EN_ZH), setOf(FR_EN, EN_ZH), setOf(JA_EN, EN_ZH)), session.modelChecks)
+        assertEquals(setOf(ENGLISH, FRENCH, JAPANESE), session.requests.map { it.second }.toSet())
     }
 
     @Test fun unchangedChunksKeepExactTextWithoutIntroducingSpaces() = runBlocking {
@@ -129,7 +125,7 @@ class TextDocumentPreviewerTest {
         assertTrue(result.hasFailures)
         assertTrue(result.text.startsWith("译文"))
         assertTrue(result.text.endsWith("\n\n$failing\n\n译文\t"))
-        assertTrue(session.requests.all { (text, _) -> text.codePointCount(0, text.length) <= 96 })
+        assertTrue(session.requests.all { (text, _) -> text.codePointCount(0, text.length) <= PageTranslationTextChunker.MAX_CODE_POINTS })
     }
 
     @Test fun anExplicitSourceAlreadyInTheTargetLanguageDoesNoInference() = runBlocking {
@@ -137,7 +133,6 @@ class TextDocumentPreviewerTest {
 
         assertEquals(TextDocumentTranslationResult("文本"),
             previewer.preview("文本", plan(CHINESE, CHINESE), session, noWordBoundary))
-        assertTrue(session.modelChecks.isEmpty())
         assertTrue(session.requests.isEmpty())
     }
 
@@ -153,22 +148,14 @@ class TextDocumentPreviewerTest {
     }
 
     private fun plan(source: PageTranslationLanguage?, target: PageTranslationLanguage) =
-        TEST_TRANSLATION_CATALOG.plan(PageTranslationOptions(source, target), Locale.ENGLISH)
+        PageTranslationOptions(source, target).plan(Locale.ENGLISH)
 
     private class FakeSession(
-        private val installedModels: Set<PageTranslationModel> = TEST_TRANSLATION_CATALOG.models,
         private val identifier: (String) -> PageTranslationLanguage? = { null },
         private val translator: (String, PageTranslationLanguage) -> String = { _, _ -> "译文" },
     ) : PageTranslationSession {
         val requests = mutableListOf<Pair<String, PageTranslationLanguage>>()
-        val modelChecks = mutableListOf<Set<PageTranslationModel>>()
         val identified = mutableListOf<String>()
-
-        override suspend fun missingModels(models: Collection<PageTranslationModel>): Set<PageTranslationModel> {
-            val requested = models.toSet()
-            modelChecks += requested
-            return requested - installedModels
-        }
 
         override suspend fun identifyLanguage(text: String): PageTranslationLanguage? {
             identified += text
