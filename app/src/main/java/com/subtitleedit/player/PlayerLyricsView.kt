@@ -52,7 +52,8 @@ internal fun PlayerLyricsView(
     lineSpacing: Int = PlayerPreferences.DEFAULT_AUDIO_SUBTITLE_LINE_SPACING,
     paragraphSpacing: Int = PlayerPreferences.DEFAULT_AUDIO_SUBTITLE_PARAGRAPH_SPACING,
     alignment: PlayerSubtitleAlignment = PlayerSubtitleAlignment.CENTER,
-    onUserScroll: () -> Unit = {}
+    onUserScroll: () -> Unit = {},
+    onRetry: (() -> Unit)? = null
 ) {
     val textStyle = playerAudioSubtitleTextStyle(fontSize, lineSpacing, alignment)
     Column(modifier.fillMaxSize().testTag("player-lyrics-view")) {
@@ -65,14 +66,22 @@ internal fun PlayerLyricsView(
             else -> Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        subtitleText.takeIf { it.isNotBlank() } ?: stringResource(R.string.player_lyrics_empty),
+                        subtitleText.takeIf { it.isNotBlank() } ?: stringResource(
+                            if (onRetry != null) R.string.player_lyrics_load_failed else R.string.player_lyrics_empty
+                        ),
                         color = if (subtitleText.isBlank()) PlayerColors.OnDarkVariant else PlayerColors.OnDark,
                         modifier = Modifier.fillMaxWidth(),
                         style = textStyle
                     )
-                    if (subtitleText.isBlank()) TextButton(onClick = onOpenSubtitles,
-                        modifier = Modifier.testTag("player-lyrics-select-subtitle")) {
-                        Text(stringResource(R.string.player_lyrics_select_subtitle), color = PlayerColors.Accent)
+                    if (onRetry != null || subtitleText.isBlank()) Row {
+                        if (onRetry != null) TextButton(onClick = onRetry,
+                            modifier = Modifier.testTag("player-lyrics-retry")) {
+                            Text(stringResource(R.string.player_lyrics_retry), color = PlayerColors.Accent)
+                        }
+                        if (subtitleText.isBlank()) TextButton(onClick = onOpenSubtitles,
+                            modifier = Modifier.testTag("player-lyrics-select-subtitle")) {
+                            Text(stringResource(R.string.player_lyrics_select_subtitle), color = PlayerColors.Accent)
+                        }
                     }
                 }
             }

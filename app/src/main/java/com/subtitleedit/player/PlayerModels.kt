@@ -43,7 +43,10 @@ internal data class PlayerSubtitleOption(
     val label: String,
     val kind: PlayerSubtitleKind,
     val mpvTrackId: Int = -1,
-    val path: String = ""
+    val path: String = "",
+    val embeddedLines: List<PlayerLyricLine> = emptyList(),
+    // The FFmpeg stream index of an internal text track, independent of mpv's sid.
+    val textStreamIndex: Int? = null
 )
 
 /** Immutable display data, independent of the editor's mutable subtitle entries. */

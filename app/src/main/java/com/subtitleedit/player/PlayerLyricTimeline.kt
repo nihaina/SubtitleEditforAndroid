@@ -1,6 +1,9 @@
 package com.subtitleedit.player
 
+import com.arthenica.ffmpegkit.FFmpegKit
 import com.subtitleedit.model.SubtitleEntry
+import com.subtitleedit.nativebridge.NativeCommandOperation
+import com.subtitleedit.nativebridge.NativeCommandSession
 import com.subtitleedit.util.FileUtils
 import com.subtitleedit.util.SubtitleParser
 import java.io.File
@@ -10,6 +13,28 @@ import java.util.Locale
 /** Reads display-only lyric lines; the original subtitle remains the native playback source. */
 internal object PlayerLyricTimeline {
     val supportedExtensions = setOf("srt", "lrc", "vtt", "ass", "ssa")
+    val textCodecs = setOf("subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text", "lrc")
+
+    /** Run only for the selected text stream when the lyric page is requested. */
+    suspend fun readStream(media: File, streamIndex: Int, cacheDir: File, durationMs: Long): List<PlayerLyricLine> {
+        val output = File.createTempFile("player-subtitle-", ".srt", cacheDir)
+        try {
+            val operation = NativeCommandOperation { args, complete ->
+                val session = FFmpegKit.executeWithArgumentsAsync(args) { result ->
+                    complete(result.getReturnCode()?.isValueSuccess() == true)
+                }
+                NativeCommandSession { session.cancel() }
+            }
+            val success = operation.execute(arrayOf(
+                "-nostdin", "-v", "error", "-y", "-i", media.absolutePath,
+                "-map", "0:$streamIndex", "-c:s", "srt", output.absolutePath
+            ))
+            if (!success) throw IOException("提取字幕流 $streamIndex 失败")
+            return parse(output.readText(Charsets.UTF_8), output.name, durationMs)
+        } finally {
+            output.delete()
+        }
+    }
 
     fun read(file: File, durationMs: Long): List<PlayerLyricLine> {
         if (!file.isFile || !file.canRead()) throw IOException("无法读取字幕文件：${file.name}")

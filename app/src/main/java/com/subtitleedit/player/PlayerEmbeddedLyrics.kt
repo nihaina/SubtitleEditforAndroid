@@ -13,7 +13,11 @@ import java.util.Locale
 
 /** Bridges lyric tags (which are not demuxed subtitle streams) into mpv's subtitle pipeline. */
 internal object PlayerEmbeddedLyrics {
-    internal data class PreparedLyric(val source: MediaConvertEmbeddedLyric, val srt: String)
+    internal data class PreparedLyric(
+        val source: MediaConvertEmbeddedLyric,
+        val srt: String,
+        val lines: List<PlayerLyricLine>
+    )
 
     /** The caller supplies a private session directory and performs this work off the UI thread. */
     fun load(
@@ -40,12 +44,8 @@ internal object PlayerEmbeddedLyrics {
         val lyrics = MediaConvertEmbeddedLyrics.merge(
             MediaConvertEmbeddedLyrics.fromMetadata(metadata, file.extension), id3
         )
-        return try {
-            writePrepared(prepare(lyrics, durationMs), cacheDir, labelPrefix)
-        } catch (_: Exception) {
-            // A damaged lyric or a full cache must not prevent otherwise playable audio.
-            emptyList()
-        }
+        // PlayerEngine logs preparation errors and continues playback if the cache is unavailable.
+        return writePrepared(prepare(lyrics, durationMs), cacheDir, labelPrefix)
     }
 
     /** Timed tags use the editor's entries unchanged; untimed tags keep their complete text. */
@@ -71,7 +71,8 @@ internal object PlayerEmbeddedLyrics {
                     else -> return@mapNotNull null
                 }
             }
-            if (entries.isEmpty()) null else PreparedLyric(lyric, SubtitleParser.toSRT(entries))
+            if (entries.isEmpty()) null else PreparedLyric(lyric, SubtitleParser.toSRT(entries),
+                entries.map { PlayerLyricLine(it.startTime, it.endTime, it.text) })
         }.fold(mutableListOf<PreparedLyric>()) { unique, prepared ->
             // ID3 often stores USLT and SYLT copies of the same named version.
             // Keep independent language/name versions, rather than raw tag representations.
@@ -120,7 +121,8 @@ internal object PlayerEmbeddedLyrics {
                 id = "external:${target.absolutePath}",
                 label = if (suffix.isBlank()) labelPrefix else "$labelPrefix · $suffix",
                 kind = PlayerSubtitleKind.EXTERNAL,
-                path = target.absolutePath
+                path = target.absolutePath,
+                embeddedLines = prepared.lines
             )
         }
     }

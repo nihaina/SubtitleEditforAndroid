@@ -998,8 +998,12 @@ internal class PlayerEngine(
             if (external != null) continue
             val title = MPVLib.getPropertyString("track-list/$index/title")?.takeIf { it.isNotBlank() }
             val language = MPVLib.getPropertyString("track-list/$index/lang")?.takeIf { it.isNotBlank() }
+            val codec = MPVLib.getPropertyString("track-list/$index/codec")
+            val textStreamIndex = if (codec in PlayerLyricTimeline.textCodecs) {
+                MPVLib.getPropertyInt("track-list/$index/ff-index")?.takeIf { it >= 0 }
+            } else null
             tracks += PlayerSubtitleOption(optionId, title ?: language ?: "轨道 ${tracks.size + 1}",
-                PlayerSubtitleKind.INTERNAL, mpvTrackId = id)
+                PlayerSubtitleKind.INTERNAL, mpvTrackId = id, textStreamIndex = textStreamIndex)
         }
         val options = tracks + embeddedSubtitles
         val selected = selectedId

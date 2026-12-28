@@ -69,6 +69,8 @@ class PlayerLyricsModeTest {
         MediaConvertId3Lyrics.writeWav(track, listOf(MediaConvertLyric("Original", TIMED_LYRICS)))
         openPlayer(listOf(track)).use { session ->
             val model = session.model
+            // Replacing the activity content detaches the first surface. Wait for its actual selection.
+            awaitState(model, "initial embedded timeline loads") { it.ready && it.lyricLines.size == 3 }
             onMain {
                 // WSA can keep a landscape configuration despite the orientation request.
                 val portrait = Configuration(session.activity.resources.configuration).apply {
@@ -237,6 +239,31 @@ class PlayerLyricsModeTest {
         }
     }
 
+    @Test fun reopeningLyricsRetriesAnUnreadableTimelineForTheSameSubtitle() = withFixture { root ->
+        val track = createWav(root, "retry.wav")
+        // mpv detects the SRT content. The display parser deliberately uses the .lrc format.
+        val file = File(root, "retry.lrc").apply {
+            writeText("1\n00:00:00,000 --> 00:00:20,000\nNative cue\n\n")
+        }
+        openPlayer(listOf(track)).use { session ->
+            val model = session.model
+            awaitState(model, "the sidecar is selected and the timeline failed") {
+                it.ready && it.selectedSubtitleId == "external:${file.path}" && it.lyricsLoadFailed
+            }
+            onMain { model.pause(); model.setLyricsVisible(true) }
+            await("retry is available") { findTag("player-lyrics-retry") != null }
+            onMain { model.setLyricsVisible(false) }
+            file.writeText(TIMED_LYRICS)
+            onMain { model.setLyricsVisible(true) }
+            awaitState(model, "the same subtitle is retried on reopening") {
+                !it.lyricsLoadFailed && it.selectedSubtitleId == "external:${file.path}" && it.lyricLines.size == 3
+            }
+            await("the detailed list replaces the retry action") {
+                findTag("player-lyrics-list") != null && findTag("player-lyrics-retry") == null
+            }
+        }
+    }
+
     @Test fun invalidImportPreservesTheWorkingSubtitleAndBackClosesPanelBeforeLyrics() = withFixture { root ->
         val track = createWav(root, "song.wav")
         val working = File(root, "song.lrc").apply { writeText(TIMED_LYRICS) }
@@ -323,10 +350,15 @@ class PlayerLyricsModeTest {
         return requireNotNull(activity)
     }
 
-    private fun findTag(tag: String) = findNode(instrumentation.uiAutomation.rootInActiveWindow) {
-        it.viewIdResourceName == tag || it.viewIdResourceName?.substringAfter(":id/") == tag ||
-            (tag == "player-lyrics-source-label" && it.text?.toString() == "内嵌歌词 · Original") ||
-            (tag == "player-lyrics-close" && it.contentDescription?.toString() == app.getString(R.string.player_lyrics_close))
+    private fun findTag(tag: String): AccessibilityNodeInfo? {
+        // The retry action and the list replace one another in the same window.
+        val automation = instrumentation.uiAutomation
+        if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+        return findNode(automation.rootInActiveWindow) {
+            it.viewIdResourceName == tag || it.viewIdResourceName?.substringAfter(":id/") == tag ||
+                (tag == "player-lyrics-source-label" && it.text?.toString() == "内嵌歌词 · Original") ||
+                (tag == "player-lyrics-close" && it.contentDescription?.toString() == app.getString(R.string.player_lyrics_close))
+        }
     }
 
     private fun assertSubtitleSourceAboveProgress(landscape: Boolean) {

@@ -387,8 +387,12 @@ class PlayerLyricsHiddenControlsTest {
         return requireNotNull(activity)
     }
 
-    private fun findTag(tag: String) = findNode(instrumentation.uiAutomation.rootInActiveWindow) {
-        it.viewIdResourceName == tag || it.viewIdResourceName?.substringAfter(":id/") == tag
+    private fun findTag(tag: String): AccessibilityNodeInfo? {
+        val automation = instrumentation.uiAutomation
+        if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+        return findNode(automation.rootInActiveWindow) {
+            it.viewIdResourceName == tag || it.viewIdResourceName?.substringAfter(":id/") == tag
+        }
     }
     private fun findNode(node: AccessibilityNodeInfo?, matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         if (node == null) return null

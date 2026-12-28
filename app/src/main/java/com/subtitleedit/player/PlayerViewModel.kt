@@ -81,6 +81,7 @@ internal data class PlayerUiState(
     val lyricsVisible: Boolean = false,
     val lyricLines: List<PlayerLyricLine> = emptyList(),
     val lyricsLoading: Boolean = false,
+    val lyricsLoadFailed: Boolean = false,
     val controlsVisible: Boolean = true,
     val controlsLocked: Boolean = false,
     val panel: PlayerPanel = PlayerPanel.NONE,
@@ -255,7 +256,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
     private var subtitleImportJob: Job? = null
     private var subtitleImportVersion = 0L
     private var loadedTrackPath: String? = null
-    private data class LyricRequest(val loadId: Long, val subtitleId: String, val path: String, val durationMs: Long)
+    private data class LyricRequest(val loadId: Long, val option: PlayerSubtitleOption)
     private var lyricRequest: LyricRequest? = null
     private var scheduledStart = PlayerSleepTimer()
     private var detachedPosition: Long? = null
@@ -423,6 +424,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         subtitleImportJob?.cancel()
         audioQualityJob?.cancel()
         lyricLoadJob?.cancel()
+        lyricRequest = null
         tagEditResume = null
         detachedPosition = null
         detachedSubtitle = null
@@ -431,6 +433,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         _state.value = _state.value.copy(playlist = emptyList(), queueVersion = 0L, currentIndex = -1, queueSource = null,
             ready = false, playing = false, positionMs = 0L, durationMs = 0L, error = null,
             controlsLocked = false, lyricsVisible = false, lyricLines = emptyList(),
+            lyricsLoading = false, lyricsLoadFailed = false,
             isVideo = false, muted = false, mirrored = false, audioMode = false,
             audioQualitySummary = "", resumeOffer = null,
             subtitleOptions = emptyList(), subtitleText = "", subtitleCueTiming = null, gestureHint = null)
@@ -883,7 +886,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
             isVideo = replacement?.isVideo == true, bookmarks = emptyList(), isFavorite = false,
             seekPreviewMs = null, loudness = 0f, loudnessSampleId = 0L,
             audioQualitySummary = "", resumeOffer = null,
-            lyricLines = emptyList(), lyricsLoading = false, subtitleOptions = emptyList(),
+            lyricLines = emptyList(), lyricsLoading = false, lyricsLoadFailed = false, subtitleOptions = emptyList(),
             subtitleText = "", subtitleCueTiming = null, selectedSubtitleId = "none", showEndBehaviorDialog = false
         )
         playOnAttach = replacement != null && autoplay
@@ -973,7 +976,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
             controlsLocked = current.controlsLocked && track.isVideo,
             controlsVisible = if (current.controlsLocked && !track.isVideo) true else current.controlsVisible,
             subtitleOptions = listOf(SUBTITLE_OFF) + externalSubtitles,
-            lyricLines = emptyList(), lyricsLoading = false,
+            lyricLines = emptyList(), lyricsLoading = false, lyricsLoadFailed = false,
             lyricsVisible = current.lyricsVisible && (!track.isVideo || current.audioMode),
             bookmarks = bookmarkStore.load(track.path), seekPreviewMs = null,
             audioQualitySummary = "",
@@ -1442,6 +1445,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         val audioMode = !current.audioMode
         engine?.setAudioOnly(audioMode)
         _state.value = current.copy(audioMode = audioMode, lyricsVisible = false)
+        refreshLyricLines()
         saveMainSession()
     }
 
@@ -1636,6 +1640,7 @@ internal class PlayerViewModel @JvmOverloads constructor(
         subtitleImportVersion++
         subtitleImportJob?.cancel()
         engine?.selectSubtitle(option)
+        if (option.id == _state.value.selectedSubtitleId) refreshLyricLines(retryFailed = true)
     }
 
     fun toggleLyrics() = setLyricsVisible(!_state.value.lyricsVisible)
@@ -1647,8 +1652,10 @@ internal class PlayerViewModel @JvmOverloads constructor(
     fun setLyricsVisible(visible: Boolean) {
         if (_state.value.showsVideo) return
         _state.value = _state.value.copy(lyricsVisible = visible)
-        if (visible) refreshLyricLines()
+        refreshLyricLines(retryFailed = visible)
     }
+
+    fun retryLyrics() = refreshLyricLines(retryFailed = true)
 
     /** Validate a picked file before changing the working subtitle selection. */
     fun importSubtitle(file: File, expectedTrackPath: String? = null) {
@@ -1680,27 +1687,50 @@ internal class PlayerViewModel @JvmOverloads constructor(
         }
     }
 
-    private fun refreshLyricLines() {
+    private fun refreshLyricLines(retryFailed: Boolean = false) {
         val current = _state.value
         val option = current.subtitleOptions.firstOrNull { it.id == current.selectedSubtitleId }
-        val request = option?.takeIf { it.kind == PlayerSubtitleKind.EXTERNAL && it.path.isNotBlank() }
-            ?.let { LyricRequest(loadId, it.id, it.path, current.durationMs) }
-        if (request == lyricRequest) return
+        val request = when (option?.kind) {
+            PlayerSubtitleKind.EXTERNAL -> option.takeIf { it.path.isNotBlank() }
+            PlayerSubtitleKind.INTERNAL -> option.takeIf {
+                // Keep a completed timeline on the cover, but never start a media scan there.
+                it.textStreamIndex != null && current.ready && !current.showsVideo &&
+                    (current.lyricsVisible || (current.lyricLines.isNotEmpty() && lyricRequest?.option == it))
+            }
+            else -> null
+        }?.let { LyricRequest(loadId, it) }
+        // Playback events arrive continuously. Only an explicit action retries a failed request.
+        if (request == lyricRequest && (!retryFailed || !current.lyricsLoadFailed)) return
         lyricRequest = request
         lyricLoadJob?.cancel()
-        _state.value = current.copy(lyricLines = emptyList(), lyricsLoading = request != null)
-        if (request == null) return
+        // Tag lyrics were parsed before mpv received its private SRT. Never read that cache back.
+        val prepared = request?.option?.embeddedLines.orEmpty()
+        _state.value = current.copy(lyricLines = prepared, lyricsLoading = request != null && prepared.isEmpty(),
+            lyricsLoadFailed = false)
+        if (request == null || prepared.isNotEmpty()) return
         lyricLoadJob = viewModelScope.launch {
             val lines = try {
-                withContext(Dispatchers.IO) { PlayerLyricTimeline.read(File(request.path), request.durationMs) }
+                withContext(Dispatchers.IO) {
+                    val stream = request.option.textStreamIndex
+                    if (stream != null) {
+                        PlayerLyricTimeline.readStream(requireNotNull(current.currentTrack).file, stream,
+                            getApplication<Application>().cacheDir, current.durationMs)
+                    } else {
+                        PlayerLyricTimeline.read(File(request.option.path), current.durationMs)
+                    }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                RuntimeLogManager.w("PlayerLyrics", "完整歌词读取失败，来源 ${request.option.kind}", error)
+                emptyList()
+            } catch (error: LinkageError) {
+                RuntimeLogManager.w("PlayerLyrics", "字幕解码组件不可用", error)
                 emptyList()
             }
             ensureActive()
             if (lyricRequest == request && loadId == request.loadId && engine != null) {
-                _state.value = _state.value.copy(lyricLines = lines, lyricsLoading = false)
+                _state.value = _state.value.copy(lyricLines = lines, lyricsLoading = false, lyricsLoadFailed = lines.isEmpty())
             }
         }
     }

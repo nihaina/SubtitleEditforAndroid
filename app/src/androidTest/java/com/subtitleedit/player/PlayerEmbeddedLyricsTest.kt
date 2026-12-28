@@ -16,6 +16,7 @@ import com.arthenica.ffmpegkit.ReturnCode
 import com.subtitleedit.MediaConvertId3Lyrics
 import com.subtitleedit.MediaConvertLyric
 import com.subtitleedit.MediaTagNative
+import com.subtitleedit.R
 import com.subtitleedit.util.SubtitleParser
 import java.io.Closeable
 import java.io.File
@@ -44,6 +45,8 @@ class PlayerEmbeddedLyricsTest {
                 it.ready && it.selectedSubtitleId == embedded(it).firstOrNull()?.id && it.subtitleText.contains("Original first")
             }
             val options = embedded(state(model))
+            assertSame(options.first().embeddedLines, state(model).lyricLines)
+            assertEquals(listOf("Original first", "Original later"), state(model).lyricLines.map { it.text })
             assertEquals("Keep independently named lyric versions", 2, options.size)
             assertTrue(options.any { it.label.contains("Original") })
             assertTrue(options.any { it.label.contains("Translation") })
@@ -65,12 +68,85 @@ class PlayerEmbeddedLyricsTest {
             val translated = options.single { it.label.contains("Translation") }
             onMain { model.selectSubtitle(translated) }
             awaitState(model, "switching embedded version updates the actual subtitle text") {
-                it.selectedSubtitleId == translated.id && it.subtitleText.contains("Translation later")
+                it.selectedSubtitleId == translated.id && it.subtitleText.contains("Translation later") &&
+                    it.lyricLines.map { line -> line.text } == listOf("Translation first", "Translation later")
             }
             val external = state(model).subtitleOptions.single { it.path == sidecar.path }
             onMain { model.selectSubtitle(external) }
             awaitState(model, "external subtitles remain selectable alongside embedded lyrics") {
                 it.selectedSubtitleId == external.id && it.subtitleText.contains("External sidecar")
+            }
+        }
+    }
+
+    @Test fun internalLyricsFollowTheSelectedStreamAndRetryWithoutChangingTracks() = withFixture { root ->
+        val audio = createWav(root, "source.wav")
+        fun captions(name: String) = File(root, "$name.srt").apply {
+            writeText("1\n00:00:00,000 --> 00:00:10,000\n$name first\n\n" +
+                "2\n00:00:10,000 --> 00:00:20,000\n$name middle\n\n" +
+                "3\n00:00:20,000 --> 00:00:30,000\n$name last\n")
+        }
+        val track = File(root, "with-tracks.mka")
+        // Two audio streams make the FFmpeg indices (2, 3) distinct from mpv's subtitle IDs (1, 2).
+        val mux = FFmpegKit.executeWithArguments(arrayOf("-y", "-i", audio.path,
+            "-i", captions("Original").path, "-i", captions("Translation").path,
+            "-map", "0:a", "-map", "0:a", "-map", "1:s", "-map", "2:s", "-c", "copy", track.path))
+        assertTrue(mux.getAllLogsAsString(), ReturnCode.isSuccess(mux.getReturnCode()))
+        val sidecar = File(root, "with-tracks.lrc").apply { writeText("[00:00.00]Sidecar\n") }
+        openPlayer(listOf(track)).use { session ->
+            val model = session.model
+            awaitState(model, "mpv plays the first internal track on the cover") {
+                it.ready && it.subtitleText.contains("Original first")
+            }
+            onMain { model.pause() }
+            val initial = state(model)
+            val internal = initial.subtitleOptions.filter { it.kind == PlayerSubtitleKind.INTERNAL }
+            assertEquals(listOf(2, 3), internal.map { it.textStreamIndex })
+            assertTrue(initial.subtitleOptions.any { it.path == sidecar.path })
+            assertEquals(internal.first().id, initial.selectedSubtitleId)
+            assertTrue(initial.lyricLines.isEmpty() && !initial.lyricsLoading)
+
+            // mpv still holds the open descriptor. Only the full-document read will fail.
+            val moved = File(root, "temporarily-moved.mka")
+            val retry = app.getString(R.string.player_lyrics_retry)
+            assertTrue(track.renameTo(moved))
+            try {
+                onMain { model.setLyricsVisible(true) }
+                awaitState(model, "a failed scan keeps the active native cue") {
+                    it.lyricsLoadFailed && !it.lyricsLoading && it.subtitleText.contains("Original first")
+                }
+                await("a retry action is visible with the current cue") {
+                    retry in accessibleText(instrumentation.uiAutomation.rootInActiveWindow)
+                }
+            } finally {
+                assertTrue(moved.renameTo(track))
+            }
+            onMain { model.seekTo(10_250L) }
+            awaitState(model, "playback events do not continuously retry") {
+                it.lyricsLoadFailed && it.subtitleText.contains("Original middle")
+            }
+            await("tap retry without changing the selected subtitle") {
+                val automation = instrumentation.uiAutomation
+                if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+                var node = findText(automation.rootInActiveWindow, retry)
+                while (node != null && !node.isClickable) node = node.parent
+                node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+            }
+            awaitState(model, "retry restores all original lines without a subtitle change") {
+                !it.lyricsLoadFailed && !it.playing && it.selectedSubtitleId == internal.first().id &&
+                    it.lyricLines.map { line -> line.text } == listOf("Original first", "Original middle", "Original last")
+            }
+            val loaded = state(model).lyricLines
+            onMain { model.setLyricsVisible(false); model.setLyricsVisible(true) }
+            assertSame(loaded, state(model).lyricLines)
+            onMain { model.selectSubtitle(internal.last()) }
+            awaitState(model, "the other internal track has its own timeline and native cue") {
+                it.selectedSubtitleId == internal.last().id && it.subtitleText.contains("Translation middle") &&
+                    it.lyricLines.map { line -> line.text } == listOf("Translation first", "Translation middle", "Translation last")
+            }
+            onMain { model.selectSubtitle(initial.subtitleOptions.first { it.kind == PlayerSubtitleKind.NONE }) }
+            awaitState(model, "explicit off clears the timeline and error") {
+                it.selectedSubtitleId == "none" && it.lyricLines.isEmpty() && !it.lyricsLoading && !it.lyricsLoadFailed
             }
         }
     }
@@ -135,7 +211,8 @@ class PlayerEmbeddedLyricsTest {
         openPlayer(listOf(mp3, flac)).use { session ->
             val model = session.model
             awaitState(model, "MP3 lyric tags produce selected text") {
-                it.ready && embedded(it).isNotEmpty() && it.subtitleText.contains("MP3 first")
+                it.ready && embedded(it).isNotEmpty() && it.subtitleText.contains("MP3 first") &&
+                    it.lyricLines.map { line -> line.text } == listOf("MP3 first", "MP3 later")
             }
             assertEquals("USLT/SYLT are one subtitle choice", 1, embedded(state(model)).size)
             onMain { model.pause(); model.seekTo(10_250L) }
@@ -144,7 +221,8 @@ class PlayerEmbeddedLyricsTest {
             awaitState(model, "MP3 follows shared parser end time") { it.subtitleText.isEmpty() }
             onMain { model.playIndex(1) }
             awaitState(model, "Vorbis comment lyric tag produces selected text") {
-                it.currentIndex == 1 && it.ready && embedded(it).isNotEmpty() && it.subtitleText.contains("FLAC first")
+                it.currentIndex == 1 && it.ready && embedded(it).isNotEmpty() && it.subtitleText.contains("FLAC first") &&
+                    it.lyricLines.map { line -> line.text } == listOf("FLAC first", "FLAC later")
             }
             onMain { model.pause(); model.seekTo(10_250L) }
             awaitState(model, "FLAC tag timing") { it.subtitleText.contains("FLAC later") }
@@ -152,6 +230,12 @@ class PlayerEmbeddedLyricsTest {
     }
 
     private fun embedded(state: PlayerUiState) = state.subtitleOptions.filter { it.label.startsWith("内嵌歌词") }
+
+    private fun findText(node: AccessibilityNodeInfo?, text: String): AccessibilityNodeInfo? {
+        if (node == null || node.text?.toString() == text) return node
+        repeat(node.childCount) { findText(node.getChild(it), text)?.let { match -> return match } }
+        return null
+    }
 
     private fun accessibleText(node: AccessibilityNodeInfo?): Set<String> {
         if (node == null) return emptySet()

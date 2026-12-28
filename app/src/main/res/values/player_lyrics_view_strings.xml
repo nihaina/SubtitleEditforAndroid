@@ -4,6 +4,8 @@
     <string name="player_lyrics_close">返回封面</string>
     <string name="player_lyrics_show">显示歌词</string>
     <string name="player_lyrics_empty">暂无歌词</string>
+    <string name="player_lyrics_load_failed">完整歌词加载失败</string>
+    <string name="player_lyrics_retry">重新加载完整歌词</string>
     <string name="player_lyrics_select_subtitle">选择字幕</string>
     <string name="player_lyrics_restore_controls">显示播放控件</string>
     <string name="player_audio_hide_controls">收起播放控件</string>

@@ -422,6 +422,7 @@ internal fun PlayerScreen(
                                     alignment = state.audioSubtitleAlignment,
                                     onSeek = { viewModel.seekTo(it) },
                                     onOpenSubtitles = { viewModel.openPanel(PlayerPanel.SUBTITLE) },
+                                    onRetry = if (state.lyricsLoadFailed) viewModel::retryLyrics else null,
                                     onUserScroll = {
                                         if (!viewModel.state.value.controlsVisible) audioRestoreActivity++
                                     },

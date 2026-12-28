@@ -47,6 +47,7 @@ class PlayerEmbeddedLyricsTest {
         val text = "[ti:Song]\n[offset:+250]\n[00:01.125][00:12.375]海风 🌊\n[00:25.500]Last\n"
         val output = PlayerEmbeddedLyrics.prepare(listOf(lyric(text)), 90_000L).single()
         assertEquals(SubtitleParser.toSRT(SubtitleParser.parseLRC(text)), output.srt)
+        assertEquals(SubtitleParser.parseLRC(text).map { PlayerLyricLine(it.startTime, it.endTime, it.text) }, output.lines)
     }
 
     @Test fun explicitEmptyTimestampEndsTheFinalLrcLine() {
@@ -124,6 +125,7 @@ class PlayerEmbeddedLyricsTest {
                 assertEquals("external:${option.path}", option.id)
                 assertEquals(root.canonicalFile, requireNotNull(java.io.File(option.path).parentFile).canonicalFile)
                 assertEquals(prepared[index].srt, java.io.File(option.path).readText())
+                assertSame(prepared[index].lines, option.embeddedLines)
             }
             assertEquals(options, PlayerEmbeddedLyrics.writePrepared(prepared, root, "内嵌歌词"))
             assertEquals(3, root.listFiles()!!.size)
