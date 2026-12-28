@@ -15,6 +15,10 @@ class AsrLanguageCatalogTest {
         assertEquals(101, SettingsManager.TRANSCRIPTION_LANGUAGE_IDS.size)
         assertEquals(31, AsrLanguageCatalog.optionsFor(SettingsManager.ASR_MODEL_QWEN3_ASR).size)
         assertEquals(
+            listOf("auto", "zh", "en", "ja", "yue"),
+            AsrLanguageCatalog.optionsFor(SettingsManager.ASR_MODEL_FUNASR_NANO).map(AsrLanguageOption::id),
+        )
+        assertEquals(
             listOf("auto", "zh", "en", "ja", "ko", "yue"),
             AsrLanguageCatalog.optionsFor(SettingsManager.ASR_MODEL_SENSEVOICE).map(AsrLanguageOption::id),
         )
@@ -52,5 +56,21 @@ class AsrLanguageCatalogTest {
         )
         assertTrue(AsrLanguageCatalog.isKnownId("haw"))
         assertFalse(AsrLanguageCatalog.isKnownId("unsupported"))
+    }
+
+    @Test
+    fun normalizesLegacyFunAsrLanguagesToAutomatic() {
+        assertEquals(
+            "自动检测",
+            AsrLanguageCatalog.normalizeLabel(SettingsManager.ASR_MODEL_FUNASR_NANO, "印度尼西亚语"),
+        )
+        assertEquals(
+            "自动检测",
+            AsrLanguageCatalog.normalizeLabel(SettingsManager.ASR_MODEL_FUNASR_NANO, "阿拉伯语"),
+        )
+        assertEquals(
+            "粤语",
+            AsrLanguageCatalog.normalizeLabel(SettingsManager.ASR_MODEL_FUNASR_NANO, "粤语"),
+        )
     }
 }

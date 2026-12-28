@@ -2,21 +2,28 @@ package com.subtitleedit.util.asr
 
 import android.net.Uri
 import android.util.Log
+import com.subtitleedit.util.AsrLanguageCatalog
 import com.subtitleedit.util.FunAsrNanoModel
 import com.subtitleedit.util.FunAsrNpu
 import com.subtitleedit.util.FunAsrNanoRecognizer
 import com.subtitleedit.util.FunAsrNanoRecovery
 import com.subtitleedit.util.PickedUriAccess
+import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.TokenTimestampSegmenter
 import com.subtitleedit.util.WhisperRecognizer.SubtitleSegment
 import java.util.concurrent.CancellationException
 
 internal class FunAsrNanoBackend(
-    private val language: String,
+    requestedLanguage: String,
     tokenTimestamps: Boolean,
     private val hotwords: String,
     private val npuPath: String?,
 ) : AsrBackend("Fun-ASR-Nano", tokenTimestamps) {
+    // Queued tasks can contain a language from an older wider list. Enforce the
+    // base checkpoint range at the backend boundary as well as in the picker.
+    private val language = AsrLanguageCatalog.normalizeLabel(
+        SettingsManager.ASR_MODEL_FUNASR_NANO, requestedLanguage
+    )
     override val require16kHz = true
     override val useSegmentBounds = !tokenTimestamps
     override var fixedSeconds: Int? = null

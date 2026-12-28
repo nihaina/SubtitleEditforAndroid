@@ -170,6 +170,12 @@ internal object AsrLanguageCatalog {
     val qwenOptions: List<AsrLanguageOption> = listOf(automatic) +
         qwenLanguageOrder.mapNotNull(languagesById::get)
 
+    // Fun-ASR-Nano-2512 is the base checkpoint. Its published language range
+    // is Chinese (including Cantonese), English, and Japanese. The separate
+    // Fun-ASR-MLT-Nano checkpoint is required for the wider Qwen language set.
+    val funAsrOptions: List<AsrLanguageOption> = listOf(automatic) +
+        listOf("zh", "en", "ja", "yue").mapNotNull(languagesById::get)
+
     // Qwen3 ForcedAligner supports a smaller language set than Qwen3-ASR.
     val qwenForcedAlignerOptions: List<AsrLanguageOption> = listOf(
         "zh", "en", "yue", "fr", "de", "it", "ja", "ko", "pt", "ru", "es",
@@ -184,8 +190,8 @@ internal object AsrLanguageCatalog {
         SettingsManager.ASR_MODEL_HAAS,
         SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> japaneseOptions
         SettingsManager.ASR_MODEL_PARAKEET_TDT -> parakeetTdtOptions
-        SettingsManager.ASR_MODEL_QWEN3_ASR,
-        SettingsManager.ASR_MODEL_FUNASR_NANO -> qwenOptions
+        SettingsManager.ASR_MODEL_QWEN3_ASR -> qwenOptions
+        SettingsManager.ASR_MODEL_FUNASR_NANO -> funAsrOptions
         else -> whisperOptions
     }
 
