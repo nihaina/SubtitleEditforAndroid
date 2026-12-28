@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Dialog
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.graphics.Rect
@@ -85,9 +86,8 @@ internal class RealtimeSubtitleFloatingWindow(
         if (current == null || current.root.parent == null) {
             attach()
         } else {
-            if (!expanded || !showingHistory) current.root.caption.setCaption(text, null)
-            if (changed) current.root.applyOptions()
-            if (changed || (!expanded && textChanged)) updatePlacement(current)
+            if (changed) current.root.applyOptions() else current.root.bindLatest()
+            if (changed || (!expanded && (textChanged || current.root.isLayoutRequested))) updatePlacement(current)
         }
         overlay?.root?.caption?.alpha = if (listening && options.opacity >= 60) 0.6f else 1f
     }
@@ -116,7 +116,6 @@ internal class RealtimeSubtitleFloatingWindow(
             val manager = windowContext.getSystemService(WindowManager::class.java) ?: return
             val root = RealtimeCaptionLayout(windowContext)
             val current = Overlay(manager, root, createLayoutParams())
-            root.caption.setCaption(captionText, null)
             root.applyOptions()
             updatePlacement(current)
             manager.addView(root, current.params)
@@ -167,19 +166,26 @@ internal class RealtimeSubtitleFloatingWindow(
         val width = preferredWidth.coerceIn(current.minWidth, current.screenWidth)
         val height = if (expanded) {
             root.context.captionPixels(placement.heightDp).coerceIn(current.minHeight, current.screenHeight)
+        } else if (options.showBilingual && showingHistory) {
+            // Each language independently limits itself to its last two lines.
+            current.screenHeight
         } else {
-            val scale = if (options.translation.enabled && options.translation.bilingual) 6 else 3
-            root.context.captionPixels((options.fontSize * root.resources.configuration.fontScale * scale).roundToInt() + 8)
+            root.context.captionPixels((options.fontSize * root.resources.configuration.fontScale * 3).roundToInt() + 8)
         }
         root.measure(
             MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(height.coerceAtMost(current.screenHeight), if (expanded) MeasureSpec.EXACTLY else MeasureSpec.AT_MOST),
         )
-        current.params.width = width
-        current.params.height = root.measuredHeight
+        val params = current.params
+        val resized = params.width != width || params.height != root.measuredHeight
+        params.width = width
+        params.height = root.measuredHeight
         // Anchor both modes at the same point, even if the panel has to move inwards at an edge.
-        current.params.x = (current.screenWidth * placement.centerX - width / 2f).roundToInt().coerceIn(0, current.travelX)
-        current.params.y = (current.screenHeight * placement.centerY - root.measuredHeight / 2f).roundToInt().coerceIn(0, current.travelY)
+        val x = (current.screenWidth * placement.centerX - width / 2f).roundToInt().coerceIn(0, current.travelX)
+        val y = (current.screenHeight * placement.centerY - root.anchorY(params.height)).roundToInt().coerceIn(0, current.travelY)
+        if (!resized && params.x == x && params.y == y) return
+        params.x = x
+        params.y = y
         applyLayout(current)
     }
 
@@ -243,6 +249,7 @@ internal class RealtimeSubtitleFloatingWindow(
 
     private inner class RealtimeCaptionLayout(context: Context) : LinearLayout(context) {
         val caption = PlayerOverlayCaptionView(context, compact = true, followLatest = true)
+        private val bilingual = RealtimeBilingualCaptionView(context, compact = true)
         private val panel = GradientDrawable()
         private val controls = RealtimeSubtitleControls(context)
         val history = RealtimeCaptionList(context, lines, ::toggleExpanded) { following ->
@@ -257,6 +264,7 @@ internal class RealtimeSubtitleFloatingWindow(
             background = panel
             addView(controls.header, LayoutParams(MATCH_PARENT, context.captionPixels(40)))
             addView(caption)
+            addView(bilingual, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(history, LayoutParams(MATCH_PARENT, 0, 1f).apply {
                 marginStart = context.captionPixels(10)
                 marginEnd = marginStart
@@ -274,6 +282,19 @@ internal class RealtimeSubtitleFloatingWindow(
             controls.header.setOnTouchListener { view, event -> handleDrag(view, event) }
             caption.setOnClickListener { toggleExpanded() }
             caption.setOnTouchListener { view, event -> handleDrag(view, event) }
+            bilingual.contentDescription = context.getString(R.string.realtime_subtitle_expand)
+            bilingual.setOnClickListener { toggleExpanded() }
+            bilingual.setOnTouchListener { view, event -> handleDrag(view, event) }
+        }
+
+        fun anchorY(windowHeight: Int) = if (bilingual.visibility == VISIBLE) bilingual.anchorY else windowHeight / 2f
+
+        fun bindLatest() {
+            if (bilingual.visibility == VISIBLE) {
+                lines.lastOrNull()?.let { bilingual.bind(it, options) }
+            } else if (caption.visibility == VISIBLE) {
+                caption.setCaption(captionText, null)
+            }
         }
 
         fun applyOptions() {
@@ -284,12 +305,14 @@ internal class RealtimeSubtitleFloatingWindow(
             controls.language.text = options.languageLabel(context)
             controls.latest.visibility = if (showingHistory && !history.following) VISIBLE else GONE
             val browsing = expanded && showingHistory
+            val strips = !expanded && showingHistory && options.showBilingual
             history.visibility = if (browsing) VISIBLE else GONE
             history.applyOptions(options)
-            caption.visibility = if (browsing) GONE else VISIBLE
-            if (!browsing) caption.setCaption(captionText, null)
+            caption.visibility = if (browsing || strips) GONE else VISIBLE
+            bilingual.visibility = if (strips) VISIBLE else GONE
+            bindLatest()
             panel.cornerRadius = context.captionPixels(if (expanded) 28 else 7).toFloat()
-            panel.setColor(options.backgroundColor)
+            panel.setColor(if (strips) Color.TRANSPARENT else options.backgroundColor)
             controls.setContrast(options.opacity < 60)
             caption.layoutParams = if (expanded) LayoutParams(MATCH_PARENT, 0, 1f).apply {
                 marginStart = context.captionPixels(10)
@@ -377,7 +400,9 @@ internal class RealtimeSubtitleFloatingWindow(
                     val state = drag ?: return false
                     drag = null
                     if (state.moved) onPlacementChanged(placement)
-                    else if (event.actionMasked == MotionEvent.ACTION_UP && view === caption) view.performClick()
+                    else if (event.actionMasked == MotionEvent.ACTION_UP && (view === caption || view === bilingual)) {
+                        view.performClick()
+                    }
                 }
             }
             return true
@@ -409,7 +434,7 @@ internal class RealtimeSubtitleFloatingWindow(
         val travelX get() = (screenWidth - params.width).coerceAtLeast(0)
         val travelY get() = (screenHeight - params.height).coerceAtLeast(0)
         val centerX get() = (params.x + params.width / 2f) / screenWidth
-        val centerY get() = (params.y + params.height / 2f) / screenHeight
+        val centerY get() = (params.y + root.anchorY(params.height)) / screenHeight
 
         fun edgeAt(event: MotionEvent): EdgeResize? {
             val inset = root.context.captionPixels(14)

@@ -15,6 +15,7 @@ import org.junit.Test
 class RealtimeCaptionTranslationTest {
     private val options = PageTranslationOptions(source = PageTranslationLanguage.JAPANESE)
     private val rows = mutableMapOf<Int, RealtimeCaption>()
+    private val published = mutableListOf<RealtimeCaption>()
     private val calls = mutableListOf<String>()
     private val issues = mutableListOf<PageTranslationIssue>()
 
@@ -24,6 +25,7 @@ class RealtimeCaptionTranslationTest {
         scope = this,
         translate = { text, _ -> calls += text; respond(text) },
         publish = { index, line ->
+            published += line
             if (line.original.isEmpty()) rows.remove(index) else rows[index] = line
         },
         report = { issues.add(it) },
@@ -45,6 +47,85 @@ class RealtimeCaptionTranslationTest {
         assertEquals("译文", line.display(true, false))
         assertEquals("こんにちは", line.display(false, true))
         assertEquals("你好", RealtimeCaption("你好", "你好").display(true, true))
+    }
+
+    @Test fun consecutiveRevisionsAndFinalKeepTheirTranslationUntilTheReplacementArrives() = runBlocking {
+        val gate = CompletableDeferred<String>()
+        val stream = pipeline { if (it == "明日") "明天" else gate.await() }
+        stream.accept("明日", false, options)
+        yield()
+        val start = published.lastIndex
+        stream.accept("明日は", false, options)
+        stream.accept("明日は晴れ", false, options)
+        stream.accept("明日は晴れ。", true, options)
+        assertEquals("明日は晴れ。\n明天", rows.getValue(0).display(true, true))
+        gate.complete("明天晴。")
+        yield()
+        assertEquals(listOf("明日", "明日は晴れ。"), calls)
+        assertEquals(listOf("明天", "明天", "明天", "明天", "明天晴。"), published.drop(start).map { it.translated })
+        assertEquals(RealtimeCaption("明日は晴れ。", "明天晴。"), rows[0])
+        stream.accept("次", false, options)
+        assertEquals(null, rows.getValue(1).translated)
+    }
+
+    @Test fun slowerTranslationUpdatesOnlyTheTranslationOfTheCurrentDraft() = runBlocking {
+        val first = CompletableDeferred<String>()
+        val second = CompletableDeferred<String>()
+        val stream = pipeline { if (it == "明日") first.await() else second.await() }
+        stream.accept("明日", false, options)
+        yield()
+        stream.accept("明日は晴れ", false, options)
+        first.complete("明天")
+        yield()
+        assertEquals("明日は晴れ\n明天", rows.getValue(0).display(true, true))
+        second.complete("明天晴")
+        yield()
+        assertEquals("明日は晴れ\n明天晴", rows.getValue(0).display(true, true))
+        stream.accept("明日は晴れ", true, options)
+        assertEquals(RealtimeCaption("明日は晴れ", "明天晴"), rows[0])
+    }
+
+    @Test fun rejectedUtteranceCannotLeakIntoTheReusedRow() = runBlocking {
+        val late = CompletableDeferred<String>()
+        val stream = pipeline { if (it == "旧") late.await() else "新译文" }
+        stream.accept("旧", false, options)
+        yield()
+        stream.accept("", true, options)
+        stream.accept("新", false, options)
+        late.complete("旧译文")
+        yield()
+        assertTrue(published.none { it.translated == "旧译文" })
+        assertEquals("新译文", rows.getValue(0).translated)
+        stream.accept("", true, options)
+        stream.accept("下一句", false, options)
+        assertEquals(null, rows.getValue(0).translated)
+    }
+
+    @Test fun echoedDraftKeepsTheLastTranslationButEchoedFinalNeverSavesIt() = runBlocking {
+        val stream = pipeline { if (it == "first") "第一句" else it }
+        stream.accept("first", false, options)
+        yield()
+        stream.accept("ABC", false, options)
+        yield()
+        assertEquals("第一句", rows.getValue(0).translated)
+        stream.accept("ABC", true, options)
+        assertEquals("ABC", rows.getValue(0).display(true, true))
+        assertEquals(listOf("first", "ABC"), calls)
+    }
+
+    @Test fun failedFinalAndLanguageChangeDiscardPartialTranslations() = runBlocking {
+        val stream = pipeline { if (it == "final") error("offline") else "草稿译文" }
+        stream.accept("one", false, options)
+        yield()
+        stream.reset()
+        assertEquals(RealtimeCaption("one"), rows[0])
+        stream.accept("two", false, options)
+        yield()
+        stream.accept("final", true, options)
+        assertEquals("草稿译文", rows.getValue(0).translated)
+        yield()
+        assertEquals(RealtimeCaption("final"), rows[0])
+        assertEquals(listOf(PageTranslationIssue.UNAVAILABLE), issues)
     }
 
     @Test fun latePreviewCannotOverwriteFinalOrLaterSpeech() = runBlocking {

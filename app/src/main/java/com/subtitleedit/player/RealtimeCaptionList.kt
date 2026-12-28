@@ -3,6 +3,7 @@ package com.subtitleedit.player
 import android.content.Context
 import android.graphics.Color
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -25,21 +26,31 @@ internal class RealtimeCaptionList(
             onFollowingChanged(value)
         }
 
-    private class Holder(val caption: PlayerOverlayCaptionView) : ViewHolder(caption)
+    private class Holder(caption: View) : ViewHolder(caption)
     private val rows = object : Adapter<Holder>() {
         override fun getItemCount() = lines.size
 
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder =
-            Holder(PlayerOverlayCaptionView(context, compact = true, followLatest = true).apply {
-                layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = context.captionPixels(5)
-                }
-                setOnClickListener { onTap() }
-            })
+        override fun getItemViewType(position: Int) = if (options.showBilingual) BILINGUAL else SINGLE
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
+            val caption = if (viewType == BILINGUAL) RealtimeBilingualCaptionView(context, compact = false)
+                else PlayerOverlayCaptionView(context, compact = true, followLatest = true)
+            caption.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                topMargin = context.captionPixels(if (viewType == BILINGUAL) 12 else 5)
+            }
+            caption.setOnClickListener { onTap() }
+            return Holder(caption)
+        }
 
         override fun onBindViewHolder(holder: Holder, position: Int) {
-            holder.caption.applyStyle(options.captionStyle())
-            holder.caption.setCaption(lines[position].display(options.translation.enabled, options.translation.bilingual), null)
+            val line = lines[position]
+            when (val caption = holder.itemView) {
+                is RealtimeBilingualCaptionView -> caption.bind(line, options)
+                is PlayerOverlayCaptionView -> {
+                    caption.applyStyle(options.captionStyle())
+                    caption.setCaption(line.display(options.translation.enabled, options.translation.bilingual), null)
+                }
+            }
         }
     }
 
@@ -69,6 +80,15 @@ internal class RealtimeCaptionList(
         return handled
     }
 
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        if (!options.showBilingual || !following || touching || scrollState != SCROLL_STATE_IDLE) return
+        // The last pair can be taller than the history viewport. Align its
+        // translation before drawing, without interrupting a reader's scroll.
+        val latest = manager.findViewByPosition(lines.lastIndex) ?: return
+        if (latest.bottom > height) scrollBy(0, latest.bottom - height)
+    }
+
     fun followLatest() {
         stopScroll()
         following = true
@@ -90,7 +110,14 @@ internal class RealtimeCaptionList(
         }
         if (following && !touching && scrollState == SCROLL_STATE_IDLE) followLatest()
     }
+
+    private companion object {
+        const val SINGLE = 0
+        const val BILINGUAL = 1
+    }
 }
+
+internal val RealtimeSubtitleOptions.showBilingual get() = translation.enabled && translation.bilingual
 
 internal fun RealtimeSubtitleOptions.captionStyle() = PlayerFloatingSubtitleStyle(
     fontSize = fontSize,

@@ -9,7 +9,9 @@ import com.subtitleedit.translation.PageTranslationLanguage
 import com.subtitleedit.translation.PageTranslationOptions
 import com.subtitleedit.util.AsrLanguageCatalog
 import com.subtitleedit.util.AsrLanguageOption
+import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.realtime.realtimeModels
 
 internal fun Context.realtimeLanguageName(language: PageTranslationLanguage): String = when (language) {
     PageTranslationLanguage.CHINESE -> getString(R.string.realtime_subtitle_target_simplified)
@@ -41,6 +43,7 @@ internal data class RealtimeSubtitleOptions(
     val language: AsrLanguageOption = AsrLanguageCatalog.automatic,
     val includeTimes: Boolean = false,
     val translation: RealtimeTranslationOptions = RealtimeTranslationOptions(),
+    val model: AsrModelChoice = AsrModelChoice.SENSEVOICE,
 ) {
     fun translationOptions(): PageTranslationOptions? {
         if (!translation.enabled) return null
@@ -109,22 +112,41 @@ internal class RealtimeSubtitlePreferences(
             .putBoolean("bilingual", value.bilingual)
             .apply()
 
-    var options: RealtimeSubtitleOptions
-        get() = RealtimeSubtitleOptions(
+    var model: AsrModelChoice
+        get() {
+            val type = prefs.getString("model_type", null)
+            return realtimeModels.firstOrNull { it.type == type } ?: AsrModelChoice.SENSEVOICE
+        }
+        set(value) {
+            require(value in realtimeModels)
+            prefs.edit().putString("model_type", value.type).apply()
+        }
+
+    // Preserve the original SenseVoice preference, including a Korean selection.
+    private fun languageKey(model: AsrModelChoice) =
+        if (model == AsrModelChoice.SENSEVOICE) "language" else "language_${model.type}"
+
+    fun optionsFor(model: AsrModelChoice): RealtimeSubtitleOptions {
+        val languageId = prefs.getString(languageKey(model), null)
+        return RealtimeSubtitleOptions(
+            model = model,
             fontSize = prefs.getInt("font_size", RealtimeSubtitleOptions.DEFAULT_FONT_SIZE)
                 .takeIf { it in RealtimeSubtitleOptions.fontSizes } ?: RealtimeSubtitleOptions.DEFAULT_FONT_SIZE,
             opacity = prefs.getInt("opacity", RealtimeSubtitleOptions.DEFAULT_OPACITY).coerceIn(0, 100),
-            language = AsrLanguageCatalog.senseVoiceOptions.firstOrNull {
-                it.id == prefs.getString("language", null)
-            } ?: AsrLanguageCatalog.automatic,
+            language = AsrLanguageCatalog.optionsFor(model.type).firstOrNull { it.id == languageId }
+                ?: AsrLanguageCatalog.automatic,
             includeTimes = prefs.getBoolean("include_times", false),
             translation = translation,
         )
+    }
+
+    var options: RealtimeSubtitleOptions
+        get() = optionsFor(model)
         set(value) {
             prefs.edit()
                 .putInt("font_size", value.fontSize)
                 .putInt("opacity", value.opacity)
-                .putString("language", value.language.id)
+                .putString(languageKey(value.model), value.language.id)
                 .putBoolean("include_times", value.includeTimes)
                 .apply()
             if (value.translation != translation) translation = value.translation

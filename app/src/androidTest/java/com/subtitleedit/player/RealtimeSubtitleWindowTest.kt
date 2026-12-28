@@ -26,6 +26,7 @@ import com.subtitleedit.translation.PageTranslationEngine
 import com.subtitleedit.translation.PageTranslationLanguage
 import com.subtitleedit.translation.PageTranslationOptions
 import com.subtitleedit.util.AsrLanguageCatalog
+import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.realtime.RealtimeCaption
 import com.subtitleedit.util.ModelDirectoryManager
 import com.subtitleedit.util.SettingsManager
@@ -132,6 +133,34 @@ class RealtimeSubtitleWindowTest {
         }
     }
 
+    @Test fun liveModelHasItsOwnLanguageAndOnlyOffersSupportedChoices() {
+        val file = "realtime-model-test-${System.nanoTime()}"
+        val prefs = context.getSharedPreferences(file, 0)
+        try {
+            val store = RealtimeSubtitlePreferences(prefs)
+            prefs.edit().putString("language", "ko").putString("model_type", "whisper").apply()
+            assertEquals(AsrModelChoice.SENSEVOICE, store.model)
+            assertEquals("ko", store.options.language.id)
+            store.model = AsrModelChoice.FUNASR
+            assertEquals("auto", store.options.language.id)
+            instrumentation.runOnMainSync {
+                val sheet = RealtimeSubtitleSettingsSheet(
+                    context, RealtimeSubtitleSettingsPage.LANGUAGE, store.options, {},
+                ) { store.options = it }
+                sheet.openLanguage(R.string.realtime_subtitle_language_source)
+                val rows = sheet.descendants.filterIsInstance<RadioButton>().toList()
+                assertEquals(AsrLanguageCatalog.funAsrOptions.map { it.label }, rows.map { it.text.toString() })
+                rows.single { it.text == "日语" }.performClick()
+                sheet.label(R.string.realtime_subtitle_ok).performClick()
+            }
+            store.model = AsrModelChoice.SENSEVOICE
+            assertEquals("ko", store.options.language.id)
+            assertEquals("ja", store.optionsFor(AsrModelChoice.FUNASR).language.id)
+        } finally {
+            context.deleteSharedPreferences(file)
+        }
+    }
+
     @Test fun engineFollowsQuickSettingsUntilOverriddenAndLanguageChangesAreDrafts() {
         val file = "realtime-translation-test-${System.nanoTime()}"
         val prefs = context.getSharedPreferences(file, 0)
@@ -190,6 +219,56 @@ class RealtimeSubtitleWindowTest {
             assertTrue(original.sameAs(earlier))
             assertFalse(original.sameAs(latest))
             listOf(original, earlier, latest).forEach { it.recycle() }
+        }
+    }
+
+    @Test fun bilingualStripsKeepBothLanguagesVisibleAndStableDuringRevisions() {
+        instrumentation.runOnMainSync {
+            val view = RealtimeBilingualCaptionView(context, compact = true)
+            val options = RealtimeSubtitleOptions(translation = RealtimeTranslationOptions(enabled = true))
+            val width = context.captionPixels(328)
+            fun draw(line: RealtimeCaption): Bitmap {
+                view.bind(line, options)
+                view.measure(
+                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                )
+                view.layout(0, 0, width, view.measuredHeight)
+                return view.drawToBitmap()
+            }
+            val pending = draw(RealtimeCaption("明日", pending = true))
+            val translated = draw(RealtimeCaption("明日", "明天", pending = true))
+            val revised = draw(RealtimeCaption("明日は晴れ", "明天", pending = true))
+            assertEquals(pending.height, translated.height)
+            assertEquals(translated.height, revised.height)
+            val second = view.getChildAt(1)
+            fun bottom(bitmap: Bitmap) = Bitmap.createBitmap(bitmap, 0, second.top, width, second.height)
+            assertTrue(bottom(translated).sameAs(bottom(revised)))
+            val translationOffset = second.top - view.anchorY
+            draw(RealtimeCaption("明日は\n晴れ", "明天", pending = true))
+            assertEquals(translationOffset, second.top - view.anchorY, 0f)
+            val long = RealtimeCaption(
+                "更早的原文\n原文第一行\n原文第二行",
+                "Previous translation\nFirst translated line\nSecond translated line",
+            )
+            val tail = draw(long)
+            assertTrue(tail.sameAs(draw(RealtimeCaption(
+                long.original.substringAfter('\n'), long.translated!!.substringAfter('\n'),
+            ))))
+            val rows = (0 until tail.height).map { tail.getPixel(width - context.captionPixels(8), it) != 0 }
+            assertEquals(4, rows.indices.count { rows[it] && (it == 0 || !rows[it - 1]) })
+            assertEquals(0, tail.getPixel(0, 0))
+            assertEquals(context.captionPixels(9), second.top - view.getChildAt(0).bottom)
+            draw(RealtimeCaption(
+                "然后再进入TWRP啊，备份分区表和启动镜像，重新分区的时候，MAC OS留",
+                "boot image. When repartitioning, leave the macOS partition",
+                pending = true,
+            ))
+            view.setBackgroundColor(android.graphics.Color.WHITE)
+            savePreview(view, "bilingual-strips")
+            view.background = null
+            val single = draw(RealtimeCaption("同一语言", "同一语言"))
+            assertTrue(single.height < translated.height)
         }
     }
 
@@ -345,6 +424,45 @@ class RealtimeSubtitleWindowTest {
                 assertTrue(visibleRows().last().endsWith("下一句"))
                 assertFalse(root().label(R.string.realtime_subtitle_latest).isShown)
                 savePreview(root(), "bilingual")
+                root().button(R.string.realtime_subtitle_collapse).performClick()
+            }
+            var pendingHeight = 0
+            fun compact() = root().descendants.filterIsInstance<RealtimeBilingualCaptionView>().single { it.isShown }
+            step {
+                assertTrue(compact().descendants.filterIsInstance<TextView>().any { it.text == "下一句" })
+                window.updateCaption(26, RealtimeCaption("Hello", pending = true), options)
+            }
+            step {
+                pendingHeight = root().height
+                window.updateCaption(26, RealtimeCaption("Hello", "你好", pending = true), options)
+            }
+            step {
+                assertEquals(pendingHeight, root().height)
+                window.updateCaption(26, RealtimeCaption("Hello there", "你好", pending = true), options)
+            }
+            step {
+                assertEquals(pendingHeight, root().height)
+                assertEquals(listOf("Hello there", "你好"), compact().descendants.filterIsInstance<TextView>()
+                    .map { it.text.toString() }.toList())
+                savePreview(root(), "bilingual-folded")
+                compact().performClick()
+            }
+            step {
+                assertTrue(history().isShown)
+                window.updateCaption(26, RealtimeCaption("first\nsecond\nthird", "第一行\n第二行\n第三行"), options)
+            }
+            step {
+                assertFalse(history().canScrollVertically(1))
+                assertTrue(history().canScrollVertically(-1))
+                window.refresh(options.copy(translation = options.translation.copy(bilingual = false)))
+            }
+            step {
+                assertTrue(visibleRows().last().endsWith("第三行"))
+                assertFalse(visibleRows().last().contains("third"))
+                window.refresh(options)
+            }
+            step {
+                assertTrue(history().descendants.filterIsInstance<RealtimeBilingualCaptionView>().any())
                 root().button(R.string.realtime_subtitle_stop).performClick()
                 assertTrue(stopped)
                 root().button(R.string.realtime_subtitle_preferences).performClick()
