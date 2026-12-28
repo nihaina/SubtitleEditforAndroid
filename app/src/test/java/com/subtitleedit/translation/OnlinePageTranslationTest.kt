@@ -71,6 +71,21 @@ class OnlinePageTranslationTest {
         }
     }
 
+    @Test fun bothEnginesDetectShortAutomaticCaptionsUsingTheProvider() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""[[["是"]]]"""))
+            server.enqueue(MockResponse().setBody("""{"trans_result":[{"dst":"是"}]}"""))
+            val endpoint = server.url("/live").toString()
+            val client = PageTranslationHttpClient(googleEndpoint = endpoint, baiduEndpoint = endpoint)
+            for (engine in PageTranslationEngine.entries) {
+                assertEquals("是", client.translate(engine, "Yes", null, CHINESE, PageTranslationCredentials("id", "key")))
+            }
+            assertEquals("auto", server.takeRequest().requestUrl?.queryParameter("sl"))
+            val form = ("http://localhost/?" + server.takeRequest().body.readUtf8()).toHttpUrl()
+            assertEquals("auto", form.queryParameter("from"))
+        }
+    }
+
     @Test fun baiduNeedsBothCredentialsBeforeAnyRequestOrCacheHit() = runBlocking {
         MockWebServer().use { server ->
             val keys = PageTranslationCredentials("app-id", " ")

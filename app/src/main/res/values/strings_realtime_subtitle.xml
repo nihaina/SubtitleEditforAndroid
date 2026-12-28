@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="realtime_subtitle_title">实时字幕</string>
-    <string name="realtime_subtitle_tool_description">使用 SenseVoice 识别系统声音或麦克风声音</string>
+    <string name="realtime_subtitle_tool_description">识别系统声音或麦克风声音，支持字幕翻译</string>
     <string name="realtime_subtitle_description">通过悬浮窗显示 SenseVoice 的实时识别结果。</string>
     <string name="realtime_subtitle_source_title">声音来源</string>
     <string name="realtime_subtitle_source_system">系统声音</string>
@@ -33,7 +33,15 @@
     <string name="realtime_subtitle_language_source">声源语言</string>
     <string name="realtime_subtitle_auto">自动</string>
     <string name="realtime_subtitle_ok">确定</string>
-    <string name="realtime_subtitle_no_translation">暂不提供字幕翻译</string>
+    <string name="realtime_subtitle_translate">字幕翻译</string>
+    <string name="realtime_subtitle_translation_off">不翻译</string>
+    <string name="realtime_subtitle_bilingual">同时显示双语</string>
+    <string name="realtime_subtitle_follow_engine">跟随设置（%1$s）</string>
+    <string name="realtime_subtitle_translation_notice">开启后，识别出的字幕将发送至所选翻译服务。音频留在本机，TXT 仅保存原文。</string>
+    <string name="realtime_subtitle_latest">回到最新 ↓</string>
+    <string name="realtime_subtitle_translation_issue">%1$s 已切换为原文。</string>
+    <string name="realtime_subtitle_target_simplified">简体中文</string>
+    <string name="realtime_subtitle_target_traditional">繁体中文</string>
     <string name="realtime_subtitle_listening_system">正在识别系统声音…</string>
     <string name="realtime_subtitle_listening_microphone">正在识别麦克风声音…</string>
     <string name="realtime_subtitle_paused">已暂停识别</string>

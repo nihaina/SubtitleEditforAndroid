@@ -27,11 +27,14 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,7 +51,16 @@ import com.subtitleedit.ui.settings.SettingsTileSection
 import com.subtitleedit.ui.settings.settingsPageBackground
 import com.subtitleedit.ui.settings.settingsPrimaryTextColor
 import com.subtitleedit.ui.settings.settingsSecondaryTextColor
+import com.subtitleedit.player.RealtimeSubtitlePreferences
 import com.subtitleedit.player.RealtimeSubtitleService
+import com.subtitleedit.player.RealtimeTranslationOptions
+import com.subtitleedit.player.realtimeLanguageName
+import com.subtitleedit.translation.OnlinePageTranslation
+import com.subtitleedit.translation.PageTranslationEngine
+import com.subtitleedit.translation.PageTranslationOptions
+import com.subtitleedit.ui.components.AppOption
+import com.subtitleedit.ui.components.AppOptionSelector
+import com.subtitleedit.ui.components.SettingsSwitchRow
 import com.subtitleedit.ui.components.AppToolScaffold
 import com.subtitleedit.ui.theme.AppSpacing
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
@@ -57,6 +69,11 @@ import com.subtitleedit.util.SettingsManager
 /** Entry point for SenseVoice live subtitles. */
 class RealtimeSubtitleActivity : AppComposeActivity() {
     private var source by mutableStateOf(RealtimeSubtitleService.SOURCE_SYSTEM)
+    private val preferences by lazy { RealtimeSubtitlePreferences(this) }
+    private var quick by mutableStateOf(PageTranslationOptions())
+    private var translation by mutableStateOf(RealtimeTranslationOptions())
+    private var baiduReady by mutableStateOf(false)
+    private var modelReady by mutableStateOf(false)
     private var message by mutableStateOf("")
     private var pendingStart = false
 
@@ -88,12 +105,22 @@ class RealtimeSubtitleActivity : AppComposeActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        source = savedInstanceState?.getString(RealtimeSubtitleService.EXTRA_SOURCE) ?: source
+        pendingStart = savedInstanceState?.getBoolean("pendingStart") == true
         setContent {
             SubtitleEditComposeTheme {
                 RealtimeSubtitleScreen(
                     source = source,
                     message = message,
-                    modelReady = hasSenseVoiceModel(),
+                    modelReady = modelReady,
+                    translation = translation,
+                    quick = quick,
+                    baiduReady = baiduReady,
+                    onTranslationChanged = {
+                        translation = it
+                        preferences.translation = it
+                    },
+                    onOpenTranslation = { startActivity(Intent(this, PageTranslationSettingsActivity::class.java)) },
                     onBack = { onBackPressedDispatcher.onBackPressed() },
                     onSourceChanged = { source = it; message = "" },
                     onOpenModels = { startActivity(Intent(this, ModelManagementActivity::class.java)) },
@@ -101,6 +128,20 @@ class RealtimeSubtitleActivity : AppComposeActivity() {
                 )
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(RealtimeSubtitleService.EXTRA_SOURCE, source)
+        outState.putBoolean("pendingStart", pendingStart)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        quick = SettingsManager.getInstance(this).getPageTranslationOptions()
+        translation = preferences.translation
+        baiduReady = OnlinePageTranslation.isBaiduConfigured(this)
+        modelReady = hasSenseVoiceModel()
     }
 
     private fun beginStart() {
@@ -128,9 +169,7 @@ class RealtimeSubtitleActivity : AppComposeActivity() {
             message = getString(R.string.realtime_subtitle_overlay_permission_required)
             return
         }
-        if (source == RealtimeSubtitleService.SOURCE_MICROPHONE &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
-        ) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
@@ -173,12 +212,18 @@ private fun RealtimeSubtitleScreen(
     source: String,
     message: String,
     modelReady: Boolean,
+    translation: RealtimeTranslationOptions,
+    quick: PageTranslationOptions,
+    baiduReady: Boolean,
+    onTranslationChanged: (RealtimeTranslationOptions) -> Unit,
+    onOpenTranslation: () -> Unit,
     onBack: () -> Unit,
     onSourceChanged: (String) -> Unit,
     onOpenModels: () -> Unit,
     onStart: () -> Unit,
 ) {
     val pageBackground = settingsPageBackground()
+    val missingCredentials = translation.enabled && translation.engine == PageTranslationEngine.BAIDU && !baiduReady
     AppToolScaffold(
         title = stringResource(R.string.realtime_subtitle_title),
         onBack = onBack,
@@ -189,7 +234,7 @@ private fun RealtimeSubtitleScreen(
             Box(Modifier.background(pageBackground)) {
                 Button(
                     onClick = onStart,
-                    enabled = modelReady,
+                    enabled = modelReady && !missingCredentials,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = AppSpacing.Page, vertical = AppSpacing.Inner)
@@ -236,6 +281,10 @@ private fun RealtimeSubtitleScreen(
             }
         }
 
+        RealtimeTranslationSection(
+            translation, quick, missingCredentials, onTranslationChanged, onOpenTranslation,
+        )
+
         if (!modelReady) {
             SettingsTileSection {
                 Row(
@@ -274,12 +323,70 @@ private fun RealtimeSubtitleScreen(
                 )
             }
         }
-        Text(
-            text = stringResource(R.string.realtime_subtitle_no_translation),
-            modifier = Modifier.padding(horizontal = 4.dp),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+    }
+}
+
+@Composable
+private fun RealtimeTranslationSection(
+    translation: RealtimeTranslationOptions,
+    quick: PageTranslationOptions,
+    missingCredentials: Boolean,
+    onChange: (RealtimeTranslationOptions) -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val context = LocalContext.current
+    val engines = PageTranslationEngine.entries.map {
+        AppOption<PageTranslationEngine?>(it, stringResource(it.label))
+    }
+    val choices = listOf(
+        AppOption<PageTranslationEngine?>(null, stringResource(
+            R.string.realtime_subtitle_follow_engine, stringResource(quick.engine.label),
+        )),
+    ) + engines
+    SettingsTileSection {
+        AppOptionSelector(
+            label = stringResource(R.string.page_translation_engine),
+            value = choices.first { it.id == translation.engine.takeUnless { translation.followDefault } },
+            options = choices,
+            onSelected = { onChange(translation.withEngine(it, quick)) },
         )
+        SettingsSwitchRow(
+            title = stringResource(R.string.realtime_subtitle_translate),
+            checked = translation.enabled,
+            onCheckedChange = { onChange(translation.copy(enabled = it)) },
+        )
+        if (translation.enabled) {
+            val targets = remember(context, translation.engine) {
+                translation.engine.languages.map { AppOption(it, context.realtimeLanguageName(it)) }.sortedBy { it.label }
+            }
+            AppOptionSelector(
+                label = stringResource(R.string.page_translation_target),
+                value = targets.first { it.id == translation.target },
+                options = targets,
+                onSelected = { onChange(translation.copy(target = it)) },
+            )
+            SettingsSwitchRow(
+                title = stringResource(R.string.realtime_subtitle_bilingual),
+                checked = translation.bilingual,
+                onCheckedChange = { onChange(translation.copy(bilingual = it)) },
+            )
+        }
+        if (missingCredentials) {
+            Text(
+                stringResource(R.string.page_translation_baidu_credentials_required),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Text(
+            stringResource(R.string.realtime_subtitle_translation_notice),
+            style = MaterialTheme.typography.bodySmall,
+            color = settingsSecondaryTextColor(),
+        )
+        TextButton(onClick = onOpenSettings, modifier = Modifier.align(Alignment.End)) {
+            Text(stringResource(R.string.page_translation))
+            Icon(painterResource(R.drawable.ic_arrow_right), contentDescription = null)
+        }
     }
 }
 

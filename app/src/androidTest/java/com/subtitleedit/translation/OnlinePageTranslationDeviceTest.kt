@@ -5,6 +5,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.subtitleedit.PageTranslationSettingsViewModel
 import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.realtime.RealtimeCaption
+import com.subtitleedit.util.realtime.RealtimeCaptionTranslation
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeout
 import java.util.Locale
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -43,6 +47,23 @@ class OnlinePageTranslationDeviceTest {
             settings.setPageTranslationBaiduCredentials(appId, secretKey)
             settings.setPageTranslationOptions(original)
         }
+    }
+
+    @Test fun googleTranslatesAnAutomaticCaptionWithoutRecordingAudio() = runBlocking {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("onlineTranslationSmoke") == "true")
+        val result = CompletableDeferred<RealtimeCaption>()
+        val stream = RealtimeCaptionTranslation(
+            scope = this,
+            translate = { text, options -> OnlinePageTranslation.translateCaption(app, text, options) },
+            publish = { _, line -> if (line.translated != null) result.complete(line) },
+            report = { result.completeExceptionally(AssertionError(it.name)) },
+        )
+        val sample = "The train will arrive at the station in ten minutes."
+        stream.accept(sample, true, PageTranslationOptions())
+        val caption = withTimeout(8_000) { result.await() }
+        assertEquals(sample, caption.original)
+        assertTrue(caption.display(true, true).startsWith("$sample\n"))
+        assertTrue(caption.display(true, false).any { it in '一'..'龥' })
     }
 
     @Test fun liveGooglePreviewTranslatesASampleName() = runBlocking {

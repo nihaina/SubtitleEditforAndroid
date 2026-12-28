@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.Dialog
 import android.content.Context
 import android.content.res.Configuration
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.graphics.Rect
@@ -24,7 +23,7 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.LinearLayout
 import com.subtitleedit.R
-import com.subtitleedit.util.AsrLanguageCatalog
+import com.subtitleedit.util.realtime.RealtimeCaption
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -43,25 +42,50 @@ internal class RealtimeSubtitleFloatingWindow(
     private var overlay: Overlay? = null
     private var dialog: Dialog? = null
     private var placement = initialPlacement
+    private val lines = mutableListOf<RealtimeCaption>()
+    private var showingHistory = false
     private var captionText = ""
     private var options = RealtimeSubtitleOptions()
     private var expanded = true
     private var finishing = false
 
+    fun updateCaption(position: Int, line: RealtimeCaption, options: RealtimeSubtitleOptions) {
+        if (lines.getOrNull(position) == line && this.options == options && showingHistory) return
+        val previousCount = lines.size
+        when {
+            line.original.isEmpty() -> if (position == lines.lastIndex) lines.removeAt(position) else return
+            position == lines.size -> lines.add(line)
+            else -> lines[position] = line
+        }
+        overlay?.root?.history?.update(position, previousCount)
+        refresh(options)
+    }
+
+    fun refresh(options: RealtimeSubtitleOptions) {
+        val latest = lines.lastOrNull()
+        val translation = options.translation
+        show(latest?.display(translation.enabled, translation.bilingual).orEmpty(), options, false, latest != null)
+    }
+
     fun render(text: String, options: RealtimeSubtitleOptions, listening: Boolean = false) {
+        show(text, options, listening, false)
+    }
+
+    private fun show(text: String, options: RealtimeSubtitleOptions, listening: Boolean, history: Boolean) {
         if (!canShow()) {
             hide()
             return
         }
         val current = overlay
-        val changed = this.options != options
+        val changed = this.options != options || showingHistory != history
+        showingHistory = history
         val textChanged = captionText != text
         this.options = options
         captionText = text
         if (current == null || current.root.parent == null) {
             attach()
         } else {
-            current.root.caption.setCaption(text, null)
+            if (!expanded || !showingHistory) current.root.caption.setCaption(text, null)
             if (changed) current.root.applyOptions()
             if (changed || (!expanded && textChanged)) updatePlacement(current)
         }
@@ -144,8 +168,8 @@ internal class RealtimeSubtitleFloatingWindow(
         val height = if (expanded) {
             root.context.captionPixels(placement.heightDp).coerceIn(current.minHeight, current.screenHeight)
         } else {
-            // Allow the strip to grow for a second line, including enlarged system fonts.
-            root.context.captionPixels((options.fontSize * root.resources.configuration.fontScale * 3).roundToInt() + 8)
+            val scale = if (options.translation.enabled && options.translation.bilingual) 6 else 3
+            root.context.captionPixels((options.fontSize * root.resources.configuration.fontScale * scale).roundToInt() + 8)
         }
         root.measure(
             MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
@@ -221,6 +245,9 @@ internal class RealtimeSubtitleFloatingWindow(
         val caption = PlayerOverlayCaptionView(context, compact = true, followLatest = true)
         private val panel = GradientDrawable()
         private val controls = RealtimeSubtitleControls(context)
+        val history = RealtimeCaptionList(context, lines, ::toggleExpanded) { following ->
+            controls.latest.visibility = if (following) GONE else VISIBLE
+        }
         private val dragSlop = ViewConfiguration.get(context).scaledTouchSlop
         private var drag: DragState? = null
         private var resize: EdgeResize? = null
@@ -230,6 +257,11 @@ internal class RealtimeSubtitleFloatingWindow(
             background = panel
             addView(controls.header, LayoutParams(MATCH_PARENT, context.captionPixels(40)))
             addView(caption)
+            addView(history, LayoutParams(MATCH_PARENT, 0, 1f).apply {
+                marginStart = context.captionPixels(10)
+                marginEnd = marginStart
+            })
+            controls.latest.setOnClickListener { history.followLatest() }
             addView(controls.divider, LayoutParams(MATCH_PARENT, 1).apply {
                 marginStart = context.captionPixels(16)
                 marginEnd = marginStart
@@ -249,9 +281,13 @@ internal class RealtimeSubtitleFloatingWindow(
             controls.header.visibility = visible
             controls.divider.visibility = visible
             controls.footer.visibility = visible
-            controls.language.text = if (options.language == AsrLanguageCatalog.automatic) {
-                context.getString(R.string.realtime_subtitle_auto)
-            } else options.language.label
+            controls.language.text = options.languageLabel(context)
+            controls.latest.visibility = if (showingHistory && !history.following) VISIBLE else GONE
+            val browsing = expanded && showingHistory
+            history.visibility = if (browsing) VISIBLE else GONE
+            history.applyOptions(options)
+            caption.visibility = if (browsing) GONE else VISIBLE
+            if (!browsing) caption.setCaption(captionText, null)
             panel.cornerRadius = context.captionPixels(if (expanded) 28 else 7).toFloat()
             panel.setColor(options.backgroundColor)
             controls.setContrast(options.opacity < 60)
@@ -259,15 +295,7 @@ internal class RealtimeSubtitleFloatingWindow(
                 marginStart = context.captionPixels(10)
                 marginEnd = marginStart
             } else LayoutParams(MATCH_PARENT, WRAP_CONTENT)
-            caption.applyStyle(
-                PlayerFloatingSubtitleStyle(
-                    fontSize = options.fontSize,
-                    leftMarginPercent = 0,
-                    backgroundColorArgb = Color.TRANSPARENT,
-                    outlineColorArgb = if (options.opacity < 40) 0x99000000.toInt() else Color.TRANSPARENT,
-                ),
-                force = true,
-            )
+            caption.applyStyle(options.captionStyle(), force = true)
             caption.contentDescription = context.getString(
                 if (expanded) R.string.realtime_subtitle_collapse else R.string.realtime_subtitle_expand,
             )

@@ -34,8 +34,17 @@ internal class RealtimeSubtitleControls(private val context: Context) {
         textSize = 13f
         setTextColor(Color.WHITE)
         isSingleLine = true
+        setAutoSizeTextTypeUniformWithConfiguration(10, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
         background = pill(0x20FFFFFF, 8)
         setPadding(0, 0, 0, 0)
+    }
+    val latest = TextView(context).apply {
+        setText(R.string.realtime_subtitle_latest)
+        gravity = Gravity.CENTER
+        textSize = 13f
+        setTextColor(Color.WHITE)
+        background = pill(0x66000000, 5)
+        visibility = View.GONE
     }
     val stop = icon(R.drawable.ic_stop, R.string.realtime_subtitle_stop, stop = true)
 
@@ -44,7 +53,10 @@ internal class RealtimeSubtitleControls(private val context: Context) {
         header.addView(font, LayoutParams(dp(36), dp(40), Gravity.START).apply { marginStart = dp(38) })
         handle.background = context.realtimeBackground(0x77FFFFFF, 2)
         header.addView(handle, LayoutParams(dp(36), dp(4), Gravity.CENTER))
-        header.addView(language, LayoutParams(dp(64), dp(40), Gravity.END).apply { marginEnd = dp(8) })
+        header.addView(language, LayoutParams(dp(80), dp(40), Gravity.END).apply { marginEnd = dp(8) })
+        footer.addView(latest, LayoutParams(dp(92), dp(44), Gravity.START or Gravity.CENTER_VERTICAL).apply {
+            marginStart = dp(12)
+        })
         footer.addView(stop, LayoutParams(dp(48), dp(48), Gravity.END or Gravity.CENTER_VERTICAL).apply {
             marginEnd = dp(12)
         })

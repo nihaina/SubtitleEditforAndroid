@@ -25,6 +25,7 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import com.subtitleedit.R
+import com.subtitleedit.translation.PageTranslationLanguage
 import com.subtitleedit.util.AsrLanguageCatalog
 
 internal enum class RealtimeSubtitleSettingsPage(val title: Int) {
@@ -117,26 +118,30 @@ internal class RealtimeSubtitleSettingsSheet(
         }, LayoutParams(MATCH_PARENT, dp(66)))
     }
 
+    private fun toggle(title: Int, checked: Boolean, onChange: (Boolean) -> Unit) = Switch(context).apply {
+        contentDescription = context.getString(title)
+        isChecked = checked
+        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        showText = false
+        switchMinWidth = dp(48)
+        trackDrawable = context.realtimeBackground(Color.WHITE, 12).apply { setSize(dp(48), dp(24)) }
+        trackTintList = ColorStateList(states, intArrayOf(BLUE, TRACK))
+        thumbDrawable = LayerDrawable(arrayOf(context.realtimeBackground(Color.WHITE, 10).apply {
+            setSize(dp(18), dp(18))
+        })).apply { setLayerInset(0, dp(3), dp(3), dp(3), dp(3)) }
+        thumbTintList = ColorStateList.valueOf(Color.WHITE)
+        splitTrack = false
+        setOnCheckedChangeListener { _, value -> onChange(value) }
+    }
+
     private fun addSaveOptions(body: LinearLayout, error: String?) {
         body.addView(label(R.string.realtime_subtitle_save_location, 14).apply {
             gravity = Gravity.CENTER
             setPadding(dp(4), dp(8), dp(4), 0)
             setTextColor(0xFF595D64.toInt())
         })
-        val times = Switch(context).apply {
-            contentDescription = context.getString(R.string.realtime_subtitle_save_times)
-            isChecked = draft.includeTimes
-            val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-            showText = false
-            switchMinWidth = dp(48)
-            trackDrawable = context.realtimeBackground(Color.WHITE, 12).apply { setSize(dp(48), dp(24)) }
-            trackTintList = ColorStateList(states, intArrayOf(BLUE, TRACK))
-            thumbDrawable = LayerDrawable(arrayOf(context.realtimeBackground(Color.WHITE, 10).apply {
-                setSize(dp(18), dp(18))
-            })).apply { setLayerInset(0, dp(3), dp(3), dp(3), dp(3)) }
-            thumbTintList = ColorStateList.valueOf(Color.WHITE)
-            splitTrack = false
-            setOnCheckedChangeListener { _, checked -> draft = draft.copy(includeTimes = checked) }
+        val times = toggle(R.string.realtime_subtitle_save_times, draft.includeTimes) {
+            draft = draft.copy(includeTimes = it)
         }
         body.addView(card().apply {
             orientation = HORIZONTAL
@@ -265,34 +270,115 @@ internal class RealtimeSubtitleSettingsSheet(
     }
 
     private fun addLanguages(body: LinearLayout) {
-        body.addView(card().apply {
-            addView(label(R.string.realtime_subtitle_language_source, 16).apply {
+        val originallyEnabled = draft.translation.enabled
+        val section = LinearLayout(context).apply { orientation = VERTICAL }
+        body.addView(section, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
+        fun row(title: Int, value: String, open: () -> Unit) = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(12), 0, dp(12))
+            addView(LinearLayout(context).apply {
+                orientation = VERTICAL
+                addView(label(title, 16))
+                addView(label(title, 14).apply {
+                    text = value
+                    setTextColor(BLUE)
+                    setPadding(0, dp(4), 0, 0)
+                })
+            }, LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(ImageView(context).apply {
+                setImageResource(R.drawable.ic_arrow_right)
+                imageTintList = ColorStateList.valueOf(0xFFB6B7BA.toInt())
+            }, LayoutParams(dp(20), dp(20)))
+            isFocusable = true
+            setOnClickListener { open() }
+        }
+
+        fun showSummary() {
+            section.removeAllViews()
+            val translation = draft.translation
+            val source = R.string.realtime_subtitle_language_source
+            val target = R.string.realtime_subtitle_translate
+            val off = context.getString(R.string.realtime_subtitle_translation_off)
+            val value = if (translation.enabled) context.realtimeLanguageName(translation.target) else off
+            section.addView(card().apply {
+                addView(row(source, draft.language.label) {
+                    choose(section, source, AsrLanguageCatalog.senseVoiceOptions, draft.language, { it.label }) {
+                        draft = draft.copy(language = it)
+                        showSummary()
+                    }
+                })
+                addView(divider(), LayoutParams(MATCH_PARENT, 1))
+                addView(row(target, value) {
+                    val targets = translation.engine.languages.sortedBy(context::realtimeLanguageName)
+                    choose<PageTranslationLanguage?>(
+                        section, target, listOf(null) + targets, translation.target.takeIf { translation.enabled },
+                        { it?.let(context::realtimeLanguageName) ?: off },
+                    ) {
+                        draft = draft.copy(translation = draft.translation.copy(
+                            enabled = it != null, target = it ?: translation.target,
+                        ))
+                        showSummary()
+                    }
+                })
+            }, cardParams())
+            if (translation.enabled) {
+                val title = R.string.realtime_subtitle_bilingual
+                val bilingual = toggle(title, translation.bilingual) {
+                    draft = draft.copy(translation = draft.translation.copy(bilingual = it))
+                }
+                section.addView(card().apply {
+                    orientation = HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(16), dp(14), dp(12), dp(14))
+                    addView(label(title, 16), LayoutParams(0, WRAP_CONTENT, 1f))
+                    addView(bilingual)
+                    setOnClickListener { bilingual.toggle() }
+                }, cardParams())
+                if (!originallyEnabled) {
+                    section.addView(label(R.string.realtime_subtitle_translation_notice, 13).apply {
+                        setPadding(dp(4), dp(10), dp(4), 0)
+                        setTextColor(0xFF595D64.toInt())
+                    })
+                }
+            }
+        }
+        showSummary()
+    }
+
+    private fun <T> choose(
+        section: LinearLayout,
+        title: Int,
+        choices: List<T>,
+        current: T,
+        name: (T) -> String,
+        select: (T) -> Unit,
+    ) {
+        section.removeAllViews()
+        section.addView(card().apply {
+            addView(label(title, 16).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 typeface = Typeface.DEFAULT_BOLD
             }, LayoutParams(MATCH_PARENT, dp(48)))
             addView(divider(), LayoutParams(MATCH_PARENT, 1))
             addView(RadioGroup(context).apply {
                 orientation = VERTICAL
-                for (language in AsrLanguageCatalog.senseVoiceOptions) {
+                choices.forEach { choice ->
                     addView(RadioButton(context).apply {
                         id = View.generateViewId()
-                        text = language.label
+                        text = name(choice)
                         textSize = 15f
                         setPaddingRelative(dp(10), 0, 0, 0)
                         buttonTintList = ColorStateList(
                             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
                             intArrayOf(BLUE, 0xFF94969B.toInt()),
                         )
-                        setOnCheckedChangeListener { _, checked ->
-                            setTextColor(if (checked) BLUE else INK)
-                            if (checked) draft = draft.copy(language = language)
-                        }
-                        setTextColor(INK)
-                        isChecked = language == draft.language
+                        isChecked = choice == current
+                        setTextColor(if (isChecked) BLUE else INK)
+                        setOnClickListener { select(choice) }
                     }, RadioGroup.LayoutParams(MATCH_PARENT, dp(46)))
                 }
-            }, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            setPadding(dp(16), 0, dp(16), dp(6))
+            })
         }, cardParams())
     }
 

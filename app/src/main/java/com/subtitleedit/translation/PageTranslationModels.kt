@@ -1,10 +1,16 @@
 package com.subtitleedit.translation
 
+import com.subtitleedit.R
 import java.util.Locale
 
 internal enum class PageTranslationEngine(val id: String) {
     GOOGLE("google"),
     BAIDU("baidu");
+
+    val label: Int get() = when (this) {
+        GOOGLE -> R.string.page_translation_engine_google_name
+        BAIDU -> R.string.page_translation_engine_baidu
+    }
 
     val languages: List<PageTranslationLanguage>
         get() = when (this) {
@@ -28,7 +34,7 @@ internal value class PageTranslationLanguage(val tag: String) {
         else -> tag
     }
 
-    fun baiduCode(): String = baiduCodes.getValue(tag)
+    fun baiduCode(): String = if (tag == "yue") tag else baiduCodes.getValue(tag)
 
     companion object {
         val CHINESE = PageTranslationLanguage("zh-Hans")

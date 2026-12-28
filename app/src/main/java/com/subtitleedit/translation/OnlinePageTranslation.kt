@@ -33,11 +33,23 @@ internal object OnlinePageTranslation {
 
     fun systemLocale(): Locale = Resources.getSystem().configuration.locales[0] ?: Locale.getDefault()
 
+    private fun credentials(context: Context, engine: PageTranslationEngine): PageTranslationCredentials {
+        if (engine != PageTranslationEngine.BAIDU) return PageTranslationCredentials()
+        val settings = SettingsManager.getInstance(context)
+        return PageTranslationCredentials(settings.getPageTranslationBaiduAppId(), settings.getPageTranslationBaiduSecretKey())
+    }
+
+    fun isBaiduConfigured(context: Context): Boolean = credentials(context, PageTranslationEngine.BAIDU).isBaiduConfigured
+
+    // Live speech can be a single word. Let the provider detect it when ASR is automatic.
+    // Never write captions to the document cache.
+    suspend fun translateCaption(context: Context, text: String, options: PageTranslationOptions): String {
+        val keys = credentials(context, options.engine)
+        return client.translate(options.engine, text, options.source, options.target, keys)
+    }
+
     fun openPreview(context: Context, options: PageTranslationOptions, locale: Locale): Session {
-        val credentials = if (options.engine == PageTranslationEngine.BAIDU) {
-            val settings = SettingsManager.getInstance(context)
-            PageTranslationCredentials(settings.getPageTranslationBaiduAppId(), settings.getPageTranslationBaiduSecretKey())
-        } else PageTranslationCredentials()
+        val credentials = credentials(context, options.engine)
         return Session(
             options = options,
             locale = locale,
@@ -128,7 +140,7 @@ internal class PageTranslationHttpClient(
     suspend fun translate(
         engine: PageTranslationEngine,
         text: String,
-        source: PageTranslationLanguage,
+        source: PageTranslationLanguage?,
         target: PageTranslationLanguage,
         credentials: PageTranslationCredentials,
     ): String = withContext(Dispatchers.IO) {
@@ -143,10 +155,10 @@ internal class PageTranslationHttpClient(
         }
     }
 
-    private suspend fun translateGoogle(text: String, source: PageTranslationLanguage, target: PageTranslationLanguage): String {
+    private suspend fun translateGoogle(text: String, source: PageTranslationLanguage?, target: PageTranslationLanguage): String {
         val url = googleEndpoint.toHttpUrl().newBuilder()
             .addQueryParameter("client", "dict-chrome-ex")
-            .addQueryParameter("sl", source.googleCode())
+            .addQueryParameter("sl", source?.googleCode() ?: "auto")
             .addQueryParameter("tl", target.googleCode())
             .addQueryParameter("dt", "t")
             .addQueryParameter("q", text)
@@ -167,7 +179,7 @@ internal class PageTranslationHttpClient(
 
     private suspend fun translateBaidu(
         text: String,
-        source: PageTranslationLanguage,
+        source: PageTranslationLanguage?,
         target: PageTranslationLanguage,
         credentials: PageTranslationCredentials,
     ): String {
@@ -176,7 +188,7 @@ internal class PageTranslationHttpClient(
         val sign = md5(credentials.baiduAppId + text + salt + credentials.baiduSecretKey)
         val body = FormBody.Builder()
             .add("q", text)
-            .add("from", source.baiduCode())
+            .add("from", source?.baiduCode() ?: "auto")
             .add("to", target.baiduCode())
             .add("appid", credentials.baiduAppId)
             .add("salt", salt)

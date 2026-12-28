@@ -24,7 +24,10 @@ import com.k2fsa.sherpa.onnx.SpeechSegment
 import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
 import com.subtitleedit.R
+import com.subtitleedit.translation.OnlinePageTranslation
+import com.subtitleedit.translation.PageTranslationEngine
 import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.realtime.RealtimeCaptionTranslation
 import com.subtitleedit.util.asr.ASR_SAMPLE_RATE
 import com.subtitleedit.util.asr.AsrModelFiles
 import com.subtitleedit.util.realtime.RealtimeSenseVoiceRecognizer
@@ -49,7 +52,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class RealtimeSubtitleService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val stopping = AtomicBoolean(false)
-    private val preferences by lazy { RealtimeSubtitlePreferences(getSharedPreferences("realtime_subtitle", MODE_PRIVATE)) }
+    private val preferences by lazy { RealtimeSubtitlePreferences(this) }
     @Volatile private lateinit var options: RealtimeSubtitleOptions
     private lateinit var overlay: RealtimeSubtitleFloatingWindow
     private var sessionJob: kotlinx.coroutines.Job? = null
@@ -59,6 +62,20 @@ class RealtimeSubtitleService : Service() {
         override fun onStop() = requestStop()
     }
     private var transcript = RealtimeTranscript()
+    private var hasCaption = false
+    private val captions = RealtimeCaptionTranslation(
+        scope = scope,
+        translate = { text, selection -> OnlinePageTranslation.translateCaption(this, text, selection) },
+        publish = { index, line ->
+            hasCaption = index > 0 || line.original.isNotEmpty()
+            overlay.updateCaption(index, line, options)
+            if (!hasCaption) renderStatus(getString(statusText(source)))
+        },
+        report = { issue ->
+            val message = getString(R.string.realtime_subtitle_translation_issue, getString(issue.message))
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        },
+    )
 
     override fun onCreate() {
         super.onCreate()
@@ -69,12 +86,18 @@ class RealtimeSubtitleService : Service() {
             onPlacementChanged = { preferences.placement = it },
             onStop = ::requestStop,
             onOptionsChanged = { updated ->
-                if (options.language != updated.language && sessionJob?.isActive == true) {
-                    currentText = getString(statusText(source))
+                if (updated.translation.enabled && updated.translation.engine == PageTranslationEngine.BAIDU &&
+                    !options.translation.enabled && !OnlinePageTranslation.isBaiduConfigured(this)
+                ) {
+                    Toast.makeText(this, R.string.page_translation_baidu_credentials_required, Toast.LENGTH_LONG).show()
+                    return@RealtimeSubtitleFloatingWindow
+                }
+                if (options.language != updated.language || options.translationOptions() != updated.translationOptions()) {
+                    captions.reset()
                 }
                 options = updated
                 preferences.options = updated
-                renderStatus(currentText)
+                if (hasCaption) overlay.refresh(options) else renderStatus(currentText)
             },
         )
     }
@@ -100,6 +123,7 @@ class RealtimeSubtitleService : Service() {
         sessionJob = scope.launch {
             runCatching { runSession(source, resultCode, projectionData) }
                 .onFailure { error ->
+                    captions.reset()
                     if (!stopping.get()) renderStatus(getString(R.string.realtime_subtitle_error, error.message.orEmpty()))
                 }
                 .also { sessionJob = null }
@@ -109,6 +133,7 @@ class RealtimeSubtitleService : Service() {
 
     private fun requestStop() {
         if (!stopping.compareAndSet(false, true)) return
+        captions.reset()
         overlay.beginFinishing()
         scope.launch {
             // Let capture flush VAD and close its channel. Cancelling the job here
@@ -251,8 +276,10 @@ class RealtimeSubtitleService : Service() {
             .joinToString("")
             .trim()
         if (finalStartSample != null) transcript.append(finalStartSample, samples.size, text)
-        if (text.isNotEmpty()) withContext(Dispatchers.Main.immediate) {
-            if (!stopping.get() && engine.language == options.language.label) renderStatus(text)
+        if (text.isNotEmpty() || finalStartSample != null) withContext(Dispatchers.Main.immediate) {
+            if (!stopping.get() && engine.language == options.language.label) {
+                captions.accept(text, finalStartSample != null, options.translationOptions())
+            }
         }
     }
 
@@ -423,6 +450,7 @@ class RealtimeSubtitleService : Service() {
     private var currentText = ""
 
     private fun renderStatus(text: String) {
+        hasCaption = false
         currentText = text
         overlay.render(text, options, listening = text == getString(statusText(source)))
     }

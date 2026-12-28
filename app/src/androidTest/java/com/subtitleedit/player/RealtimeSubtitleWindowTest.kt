@@ -22,7 +22,11 @@ import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
 import com.subtitleedit.R
 import com.subtitleedit.ToolsActivity
+import com.subtitleedit.translation.PageTranslationEngine
+import com.subtitleedit.translation.PageTranslationLanguage
+import com.subtitleedit.translation.PageTranslationOptions
 import com.subtitleedit.util.AsrLanguageCatalog
+import com.subtitleedit.util.realtime.RealtimeCaption
 import com.subtitleedit.util.ModelDirectoryManager
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.realtime.RealtimeTranscript
@@ -96,6 +100,7 @@ class RealtimeSubtitleWindowTest {
             assertEquals(initial.copy(opacity = 70), saved)
 
             val languages = sheet(RealtimeSubtitleSettingsPage.LANGUAGE)
+            languages.openLanguage(R.string.realtime_subtitle_language_source)
             val rows = languages.descendants.filterIsInstance<RadioButton>().toList()
             assertEquals(AsrLanguageCatalog.senseVoiceOptions.map { it.label }, rows.map { it.text.toString() })
             rows.single { it.text == "日语" }.performClick()
@@ -104,6 +109,7 @@ class RealtimeSubtitleWindowTest {
             assertEquals("ja", saved.language.id)
             assertEquals(70, saved.opacity)
             val reopen = sheet(RealtimeSubtitleSettingsPage.LANGUAGE)
+            reopen.openLanguage(R.string.realtime_subtitle_language_source)
             assertEquals("日语", reopen.descendants.filterIsInstance<RadioButton>().single { it.isChecked }.text)
         }
     }
@@ -121,6 +127,45 @@ class RealtimeSubtitleWindowTest {
             assertEquals(placement, RealtimeSubtitlePreferences(prefs).placement)
             prefs.edit().putString("language", "fr").putInt("font_size", -1).putInt("opacity", 500).apply()
             assertEquals(RealtimeSubtitleOptions(opacity = 100, includeTimes = true), store.options)
+        } finally {
+            context.deleteSharedPreferences(file)
+        }
+    }
+
+    @Test fun engineFollowsQuickSettingsUntilOverriddenAndLanguageChangesAreDrafts() {
+        val file = "realtime-translation-test-${System.nanoTime()}"
+        val prefs = context.getSharedPreferences(file, 0)
+        try {
+            var quick = PageTranslationOptions(target = PageTranslationLanguage.JAPANESE)
+            val store = RealtimeSubtitlePreferences(prefs) { quick }
+            assertFalse(store.translation.enabled)
+            quick = quick.copy(engine = PageTranslationEngine.BAIDU)
+            assertEquals(quick.engine, store.translation.engine)
+            assertEquals(quick.target, store.translation.target)
+            store.translation = store.translation.withEngine(PageTranslationEngine.GOOGLE, quick).copy(enabled = true)
+            assertEquals(PageTranslationEngine.GOOGLE, store.options.translation.engine)
+            assertEquals(null, store.options.translationOptions()?.source)
+            instrumentation.runOnMainSync {
+                fun sheet() = RealtimeSubtitleSettingsSheet(
+                    context, RealtimeSubtitleSettingsPage.LANGUAGE, store.options, {},
+                ) { store.options = it }
+                val cancelled = sheet()
+                cancelled.descendants.filterIsInstance<Switch>().single().performClick()
+                cancelled.label(R.string.cancel).performClick()
+                assertTrue(store.options.translation.bilingual)
+                val changed = sheet()
+                changed.openLanguage(R.string.realtime_subtitle_translate)
+                changed.label(R.string.realtime_subtitle_target_traditional).performClick()
+                changed.descendants.filterIsInstance<Switch>().single().performClick()
+                changed.label(R.string.realtime_subtitle_ok).performClick()
+                assertEquals(PageTranslationLanguage.TRADITIONAL_CHINESE, store.translation.target)
+                assertFalse(store.translation.bilingual)
+                val off = sheet()
+                off.openLanguage(R.string.realtime_subtitle_translate)
+                off.label(R.string.realtime_subtitle_translation_off).performClick()
+                off.label(R.string.realtime_subtitle_ok).performClick()
+                assertEquals(null, store.options.translationOptions())
+            }
         } finally {
             context.deleteSharedPreferences(file)
         }
@@ -243,7 +288,10 @@ class RealtimeSubtitleWindowTest {
             }
             step { root().button(R.string.realtime_subtitle_language_settings).performClick() }
             step {
+                sheet().openLanguage(R.string.realtime_subtitle_language_source)
                 sheet().descendants.filterIsInstance<RadioButton>().single { it.text == "日语" }.performClick()
+                sheet().openLanguage(R.string.realtime_subtitle_translate)
+                sheet().descendants.filterIsInstance<RadioButton>().single { it.text == "简体中文" }.performClick()
                 window.render("识别中更新的字幕", options)
             }
             step {
@@ -252,9 +300,51 @@ class RealtimeSubtitleWindowTest {
                 savePreview(page, "language")
                 page.label(R.string.realtime_subtitle_ok).performClick()
                 assertEquals("ja", options.language.id)
-                assertEquals("日语", (root().button(R.string.realtime_subtitle_language_settings) as TextView).text)
+                assertTrue(options.translation.enabled)
+                assertTrue(options.translation.bilingual)
+                assertEquals("日→简中", (root().button(R.string.realtime_subtitle_language_settings) as TextView).text)
+            }
+            fun history() = root().descendants.filterIsInstance<RealtimeCaptionList>().single()
+            fun visibleRows() = history().descendants.filterIsInstance<TextView>().map { it.text.toString() }.toList()
+            step {
+                repeat(24) { window.updateCaption(it, RealtimeCaption("Original $it", "译文 $it"), options) }
+                window.updateCaption(23, RealtimeCaption("Final 23", "结束 23"), options)
             }
             step {
+                val list = history()
+                assertEquals(24, list.adapter?.itemCount)
+                assertTrue(visibleRows().toString(), visibleRows().last().endsWith("结束 23"))
+                assertTrue(list.canScrollVertically(-1))
+                assertFalse(list.canScrollVertically(1))
+                swipe(list, list.width / 2, 2, 0, list.height * 2)
+                list.stopScroll()
+            }
+            var before = emptyList<String>()
+            step {
+                assertFalse(history().following)
+                assertTrue(root().label(R.string.realtime_subtitle_latest).isShown)
+                before = visibleRows()
+                assertFalse(before.last().endsWith("结束 23"))
+                window.updateCaption(24, RealtimeCaption("First draft"), options)
+                window.updateCaption(24, RealtimeCaption("First draft revised", "修订后"), options)
+            }
+            step {
+                assertEquals(before, visibleRows())
+                assertEquals(25, history().adapter?.itemCount)
+                history().let { swipe(it, it.width / 2, it.height - 2, 0, -it.height * 10) }
+            }
+            step {
+                assertTrue(history().following)
+                assertTrue(visibleRows().last().endsWith("修订后"))
+                history().let { swipe(it, it.width / 2, 2, 0, it.height * 2) }
+                root().label(R.string.realtime_subtitle_latest).performClick()
+                window.updateCaption(25, RealtimeCaption("New speech", "下一句"), options)
+            }
+            step {
+                assertTrue(history().following)
+                assertTrue(visibleRows().last().endsWith("下一句"))
+                assertFalse(root().label(R.string.realtime_subtitle_latest).isShown)
+                savePreview(root(), "bilingual")
                 root().button(R.string.realtime_subtitle_stop).performClick()
                 assertTrue(stopped)
                 root().button(R.string.realtime_subtitle_preferences).performClick()
@@ -304,8 +394,14 @@ class RealtimeSubtitleWindowTest {
             try { view.dispatchTouchEvent(event) } finally { event.recycle() }
         }
         touch(MotionEvent.ACTION_DOWN, x, y)
+        if (view is RealtimeCaptionList) touch(MotionEvent.ACTION_MOVE, x + dx / 4, y + dy / 4)
         touch(MotionEvent.ACTION_MOVE, x + dx, y + dy)
         touch(MotionEvent.ACTION_UP, x + dx, y + dy)
+    }
+
+    private fun ViewGroup.openLanguage(res: Int) {
+        val row = label(res).parent.parent as View
+        assertTrue(row.performClick())
     }
 
     private fun ViewGroup.button(res: Int) = descendants.first { it.contentDescription == context.getString(res) }
