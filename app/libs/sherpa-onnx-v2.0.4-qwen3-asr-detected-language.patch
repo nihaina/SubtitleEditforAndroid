@@ -1,8 +1,8 @@
 diff --git a/sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.cc b/sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.cc
-index bd11716..85d7af5 100644
+index a8f6f3b..96dd8ba 100644
 --- a/sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.cc
 +++ b/sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.cc
-@@ -1115,8 +1115,17 @@ OfflineRecognitionResult OfflineRecognizerQwen3ASRImpl::GenerateText(
+@@ -1150,8 +1150,17 @@ OfflineRecognitionResult OfflineRecognizerQwen3ASRImpl::GenerateText(
        std::vector<int64_t> prefix_ids(generated_ids.begin(),
                                        std::next(asr_text_it));
        std::string prefix_text = tokenizer_->Decode(prefix_ids);

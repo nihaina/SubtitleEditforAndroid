@@ -9,7 +9,7 @@
 | FFmpegKit Next `8.1.0-mpv5` | `app/libs/ffmpeg-kit-next-maven/` 中的 AAR 和 POM，包含 FFmpeg n8.1.2、编解码器与字幕渲染 | [构建、打包和测试](../../native/ffmpeg/README.md) |
 | mpv `0.41.0-ffmpeg8.1.2-9` | `app/libs/mpv-runtime-maven/` 中的 AAR 和 POM，播放与媒体探测复用上述 FFmpeg 库 | [构建、USB 输出与验证](../../native/mpv/README.md) |
 | ONNX Runtime `1.28.2` | `app/libs/onnxruntime-java-1.28.2.jar`、`libonnxruntime4j_jni.so` 和 `libonnxruntime.so`，供人声分离、对齐与识别使用 | [上游 Android 包](https://github.com/csukuangfj/onnxruntime-libs/releases/download/v1.28.2/onnxruntime-android-1.28.2.zip) |
-| sherpa-onnx `v2.0.3` | `libsherpa-onnx-jni.so` 和 [Kotlin API](../src/main/java/com/k2fsa/sherpa/onnx/) | [源码与补丁](#sherpa-onnx) |
+| sherpa-onnx `v2.0.4` | `libsherpa-onnx-jni.so` 和 [Kotlin API](../src/main/java/com/k2fsa/sherpa/onnx/) | [源码与补丁](#sherpa-onnx) |
 | Qwen 分词器 | `libqwen_tokenizer.so` 用于文本编码和时间戳定位 | [Rust 源码与构建](../../native/qwen-tokenizer/README.md) |
 | Fun-ASR-Nano QNN 适配器 | arm64 QNN 版的 libsubtitleedit_funasr_qnn.so | [源码及构建方法](../../native/funasr/README.md) |
 | Qualcomm QNN `2.40.0.251030` | [QNN 专用目录](../src/qnn/jniLibs/arm64-v8a/) 中的 `libQnnSystem.so`、HTP、Prepare 和六组 Stub/Skel | [sherpa-onnx 的 asr-models-qnn 发行包](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models-qnn) |
@@ -48,18 +48,21 @@ git archive --format=zip -o ../ffmpeg-mpv4.zip cce791f7 -- app/libs/ffmpeg-kit-n
 
 ## sherpa-onnx
 
-使用 [sherpa-onnx v2.0.3](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.3)，源码提交 `38016c6e0622e90bf417c35e8b47e0eb805af417`。在上游源码根目录按以下顺序应用补丁。
+使用 [sherpa-onnx v2.0.4](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.4)，源码提交 `4d40f91e0ddedf4bc7937aee5a2ca5862785a745`。在上游源码根目录按以下顺序应用补丁。
 
 ```bash
 patches=/path/to/SubtitleEditforAndroid/app/libs
-git apply "$patches/sherpa-onnx-v2.0.3-sensevoice-ctc-durations.patch"
-git apply "$patches/sherpa-onnx-v2.0.3-qwen3-asr-detected-language.patch"
-git apply "$patches/sherpa-onnx-v2.0.3-qwen3-asr-hotword-cache.patch"
-git apply "$patches/sherpa-onnx-v2.0.3-haas-tdt.patch"
-git apply "$patches/sherpa-onnx-v2.0.3-vad-pcm16.patch"
+git apply "$patches/sherpa-onnx-v2.0.4-sensevoice-ctc-durations.patch"
+git apply "$patches/sherpa-onnx-v2.0.4-qwen3-asr-detected-language.patch"
+git apply "$patches/sherpa-onnx-v2.0.4-qwen3-asr-hotword-cache.patch"
+git apply "$patches/sherpa-onnx-v2.0.4-vad-pcm16.patch"
 ```
 
-构建使用 Android API 26、NDK `28.2.13676358`、静态 libc++ 和共享 ONNX Runtime 1.28.2，启用 JNI、TTS 和说话人分离。仅 arm64-v8a 启用 `SHERPA_ONNX_ENABLE_QNN=ON`，使用 QAIRT 2.40.0.251030 的头文件。Haas TDT 兼容补丁对应上游 #4310。每个 ABI 只复制去除调试符号后的 `libsherpa-onnx-jni.so`。
+构建使用 Android API 26、NDK `28.2.13676358`、静态 libc++ 和共享 ONNX Runtime 1.28.2，启用 JNI、TTS 和说话人分离。新版 kaldifst 用到了 `LINK_LIBRARY:WHOLE_ARCHIVE`，需要 CMake 3.24 或更高版本。仅 arm64-v8a 启用 `SHERPA_ONNX_ENABLE_QNN=ON`，使用 QAIRT 2.40.0.251030 的头文件。Haas TDT 兼容修复已由上游 [#4310](https://github.com/k2-fsa/sherpa-onnx/pull/4310) 合入。每个 ABI 只复制去除调试符号后的 `libsherpa-onnx-jni.so`。
+
+同步上游 Kotlin API 时需保留本地 `Vad.kt` 的 PCM16 接口和 `Qwen3HotwordTokenizer.kt`。v2.0.4 的 JNI 会读取 `OfflineModelConfig.w2vBertCtc` 以及离线、在线配置中的 `kaldi`，需同时更新 `OfflineRecognizer.kt`、`OnlineRecognizer.kt` 和 `KaldiModelConfig.kt`。
+
+核对版本时，`VersionInfo.version` 返回 `2.0.4`，`VersionInfo.gitSha1` 返回[上游 version.cc](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.4/sherpa-onnx/csrc/version.cc) 写入的父提交 `a6201488`。构建源码以发布标签指向的 `4d40f91e` 为准。
 
 补丁统计 CTC greedy search 中连续相同非 blank token 的帧数，并由通用 CTC 结果转换器输出秒单位的
 `durations`；SenseVoice、QNN/Ascend CTC 路径也复用这套转换。它不是基于指定文本的强制对齐，
@@ -73,7 +76,7 @@ Qwen3-ASR 和 Fun-ASR-Nano 共用词表界面和 JSON 格式 `{"hotwords":["USB 
 Qwen3-ASR 使用 sherpa-onnx 的 `hotwords` 流选项。原生层将英文逗号分隔的词条用空格连接，放入 system 消息。
 `Qwen3HotwordTokenizer.measureNative` 使用同一分词器计算相对空提示的增量，返回可用的连续完整词条数和实际 Token 数。
 识别时按解码器 KV 长度保留音频和文本生成空间，热词最多占用 128 Token。超长旧词表只取能放下的前缀，保留原设置。
-每个识别器缓存空提示和最近一次非空热词的提示头。各段仍独立处理语言、音频和 KV 状态。
+每个识别器缓存空提示和最近一次非空热词的提示头。热词预算和推理使用相同的系统提示构造逻辑，包括上游对 Rumble-2-Flash 默认控制标记的处理。各段仍独立处理语言、音频和 KV 状态。
 
 ### Qwen3-ForcedAligner 实验接口
 

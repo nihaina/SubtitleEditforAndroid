@@ -30,10 +30,10 @@ index 59d16f5..1dba665 100644
        prev_id = y;
      }  // for (int32_t t = 0; ...)
 diff --git a/sherpa-onnx/csrc/offline-recognizer-ctc-impl.h b/sherpa-onnx/csrc/offline-recognizer-ctc-impl.h
-index c932766..2fb1a2c 100644
+index 9a7cb04..247849c 100644
 --- a/sherpa-onnx/csrc/offline-recognizer-ctc-impl.h
 +++ b/sherpa-onnx/csrc/offline-recognizer-ctc-impl.h
-@@ -30,6 +30,7 @@ inline OfflineRecognitionResult Convert(const OfflineCtcDecoderResult &src,
+@@ -31,6 +31,7 @@ inline OfflineRecognitionResult Convert(const OfflineCtcDecoderResult &src,
    OfflineRecognitionResult r;
    r.tokens.reserve(src.tokens.size());
    r.timestamps.reserve(src.timestamps.size());
@@ -41,7 +41,7 @@ index c932766..2fb1a2c 100644
  
    std::string text;
    float frame_shift_s = frame_shift_ms / 1000. * subsampling_factor;
-@@ -58,7 +59,12 @@ inline OfflineRecognitionResult Convert(const OfflineCtcDecoderResult &src,
+@@ -59,7 +60,12 @@ inline OfflineRecognitionResult Convert(const OfflineCtcDecoderResult &src,
      }
  
      r.tokens.push_back(std::move(sym));
@@ -109,7 +109,7 @@ index 264246c..4c2a0cd 100644
      prev_id = y;
    }  // for (int32_t t = 0; ...)
 diff --git a/sherpa-onnx/kotlin-api/OfflineRecognizer.kt b/sherpa-onnx/kotlin-api/OfflineRecognizer.kt
-index 1205404..e7aa823 100644
+index 6ecc289..9625098 100644
 --- a/sherpa-onnx/kotlin-api/OfflineRecognizer.kt
 +++ b/sherpa-onnx/kotlin-api/OfflineRecognizer.kt
 @@ -10,7 +10,7 @@ data class OfflineRecognizerResult(
