@@ -40,6 +40,8 @@ public class ChatHistoryMessageEntity {
     public int outputTokens;
     @ColumnInfo(defaultValue = "0")
     public long generationMs;
+    @ColumnInfo(defaultValue = "-1")
+    public long firstTokenMs;
 
     @Ignore
     public ChatHistoryMessageEntity(
@@ -52,7 +54,7 @@ public class ChatHistoryMessageEntity {
             @NonNull String toolCallId,
             @NonNull String toolName
     ) {
-        this(sessionId, position, role, content, reasoningContent, toolCallsJson, toolCallId, toolName, 0, 0L);
+        this(sessionId, position, role, content, reasoningContent, toolCallsJson, toolCallId, toolName, 0, 0L, -1L);
     }
 
     public ChatHistoryMessageEntity(
@@ -65,7 +67,8 @@ public class ChatHistoryMessageEntity {
             @NonNull String toolCallId,
             @NonNull String toolName,
             int outputTokens,
-            long generationMs
+            long generationMs,
+            long firstTokenMs
     ) {
         this.sessionId = sessionId;
         this.position = position;
@@ -77,5 +80,6 @@ public class ChatHistoryMessageEntity {
         this.toolName = toolName;
         this.outputTokens = outputTokens;
         this.generationMs = generationMs;
+        this.firstTokenMs = firstTokenMs;
     }
 }

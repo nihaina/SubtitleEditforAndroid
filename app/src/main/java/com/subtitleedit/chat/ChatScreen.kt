@@ -40,9 +40,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
@@ -87,9 +91,7 @@ internal fun ChatScreen(
 ) {
     val compactActions = LocalConfiguration.current.screenWidthDp < 360
     var overflowExpanded by remember { mutableStateOf(false) }
-    LaunchedEffect(scrollRevision, messages.size) {
-        if (messages.isNotEmpty()) listState.scrollToItem(messages.lastIndex)
-    }
+    FollowChatOutput(listState, scrollRevision, messages.size, isSending)
 
     AppToolScaffold(
         title = stringResource(R.string.chat_title),
@@ -222,7 +224,7 @@ internal fun ChatScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp),
             verticalArrangement = Arrangement.Bottom
         ) {
             itemsIndexed(
@@ -231,6 +233,8 @@ internal fun ChatScreen(
             ) { _, message ->
                 ChatMessageRow(message)
             }
+            // The bottom inset is a separate anchor even when a single reply spans many screens.
+            item(key = "chat-end") { Spacer(Modifier.height(12.dp)) }
         }
     }
 
@@ -267,6 +271,34 @@ internal fun ChatScreen(
                 TextButton(onClick = onClearHistory) { Text(stringResource(R.string.chat_clear_history)) }
             }
         )
+    }
+}
+
+@Composable
+private fun FollowChatOutput(listState: LazyListState, revision: Int, endIndex: Int, isSending: Boolean) {
+    val currentEnd by rememberUpdatedState(endIndex)
+    val sending by rememberUpdatedState(isSending)
+    var following by rememberSaveable { mutableStateOf(true) }
+    var handledRevision by rememberSaveable { mutableIntStateOf(-1) }
+
+    LaunchedEffect(listState, revision) {
+        if (handledRevision != revision) {
+            handledRevision = revision
+            following = true
+            if (currentEnd > 0) listState.requestScrollToItem(currentEnd)
+        }
+        var wasScrolling = false
+        var wasSending = sending
+        snapshotFlow { Triple(listState.isScrollInProgress, listState.canScrollForward, sending) }
+            .collect { (scrolling, moreBelow, streaming) ->
+                when {
+                    !moreBelow -> following = true
+                    scrolling || wasScrolling -> following = false
+                    following && (streaming || wasSending) -> listState.requestScrollToItem(currentEnd)
+                }
+                wasScrolling = scrolling
+                wasSending = streaming
+            }
     }
 }
 
@@ -372,7 +404,11 @@ private fun AssistantMessage(message: ChatUiMessage.Assistant) {
                 SelectionContainer {
                     Text(
                         text = message.text.ifBlank {
-                            if (message.streaming) stringResource(R.string.chat_generating) else ""
+                            when {
+                                !message.streaming -> ""
+                                message.compacting -> stringResource(R.string.chat_compacting_context)
+                                else -> stringResource(R.string.chat_generating)
+                            }
                         },
                         modifier = Modifier.padding(12.dp),
                         color = MaterialTheme.colorScheme.onSurface,
@@ -391,13 +427,20 @@ private fun AssistantMessage(message: ChatUiMessage.Assistant) {
                 clipboardManager = clipboardManager
             )
             if (!message.streaming && message.outputTokens > 0 && message.generationMs > 0L) {
-                val tokensPerSecond = message.outputTokens * 1000f / message.generationMs
+                val speed = decodeTokensPerSecond(message.outputTokens, message.generationMs, message.firstTokenMs)
                 Text(
-                    text = stringResource(
-                        R.string.chat_generation_stats,
-                        message.outputTokens,
-                        tokensPerSecond
-                    ),
+                    text = when {
+                        message.firstTokenMs < 0L -> stringResource(
+                            R.string.chat_generation_stats, message.outputTokens,
+                            message.outputTokens * 1000f / message.generationMs
+                        )
+                        speed == null -> stringResource(
+                            R.string.chat_first_token_stats, message.outputTokens, message.firstTokenMs
+                        )
+                        else -> stringResource(
+                            R.string.chat_decode_stats, message.outputTokens, message.firstTokenMs, speed
+                        )
+                    },
                     modifier = Modifier.align(Alignment.CenterVertically),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelSmall
@@ -457,6 +500,12 @@ private fun CompactCopyButton(
     }
 }
 
+/** Gallery measures the intervals after the first output, including thinking tokens. */
+internal fun decodeTokensPerSecond(outputTokens: Int, generationMs: Long, firstTokenMs: Long): Double? {
+    if (outputTokens <= 1 || firstTokenMs < 0L || generationMs <= firstTokenMs) return null
+    return (outputTokens - 1) * 1000.0 / (generationMs - firstTokenMs)
+}
+
 internal sealed class ChatUiMessage {
     data class User(val text: String, val messageId: String = "") : ChatUiMessage()
 
@@ -466,14 +515,17 @@ internal sealed class ChatUiMessage {
         streaming: Boolean = true,
         outputTokens: Int = 0,
         generationMs: Long = 0L,
+        firstTokenMs: Long = -1L,
         reasoningExpanded: Boolean = false,
         val messageId: String = ""
     ) : ChatUiMessage() {
         var text by mutableStateOf(text)
         var reasoning by mutableStateOf(reasoning)
         var streaming by mutableStateOf(streaming)
+        var compacting by mutableStateOf(false)
         var outputTokens by mutableStateOf(outputTokens)
         var generationMs by mutableStateOf(generationMs)
+        var firstTokenMs by mutableStateOf(firstTokenMs)
         var reasoningExpanded by mutableStateOf(reasoningExpanded)
     }
 

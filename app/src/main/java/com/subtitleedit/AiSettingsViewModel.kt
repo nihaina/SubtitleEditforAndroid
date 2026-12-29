@@ -48,11 +48,18 @@ internal class AiSettingsViewModel(
     private var localLoadJob: Job? = null
     private var lastLocalModel = localModelConfig()
 
-    private data class LocalModelConfig(val path: String, val contextSize: Int, val preferGpu: Boolean)
-
-    private fun localModelConfig() = LocalModelConfig(
-        settingsManager.getLlmModelPath(), settingsManager.getLlmContextSize(), settingsManager.isLlmGpuPreferred()
+    private data class LocalModelConfig(
+        val path: String, val contextSize: Int, val preferGpu: Boolean, val enableMtp: Boolean,
     )
+
+    private fun localModelConfig(): LocalModelConfig {
+        val gpu = settingsManager.isLlmGpuPreferred()
+        return LocalModelConfig(
+            settingsManager.getLlmModelPath(), settingsManager.getLlmContextSize(),
+            preferGpu = gpu, enableMtp = gpu && settingsManager.isLlmMtpEnabled(),
+        )
+    }
+
     private val modelFetchJobs = mutableMapOf<AiModelTarget, Job>()
 
     /** Applies [transform] and persists the fields it changed. */
@@ -86,7 +93,7 @@ internal class AiSettingsViewModel(
         if (currentState.localModelLoading) return
         val operation = ++localModelOperation
         viewModelScope.launch(Dispatchers.IO) {
-            val backend = LocalLlmEngine.loadedBackend(app, config.path, config.contextSize, config.preferGpu)
+            val backend = LocalLlmEngine.loadedBackend(app, config.path, config.contextSize, config.preferGpu, config.enableMtp)
             val loaded = backend.isNotEmpty()
             val memory = if (loaded) LocalLlmEngine.memoryBytes(app) else 0L
             if (operation != localModelOperation) return@launch
@@ -104,14 +111,13 @@ internal class AiSettingsViewModel(
     }
 
     fun loadLocalModel() {
-        val modelPath = settingsManager.getLlmModelPath()
-        if (modelPath.isBlank()) {
+        val config = localModelConfig()
+        if (config.path.isBlank()) {
             toast(R.string.ai_local_model_required)
             return
         }
         if (currentState.localModelLoading) return
-        val contextSize = settingsManager.getLlmContextSize()
-        val preferGpu = settingsManager.isLlmGpuPreferred()
+        lastLocalModel = config
         val operation = ++localModelOperation
         setState {
             copy(
@@ -124,7 +130,7 @@ internal class AiSettingsViewModel(
         }
         localLoadJob = viewModelScope.launch(Dispatchers.IO) {
             val result = try {
-                LocalLlmEngine.load(app, modelPath, contextSize, preferGpu) { progress ->
+                LocalLlmEngine.load(app, config.path, config.contextSize, config.preferGpu, config.enableMtp) { progress ->
                     if (operation != localModelOperation) return@load
                     setState {
                         copy(
@@ -549,9 +555,12 @@ internal class AiSettingsViewModel(
                             ""
                         },
                         localPreferGpu = settingsManager.isLlmGpuPreferred(),
+                        localMtpEnabled = settingsManager.isLlmMtpEnabled(),
+                        localAutoCompact = settingsManager.isLlmAutoCompactEnabled(),
                         localContextSize = settingsManager.getLlmContextSize(),
                         localThinkingBudget = settingsManager.getLlmThinkingBudget(),
                         localTemperature = settingsManager.getLlmTemperature(),
+                        localTopK = settingsManager.getLlmTopK(),
                         localTopP = settingsManager.getLlmTopP(),
                         localRepetitionPenalty = settingsManager.getLlmRepetitionPenalty()
                     )

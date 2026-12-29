@@ -14,7 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase;
                 ChatHistoryMessageEntity.class,
                 ChatHistoryMessageFtsEntity.class
         },
-        version = 2,
+        version = 3,
         exportSchema = false
 )
 public abstract class ChatHistoryDatabase extends RoomDatabase {
@@ -33,7 +33,7 @@ public abstract class ChatHistoryDatabase extends RoomDatabase {
                         ChatHistoryDatabase.class,
                         "chat_history.db"
                 )
-                        .addMigrations(MIGRATION_1_2)
+                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                         .build();
                 instance = local;
             }
@@ -46,6 +46,13 @@ public abstract class ChatHistoryDatabase extends RoomDatabase {
         public void migrate(SupportSQLiteDatabase database) {
             database.execSQL("ALTER TABLE chat_messages ADD COLUMN outputTokens INTEGER NOT NULL DEFAULT 0");
             database.execSQL("ALTER TABLE chat_messages ADD COLUMN generationMs INTEGER NOT NULL DEFAULT 0");
+        }
+    };
+
+    private static final Migration MIGRATION_2_3 = new Migration(2, 3) {
+        @Override
+        public void migrate(SupportSQLiteDatabase database) {
+            database.execSQL("ALTER TABLE chat_messages ADD COLUMN firstTokenMs INTEGER NOT NULL DEFAULT -1");
         }
     };
 }

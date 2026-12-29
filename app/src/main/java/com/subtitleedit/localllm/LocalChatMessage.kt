@@ -26,17 +26,29 @@ internal fun localHistory(
     messages: List<LocalChatMessage>,
     contextSize: Int,
     prompt: String,
+    measuredTokens: Int = 0,
 ): List<LocalChatMessage> {
-    fun cost(text: String): Int {
-        val ascii = text.count { it.code < 128 }
-        return 8 + text.length - ascii + (ascii + 2) / 3
-    }
+    val budget = localHistoryBudget(contextSize, prompt)
+    // Do not clip an already measured conversation just because the text estimate is higher.
+    return if (measuredTokens in 1..budget) messages else fitLocalHistory(messages, budget)
+}
+
+internal fun localHistoryBudget(contextSize: Int, prompt: String): Int =
+    contextSize - contextSize / 4 - estimateLocalTokens(prompt)
+
+internal fun estimateLocalTokens(text: String): Int {
+    val ascii = text.count { it.code < 128 }
+    return 8 + text.length - ascii + (ascii + 2) / 3
+}
+
+/** Never split an exchange or discard the system instruction to make a request fit. */
+internal fun fitLocalHistory(messages: List<LocalChatMessage>, budget: Int): List<LocalChatMessage> {
     val system = messages.filter { it.role == "system" }
-    var remaining = contextSize - cost(prompt) - system.sumOf { cost(it.content) } - contextSize / 4
+    var remaining = budget - system.sumOf { estimateLocalTokens(it.content) }
     val dialog = messages.filter { it.role == "user" || it.role == "assistant" }
     var start = dialog.size
     while (start >= 2 && dialog[start - 2].role == "user" && dialog[start - 1].role == "assistant") {
-        remaining -= cost(dialog[start - 2].content) + cost(dialog[start - 1].content)
+        remaining -= estimateLocalTokens(dialog[start - 2].content) + estimateLocalTokens(dialog[start - 1].content)
         if (remaining < 0) break
         start -= 2
     }

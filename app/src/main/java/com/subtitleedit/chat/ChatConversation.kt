@@ -25,6 +25,7 @@ class ChatConversation(
         null
     }
     private val historyMutex = Mutex()
+    private var localContextTokens = 0
     private val history = initialMessages.toMutableList().also { messages ->
         if (systemPrompt.isNotBlank() && messages.none { it.role == "system" }) {
             messages.add(0, ChatBackend.ChatMessage("system", systemPrompt))
@@ -39,13 +40,22 @@ class ChatConversation(
     ): ChatBackend.SendResult = historyMutex.withLock {
         val result = if (localBackend != null) {
             check(tools.isEmpty()) { "本地 LLM 暂不支持工具调用" }
-            localBackend.send(
+            val turn = localBackend.send(
                 conversation = history.toList(),
                 userContent = content,
+                previousTokens = localContextTokens,
                 onEvent = onEvent,
                 isCancelled = isCancelled,
                 inputs = inputs,
             )
+            // Commit the compacted context only after a successful reply. Cancellation and
+            // failed retries keep the previous history intact. The UI has its own transcript.
+            turn.compactedHistory?.let {
+                history.clear()
+                history += it
+            }
+            localContextTokens = turn.contextTokens
+            turn.response
         } else {
             require(inputs.isEmpty()) { "图片和音频输入仅用于本地 Gemma 4" }
             compactApiContextIfNeeded(
@@ -115,6 +125,7 @@ class ChatConversation(
         partialAssistantContent: String,
         partialReasoningContent: String = ""
     ) = historyMutex.withLock {
+        localContextTokens = 0
         history += ChatBackend.ChatMessage(role = "user", content = userContent)
         history += ChatBackend.ChatMessage(
             role = "assistant",
@@ -124,11 +135,13 @@ class ChatConversation(
     }
 
     suspend fun clear() = historyMutex.withLock {
+        localContextTokens = 0
         history.removeAll { it.role != "system" }
     }
 
     /** Keeps the system prompt and only the most recent user exchange for local context. */
     suspend fun retainLastExchange() = historyMutex.withLock {
+        localContextTokens = 0
         retainLastExchangeLocked(history)
     }
 

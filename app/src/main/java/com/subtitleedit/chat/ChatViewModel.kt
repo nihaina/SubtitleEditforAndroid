@@ -25,6 +25,7 @@ internal data class ChatUiState(
     val isSending: Boolean = false,
     val historySessions: List<ChatHistoryStore.SessionSummary> = emptyList(),
     val showHistoryDialog: Boolean = false,
+    /** Explicit jumps only, when sending a new message or opening history. */
     val scrollRevision: Int = 0
 )
 
@@ -48,6 +49,7 @@ internal class ChatViewModel(
         val finalText: String,
         val outputTokens: Int,
         val generationMs: Long,
+        val firstTokenMs: Long,
         val onFinished: () -> Unit
     )
 
@@ -58,10 +60,6 @@ internal class ChatViewModel(
     private var currentSessionId: String? = null
     private var sendJob: Job? = null
     var pendingPhoto: File? = null
-
-    /** Last list position reported by the screen; streamed text only follows when at the bottom. */
-    @Volatile
-    private var listAtBottom = true
 
     private val streamLock = Any()
     private val pendingText = StringBuilder()
@@ -126,10 +124,6 @@ internal class ChatViewModel(
         setState { copy(attachments = emptyList()) }
     }
 
-    fun setListAtBottom(atBottom: Boolean) {
-        listAtBottom = atBottom
-    }
-
     fun sendOrCancel() {
         val conversation = conversation ?: return
         if (sendJob != null) {
@@ -146,22 +140,29 @@ internal class ChatViewModel(
         if (content.isBlank() && attachments.isEmpty()) return
         val displayText = (attachments.map { "[${it.name}]" } + listOfNotNull(content.takeIf { it.isNotBlank() }))
             .joinToString("\n")
-        append(ChatUiMessage.User(displayText))
-        setState { copy(inputText = "", attachments = emptyList()) }
-        val assistantIndex = currentState.messages.size
-        append(ChatUiMessage.Assistant())
-        setSending(true)
+        val assistantIndex = currentState.messages.size + 1
+        val assistant = ChatUiMessage.Assistant()
+        setState {
+            copy(
+                messages = messages + ChatUiMessage.User(displayText) + assistant,
+                inputText = "",
+                attachments = emptyList(),
+                isSending = true,
+                scrollRevision = scrollRevision + 1
+            )
+        }
         sendJob = viewModelScope.launch {
             var waitingForVisualCompletion = false
             try {
                 val result = withGemmaMedia(app, attachments) { parts ->
-                    conversation.sendUserMessage(content, onEvent = ::handleBackendEvent, inputs = parts)
+                    conversation.sendUserMessage(content, onEvent = { handleBackendEvent(assistant, it) }, inputs = parts)
                 }
                 finishAssistantResponse(
                     assistantIndex = assistantIndex,
                     finalText = result.text,
                     outputTokens = result.outputTokens,
                     generationMs = result.generationMs,
+                    firstTokenMs = result.firstTokenMs,
                 ) { setSending(false) }
                 waitingForVisualCompletion = true
                 // History stores only the displayed attachment names, never private media or URIs.
@@ -227,9 +228,12 @@ internal class ChatViewModel(
         }
     }
 
-    private fun handleBackendEvent(event: ChatBackend.Event) {
+    private fun handleBackendEvent(assistant: ChatUiMessage.Assistant, event: ChatBackend.Event) {
         // Called from the backend's IO thread; setState is thread-safe.
         when (event) {
+            is ChatBackend.Event.ContextCompaction -> viewModelScope.launch(Dispatchers.Main.immediate) {
+                assistant.compacting = event.active
+            }
             is ChatBackend.Event.TextDelta -> enqueueStreamUpdate(text = event.text)
             is ChatBackend.Event.ReasoningDelta -> enqueueStreamUpdate(reasoning = event.text)
             is ChatBackend.Event.ToolCalled ->
@@ -284,7 +288,6 @@ internal class ChatViewModel(
             if (assistant != null) {
                 assistant.text += text
                 assistant.reasoning += reasoning
-                if (listAtBottom) scrollToBottom()
             }
         }
         if (!hasMoreText) completeAssistantResponseIfReady()
@@ -306,6 +309,7 @@ internal class ChatViewModel(
         finalText: String,
         outputTokens: Int,
         generationMs: Long,
+        firstTokenMs: Long,
         onFinished: () -> Unit
     ) {
         val assistant = assistantAt(assistantIndex) ?: run {
@@ -326,6 +330,7 @@ internal class ChatViewModel(
                 finalText = finalText,
                 outputTokens = outputTokens,
                 generationMs = generationMs,
+                firstTokenMs = firstTokenMs,
                 onFinished = onFinished
             )
             if (!streamFlushScheduled) scheduleFlushLocked(0L)
@@ -340,6 +345,7 @@ internal class ChatViewModel(
             assistant.text = completion.finalText
             assistant.outputTokens = completion.outputTokens
             assistant.generationMs = completion.generationMs
+            assistant.firstTokenMs = completion.firstTokenMs
             assistant.streaming = false
         }
         completion.onFinished()
@@ -382,12 +388,12 @@ internal class ChatViewModel(
                     streaming = false,
                     outputTokens = message.outputTokens,
                     generationMs = message.generationMs,
+                    firstTokenMs = message.firstTokenMs,
                 )
                 else -> null
             }
         }
-        setState { copy(messages = uiMessages) }
-        scrollToBottom()
+        setState { copy(messages = uiMessages, scrollRevision = scrollRevision + 1) }
     }
 
     private suspend fun saveCurrentConversation(
@@ -411,11 +417,7 @@ internal class ChatViewModel(
         currentState.messages.getOrNull(index) as? ChatUiMessage.Assistant
 
     private fun append(message: ChatUiMessage) {
-        setState { copy(messages = messages + message, scrollRevision = scrollRevision + 1) }
-    }
-
-    private fun scrollToBottom() {
-        setState { if (messages.isNotEmpty()) copy(scrollRevision = scrollRevision + 1) else this }
+        setState { copy(messages = messages + message) }
     }
 
     private fun setSending(sending: Boolean) = setState { copy(isSending = sending) }

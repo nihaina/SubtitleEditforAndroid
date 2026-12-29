@@ -37,6 +37,7 @@ class AiTranslationConversation(
     private val settingsManager = SettingsManager.getInstance(context)
     private val providerConfig = settingsManager.getAiProviderConfig(provider)
     private val localProvider = providerConfig.isLocal
+    private val autoCompact = localProvider && settingsManager.isLlmAutoCompactEnabled()
 
     data class TranslationRunResult(
         val translations: List<String>,
@@ -67,14 +68,17 @@ class AiTranslationConversation(
                 ""
             },
             localPreferGpu = settingsManager.isLlmGpuPreferred(),
+            localMtpEnabled = settingsManager.isLlmMtpEnabled(),
+            localAutoCompact = autoCompact,
             localContextSize = settingsManager.getLlmContextSize(),
             localThinkingBudget = settingsManager.getLlmThinkingBudget(),
             localTemperature = settingsManager.getLlmTemperature(),
+            localTopK = settingsManager.getLlmTopK(),
             localTopP = settingsManager.getLlmTopP(),
             localRepetitionPenalty = settingsManager.getLlmRepetitionPenalty(),
         ),
         tools = if (localProvider) emptyList() else ChatTools.create(context.applicationContext),
-        initialMessages = if (localProvider) {
+        initialMessages = if (localProvider && !autoCompact) {
             retainLastExchangeMessages(initialMessages)
         } else {
             initialMessages
@@ -309,7 +313,7 @@ class AiTranslationConversation(
                 maxSubtitlesPerBatch = maxSubtitlesPerBatch ?: settingsManager.getAiSubtitlesPerRequest(provider)
             ).forEachIndexed { batchIndex, batch ->
                 if (isPaused() || isCancelled()) throw CancellationException("翻译已暂停或取消")
-                if (localProvider && !(preserveConversationOnFirstBatch && batchIndex == 0)) {
+                if (localProvider && !autoCompact && !(preserveConversationOnFirstBatch && batchIndex == 0)) {
                     // Keep one previous local exchange as context, while dropping older batches
                     // so the native context remains bounded.
                     conversation.retainLastExchange()
@@ -735,7 +739,7 @@ class AiTranslationConversation(
         if (isCancelled() && !isPaused()) throw CancellationException(cancellationMessage)
         if (clearConversation) {
             if (localProvider) {
-                conversation.retainLastExchange()
+                if (!autoCompact) conversation.retainLastExchange()
             } else {
                 conversation.clear()
             }
@@ -744,6 +748,7 @@ class AiTranslationConversation(
             content = content,
             onEvent = { event ->
                 when (event) {
+                    is ChatBackend.Event.ContextCompaction -> onOutput()
                     is ChatBackend.Event.Retrying -> {
                         // A disconnected stream may already have emitted part of this batch.
                         streamedContent.setLength(0)

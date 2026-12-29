@@ -19,6 +19,8 @@ import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.ModelInfo
 import com.google.ai.edge.litertlm.RepetitionPenaltyConfig
 import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.SpeculativeDecodingConfig
+import com.google.ai.edge.litertlm.SpeculativeDecodingMode
 import com.google.ai.edge.litertlm.ThinkingConfig
 import java.io.File
 import java.util.concurrent.CancellationException
@@ -36,25 +38,33 @@ class LocalLlmService : Service() {
     // Accessed only by the executor. Different clients never share a conversation.
     private var previous: Turn? = null
 
-    private data class Model(val key: String, val contextSize: Int, val preferGpu: Boolean)
+    private data class Model(val key: String, val contextSize: Int, val preferGpu: Boolean, val enableMtp: Boolean)
+
+    private data class Accelerator(val backend: Backend, val mtp: Boolean = false) {
+        val label get() = if (mtp) "GPU + MTP" else backend.name.uppercase()
+    }
+
     private class Resident(
         val model: Model,
         val file: LiteRtModelFileResolver.ModelFile,
         val engine: Engine,
-        val backend: String,
+        val accelerator: Accelerator,
     )
     private data class Turn(
         val owner: String,
         val messages: List<LocalChatMessage>,
         val conversation: Conversation,
+        val tokens: Int,
+        val thinking: Boolean,
+        val hasMedia: Boolean,
     )
 
     private val binder = object : ILocalLlmService.Stub() {
         override fun loadModel(
-            modelKey: String, contextSize: Int, preferGpu: Boolean, callback: ILocalLlmLoadCallback,
+            modelKey: String, contextSize: Int, preferGpu: Boolean, enableMtp: Boolean, callback: ILocalLlmLoadCallback,
         ): Int = submit { request ->
             try {
-                val model = Model(modelKey, contextSize, preferGpu)
+                val model = Model(modelKey, contextSize, preferGpu, enableMtp)
                 request.checkActive()
                 if (resident?.model != model) {
                     release()
@@ -67,29 +77,29 @@ class LocalLlmService : Service() {
                     }
                 }
                 callback.onProgress(1f)
-                callback.onComplete(checkNotNull(resident).backend, memoryBytes(), "")
+                callback.onComplete(checkNotNull(resident).accelerator.label, memoryBytes(), "")
             } catch (error: Throwable) {
                 if (!request.cancelled) Log.e(TAG, "Model load failed", error)
                 runCatching { callback.onComplete("", 0L, error.message ?: "模型加载已取消") }
             }
         }
 
-        override fun loadedBackend(modelKey: String, contextSize: Int, preferGpu: Boolean): String =
-            resident?.takeIf { it.model == Model(modelKey, contextSize, preferGpu) }?.backend.orEmpty()
+        override fun loadedBackend(modelKey: String, contextSize: Int, preferGpu: Boolean, enableMtp: Boolean): String =
+            resident?.takeIf { it.model == Model(modelKey, contextSize, preferGpu, enableMtp) }?.accelerator?.label.orEmpty()
 
         override fun memoryBytes(): Long =
             Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.totalPss * 1024L
 
         override fun generate(
-            modelKey: String, contextSize: Int, preferGpu: Boolean, conversationId: String,
-            temperature: Float, topP: Float, repetitionPenalty: Float, thinkingBudget: Int,
-            thinkingEnabled: Boolean, roles: Array<String>, contents: Array<String>,
+            modelKey: String, contextSize: Int, preferGpu: Boolean, enableMtp: Boolean, conversationId: String,
+            temperature: Float, topK: Int, topP: Float, repetitionPenalty: Float, thinkingBudget: Int,
+            thinkingEnabled: Boolean, summaryMaxTokens: Int, roles: Array<String>, contents: Array<String>,
             inputTypes: Array<String>, inputValues: Array<String>, callback: ILocalLlmCallback,
         ): Int = submit { request ->
             try {
                 request.checkActive()
                 val loaded = resident
-                check(loaded != null && loaded.model == Model(modelKey, contextSize, preferGpu)) {
+                check(loaded != null && loaded.model == Model(modelKey, contextSize, preferGpu, enableMtp)) {
                     "本地模型未加载或配置已更改，请先在 AI 设置中点击“加载”"
                 }
                 require(roles.size == contents.size && inputTypes.size == inputValues.size && inputTypes.isNotEmpty())
@@ -99,7 +109,10 @@ class LocalLlmService : Service() {
                     when (inputTypes[index]) {
                         "text" -> Content.Text(value)
                         "image" -> Content.ImageFile(value)
-                        "audio" -> Content.AudioFile(value)
+                        // Gallery sends normalized WAV data as AudioBytes. Reading the
+                        // app-private temporary WAV here avoids AudioFile path handling
+                        // differences across the isolated service process.
+                        "audio" -> Content.AudioBytes(File(value).readBytes())
                         else -> error("不支持的多模态输入")
                     }
                 }
@@ -111,19 +124,19 @@ class LocalLlmService : Service() {
                         if (it.role == "assistant") Message.model(text) else Message.user(text)
                     },
                     samplerConfig = SamplerConfig(
-                        topK = 64, topP = topP.toDouble(), temperature = temperature.toDouble(),
+                        topK = topK, topP = topP.toDouble(), temperature = temperature.toDouble(),
                     ),
                     thinkingConfig = ThinkingConfig(thinkingEnabled, if (thinkingEnabled) thinkingBudget else -1),
                 )
                 generateTurn(
-                    loaded, conversationId, history, inputs, config, repetitionPenalty, request, callback,
+                    loaded, conversationId, history, inputs, config, repetitionPenalty, summaryMaxTokens, request, callback,
                 )
             } catch (error: Throwable) {
                 if (!request.cancelled) Log.e(TAG, "Generation failed", error)
                 runCatching {
                     callback.onComplete(
                         if (request.cancelled) 2 else 1,
-                        error.message ?: "本地生成已取消", 0, 0L,
+                        error.message ?: "本地生成已取消", 0, 0L, -1L, 0,
                     )
                 }
             }
@@ -178,7 +191,6 @@ class LocalLlmService : Service() {
                 callback.onProgress(percent / 100f)
             }
         }
-        val backends = if (model.preferGpu) listOf(Backend.GPU(), Backend.CPU()) else listOf(Backend.CPU())
         for (allowDirect in listOf(true, false)) {
             request.checkActive()
             val file = LiteRtModelFileResolver.resolve(this, model.key, allowDirect) { fraction ->
@@ -186,19 +198,31 @@ class LocalLlmService : Service() {
             }
             var retained = false
             try {
-                val supportsMedia = try {
+                val useMtp = try {
                     ModelInfo.from(file.path).use { info ->
                         val modes = info.inputModalities()
-                        info is ModelInfo.Llm && modes.text && modes.vision && modes.audio
+                        require(info is ModelInfo.Llm && modes.text && modes.vision && modes.audio) {
+                            "请选择支持图片和音频的 Gemma 4 E2B 或 E4B 模型"
+                        }
+                        model.preferGpu && model.enableMtp && runCatching {
+                            info.hasSpeculativeDecodingSupport()
+                        }.onFailure { Log.w(TAG, "MTP metadata unavailable, using plain GPU", it) }
+                            .getOrDefault(false)
                     }
                 } catch (error: Exception) {
-                    if (!file.direct) throw error
+                    if (!file.direct || error is IllegalArgumentException) throw error
                     lastError = error
                     continue
                 }
-                require(supportsMedia) { "请选择支持图片和音频的 Gemma 4 E2B 或 E4B 模型" }
-                for (backend in backends) {
-                    report((if (file.direct) 5 else 76) + (if (backend is Backend.CPU) 12 else 0))
+                val accelerators = buildList {
+                    // A rejected drafter must not force the entire model to CPU.
+                    if (useMtp) add(Accelerator(Backend.GPU(), mtp = true))
+                    if (model.preferGpu) add(Accelerator(Backend.GPU()))
+                    add(Accelerator(Backend.CPU()))
+                }
+                for ((index, accelerator) in accelerators.withIndex()) {
+                    val backend = accelerator.backend
+                    report((if (file.direct) 5 else 76) + index * 6)
                     val candidate = Engine(
                         EngineConfig(
                             modelPath = file.path,
@@ -207,23 +231,27 @@ class LocalLlmService : Service() {
                             audioBackend = Backend.CPU(),
                             maxNumTokens = model.contextSize,
                             cacheDir = cache.absolutePath,
+                            speculativeDecodingConfig = if (accelerator.mtp) {
+                                SpeculativeDecodingConfig(mode = SpeculativeDecodingMode.ADAPTIVE)
+                            } else null,
                         )
                     )
                     try {
+                        // With MTP a single stream event can represent several tokens.
                         ExperimentalFlags.enableBenchmark = true
                         candidate.initialize()
                         request.checkActive()
                         if (file.direct) {
                             LiteRtModelFileResolver.clearCopies(this)
                         }
-                        Log.i(TAG, "Loaded ${backend.name}, procfs=${file.direct}, context=${model.contextSize}")
+                        Log.i(TAG, "Loaded ${accelerator.label}, procfs=${file.direct}, context=${model.contextSize}")
                         retained = true
-                        return Resident(model, file, candidate, backend.name.uppercase())
+                        return Resident(model, file, candidate, accelerator)
                     } catch (error: Throwable) {
                         runCatching { candidate.close() }
                         request.checkActive()
                         lastError = error
-                        Log.w(TAG, "Load failed: ${backend.name}, procfs=${file.direct}", error)
+                        Log.w(TAG, "Load failed: ${accelerator.label}, procfs=${file.direct}", error)
                     } finally {
                         ExperimentalFlags.enableBenchmark = false
                     }
@@ -245,26 +273,37 @@ class LocalLlmService : Service() {
         inputs: List<Content>,
         config: ConversationConfig,
         penalty: Float,
+        summaryMaxTokens: Int,
         request: Request,
         callback: ILocalLlmCallback,
     ) {
+        val start = System.nanoTime()
         val prior = previous
         previous = null
-        val conversation = if (prior != null && owner.isNotBlank() && prior.owner == owner &&
-            prior.messages == history && prior.conversation.getTokenCount() < loaded.model.contextSize * 3 / 4
-        ) {
-            prior.conversation
+        val summarizing = summaryMaxTokens > 0
+        val prompt = inputs.filterIsInstance<Content.Text>().joinToString("\n") { it.text }
+        val cached = prior?.takeIf {
+            owner.isNotBlank() && it.owner == owner && it.messages == history && when {
+                // Gemma may keep thinking on a warm conversation despite the per-turn
+                // override. Rebuild with thinking off unless the cache holds original media.
+                summarizing -> !it.thinking || it.hasMedia
+                // Media and hidden reasoning can fill the cache even when all text fits.
+                else -> it.tokens <= localHistoryBudget(loaded.model.contextSize, prompt)
+            }
+        }
+        val conversation = if (cached != null) {
+            cached.conversation
         } else {
             prior?.conversation?.close()
             loaded.engine.createConversation(config)
         }
         try {
             val stream = Stream(request, callback)
-            val start = System.nanoTime()
             request.start(conversation) {
                 conversation.sendMessageStream(
                     Contents.of(inputs), stream,
                     repetitionPenaltyConfig = penalty.takeIf { it > 1f }?.let { RepetitionPenaltyConfig(it) },
+                    maxOutputToken = if (summarizing) summaryMaxTokens else GemmaDefaults.MAX_OUTPUT_TOKENS,
                     thinkingConfig = config.thinkingConfig,
                 )
             }
@@ -273,14 +312,25 @@ class LocalLlmService : Service() {
             stream.awaitEnd()
             request.detach()
             request.checkActive()
-            val elapsed = (System.nanoTime() - start) / 1_000_000L
+            val elapsed = (stream.finishedAt - start) / 1_000_000L
+            // A one-chunk answer has no measurable inter-token interval.
+            val firstTokenMs = if (stream.chunks > 1) (stream.firstAt - start) / 1_000_000L else elapsed
             val tokens = runCatching { conversation.getBenchmarkInfo().lastDecodeTokenCount }
-                .getOrNull()?.takeIf { it > 0 } ?: stream.chunks
+                .getOrNull()?.takeIf { it > 0 } ?: if (loaded.accelerator.mtp) 0 else stream.chunks
             check(!stream.exhausted) { "本地模型上下文不足，请减少输入或增大上下文窗口" }
-            val prompt = inputs.filterIsInstance<Content.Text>().joinToString("\n") { it.text }
-            val updated = history + LocalChatMessage("user", prompt) + LocalChatMessage("assistant", stream.text.toString())
-            if (owner.isNotBlank()) previous = Turn(owner, updated, conversation)
-            callback.onComplete(0, "", tokens, elapsed)
+            var contextTokens = 0
+            // A summary is the last request on the old conversation. Close it before the
+            // next queued request creates a fresh conversation from the compacted messages.
+            if (!summarizing && owner.isNotBlank()) {
+                contextTokens = runCatching { conversation.getTokenCount() }.getOrDefault(0)
+                val updated = history + LocalChatMessage("user", prompt) + LocalChatMessage("assistant", stream.text.toString())
+                previous = Turn(
+                    owner, updated, conversation, contextTokens,
+                    thinking = config.thinkingConfig?.enableThinking == true,
+                    hasMedia = cached?.hasMedia == true || inputs.any { it !is Content.Text },
+                )
+            }
+            callback.onComplete(0, "", tokens, elapsed, firstTokenMs, contextTokens)
         } finally {
             request.detach()
             if (previous == null) runCatching { conversation.close() }
@@ -294,6 +344,8 @@ class LocalLlmService : Service() {
         private var failure: Throwable? = null
         val text = StringBuilder()
         var chunks = 0
+        var firstAt = 0L
+        var finishedAt = 0L
         var exhausted = false
 
         override fun onMessage(message: Message) {
@@ -302,12 +354,16 @@ class LocalLlmService : Service() {
             val thought = message.channels["thought"].orEmpty()
             val visible = message.toString()
             if (thought.isEmpty() && visible.isEmpty()) return
+            if (chunks == 0) firstAt = System.nanoTime()
             chunks++
             text.append(visible)
             runCatching { callback.onDelta(visible, thought) }.onFailure { failure = it }
         }
 
-        override fun onDone() = done.countDown()
+        override fun onDone() {
+            finishedAt = System.nanoTime()
+            done.countDown()
+        }
 
         override fun onError(throwable: Throwable) {
             failure = throwable

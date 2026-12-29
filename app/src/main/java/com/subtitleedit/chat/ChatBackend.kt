@@ -1,5 +1,6 @@
 package com.subtitleedit.chat
 
+import com.subtitleedit.localllm.GemmaDefaults
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -38,7 +39,9 @@ class ChatBackend(
         val toolName: String = "",
         /** Generation metadata is only populated for completed assistant replies. */
         val outputTokens: Int = 0,
-        val generationMs: Long = 0L
+        val generationMs: Long = 0L,
+        /** -1 for messages saved before first-token latency was measured. */
+        val firstTokenMs: Long = -1L,
     )
 
     data class ToolCall(
@@ -56,6 +59,7 @@ class ChatBackend(
     )
 
     sealed class Event {
+        data class ContextCompaction(val active: Boolean) : Event()
         data class Request(val messages: List<ChatMessage>, val attempt: Int) : Event()
         data class ReasoningDelta(val text: String) : Event()
         data class TextDelta(val text: String) : Event()
@@ -70,6 +74,7 @@ class ChatBackend(
         val isComplete: Boolean,
         val outputTokens: Int = 0,
         val generationMs: Long = 0L,
+        val firstTokenMs: Long = -1L,
     )
 
     private data class StreamingResponse(
@@ -636,15 +641,18 @@ data class ChatBackendConfig(
     val reasoningLevel: ChatReasoningLevel = ChatReasoningLevel.AUTO,
     val modelSupportsReasoning: Boolean = false,
     /** Gemma 4 maps this to LiteRT-LM's ThinkingConfig. */
-    val thinkingEnabled: Boolean = true,
+    val thinkingEnabled: Boolean = providerId != AiProviderConfig.LOCAL,
     /** LiteRT-LM Gemma 4 model path and runtime settings consumed by LocalLlmBackend. */
     val localModelPath: String = "",
-    val localPreferGpu: Boolean = true,
-    val localContextSize: Int = 2048,
-    val localThinkingBudget: Int = 512,
-    val localTemperature: Float = 0.8f,
-    val localTopP: Float = 0.95f,
-    val localRepetitionPenalty: Float = 1.0f,
+    val localPreferGpu: Boolean = GemmaDefaults.PREFER_GPU,
+    val localContextSize: Int = GemmaDefaults.CONTEXT_SIZE,
+    val localThinkingBudget: Int = localContextSize / 4,
+    val localTemperature: Float = GemmaDefaults.TEMPERATURE,
+    val localTopP: Float = GemmaDefaults.TOP_P,
+    val localRepetitionPenalty: Float = GemmaDefaults.REPETITION_PENALTY,
+    val localTopK: Int = GemmaDefaults.TOP_K,
+    val localMtpEnabled: Boolean = GemmaDefaults.ADAPTIVE_MTP,
+    val localAutoCompact: Boolean = GemmaDefaults.AUTO_COMPACT,
 )
 
 enum class ChatReasoningLevel(val effort: String) {

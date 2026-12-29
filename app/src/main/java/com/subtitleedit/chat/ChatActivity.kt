@@ -8,12 +8,9 @@ import android.provider.MediaStore
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.core.content.FileProvider
 import com.subtitleedit.AppComposeActivity
 import com.subtitleedit.R
@@ -74,9 +71,6 @@ class ChatActivity : AppComposeActivity() {
         setContent {
             val state by viewModel.state.collectAsState()
             val chatListState = rememberLazyListState()
-            LaunchedEffect(chatListState) {
-                snapshotFlow { chatListState.isAtBottom() }.collect(viewModel::setListAtBottom)
-            }
             SubtitleEditComposeTheme {
                 ChatScreen(
                     providerSubtitle = state.providerSubtitle,
@@ -113,12 +107,6 @@ class ChatActivity : AppComposeActivity() {
                 .putExtra(EXTRA_CONFIGURATION_ID, configurationId)
         }
     }
-}
-
-private fun LazyListState.isAtBottom(): Boolean {
-    val info = layoutInfo
-    return info.totalItemsCount == 0 ||
-        (info.visibleItemsInfo.lastOrNull()?.index ?: -1) >= info.totalItemsCount - 1
 }
 
 data class ChatLaunchConfiguration(

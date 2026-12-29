@@ -159,6 +159,39 @@ class SettingsModulesTest {
     }
 
     @Test
+    fun gemmaSettingsUseGalleryValuesAndPreserveExistingSelections() {
+        assertEquals(4000, llm.getLlmContextSize())
+        assertEquals(1000, llm.getLlmThinkingBudget())
+        assertEquals(1f, llm.getLlmTemperature(), 0f)
+        assertEquals(64, llm.getLlmTopK())
+        assertEquals(0.95f, llm.getLlmTopP(), 0f)
+        assertTrue(llm.isLlmGpuPreferred())
+        assertTrue(llm.isLlmMtpEnabled())
+        val defaults = snapshots.exportSettingsSnapshot()
+        assertEquals(64, defaults["llm_top_k"])
+        assertEquals(true, defaults["llm_adaptive_mtp"])
+        assertEquals(true, defaults["llm_auto_context_compact"])
+        llm.setLlmModelPath("/models/gemma-4-E4B-it.litertlm")
+        llm.setLlmMtpEnabled(false)
+        llm.setLlmAutoCompactEnabled(false)
+        llm.setLlmTopK(8)
+        assertEquals(0, snapshots.restoreSettingsSnapshot(mapOf("llm_context_size" to 2048, "llm_temperature" to 0.8f)))
+        assertFalse(llm.isLlmMtpEnabled())
+        assertFalse(llm.isLlmAutoCompactEnabled())
+        assertEquals(8, llm.getLlmTopK())
+        assertEquals(2048, llm.getLlmContextSize())
+        assertEquals(0.8f, llm.getLlmTemperature(), 0f)
+        assertEquals(2, snapshots.restoreSettingsSnapshot(mapOf("llm_top_k" to 101, "llm_adaptive_mtp" to 1)))
+        assertEquals(8, llm.getLlmTopK())
+        llm.resetGenerationSettings()
+        assertTrue(llm.isLlmAutoCompactEnabled())
+        assertEquals(4000, llm.getLlmContextSize())
+        assertEquals(64, llm.getLlmTopK())
+        assertTrue(llm.isLlmMtpEnabled())
+        assertEquals("/models/gemma-4-E4B-it.litertlm", llm.getLlmModelPath())
+    }
+
+    @Test
     fun partialRestoreValidatesEachFeatureAndAppliesTheIncomingContextLimit() {
         ai.setAiSubtitleConcurrentFiles(4)
         val skipped = snapshots.restoreSettingsSnapshot(linkedMapOf(

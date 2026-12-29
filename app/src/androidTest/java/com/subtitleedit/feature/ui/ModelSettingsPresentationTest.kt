@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasSetTextAction
@@ -22,6 +23,7 @@ import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 import com.subtitleedit.util.SettingsManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,6 +31,42 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ModelSettingsPresentationTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun gemmaControlsPersistAndResetOnlyGenerationParameters() {
+        assumeTrue(compose.activity.packageName.endsWith(".ci"))
+        val settings = SettingsManager.getInstance(compose.activity)
+        val original = settings.exportSettingsSnapshot().filterKeys { it.startsWith("llm_") }
+        val model = settings.getLlmModelPath()
+        try {
+            settings.resetLlmGenerationSettings()
+            compose.setContent { SubtitleEditComposeTheme { LlmSettingsScreen(settings, onNavigateBack = {}) } }
+            val gpu = compose.onNodeWithText(label(R.string.llm_settings_gpu_title))
+            val mtp = compose.onNodeWithText(label(R.string.llm_settings_mtp_title))
+            mtp.performScrollTo().assertIsOn().performClick().assertIsOff()
+            compose.runOnIdle { assertEquals(false, settings.isLlmMtpEnabled()) }
+            gpu.performScrollTo().performClick()
+            mtp.performScrollTo().assertIsNotEnabled()
+            val compact = compose.onNodeWithText(label(R.string.llm_settings_auto_compact_title))
+            compact.performScrollTo().assertIsOn().performClick().assertIsOff()
+            compose.runOnIdle { assertEquals(false, settings.isLlmAutoCompactEnabled()) }
+            compose.onNodeWithText(label(R.string.llm_settings_top_k)).performScrollTo().assertIsDisplayed()
+            compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))[1]
+                .performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { assertTrue(it(32f)) }
+            compose.runOnIdle { assertEquals(32, settings.getLlmTopK()) }
+            compose.onNodeWithText(label(R.string.llm_settings_restore_defaults)).performScrollTo().performClick()
+            compose.runOnIdle {
+                assertEquals(model, settings.getLlmModelPath())
+                assertEquals(64, settings.getLlmTopK())
+                assertTrue(settings.isLlmMtpEnabled())
+                assertTrue(settings.isLlmAutoCompactEnabled())
+                assertTrue(settings.isLlmGpuPreferred())
+            }
+            mtp.performScrollTo().assertIsOn()
+            compact.performScrollTo().assertIsOn()
+        } finally {
+            settings.restoreSettingsSnapshot(original)
+        }
+    }
 
     @Test fun llmContextChangeStillRescalesAndPersistsTheThinkingBudget() {
         val settings = SettingsManager.getInstance(compose.activity)

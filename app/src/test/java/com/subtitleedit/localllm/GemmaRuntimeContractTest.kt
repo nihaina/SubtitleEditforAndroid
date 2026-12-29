@@ -1,6 +1,10 @@
 package com.subtitleedit.localllm
 
 import com.subtitleedit.llmDirectoryCategory
+import com.subtitleedit.chat.ChatBackendConfig
+import com.subtitleedit.chat.decodeTokensPerSecond
+import com.subtitleedit.util.AiApiKeys
+import com.subtitleedit.util.AiProviderConfig
 import com.subtitleedit.util.ModelDownloader
 import org.junit.Assert.*
 import org.junit.Rule
@@ -9,6 +13,27 @@ import org.junit.rules.TemporaryFolder
 
 class GemmaRuntimeContractTest {
     @get:Rule val folder = TemporaryFolder()
+
+    @Test fun localChatDefaultConfigMatchesGemmaSettings() {
+        val config = ChatBackendConfig(AiProviderConfig.LOCAL, AiApiKeys(emptyList<String>()), "Gemma 4", "")
+        assertEquals(4000, config.localContextSize)
+        assertEquals(1000, config.localThinkingBudget)
+        assertEquals(64, config.localTopK)
+        assertEquals(0.95f, config.localTopP, 0f)
+        assertEquals(1f, config.localTemperature, 0f)
+        assertTrue(config.localPreferGpu)
+        assertTrue(config.localMtpEnabled)
+        assertTrue(config.localAutoCompact)
+        assertFalse(config.thinkingEnabled)
+    }
+
+    @Test fun decodeRateCountsOnlyIntervalsAfterFirstOutput() {
+        assertEquals(20.0, decodeTokensPerSecond(101, 6000, 1000)!!, 1e-6)
+        assertEquals(20.0, decodeTokensPerSecond(101, 9000, 4000)!!, 1e-6)
+        assertNull(decodeTokensPerSecond(101, 9000, -1))
+        assertNull(decodeTokensPerSecond(1, 500, 100))
+        assertNull(decodeTokensPerSecond(3, 500, 500))
+    }
 
     @Test fun oldGgufFilesAreManagedAsOtherAndOnlyLiteRtModelsAppearUnderLlm() {
         val legacy = listOf(

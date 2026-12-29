@@ -241,7 +241,8 @@ class ChatHistoryStore(context: Context) {
         toolCallId,
         toolName,
         outputTokens,
-        generationMs
+        generationMs,
+        firstTokenMs
     )
 
     private fun messageFromEntity(entity: ChatHistoryMessageEntity): ChatBackend.ChatMessage =
@@ -253,7 +254,8 @@ class ChatHistoryStore(context: Context) {
             toolCallId = entity.toolCallId,
             toolName = entity.toolName,
             outputTokens = entity.outputTokens,
-            generationMs = entity.generationMs
+            generationMs = entity.generationMs,
+            firstTokenMs = entity.firstTokenMs
         )
 
     private fun messageFromJson(json: JSONObject): ChatBackend.ChatMessage? {

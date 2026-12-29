@@ -21,6 +21,8 @@ object LocalLlmEngine {
         val reasoning: String,
         val outputTokens: Int,
         val generationMs: Long,
+        val firstTokenMs: Long,
+        val contextTokens: Int,
     )
 
     data class LoadResult(
@@ -35,14 +37,15 @@ object LocalLlmEngine {
         modelPath: String,
         contextSize: Int,
         preferGpu: Boolean,
+        enableMtp: Boolean = GemmaDefaults.ADAPTIVE_MTP,
         onProgress: (Float) -> Unit = {},
     ): LoadResult = withContext(Dispatchers.IO) {
         require(modelPath.isNotBlank()) { "本地模型路径为空" }
-        require(contextSize in MIN_CONTEXT..MAX_CONTEXT)
+        require(contextSize in GemmaDefaults.MIN_CONTEXT..GemmaDefaults.MAX_CONTEXT)
         val service = service(context)
         val reportProgress = onProgress
         request<LoadResult>(service) { active, finish ->
-            service.loadModel(modelPath, contextSize, preferGpu, object : ILocalLlmLoadCallback.Stub() {
+            val callback = object : ILocalLlmLoadCallback.Stub() {
                 override fun onProgress(progress: Float) {
                     if (active()) reportProgress(progress.coerceIn(0f, 1f))
                 }
@@ -50,15 +53,19 @@ object LocalLlmEngine {
                 override fun onComplete(backend: String, memoryBytes: Long, error: String) {
                     finish(Result.success(LoadResult(backend.isNotEmpty(), memoryBytes, error, backend)))
                 }
-            })
+            }
+            service.loadModel(modelPath, contextSize, preferGpu, preferGpu && enableMtp, callback)
         }
     }
 
     suspend fun loadedBackend(
         context: Context, modelPath: String, contextSize: Int, preferGpu: Boolean,
+        enableMtp: Boolean = GemmaDefaults.ADAPTIVE_MTP,
     ): String {
         if (!Process.is64Bit() || modelPath.isBlank()) return ""
-        return runCatching { service(context).loadedBackend(modelPath, contextSize, preferGpu) }.getOrDefault("")
+        return runCatching {
+            service(context).loadedBackend(modelPath, contextSize, preferGpu, preferGpu && enableMtp)
+        }.getOrDefault("")
     }
 
     suspend fun memoryBytes(context: Context): Long =
@@ -80,13 +87,23 @@ object LocalLlmEngine {
         onDelta: (String) -> Unit,
         onReasoningDelta: (String) -> Unit,
         isCancelled: () -> Boolean,
+        topK: Int = GemmaDefaults.TOP_K,
+        enableMtp: Boolean = GemmaDefaults.ADAPTIVE_MTP,
+        summaryMaxTokens: Int = 0,
+        measuredHistoryTokens: Int = 0,
     ): GenerationResult = withContext(Dispatchers.IO) {
         require(modelPath.isNotBlank()) { "本地模型路径为空" }
         require(inputs.isNotEmpty()) { "请输入消息或添加图片、音频" }
         if (isCancelled()) throw CancellationException("本地生成已取消")
         val service = service(context)
         val prompt = inputs.filterIsInstance<LocalLlmInput.Text>().joinToString("\n") { it.value }
-        val history = localHistory(conversation, contextSize, prompt)
+        // The compactor has checked headroom for its bounded request. Trimming it here would
+        // discard the very messages it needs and stop it from reusing the existing KV cache.
+        val history = if (summaryMaxTokens > 0) {
+            conversation
+        } else {
+            localHistory(conversation, contextSize, prompt, measuredHistoryTokens)
+        }
         val temporary = mutableListOf<File>()
         fun stage(bytes: ByteArray, suffix: String): String {
             require(bytes.isNotEmpty()) { "媒体文件为空" }
@@ -130,21 +147,26 @@ object LocalLlmEngine {
                         }
                     }
 
-                    override fun onComplete(status: Int, error: String, outputTokens: Int, generationMs: Long) {
+                    override fun onComplete(
+                        status: Int, error: String, outputTokens: Int, generationMs: Long, firstTokenMs: Long,
+                        contextTokens: Int,
+                    ) {
                         if (!active()) return
                         when {
                             status == 2 || isCancelled() -> finish(Result.failure(CancellationException(error)))
                             status != 0 -> finish(Result.failure(IllegalStateException(error)))
                             else -> finish(Result.success(GenerationResult(
-                                visible.toString(), reasoning.toString(), outputTokens, generationMs,
+                                visible.toString(), reasoning.toString(), outputTokens, generationMs, firstTokenMs, contextTokens,
                             )))
                         }
                     }
                 }
                 service.generate(
-                    modelPath, contextSize, preferGpu, conversationId,
-                    temperature.coerceIn(0f, 2f), topP.coerceIn(0f, 1f), repetitionPenalty.coerceIn(1f, 2f),
+                    modelPath, contextSize, preferGpu, preferGpu && enableMtp, conversationId,
+                    temperature.coerceIn(0f, 2f), topK.coerceIn(GemmaDefaults.MIN_TOP_K, GemmaDefaults.MAX_TOP_K),
+                    topP.coerceIn(0f, 1f), repetitionPenalty.coerceIn(1f, 2f),
                     thinkingBudget.coerceIn(0, contextSize), thinkingEnabled,
+                    summaryMaxTokens,
                     history.map { it.role }.toTypedArray(), history.map { it.content }.toTypedArray(),
                     parts.map { it.first }.toTypedArray(), parts.map { it.second }.toTypedArray(), callback,
                 )
@@ -252,7 +274,4 @@ object LocalLlmEngine {
         override fun onBindingDied(name: ComponentName) = onServiceDisconnected(name)
         override fun onNullBinding(name: ComponentName) = onServiceDisconnected(name)
     }
-
-    private const val MIN_CONTEXT = 1024
-    private const val MAX_CONTEXT = 32768
 }

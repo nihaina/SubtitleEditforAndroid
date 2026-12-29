@@ -22,6 +22,7 @@ import com.subtitleedit.chat.ChatAttachment
 import com.subtitleedit.chat.ChatBackend
 import com.subtitleedit.chat.ChatBackendConfig
 import com.subtitleedit.chat.ChatConversation
+import com.subtitleedit.chat.ChatHistoryStore
 import com.subtitleedit.chat.ChatLaunchConfiguration
 import com.subtitleedit.chat.ChatUiMessage
 import com.subtitleedit.chat.ChatViewModel
@@ -30,6 +31,7 @@ import com.subtitleedit.localllm.GemmaModelSelection
 import com.subtitleedit.localllm.LiteRtModelFileResolver
 import com.subtitleedit.localllm.LocalLlmEngine
 import com.subtitleedit.localllm.LocalLlmInput
+import com.subtitleedit.localllm.CONTEXT_SUMMARY_PROMPT
 import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.util.AiApiKeys
 import com.subtitleedit.util.AiProviderConfig
@@ -60,6 +62,26 @@ class GemmaRuntimeTest {
     private val args = InstrumentationRegistry.getArguments()
     private val keys = AiApiKeys(emptyList<String>())
 
+    @Test fun chatHistoryRetainsOldTimingsAndSavesFirstTokenLatency() = runBlocking<Unit> {
+        assumeTrue(app.packageName.endsWith(".ci"))
+        val history = ChatHistoryStore(app)
+        if (args.getString("expectLegacy") == "true") {
+            val old = history.list().flatMap { history.load(it.id)!!.messages }
+            assertTrue(old.any { it.role == "assistant" && it.outputTokens > 0 &&
+                it.generationMs > 0 && it.firstTokenMs == -1L && it.content.isNotBlank() })
+        }
+        val assistant = ChatBackend.ChatMessage(
+            "assistant", "GemmaTimingFixture", outputTokens = 60, generationMs = 3312, firstTokenMs = 362
+        )
+        val id = history.append(title = "Timing", type = ChatHistoryStore.TYPE_CHAT, messages = listOf(assistant))
+        try {
+            assertEquals(assistant, history.load(id)!!.messages.single())
+            assertTrue(history.search("GemmaTimingFixture").any { it.sessionId == id })
+        } finally {
+            history.delete(id)
+        }
+    }
+
     private fun modelUri(): Uri {
         val name = args.getString("gemmaModel")
         assumeTrue(app.packageName.endsWith(".ci") && name != null)
@@ -69,6 +91,106 @@ class GemmaRuntimeTest {
         return FileProvider.getUriForFile(app, "${app.packageName}.provider", file)
     }
 
+    @Test fun automaticCompactionPreservesFactsWithoutLeakingTheSummary() = runBlocking<Unit> {
+        val path = modelUri().toString()
+        val config = ChatBackendConfig(
+            AiProviderConfig.LOCAL, keys, "Gemma 4", "", localModelPath = path,
+            localContextSize = 1024, localTemperature = 0f, thinkingEnabled = false,
+        )
+        val fact = "请牢记，海港项目的唯一代号是 IRIS42。"
+        fun paddedPrompt(repeats: Int) = fact + "以下重复字符仅作填充，可忽略。" + "测试内容".repeat(repeats) +
+            "请记住上述项目代号，只回复 OK。"
+        // Gemma encodes each repeated chunk as two tokens. Restored chats have no KV count.
+        val longPrompt = paddedPrompt(370)
+        val question = "海港项目的代号是什么？只回答代号。"
+        val history = ChatHistoryStore(app)
+        var session: String? = null
+        try {
+            ActivityScenario.launch(LlmSettingsActivity::class.java).use {
+                val loaded = withTimeout(180_000) { LocalLlmEngine.load(app, path, 1024, true) }
+                assertTrue(loaded.error, loaded.loaded)
+                val chat = ChatConversation(config, context = app)
+                val first = withTimeout(90_000) { chat.sendUserMessage(longPrompt) }
+                val original = chat.snapshot()
+                assertEquals(first.messages, original)
+                session = history.append(title = "Compaction test", type = ChatHistoryStore.TYPE_CHAT, messages = first.messages)
+                val transitions = mutableListOf<Boolean>()
+                val visible = StringBuilder()
+                val second = withTimeout(90_000) {
+                    chat.sendUserMessage(question, onEvent = { event ->
+                        when (event) {
+                            is ChatBackend.Event.ContextCompaction -> transitions += event.active
+                            is ChatBackend.Event.TextDelta -> visible.append(event.text)
+                            is ChatBackend.Event.ReasoningDelta -> fail("Summary reasoning reached the user")
+                            else -> Unit
+                        }
+                    })
+                }
+                assertEquals(listOf(true, false), transitions)
+                assertEquals(second.text, visible.toString())
+                assertEquals(listOf("user", "assistant"), second.messages.map { it.role })
+                assertEquals(question, second.messages.first().content)
+                val working = chat.snapshot()
+                Log.i(TAG, "Compacted messages=${working.size}, summaryChars=${working.getOrNull(1)?.content?.length}, reply=${second.text.take(60)}")
+                assertTrue(working.any { it.content.startsWith("此前对话上下文摘要：") && it.content.contains("IRIS42") })
+                assertTrue(second.text.contains("IRIS42"))
+                assertFalse(second.text.contains("摘要"))
+                assertFalse(working.any { it.content == longPrompt || it.content.contains(CONTEXT_SUMMARY_PROMPT) })
+                history.append(id = session, title = "Compaction test", type = ChatHistoryStore.TYPE_CHAT, messages = second.messages)
+                assertEquals(first.messages + second.messages, history.load(requireNotNull(session))!!.messages)
+                val followUp = withTimeout(60_000) { chat.sendUserMessage("再说一次项目代号。") }
+                assertTrue(followUp.text.contains("IRIS42"))
+
+                val saved = listOf(original.first().copy(content = paddedPrompt(184)), original.last())
+                val restored = ChatConversation(config, initialMessages = saved, context = app)
+                try {
+                    restored.sendUserMessage(question, onEvent = { event ->
+                        if (event is ChatBackend.Event.ContextCompaction && event.active) restored.cancel()
+                    })
+                    fail("Cancelling compression must cancel the pending turn")
+                } catch (expected: CancellationException) {
+                    assertEquals(saved, restored.snapshot())
+                }
+                val disabled = ChatConversation(config.copy(localAutoCompact = false), initialMessages = original, context = app)
+                val plain = withTimeout(60_000) {
+                    disabled.sendUserMessage("只回复 42", onEvent = { event ->
+                        assertFalse(event is ChatBackend.Event.ContextCompaction)
+                    })
+                }
+                assertTrue(plain.text.contains("42"))
+                assertEquals(original + plain.messages, disabled.snapshot())
+            }
+        } finally {
+            LocalLlmEngine.unload()
+            session?.let { history.delete(it) }
+        }
+    }
+
+    @Test fun providedAudioProducesModelReply() = runBlocking<Unit> {
+        val uri = modelUri()
+        val audio = File(app.cacheDir, args.getString("audioName") ?: "record-user.wav")
+        assumeTrue(audio.isFile)
+        val config = ChatBackendConfig(
+            AiProviderConfig.LOCAL, keys, "Gemma 4", "", thinkingEnabled = false,
+            localModelPath = uri.toString(), localContextSize = args.getString("contextTokens")?.toInt() ?: 8192, localTemperature = 0f, localPreferGpu = args.getString("gpu") != "false", localMtpEnabled = args.getString("mtp") != "false",
+        )
+        try {
+            val loaded = withTimeout(240_000) { LocalLlmEngine.load(app, uri.toString(), args.getString("contextTokens")?.toInt() ?: 8192, args.getString("gpu") != "false", args.getString("mtp") != "false") }
+            assertTrue(loaded.error, loaded.loaded)
+            val reply = withTimeout(180_000) {
+                withGemmaMedia(app, listOf(ChatAttachment(Uri.fromFile(audio), audio.name, true))) { inputs ->
+                    ChatConversation(config, context = app).sendUserMessage(
+                        "请转写这段音频，只输出听到的内容。",
+                        inputs = inputs,
+                    ).text
+                }
+            }
+            Log.i(TAG, "provided audio reply=${reply.take(300)}")
+            assertTrue(reply.isNotBlank())
+        } finally {
+            LocalLlmEngine.unload()
+        }
+    }
     @Test fun streamMediaCancelAndTranslate() = runBlocking<Unit> {
         val uri = modelUri()
         val preferGpu = args.getString("gpu") != "false"
@@ -78,21 +200,25 @@ class GemmaRuntimeTest {
         val settings = SettingsManager.getInstance(app)
         val oldPath = settings.getLlmModelPath()
         val oldGpu = settings.isLlmGpuPreferred()
+        val oldMtp = settings.isLlmMtpEnabled()
         val oldSize = settings.getLlmContextSize()
         val size = args.getString("contextTokens")?.toInt() ?: 4096
         try {
             settings.setLlmModelPath(path)
             settings.setLlmGpuPreferred(preferGpu)
+            settings.setLlmMtpEnabled(true)
             settings.setLlmContextSize(size)
             LiteRtModelFileResolver.clearCopies(app)
             val result = withTimeout(240_000) { LocalLlmEngine.load(app, path, size, preferGpu) }
             assertTrue(result.error, result.loaded)
             assertEquals(result.backend, LocalLlmEngine.loadedBackend(app, path, size, preferGpu))
+            if (preferGpu) assertEquals("", LocalLlmEngine.loadedBackend(app, path, size, true, false))
             assertEquals("", LocalLlmEngine.loadedBackend(app, path, size / 2, preferGpu))
             val cache = File(app.cacheDir, "litertlm-models").listFiles().orEmpty().sumOf { it.length() }
             Log.i(TAG, "backend=${result.backend}, PSS=${result.memoryBytes}, copiedBytes=$cache")
             if (args.getString("expectDirect") == "true") assertEquals(0L, cache)
-            if (args.getString("expectGpu") == "true") assertEquals("GPU", result.backend)
+            if (args.getString("expectGpu") == "true") assertTrue(result.backend.startsWith("GPU"))
+            if (args.getString("expectMtp") == "true") assertEquals("GPU + MTP", result.backend)
             if (!preferGpu) assertEquals("CPU", result.backend)
             fun chat(thinking: Boolean = false) = ChatConversation(
                 ChatBackendConfig(
@@ -118,6 +244,8 @@ class GemmaRuntimeTest {
                 assertEquals(reasoning.toString(), turn.messages.last().reasoningContent)
                 assertFalse(turn.text.contains("<|channel>"))
                 assertTrue(turn.outputTokens > 0)
+                assertTrue(turn.firstTokenMs in 0L..turn.generationMs)
+                assertEquals(turn.firstTokenMs, turn.messages.last().firstTokenMs)
                 return turn.text
             }
 
@@ -199,6 +327,7 @@ class GemmaRuntimeTest {
             LocalLlmEngine.unload()
             settings.setLlmModelPath(oldPath)
             settings.setLlmGpuPreferred(oldGpu)
+            settings.setLlmMtpEnabled(oldMtp)
             settings.setLlmContextSize(oldSize)
             flushSettings()
             assertEquals("", LocalLlmEngine.loadedBackend(app, path, size, preferGpu))
@@ -269,7 +398,7 @@ class GemmaRuntimeTest {
         bitmap.recycle()
         val config = ChatBackendConfig(
             AiProviderConfig.LOCAL, keys, "Gemma 4", "", thinkingEnabled = false,
-            localModelPath = uri.toString(), localTemperature = 0f,
+            localModelPath = uri.toString(), localTemperature = 0f, localContextSize = 2048,
         )
         val intent = ChatActivity.createIntent(app, ChatLaunchConfiguration("Gemma", config))
         try {
@@ -299,6 +428,7 @@ class GemmaRuntimeTest {
                 assertTrue((result.messages.first() as ChatUiMessage.User).text.contains(file.name))
                 val response = result.messages.last() as ChatUiMessage.Assistant
                 assertFalse(response.streaming)
+                assertTrue(response.firstTokenMs in 0L..response.generationMs)
                 assertTrue(response.text, response.text.contains("blue", ignoreCase = true))
                 assertTrue(File(app.cacheDir, "litertlm-media").listFiles().isNullOrEmpty())
                 Log.i(TAG, "ChatActivity image reply: ${response.text}")
@@ -380,7 +510,7 @@ class GemmaRuntimeTest {
                 val conversation = ChatConversation(
                     ChatBackendConfig(
                         AiProviderConfig.LOCAL, keys, "Gemma 4", "", thinkingEnabled = false,
-                        localModelPath = key, localTemperature = 0f,
+                        localModelPath = key, localTemperature = 0f, localContextSize = 2048,
                     ), context = app,
                 )
                 val reply = withTimeout(60_000) { conversation.sendUserMessage("Reply with 42 only.") }

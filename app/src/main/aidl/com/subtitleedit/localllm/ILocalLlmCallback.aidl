@@ -1,7 +1,7 @@
 package com.subtitleedit.localllm;
 
-/** Stream only deltas across Binder. Long final responses need no second transaction. */
-interface ILocalLlmCallback {
+/** Ordered one-way calls keep the decoder independent of UI and subtitle processing time. */
+oneway interface ILocalLlmCallback {
     void onDelta(String text, String reasoning);
-    void onComplete(int status, String error, int outputTokens, long generationMs);
+    void onComplete(int status, String error, int outputTokens, long generationMs, long firstTokenMs, int contextTokens);
 }

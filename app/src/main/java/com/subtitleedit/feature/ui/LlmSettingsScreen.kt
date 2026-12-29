@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -15,6 +16,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import com.subtitleedit.R
+import com.subtitleedit.localllm.GemmaDefaults
+import com.subtitleedit.localllm.GemmaDefaults.MAX_CONTEXT
+import com.subtitleedit.localllm.GemmaDefaults.MIN_BUDGET
+import com.subtitleedit.localllm.GemmaDefaults.MIN_CONTEXT
 import com.subtitleedit.ui.settings.ModelSettingsGroup
 import com.subtitleedit.ui.settings.ModelSettingsHint
 import com.subtitleedit.ui.settings.ModelSettingsScaffold
@@ -31,9 +36,12 @@ fun LlmSettingsScreen(
     onNavigateBack: () -> Unit
 ) {
     var preferGpu by remember { mutableStateOf(settingsManager.isLlmGpuPreferred()) }
+    var enableMtp by remember { mutableStateOf(settingsManager.isLlmMtpEnabled()) }
+    var autoCompact by remember { mutableStateOf(settingsManager.isLlmAutoCompactEnabled()) }
     var contextSize by remember { mutableIntStateOf(settingsManager.getLlmContextSize()) }
     var thinkingBudget by remember { mutableIntStateOf(settingsManager.getLlmThinkingBudget()) }
     var temperature by remember { mutableFloatStateOf(settingsManager.getLlmTemperature()) }
+    var topK by remember { mutableIntStateOf(settingsManager.getLlmTopK()) }
     var topP by remember { mutableFloatStateOf(settingsManager.getLlmTopP()) }
     var repetitionPenalty by remember {
         mutableFloatStateOf(settingsManager.getLlmRepetitionPenalty())
@@ -53,6 +61,16 @@ fun LlmSettingsScreen(
                 onCheckedChange = {
                     preferGpu = it
                     settingsManager.setLlmGpuPreferred(it)
+                },
+            )
+            SettingsTileSwitchRow(
+                title = stringResource(R.string.llm_settings_mtp_title),
+                description = stringResource(R.string.llm_settings_mtp_hint),
+                enabled = preferGpu,
+                checked = preferGpu && enableMtp,
+                onCheckedChange = {
+                    enableMtp = it
+                    settingsManager.setLlmMtpEnabled(it)
                 },
             )
             SettingsTileCard(grouped = true) {
@@ -83,6 +101,16 @@ fun LlmSettingsScreen(
                 )
                 ModelSettingsHint(stringResource(R.string.llm_settings_context_size_hint))
             }
+
+            SettingsTileSwitchRow(
+                title = stringResource(R.string.llm_settings_auto_compact_title),
+                description = stringResource(R.string.llm_settings_auto_compact_hint),
+                checked = autoCompact,
+                onCheckedChange = {
+                    autoCompact = it
+                    settingsManager.setLlmAutoCompactEnabled(it)
+                },
+            )
 
             SettingsTileCard(grouped = true) {
                 OutlinedTextField(
@@ -117,6 +145,16 @@ fun LlmSettingsScreen(
                 }
             )
             ModelSettingsSliderTile(
+                title = stringResource(R.string.llm_settings_top_k),
+                value = topK.toFloat(),
+                valueRange = GemmaDefaults.MIN_TOP_K.toFloat()..GemmaDefaults.MAX_TOP_K.toFloat(),
+                valueLabel = topK.toString(),
+                onValueChange = {
+                    topK = it.roundToInt()
+                    settingsManager.setLlmTopK(topK)
+                },
+            )
+            ModelSettingsSliderTile(
                 title = stringResource(R.string.llm_settings_top_p),
                 value = topP,
                 valueRange = 0f..1f,
@@ -141,9 +179,21 @@ fun LlmSettingsScreen(
                 } else null
             )
         }
+        TextButton(onClick = {
+            settingsManager.resetLlmGenerationSettings()
+            preferGpu = settingsManager.isLlmGpuPreferred()
+            enableMtp = settingsManager.isLlmMtpEnabled()
+            autoCompact = settingsManager.isLlmAutoCompactEnabled()
+            contextSize = settingsManager.getLlmContextSize()
+            contextText = contextSize.toString()
+            thinkingBudget = settingsManager.getLlmThinkingBudget()
+            budgetText = thinkingBudget.toString()
+            temperature = settingsManager.getLlmTemperature()
+            topK = settingsManager.getLlmTopK()
+            topP = settingsManager.getLlmTopP()
+            repetitionPenalty = settingsManager.getLlmRepetitionPenalty()
+        }) {
+            Text(stringResource(R.string.llm_settings_restore_defaults))
+        }
     }
 }
-
-private const val MIN_CONTEXT = 1024
-private const val MAX_CONTEXT = 32768
-private const val MIN_BUDGET = 64

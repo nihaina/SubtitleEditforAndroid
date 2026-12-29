@@ -1,6 +1,7 @@
 package com.subtitleedit.util.settings
 
 import android.content.SharedPreferences
+import com.subtitleedit.localllm.GemmaDefaults
 import com.subtitleedit.util.AiProviderConfig
 import com.subtitleedit.util.CustomAiProviders
 import com.subtitleedit.util.RestoreSkipReason
@@ -75,7 +76,8 @@ internal class SettingsSnapshots(
                 value is String -> editor.putString(key, value)
                 value is Boolean -> editor.putBoolean(key, value)
                 value is Int && key == KEY_LLM_THINKING_BUDGET -> {
-                    val context = (values[KEY_LLM_CONTEXT_SIZE] as? Int)?.takeIf { it in 1024..32768 }
+                    val context = (values[KEY_LLM_CONTEXT_SIZE] as? Int)
+                        ?.takeIf { it in GemmaDefaults.MIN_CONTEXT..GemmaDefaults.MAX_CONTEXT }
                         ?: llm.getLlmContextSize()
                     editor.putInt(key, value.coerceAtMost(context))
                 }

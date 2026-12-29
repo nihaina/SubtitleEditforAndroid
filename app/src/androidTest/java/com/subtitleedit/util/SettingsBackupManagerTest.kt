@@ -295,6 +295,9 @@ class SettingsBackupManagerTest {
         val original = LlmSettingsSnapshot.from(settings)
         try {
             settings.setLlmGpuPreferred(false)
+            settings.setLlmMtpEnabled(false)
+            settings.setLlmAutoCompactEnabled(false)
+            settings.setLlmTopK(37)
             settings.setLlmContextSize(8192)
             settings.setLlmThinkingBudget(1536)
             settings.setLlmTemperature(0.35f)
@@ -304,6 +307,9 @@ class SettingsBackupManagerTest {
             val backup = JSONObject(SettingsBackupManager.export(context))
                 .getJSONObject("settings")
             assertTypedValue(backup, "llm_prefer_gpu", "boolean", false)
+            assertTypedValue(backup, "llm_adaptive_mtp", "boolean", false)
+            assertTypedValue(backup, "llm_auto_context_compact", "boolean", false)
+            assertTypedValue(backup, "llm_top_k", "int", 37)
             assertTypedValue(backup, "llm_context_size", "int", 8192)
             assertTypedValue(backup, "llm_thinking_budget", "int", 1536)
             assertTypedValue(backup, "llm_temperature", "float", 0.35f)
@@ -311,6 +317,9 @@ class SettingsBackupManagerTest {
             assertTypedValue(backup, "llm_repetition_penalty", "float", 1.25f)
 
             settings.setLlmGpuPreferred(true)
+            settings.setLlmMtpEnabled(true)
+            settings.setLlmAutoCompactEnabled(true)
+            settings.setLlmTopK(64)
             settings.setLlmContextSize(2048)
             settings.setLlmThinkingBudget(512)
             settings.setLlmTemperature(0.8f)
@@ -323,6 +332,9 @@ class SettingsBackupManagerTest {
                 .toString())
 
             assertEquals(false, settings.isLlmGpuPreferred())
+            assertEquals(false, settings.isLlmMtpEnabled())
+            assertEquals(false, settings.isLlmAutoCompactEnabled())
+            assertEquals(37, settings.getLlmTopK())
             assertEquals(8192, settings.getLlmContextSize())
             assertEquals(1536, settings.getLlmThinkingBudget())
             assertEquals(0.35f, settings.getLlmTemperature(), 0.0001f)
@@ -340,6 +352,9 @@ class SettingsBackupManagerTest {
         val original = LlmSettingsSnapshot.from(settings)
         try {
             settings.setLlmGpuPreferred(false)
+            settings.setLlmMtpEnabled(false)
+            settings.setLlmAutoCompactEnabled(false)
+            settings.setLlmTopK(27)
             settings.setLlmContextSize(8192)
             settings.setLlmThinkingBudget(1536)
             settings.setLlmTemperature(0.35f)
@@ -354,6 +369,9 @@ class SettingsBackupManagerTest {
             // A backup from before these settings existed does not overwrite
             // the current values; a fresh install still gets the getter defaults.
             assertEquals(false, settings.isLlmGpuPreferred())
+            assertEquals(false, settings.isLlmMtpEnabled())
+            assertEquals(false, settings.isLlmAutoCompactEnabled())
+            assertEquals(27, settings.getLlmTopK())
             assertEquals(8192, settings.getLlmContextSize())
             assertEquals(1536, settings.getLlmThinkingBudget())
             assertEquals(0.35f, settings.getLlmTemperature(), 0.0001f)
@@ -513,6 +531,9 @@ class SettingsBackupManagerTest {
 
     private data class LlmSettingsSnapshot(
         val preferGpu: Boolean,
+        val mtp: Boolean,
+        val autoCompact: Boolean,
+        val topK: Int,
         val contextSize: Int,
         val thinkingBudget: Int,
         val temperature: Float,
@@ -521,6 +542,9 @@ class SettingsBackupManagerTest {
     ) {
         fun restore(settings: SettingsManager) {
             settings.setLlmGpuPreferred(preferGpu)
+            settings.setLlmMtpEnabled(mtp)
+            settings.setLlmAutoCompactEnabled(autoCompact)
+            settings.setLlmTopK(topK)
             settings.setLlmContextSize(contextSize)
             settings.setLlmThinkingBudget(thinkingBudget)
             settings.setLlmTemperature(temperature)
@@ -531,6 +555,9 @@ class SettingsBackupManagerTest {
         companion object {
             fun from(settings: SettingsManager) = LlmSettingsSnapshot(
                 preferGpu = settings.isLlmGpuPreferred(),
+                mtp = settings.isLlmMtpEnabled(),
+                autoCompact = settings.isLlmAutoCompactEnabled(),
+                topK = settings.getLlmTopK(),
                 contextSize = settings.getLlmContextSize(),
                 thinkingBudget = settings.getLlmThinkingBudget(),
                 temperature = settings.getLlmTemperature(),

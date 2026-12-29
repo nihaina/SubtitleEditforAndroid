@@ -27,6 +27,7 @@
 
 [性能报告目录](performance/) 按测量日期保存当时的设备、构建和结果。报告中 `tmp/` 下的日志、轨迹和实验脚本来自测量机器，未随 Git 分发。复测当前版本时请记录所用提交、构建类型、设备和测试数据规模。
 
+- [Gemma 4 E4B 的 GPU 解码与自适应 MTP](performance/2026-12-29-gemma4-e4b.md)
 - [Fun-ASR-Nano 原生推理与双路并行](performance/2026-12-17-funasr.md)
 - [SenseVoice 的 VAD 分帧与 PCM 读取](performance/2026-12-17-vad-pcm.md)
 - [启动与切页实测](performance/2026-11-17-startup-navigation.md)、[优化结果](performance/2026-11-17-startup-navigation-optimization.md)和[冷启动复核](performance/2026-11-18-current-cold-start.md)
