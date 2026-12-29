@@ -15,15 +15,16 @@ import android.view.Gravity
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
-import androidx.core.graphics.ColorUtils
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.card.MaterialCardView
 import com.subtitleedit.R
 import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.util.SearchTextMatcher
 import com.subtitleedit.util.SubtitleTimeConflict
 import com.subtitleedit.util.TimeUtils
+import com.subtitleedit.view.SubtitleTextView
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.Locale
@@ -435,12 +436,16 @@ class SubtitleAdapter(
         private val tvStartTime: TextView = itemView.findViewById(R.id.tvStartTime)
         private val tvEndTime: TextView = itemView.findViewById(R.id.tvEndTime)
         private val tvFormatMetadata: TextView = itemView.findViewById(R.id.tvFormatMetadata)
-        private val tvSubtitleText: TextView = itemView.findViewById(R.id.tvSubtitleText)
+        private val tvSubtitleText: SubtitleTextView = itemView.findViewById(R.id.tvSubtitleText)
         private val timeRow: View = itemView.findViewById(R.id.subtitleTimeRow)
         private val timeSeparator: View = itemView.findViewById(R.id.tvTimeSeparator)
         private val actions: LinearLayout = itemView.findViewById(R.id.subtitleActions)
         private val btnJumpToTime: ImageView = itemView.findViewById(R.id.btnJumpToTime)
         private val btnSetTime: ImageView = itemView.findViewById(R.id.btnSetTime)
+        // Capture the XML spacing before compact rows add the optional end index.
+        private val actionGap = (actions.layoutParams as ViewGroup.MarginLayoutParams).let {
+            if (isCompact) it.marginEnd else it.marginStart
+        }
 
         init {
             // DiffUtil can move or replace a row without rebinding the holder. Look up both
@@ -480,21 +485,22 @@ class SubtitleAdapter(
             tvIndex.text = String.format(Locale.getDefault(), "%d", index)
         }
 
-        /** Shade selected rows without hiding the search/playback color or dimming the text. */
+        /** The selected outline or divider stays blue when playback or search owns the fill. */
         fun bindBackground(position: Int) {
-            val context = itemView.context
-            val highlight = when {
-                position == searchHighlightPosition && searchQuery.isNotEmpty() -> R.color.primary_container
-                position == currentPlayingPosition -> R.color.playing_highlight
-                else -> null
-            }
+            val row = itemView
+            val context = row.context
             val background = when {
-                highlight == null && !itemView.isSelected -> android.graphics.Color.TRANSPARENT
-                highlight == null -> context.getColor(R.color.surface_container_highest)
-                itemView.isSelected -> ColorUtils.blendARGB(context.getColor(highlight), context.getColor(R.color.on_surface), 0.14f)
-                else -> context.getColor(highlight)
+                position == searchHighlightPosition && searchQuery.isNotEmpty() -> context.getColor(R.color.primary_container)
+                position == currentPlayingPosition -> context.getColor(R.color.playing_highlight)
+                row.isSelected -> context.getColor(R.color.editor_subtitle_selected)
+                else -> android.graphics.Color.TRANSPARENT
             }
-            itemView.setBackgroundColor(background)
+            if (row is MaterialCardView) {
+                // Preserve the card's MaterialShapeDrawable, including the rounded shadow outline.
+                row.setCardBackgroundColor(background)
+            } else {
+                row.setBackgroundColor(background)
+            }
         }
 
         fun bindSearchHighlight(entry: SubtitleEntry, position: Int) {
@@ -531,6 +537,13 @@ class SubtitleAdapter(
 
         fun bindSubtitleLines() {
             if (tvSubtitleText.maxLines != subtitleLines) tvSubtitleText.maxLines = subtitleLines
+        }
+
+        private fun actionSpace(jump: Boolean, setTime: Boolean): Int {
+            if (!jump && !setTime) return 0
+            val jumpWidth = if (jump) btnJumpToTime.layoutParams.width else 0
+            val setWidth = if (setTime) btnSetTime.layoutParams.width else 0
+            return actionGap + if (actionButtonsHorizontal) jumpWidth + setWidth else maxOf(jumpWidth, setWidth)
         }
 
         fun bindAppearance(isSelected: Boolean) {
@@ -598,11 +611,15 @@ class SubtitleAdapter(
             tvStartTime.visibility = if (showTimestamps) View.VISIBLE else View.GONE
             tvEndTime.visibility = if (showTimestamps) View.VISIBLE else View.GONE
             tvIndex.visibility = if (showIndex) View.VISIBLE else View.GONE
-            btnJumpToTime.visibility = if (hasPlayableMedia && showJump) View.VISIBLE else View.GONE
-            btnSetTime.visibility = if (hasPlayableMedia && showSetTime) View.VISIBLE else View.GONE
-            actions.visibility = if (btnJumpToTime.visibility == View.VISIBLE ||
-                btnSetTime.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+            val jumpVisible = hasPlayableMedia && showJump
+            val setTimeVisible = hasPlayableMedia && showSetTime
+            btnJumpToTime.visibility = if (jumpVisible) View.VISIBLE else View.GONE
+            btnSetTime.visibility = if (setTimeVisible) View.VISIBLE else View.GONE
+            actions.visibility = if (jumpVisible || setTimeVisible) View.VISIBLE else View.GONE
             actions.orientation = if (actionButtonsHorizontal) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            val actionReserve = actionSpace(jumpVisible, setTimeVisible)
+            // Visible actions already narrow the label. Only exclude the space it gained by hiding buttons.
+            tvSubtitleText.selectionInsetEndPx = actionSpace(jump = true, setTime = true) - actionReserve
             if (!isCompact) {
                 (actions.layoutParams as? LinearLayout.LayoutParams)?.let { params ->
                     params.gravity = if (actionButtonsHorizontal) Gravity.TOP else Gravity.CENTER_VERTICAL
@@ -623,10 +640,6 @@ class SubtitleAdapter(
                 if (index != null && contentContainer != null) {
                     val density = itemView.resources.displayMetrics.density
                     val indexWidth = (36 * density).roundToInt()
-                    val actionCount = listOf(btnJumpToTime, btnSetTime).count { it.visibility == View.VISIBLE }
-                    val actionWidth = if (actionButtonsHorizontal) actionCount * 32 else 32
-                    val actionReserve = if (actionCount == 0) 0 else
-                        (actionWidth * density + 12 * density).roundToInt()
                     index.gravity = if (subtitleIndexRight) Gravity.END or Gravity.CENTER_VERTICAL
                         else Gravity.START or Gravity.CENTER_VERTICAL
                     index.marginEnd = 0
@@ -636,8 +649,7 @@ class SubtitleAdapter(
                     }
                     (actions.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
                         params.gravity = Gravity.END or Gravity.TOP
-                        params.marginEnd = (12 * density).roundToInt() +
-                            if (subtitleIndexRight && showIndex) indexWidth else 0
+                        params.marginEnd = actionGap + if (subtitleIndexRight && showIndex) indexWidth else 0
                         actions.layoutParams = params
                     }
                     contentContainer.requestLayout()

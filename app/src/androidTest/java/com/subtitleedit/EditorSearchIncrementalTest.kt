@@ -1,5 +1,8 @@
 package com.subtitleedit
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
 import android.view.MotionEvent
@@ -11,6 +14,7 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.android.material.card.MaterialCardView
 import com.subtitleedit.adapter.SubtitleAdapter
 import com.subtitleedit.editor.EditorDocumentViews
 import com.subtitleedit.editor.EditorSearchController
@@ -161,7 +165,7 @@ class EditorSearchIncrementalTest {
             scenario.onActivity { activity ->
                 val row = h.document.list.findViewHolderForAdapterPosition(0)!!.itemView
                 assertEquals(ContextCompat.getColor(activity, R.color.primary_container),
-                    (row.background as android.graphics.drawable.ColorDrawable).color)
+                    (row as MaterialCardView).cardBackgroundColor.defaultColor)
             }
         }
     }
@@ -286,13 +290,11 @@ class EditorSearchIncrementalTest {
         assertEquals(activity.getColor(R.color.error), item.findViewById<TextView>(R.id.tvEndTime).currentTextColor)
         fun checkBackground(payload: String, color: Int) {
             adapter.onBindViewHolder(holder, 0, mutableListOf(payload))
-            val expected = if (color == R.color.surface_container_highest) activity.getColor(color)
-                else androidx.core.graphics.ColorUtils.blendARGB(activity.getColor(color), activity.getColor(R.color.on_surface), 0.14f)
             assertTrue(item.isSelected)
-            assertEquals(expected, (item.background as android.graphics.drawable.ColorDrawable).color)
+            assertEquals(activity.getColor(color), (item.background as android.graphics.drawable.ColorDrawable).color)
         }
         adapter.toggleSelection(0)
-        checkBackground(SubtitleAdapter.PAYLOAD_SELECTION, R.color.surface_container_highest)
+        checkBackground(SubtitleAdapter.PAYLOAD_SELECTION, R.color.editor_subtitle_selected)
         adapter.highlightCurrentPlaying(0)
         checkBackground(SubtitleAdapter.PAYLOAD_PLAYING, R.color.playing_highlight)
         adapter.highlightSearchResult(0, "needle")
@@ -301,13 +303,68 @@ class EditorSearchIncrementalTest {
         adapter.clearSearchHighlight()
         checkBackground(SubtitleAdapter.PAYLOAD_SEARCH_HIGHLIGHT, R.color.playing_highlight)
         adapter.clearPlayingHighlight()
-        checkBackground(SubtitleAdapter.PAYLOAD_PLAYING, R.color.surface_container_highest)
+        checkBackground(SubtitleAdapter.PAYLOAD_PLAYING, R.color.editor_subtitle_selected)
         adapter.setHasPlayableMedia(false)
         adapter.onBindViewHolder(holder, 1)
         assertFalse(item.isSelected)
+        assertEquals(Color.TRANSPARENT, (item.background as android.graphics.drawable.ColorDrawable).color)
         assertEquals(View.GONE, item.findViewById<View>(R.id.btnJumpToTime).visibility)
         assertEquals(View.GONE, item.findViewById<View>(R.id.btnSetTime).visibility)
         assertEquals(View.VISIBLE, item.findViewById<View>(R.id.tvIndex).visibility)
+    }
+
+    @Test fun cardHighlightsStayInsideTheOutlineAndResetOnReuse() = withActivity { activity ->
+        val h = Harness(activity, listOf(SubtitleEntry(text = "needle"), SubtitleEntry(text = "other")))
+        val adapter = h.adapter
+        val holder = adapter.onCreateViewHolder(h.document.list, adapter.getItemViewType(0))
+        val card = holder.itemView as MaterialCardView
+        val originalShape = card.background
+        adapter.onBindViewHolder(holder, 0)
+        val width = (320 * activity.resources.displayMetrics.density).toInt()
+        card.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        card.layout(0, 0, width, card.measuredHeight)
+        val bitmap = Bitmap.createBitmap(width, card.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        fun checkFill(color: Int, selected: Boolean) {
+            assertSame(originalShape, card.background)
+            assertEquals(selected, card.isSelected)
+            assertEquals(color, card.cardBackgroundColor.defaultColor)
+            val stroke = requireNotNull(card.strokeColorStateList)
+            val expectedStroke = if (selected) R.color.primary else R.color.outline_variant
+            assertEquals(activity.getColor(expectedStroke), stroke.getColorForState(card.drawableState, 0))
+            bitmap.eraseColor(Color.TRANSPARENT)
+            card.draw(canvas)
+            for (x in listOf(0, width - 1)) for (y in listOf(0, card.height - 1)) {
+                assertEquals("corner ($x, $y)", Color.TRANSPARENT, bitmap.getPixel(x, y))
+            }
+            assertEquals(color, bitmap.getPixel(width / 2, (card.radius / 2).toInt()))
+        }
+        fun update(payload: String) = adapter.onBindViewHolder(holder, 0, mutableListOf(payload))
+        try {
+            val blue = activity.getColor(R.color.editor_subtitle_selected)
+            val yellow = activity.getColor(R.color.playing_highlight)
+            checkFill(Color.TRANSPARENT, false)
+            adapter.toggleSelection(0)
+            update(SubtitleAdapter.PAYLOAD_SELECTION)
+            checkFill(blue, true)
+            adapter.highlightCurrentPlaying(0)
+            update(SubtitleAdapter.PAYLOAD_PLAYING)
+            checkFill(yellow, true)
+            adapter.highlightSearchResult(0, "needle")
+            update(SubtitleAdapter.PAYLOAD_SEARCH_HIGHLIGHT)
+            checkFill(activity.getColor(R.color.primary_container), true)
+            adapter.clearSearchHighlight()
+            update(SubtitleAdapter.PAYLOAD_SEARCH_HIGHLIGHT)
+            checkFill(yellow, true)
+            adapter.clearSelection()
+            update(SubtitleAdapter.PAYLOAD_SELECTION)
+            checkFill(yellow, false)
+            adapter.onBindViewHolder(holder, 1)
+            checkFill(Color.TRANSPARENT, false)
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     @Test fun waveformSelectedRowsUseSelectedInfoWithoutListSelection() = withActivity { activity ->
@@ -375,7 +432,8 @@ class EditorSearchIncrementalTest {
         adapter.highlightSearchResult(0, "needle")
         assertEquals(listOf(Triple(0, 1, SubtitleAdapter.PAYLOAD_SEARCH_HIGHLIGHT)), h.notifications)
         adapter.onBindViewHolder(holders[0], 0)
-        val firstText = holders[0].itemView.findViewById<TextView>(R.id.tvSubtitleText)
+        val card = holders[0].itemView as MaterialCardView
+        val firstText = card.findViewById<TextView>(R.id.tvSubtitleText)
         assertEquals(1, (firstText.text as Spanned).getSpans(0, firstText.length(), BackgroundColorSpan::class.java).size)
         h.notifications.clear()
         adapter.highlightSearchResult(0, "needle")
@@ -383,13 +441,13 @@ class EditorSearchIncrementalTest {
         adapter.highlightCurrentPlaying(0)
         adapter.onBindViewHolder(holders[0], 0, mutableListOf(SubtitleAdapter.PAYLOAD_PLAYING))
         assertEquals(ContextCompat.getColor(activity, R.color.primary_container),
-            (holders[0].itemView.background as android.graphics.drawable.ColorDrawable).color)
+            card.cardBackgroundColor.defaultColor)
         h.notifications.clear()
         adapter.highlightSearchResult(1, "needle")
         assertEquals(setOf(0, 1), h.notifications.map { it.first }.toSet())
         adapter.onBindViewHolder(holders[0], 0, mutableListOf(SubtitleAdapter.PAYLOAD_SEARCH_HIGHLIGHT))
         assertEquals(ContextCompat.getColor(activity, R.color.playing_highlight),
-            (holders[0].itemView.background as android.graphics.drawable.ColorDrawable).color)
+            card.cardBackgroundColor.defaultColor)
         assertFalse(firstText.text is Spanned && (firstText.text as Spanned)
             .getSpans(0, firstText.length(), BackgroundColorSpan::class.java).isNotEmpty())
         h.notifications.clear()

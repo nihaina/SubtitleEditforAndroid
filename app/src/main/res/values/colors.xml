@@ -27,6 +27,7 @@
     <color name="surface_container_highest">#E3E2E6</color>
     <color name="outline">#757780</color>
     <color name="outline_variant">#C5C6D0</color>
+    <color name="editor_subtitle_selected">#D6ECFF</color>
     <!-- 播放高亮颜色 - 淡黄色，避免遮挡时间轴 -->
     <color name="playing_highlight">#FFF9C4</color>
     <!-- 波形工具栏背景色 -->

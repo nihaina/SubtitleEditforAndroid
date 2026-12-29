@@ -7,7 +7,8 @@
     android:layout_height="wrap_content"
     android:layout_margin="4dp"
     app:cardCornerRadius="8dp"
-    app:cardElevation="2dp"
+    app:cardElevation="0dp"
+    app:strokeColor="@color/editor_subtitle_outline"
     android:clickable="true"
     android:focusable="true">
 
@@ -106,7 +107,7 @@
                 tools:visibility="visible" />
 
             <!-- 字幕文本 -->
-            <TextView
+            <com.subtitleedit.view.SubtitleTextView
                 android:id="@+id/tvSubtitleText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

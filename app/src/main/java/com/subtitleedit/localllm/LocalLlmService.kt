@@ -303,7 +303,8 @@ class LocalLlmService : Service() {
                 conversation.sendMessageStream(
                     Contents.of(inputs), stream,
                     repetitionPenaltyConfig = penalty.takeIf { it > 1f }?.let { RepetitionPenaltyConfig(it) },
-                    maxOutputToken = if (summarizing) summaryMaxTokens else GemmaDefaults.MAX_OUTPUT_TOKENS,
+                    // Ordinary turns use the remaining context. Only compaction needs a separate cap.
+                    maxOutputToken = if (summarizing) summaryMaxTokens else null,
                     thinkingConfig = config.thinkingConfig,
                 )
             }

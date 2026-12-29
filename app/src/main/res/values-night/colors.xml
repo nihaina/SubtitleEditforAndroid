@@ -24,6 +24,7 @@
     <color name="surface_container_highest">#343438</color>
     <color name="outline">#8F9099</color>
     <color name="outline_variant">#44464F</color>
+    <color name="editor_subtitle_selected">#173E60</color>
     <color name="playing_highlight">#3E3A00</color>
     <color name="waveform_toolbar_bg">#1E1E1E</color>
     <color name="source_gutter_background">#25262B</color>

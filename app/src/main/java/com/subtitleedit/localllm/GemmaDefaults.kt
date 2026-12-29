@@ -8,8 +8,8 @@ internal object GemmaDefaults {
     const val TOP_P = 0.95f
     const val REPETITION_PENALTY = 1f
     const val PREFER_GPU = true
-    // Try lossless adaptive decoding on supported GPUs. CPU and older bundles stay on plain decoding.
-    const val ADAPTIVE_MTP = true
+    // The speculative decoder needs extra memory, so keep it opt-in.
+    const val ADAPTIVE_MTP = false
     const val AUTO_COMPACT = true
 
     const val MIN_TOP_K = 1
@@ -17,6 +17,4 @@ internal object GemmaDefaults {
     const val MIN_CONTEXT = 1024
     const val MAX_CONTEXT = 32768
     const val MIN_BUDGET = 64
-    // Gallery caps ordinary chat replies at 1024 output tokens by default.
-    const val MAX_OUTPUT_TOKENS = 1024
 }

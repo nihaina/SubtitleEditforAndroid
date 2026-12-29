@@ -22,7 +22,7 @@ class GemmaRuntimeContractTest {
         assertEquals(0.95f, config.localTopP, 0f)
         assertEquals(1f, config.localTemperature, 0f)
         assertTrue(config.localPreferGpu)
-        assertTrue(config.localMtpEnabled)
+        assertFalse(config.localMtpEnabled)
         assertTrue(config.localAutoCompact)
         assertFalse(config.thinkingEnabled)
     }

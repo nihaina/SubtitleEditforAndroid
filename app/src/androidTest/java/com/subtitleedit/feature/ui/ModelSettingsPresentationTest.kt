@@ -42,8 +42,8 @@ class ModelSettingsPresentationTest {
             compose.setContent { SubtitleEditComposeTheme { LlmSettingsScreen(settings, onNavigateBack = {}) } }
             val gpu = compose.onNodeWithText(label(R.string.llm_settings_gpu_title))
             val mtp = compose.onNodeWithText(label(R.string.llm_settings_mtp_title))
-            mtp.performScrollTo().assertIsOn().performClick().assertIsOff()
-            compose.runOnIdle { assertEquals(false, settings.isLlmMtpEnabled()) }
+            mtp.performScrollTo().assertIsOff().performClick().assertIsOn()
+            compose.runOnIdle { assertTrue(settings.isLlmMtpEnabled()) }
             gpu.performScrollTo().performClick()
             mtp.performScrollTo().assertIsNotEnabled()
             val compact = compose.onNodeWithText(label(R.string.llm_settings_auto_compact_title))
@@ -57,11 +57,11 @@ class ModelSettingsPresentationTest {
             compose.runOnIdle {
                 assertEquals(model, settings.getLlmModelPath())
                 assertEquals(64, settings.getLlmTopK())
-                assertTrue(settings.isLlmMtpEnabled())
+                assertEquals(false, settings.isLlmMtpEnabled())
                 assertTrue(settings.isLlmAutoCompactEnabled())
                 assertTrue(settings.isLlmGpuPreferred())
             }
-            mtp.performScrollTo().assertIsOn()
+            mtp.performScrollTo().assertIsOff()
             compact.performScrollTo().assertIsOn()
         } finally {
             settings.restoreSettingsSnapshot(original)

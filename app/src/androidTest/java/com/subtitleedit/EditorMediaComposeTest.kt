@@ -24,6 +24,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.ReturnCode
+import com.google.android.material.card.MaterialCardView
 import com.subtitleedit.adapter.SubtitleAdapter
 import com.subtitleedit.editor.EditorDocumentViews
 import com.subtitleedit.editor.EditorMediaType
@@ -102,10 +103,13 @@ class EditorMediaComposeTest {
     private fun tapVideoCenter(scenario: ActivityScenario<EditorActivity>) {
         val rect = Rect()
         scenario.onActivity { assertTrue(surfaces(it).video.getGlobalVisibleRect(rect)) }
+        tap(rect.exactCenterX(), rect.exactCenterY())
+    }
+
+    private fun tap(x: Float, y: Float) {
         val down = SystemClock.uptimeMillis()
         for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
-                rect.exactCenterX(), rect.exactCenterY(), 0)
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
             try {
                 event.source = InputDevice.SOURCE_TOUCHSCREEN
                 InstrumentationRegistry.getInstrumentation().sendPointerSync(event)
@@ -162,7 +166,8 @@ class EditorMediaComposeTest {
             assertTrue(bounds.right < thumbLeft)
             assertEquals(12 * density, (list.width - bounds.right).toFloat(), 1f)
             val play = compact.findViewById<View>(R.id.btnJumpToTime)
-            assertEquals(play.left, pencil.left)
+            assertEquals(play.right, pencil.left)
+            assertEquals(play.top, pencil.top)
             assertTrue(list.canScrollVertically(1))
             list.showDragThumb()
             val bitmap = Bitmap.createBitmap(list.width, list.height, Bitmap.Config.ARGB_8888)
@@ -176,8 +181,96 @@ class EditorMediaComposeTest {
                 assertFalse(list.onInterceptTouchEvent(down))
                 down.setLocation(thumbLeft + AppScrollbarStyle.ThumbWidth * density / 2, bounds.exactCenterY())
                 assertTrue(list.onInterceptTouchEvent(down))
+                adapter.actionButtonsHorizontal = false
+                render(true)
+                assertEquals(play.left, pencil.left)
+                assertEquals(play.bottom, pencil.top)
+                adapter.listShowTimestamps = false
+                adapter.listShowIndex = false
+                adapter.listShowJump = false
+                adapter.listShowSetTime = false
+                val text = render(true).findViewById<View>(R.id.tvSubtitleText)
+                val body = Rect()
+                text.getDrawingRect(body)
+                list.offsetDescendantRectToMyCoords(text, body)
+                down.setLocation(bounds.right - 1f, body.exactCenterY())
+                assertFalse("The old button edge belongs to the row", list.onInterceptTouchEvent(down))
+                down.setLocation(thumbLeft + AppScrollbarStyle.ThumbWidth * density / 2, body.exactCenterY())
+                assertTrue(list.onInterceptTouchEvent(down))
             } finally { down.recycle() }
             assertEquals(margin, render(false).left)
+        }
+    }
+
+    @Test fun hiddenActionsLeaveTheirTouchAreaForSelectionInBothListStyles() {
+        ActivityScenario.launch(EditorActivity::class.java).use { scenario ->
+            fun list(a: EditorActivity) = a.findViewById<RecyclerView>(R.id.rvSubtitles)
+            fun adapter(a: EditorActivity) = list(a).adapter as SubtitleAdapter
+            scenario.onActivity { a ->
+                a.parseTestSubtitle("1\n00:00:01,000 --> 00:00:03,000\n" + "长字幕".repeat(30) + "\n", "touch.srt")
+                adapter(a).apply {
+                    listShowTimestamps = false
+                    listShowIndex = false
+                    selectedShowTimestamps = false
+                    selectedShowIndex = false
+                    selectedShowJump = false
+                    selectedShowSetTime = false
+                }
+            }
+            fun bounds(id: Int): Rect {
+                val result = Rect()
+                scenario.await { a ->
+                    val list = list(a)
+                    val row = list.findViewHolderForAdapterPosition(0)?.itemView
+                    a.hasWindowFocus() && !list.hasPendingAdapterUpdates() && !list.isLayoutRequested && !list.isAnimating &&
+                        row?.findViewById<View>(id)?.getGlobalVisibleRect(result) == true
+                }
+                return result
+            }
+            fun tapRow(x: Int, selected: Boolean) {
+                tap(x.toFloat(), bounds(R.id.tvSubtitleText).exactCenterY())
+                compose.waitForIdle()
+                compose.onNodeWithText("编辑字幕文本").assertDoesNotExist()
+                scenario.onActivity { assertEquals("tap at x=$x", selected, adapter(it).isSelected(0)) }
+            }
+            for (compact in listOf(false, true)) for (horizontal in listOf(true, false)) {
+                scenario.onActivity { a ->
+                    adapter(a).apply {
+                        compactList = compact
+                        actionButtonsHorizontal = horizontal
+                        setHasPlayableMedia(true)
+                        listShowJump = true
+                        listShowSetTime = true
+                    }
+                }
+                val editEnd = bounds(R.id.tvSubtitleText).right
+                val jumpX = bounds(R.id.btnJumpToTime).centerX()
+                if (horizontal) {
+                    scenario.onActivity { adapter(it).listShowSetTime = false }
+                    tapRow(editEnd, selected = true)
+                    tapRow(jumpX, selected = false)
+                }
+                scenario.onActivity { a ->
+                    adapter(a).listShowJump = false
+                    adapter(a).listShowSetTime = false
+                }
+                val hidden = bounds(R.id.tvSubtitleText)
+                assertTrue(hidden.right > editEnd)
+                tapRow(editEnd, selected = true)
+                tapRow(jumpX, selected = false)
+                tap(editEnd - 1f, bounds(R.id.tvSubtitleText).exactCenterY())
+                compose.onNodeWithText("编辑字幕文本").assertIsDisplayed()
+                compose.onNodeWithText(context.getString(R.string.cancel)).performClick()
+
+                // Subtitle-only documents have no actions even if the user enabled both.
+                scenario.onActivity { a ->
+                    adapter(a).setHasPlayableMedia(false)
+                    adapter(a).listShowJump = true
+                    adapter(a).listShowSetTime = true
+                }
+                tapRow(jumpX, selected = true)
+                tapRow(editEnd, selected = false)
+            }
         }
     }
 
@@ -211,7 +304,7 @@ class EditorMediaComposeTest {
                     scenario.await {
                         val item = row(it, 2) ?: return@await false
                         !list(it).hasPendingAdapterUpdates() && item.height > 0 &&
-                            (item is com.google.android.material.card.MaterialCardView) != compact
+                            (item is MaterialCardView) != compact
                     }
                 }
                 switchStyle(true)
@@ -247,7 +340,7 @@ class EditorMediaComposeTest {
                     assertTrue(index.isShown)
                     assertCentered(item, index)
                     assertEquals("3", index.text.toString())
-                    assertEquals(it.getColor(R.color.surface_container_highest),
+                    assertEquals(it.getColor(R.color.editor_subtitle_selected),
                         (item.background as android.graphics.drawable.ColorDrawable).color)
                 }
                 switchStyle(false)
@@ -257,8 +350,8 @@ class EditorMediaComposeTest {
                     val item = requireNotNull(row(it, 2))
                     assertTrue(item.isSelected)
                     assertTrue(item.findViewById<View>(R.id.tvIndex).isShown)
-                    assertEquals(it.getColor(R.color.surface_container_highest),
-                        (item.background as android.graphics.drawable.ColorDrawable).color)
+                    assertEquals(it.getColor(R.color.editor_subtitle_selected),
+                        (item as MaterialCardView).cardBackgroundColor.defaultColor)
                     selectedHeight = item.height
                     item.performClick()
                     assertFalse(model(it).hasUnsavedChanges)

@@ -20,6 +20,11 @@ internal class EditorDocumentViews(context: Context) : FrameLayout(context) {
         id = R.id.rvSubtitles
         setPadding(listInset, listInset, listInset, listInset)
         clipToPadding = false
+        // With no buttons the subtitle extends into the same space for row selection.
+        thumbTouchExclusion = { row ->
+            val actions = row.findViewById<View>(R.id.subtitleActions)
+            if (actions?.visibility == VISIBLE) actions else row.findViewById(R.id.tvSubtitleText)
+        }
     }
     val source = SourceEditorView(context).apply {
         id = R.id.etSourceView
@@ -43,7 +48,6 @@ internal class EditorDocumentViews(context: Context) : FrameLayout(context) {
         if (list.paddingTop != top || list.paddingLeft != side || list.paddingRight != side) {
             list.updatePadding(left = side, top = top, right = side)
         }
-        list.thumbTouchExclusionId = if (compact && hasMedia) R.id.btnSetTime else View.NO_ID
     }
 
     fun showSource(visible: Boolean) {

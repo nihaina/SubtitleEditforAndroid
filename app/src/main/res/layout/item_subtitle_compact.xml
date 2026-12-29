@@ -76,7 +76,7 @@
             android:visibility="gone"
             tools:text="ID: intro · line:90% align:start" />
 
-        <TextView
+        <com.subtitleedit.view.SubtitleTextView
             android:id="@+id/tvSubtitleText"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -118,5 +118,7 @@
         android:layout_height="1dp"
         android:layout_gravity="bottom"
         android:alpha="0.6"
+        android:duplicateParentState="true"
+        android:backgroundTint="@color/editor_subtitle_outline"
         android:background="@color/outline_variant" />
 </FrameLayout>

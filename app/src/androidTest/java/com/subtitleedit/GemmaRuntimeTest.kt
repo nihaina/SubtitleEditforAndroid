@@ -27,6 +27,7 @@ import com.subtitleedit.chat.ChatLaunchConfiguration
 import com.subtitleedit.chat.ChatUiMessage
 import com.subtitleedit.chat.ChatViewModel
 import com.subtitleedit.chat.withGemmaMedia
+import com.subtitleedit.localllm.GemmaDefaults
 import com.subtitleedit.localllm.GemmaModelSelection
 import com.subtitleedit.localllm.LiteRtModelFileResolver
 import com.subtitleedit.localllm.LocalLlmEngine
@@ -61,6 +62,8 @@ class GemmaRuntimeTest {
     private val app = ApplicationProvider.getApplicationContext<Context>()
     private val args = InstrumentationRegistry.getArguments()
     private val keys = AiApiKeys(emptyList<String>())
+    private val enableMtp get() = args.getString("mtp")?.toBoolean()
+        ?: args.getString("expectMtp")?.toBoolean() ?: GemmaDefaults.ADAPTIVE_MTP
 
     @Test fun chatHistoryRetainsOldTimingsAndSavesFirstTokenLatency() = runBlocking<Unit> {
         assumeTrue(app.packageName.endsWith(".ci"))
@@ -89,6 +92,36 @@ class GemmaRuntimeTest {
         val file = File(app.cacheDir, name)
         check(file.isFile) { "Missing test model" }
         return FileProvider.getUriForFile(app, "${app.packageName}.provider", file)
+    }
+
+    @Test fun ordinaryReplyCanExceed1024Tokens() = runBlocking<Unit> {
+        val path = modelUri().toString()
+        val config = ChatBackendConfig(
+            AiProviderConfig.LOCAL, keys, "Gemma 4", "", localModelPath = path,
+            localTemperature = 0f, thinkingEnabled = false,
+        )
+        // A finite table with distinct rows avoids inviting the model to continue a sequence.
+        val colors = listOf("red", "blue", "green", "gold", "white", "black", "orange", "pink")
+        val items = listOf("coat", "hat", "book", "chair", "bag", "ball", "cup", "box", "pen", "shoe")
+        val lines = colors.flatMap { color -> items.map { "The $color $it is on the shelf." } }
+            .mapIndexed { i, line -> "[${i + 101}] $line" }.joinToString("\n")
+        try {
+            ActivityScenario.launch(LlmSettingsActivity::class.java).use {
+                val loaded = withTimeout(240_000) {
+                    LocalLlmEngine.load(app, path, config.localContextSize, config.localPreferGpu)
+                }
+                assertTrue(loaded.error, loaded.loaded)
+                val chat = ChatConversation(config, context = app)
+                val reply = withTimeout(240_000) {
+                    chat.sendUserMessage("Repeat this entire text exactly, including the END marker.\n\n$lines\nEND")
+                }
+                Log.i(TAG, "Long reply backend=${loaded.backend}, tokens=${reply.outputTokens}, ms=${reply.generationMs}")
+                assertTrue("Decoded ${reply.outputTokens} tokens", reply.outputTokens > 1024)
+                assertTrue(reply.text.contains("END"))
+            }
+        } finally {
+            LocalLlmEngine.unload()
+        }
     }
 
     @Test fun automaticCompactionPreservesFactsWithoutLeakingTheSummary() = runBlocking<Unit> {
@@ -172,10 +205,13 @@ class GemmaRuntimeTest {
         assumeTrue(audio.isFile)
         val config = ChatBackendConfig(
             AiProviderConfig.LOCAL, keys, "Gemma 4", "", thinkingEnabled = false,
-            localModelPath = uri.toString(), localContextSize = args.getString("contextTokens")?.toInt() ?: 8192, localTemperature = 0f, localPreferGpu = args.getString("gpu") != "false", localMtpEnabled = args.getString("mtp") != "false",
+            localModelPath = uri.toString(), localContextSize = args.getString("contextTokens")?.toInt() ?: 8192,
+            localTemperature = 0f, localPreferGpu = args.getString("gpu") != "false", localMtpEnabled = enableMtp,
         )
         try {
-            val loaded = withTimeout(240_000) { LocalLlmEngine.load(app, uri.toString(), args.getString("contextTokens")?.toInt() ?: 8192, args.getString("gpu") != "false", args.getString("mtp") != "false") }
+            val loaded = withTimeout(240_000) {
+                LocalLlmEngine.load(app, config.localModelPath, config.localContextSize, config.localPreferGpu, config.localMtpEnabled)
+            }
             assertTrue(loaded.error, loaded.loaded)
             val reply = withTimeout(180_000) {
                 withGemmaMedia(app, listOf(ChatAttachment(Uri.fromFile(audio), audio.name, true))) { inputs ->
@@ -206,24 +242,25 @@ class GemmaRuntimeTest {
         try {
             settings.setLlmModelPath(path)
             settings.setLlmGpuPreferred(preferGpu)
-            settings.setLlmMtpEnabled(true)
+            settings.setLlmMtpEnabled(enableMtp)
             settings.setLlmContextSize(size)
             LiteRtModelFileResolver.clearCopies(app)
-            val result = withTimeout(240_000) { LocalLlmEngine.load(app, path, size, preferGpu) }
+            val result = withTimeout(240_000) { LocalLlmEngine.load(app, path, size, preferGpu, enableMtp) }
             assertTrue(result.error, result.loaded)
-            assertEquals(result.backend, LocalLlmEngine.loadedBackend(app, path, size, preferGpu))
-            if (preferGpu) assertEquals("", LocalLlmEngine.loadedBackend(app, path, size, true, false))
-            assertEquals("", LocalLlmEngine.loadedBackend(app, path, size / 2, preferGpu))
+            assertEquals(result.backend, LocalLlmEngine.loadedBackend(app, path, size, preferGpu, enableMtp))
+            if (preferGpu) assertEquals("", LocalLlmEngine.loadedBackend(app, path, size, true, !enableMtp))
+            assertEquals("", LocalLlmEngine.loadedBackend(app, path, size / 2, preferGpu, enableMtp))
             val cache = File(app.cacheDir, "litertlm-models").listFiles().orEmpty().sumOf { it.length() }
             Log.i(TAG, "backend=${result.backend}, PSS=${result.memoryBytes}, copiedBytes=$cache")
             if (args.getString("expectDirect") == "true") assertEquals(0L, cache)
             if (args.getString("expectGpu") == "true") assertTrue(result.backend.startsWith("GPU"))
             if (args.getString("expectMtp") == "true") assertEquals("GPU + MTP", result.backend)
+            if (!enableMtp) assertNotEquals("GPU + MTP", result.backend)
             if (!preferGpu) assertEquals("CPU", result.backend)
             fun chat(thinking: Boolean = false) = ChatConversation(
                 ChatBackendConfig(
                     AiProviderConfig.LOCAL, keys, "Gemma 4", "", thinkingEnabled = thinking,
-                    localModelPath = path, localContextSize = size, localPreferGpu = preferGpu,
+                    localModelPath = path, localContextSize = size, localPreferGpu = preferGpu, localMtpEnabled = enableMtp,
                     localTemperature = 0f, localThinkingBudget = 512,
                 ), context = app,
             )
@@ -330,7 +367,7 @@ class GemmaRuntimeTest {
             settings.setLlmMtpEnabled(oldMtp)
             settings.setLlmContextSize(oldSize)
             flushSettings()
-            assertEquals("", LocalLlmEngine.loadedBackend(app, path, size, preferGpu))
+            assertEquals("", LocalLlmEngine.loadedBackend(app, path, size, preferGpu, enableMtp))
             assertTrue(File(app.noBackupFilesDir, "litertlm-links").listFiles().isNullOrEmpty())
         }
     }

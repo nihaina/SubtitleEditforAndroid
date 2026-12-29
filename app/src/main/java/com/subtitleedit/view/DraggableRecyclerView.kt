@@ -30,7 +30,7 @@ open class DraggableRecyclerView @JvmOverloads constructor(
     private val thumbWidthPx     = AppScrollbarStyle.ThumbWidth * density
     private val thumbMarginPx    = AppScrollbarStyle.EdgeMargin * density
     private val touchZonePx      = AppScrollbarStyle.TouchWidth * density
-    internal var thumbTouchExclusionId = View.NO_ID
+    internal var thumbTouchExclusion: ((row: View) -> View?)? = null
     private val exclusionBounds = Rect()
     private val thumbMinHeightPx = AppScrollbarStyle.MinThumbHeight * density
 
@@ -302,12 +302,14 @@ open class DraggableRecyclerView @JvmOverloads constructor(
         if (!geometry.hasScrollRange()) return false
         val thumbTop = geometry.trackTop + geometry.thumbTop
         if (y < thumbTop || y > thumbTop + geometry.thumbHeight) return false
-        // An edge button owns its taps except directly on the visible scroll thumb.
-        if (thumbTouchExclusionId == View.NO_ID || (thumbAlpha > 0 && thumbRect.contains(x, y))) return true
-        val button = findChildViewUnder(x, y)?.findViewById<View>(thumbTouchExclusionId) ?: return true
-        if (button.visibility != View.VISIBLE) return true
-        button.getDrawingRect(exclusionBounds)
-        offsetDescendantRectToMyCoords(button, exclusionBounds)
+        // Keep the thumb and its outer margin draggable even while it is faded out.
+        // The expanded touch target must yield to the row's own actions.
+        val exclusion = thumbTouchExclusion ?: return true
+        if (x >= width - thumbMarginPx - thumbWidthPx) return true
+        val row = findChildViewUnder(x, y) ?: return true
+        val target = exclusion(row) ?: return true
+        target.getDrawingRect(exclusionBounds)
+        offsetDescendantRectToMyCoords(target, exclusionBounds)
         return !exclusionBounds.contains(x.toInt(), y.toInt())
     }
 
