@@ -129,7 +129,7 @@ android {
 
     defaultConfig {
         applicationId = "com.TusmugiSub"
-        minSdk = 26
+        minSdk = 27
         targetSdk = 34
         versionCode = 20
         versionName = "1.3.0"

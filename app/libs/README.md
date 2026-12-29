@@ -2,7 +2,7 @@
 
 [返回文档索引](../../docs/README.md) · [Gradle 依赖](../build.gradle.kts) · [本地 Maven 仓库](../../settings.gradle.kts) · [SHA-256 清单](../../native/prebuilt.sha256)
 
-常规构建直接使用下表中的文件。应用最低支持 Android 8.0（API 26）。Standard 提供 `arm64-v8a`、`armeabi-v7a`、`x86`、`x86_64` 和通用 APK。QNN 仅发布 `arm64-v8a` APK。
+常规构建直接使用下表中的文件。应用最低支持 Android 8.1（API 27）。Standard 提供 `arm64-v8a`、`armeabi-v7a`、`x86`、`x86_64` 和通用 APK。QNN 仅发布 `arm64-v8a` APK。
 
 | 依赖 | 仓库中的位置和用途 | 来源与重建 |
 | --- | --- | --- |

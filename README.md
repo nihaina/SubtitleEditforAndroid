@@ -3,7 +3,7 @@
 [![Android](https://img.shields.io/badge/Android-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/nihaina/SubtitleEditforAndroid/releases)
 [![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](https://kotlinlang.org/)
 [![Jetpack Compose](<https://img.shields.io/badge/Jetpack%20Compose-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white>)](https://developer.android.com/jetpack/compose)
-[![API](https://img.shields.io/badge/API-26%2B-brightgreen?style=for-the-badge)](https://developer.android.com/about/versions/oreo)
+[![API](https://img.shields.io/badge/API-27%2B-brightgreen?style=for-the-badge)](https://developer.android.com/about/versions/oreo/android-8.1)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue?style=for-the-badge)](LICENSE)
 
 > 一款专为 Android 端打造、功能丰富的开源字幕编辑与音视频处理工具。
@@ -96,7 +96,7 @@
 
 ## 版本选择与安装
 
-应用最低支持 **Android 8.0（API 26）**，可在 [Releases 页面](https://github.com/nihaina/SubtitleEditforAndroid/releases) 下载对应 APK：
+应用最低支持 **Android 8.1（API 27）**，可在 [Releases 页面](https://github.com/nihaina/SubtitleEditforAndroid/releases) 下载对应 APK。
 
 - **普通版（Standard）**：适合绝大多数设备。现代手机通常选择 `arm64-v8a`；若不确定设备架构，可选择 `universal` 通用包。
 - **QNN 版（QNN）**：仅提供 `arm64-v8a` 架构，适合搭载兼容高通骁龙处理器、希望使用 NPU 加速运行 SenseVoice 语音识别的设备。
@@ -126,7 +126,7 @@ GPU 自适应多 token 预测（MTP）默认关闭，可在「LLM 配置」中�
 ### 环境要求
 
 - **JDK**: 17
-- **Android SDK**: Platform 37，Build Tools 36.0.0（`minSdk = 26`，`targetSdk = 34`）
+- **Android SDK**: Platform 37，Build Tools 36.0.0（`minSdk = 27`，`targetSdk = 34`）
 - **NDK & CMake**: NDK `28.2.13676358`，CMake `3.22.1`
 
 ### 构建命令
