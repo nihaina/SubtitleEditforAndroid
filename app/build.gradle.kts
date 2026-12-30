@@ -61,6 +61,12 @@ registerApkExport("qnnDebug", "qnn/debug", artifactSuffix = "qnn", arm64Only = t
 registerApkExport("standardRelease", "standard/release")
 registerApkExport("qnnRelease", "qnn/release", artifactSuffix = "qnn", arm64Only = true)
 
+// ApkFlinger compresses the large QNN libraries in parallel. Keep that peak
+// clear of the standard release's R8, lint and APK splits when building both.
+tasks.matching { it.name == "packageQnnRelease" }.configureEach {
+    mustRunAfter("packageStandardRelease")
+}
+
 val liteRtLm = "com.google.ai.edge.litertlm:litertlm-android:0.21.0"
 
 // The AARs publish their notices alongside classes.jar, outside Android's merged assets.
