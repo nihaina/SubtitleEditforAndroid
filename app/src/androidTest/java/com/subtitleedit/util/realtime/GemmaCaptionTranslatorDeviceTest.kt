@@ -129,9 +129,13 @@ class GemmaCaptionTranslatorDeviceTest {
                             }
                         }
                     }
-                    for (offset in audio.indices step 512) {
-                        stream.accept(audio.copyOfRange(offset, minOf(offset + 512, audio.size)))
-                        delay(32)
+                    // One continuous utterance can now remain a single row past the first 8 s cut.
+                    // Replay twice to exercise translation across a real row transition.
+                    repeat(2) {
+                        for (offset in audio.indices step 512) {
+                            stream.accept(audio.copyOfRange(offset, minOf(offset + 512, audio.size)))
+                            delay(32)
+                        }
                     }
                     stream.finish()
                 }
@@ -146,7 +150,8 @@ class GemmaCaptionTranslatorDeviceTest {
                 assertTrue(intervals.toString(), intervals.all { it >= 1000L })
                 assertTrue(inputs.all { it.isNotBlank() && it in hypotheses })
                 assertTrue(finals.all { it in inputs })
-                assertTrue(settled.size >= 2)
+                assertTrue(timing, finals.size >= 2)
+                assertEquals(timing, finals.indices.toSet(), settled.keys)
                 settled.forEach { (i, caption) -> assertEquals(finals[i], caption.original) }
             }
         } finally {

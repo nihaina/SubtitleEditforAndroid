@@ -4,6 +4,7 @@ import android.content.Context
 import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.asr.ASR_SAMPLE_RATE
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.coroutines.currentCoroutineContext
@@ -12,9 +13,13 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 
-internal data class RealtimeSpeechSegment(val start: Long, val samples: FloatArray)
+internal data class RealtimeSpeechSegment(val start: Long, val samples: FloatArray) {
+    val end get() = start + samples.size
+}
 
-/** Capture owns fixed PCM boundaries. One decoder handles previews and ordered finals. */
+internal data class RealtimeSpeechSpan(val start: Long, val sampleCount: Int)
+
+/** Capture owns the PCM clock. A recognizer can retain speech across consecutive ticks. */
 internal class RealtimeSpeechStream {
     private val segments = Channel<RealtimeSpeechSegment>(capacity = 8)
     private val buffer = RealtimeSpeechBuffer()
@@ -43,16 +48,22 @@ internal class RealtimeSpeechStream {
         language: () -> String,
         stopping: () -> Boolean,
         onReady: suspend () -> Unit,
-        onText: suspend (text: String, final: RealtimeSpeechSegment?, language: String) -> Unit,
+        onText: suspend (text: String, final: RealtimeSpeechSpan?, language: String) -> Unit,
     ) {
         val worker = currentCoroutineContext()
+        fun live(engine: RealtimeAsrRecognizer) = if (model == AsrModelChoice.SENSEVOICE) {
+            SenseVoiceLiveWindow(CoroutineScope(worker), engine::recognizeSenseVoice,
+                publish = { text, span -> onText(text, span, engine.language) })
+        } else null
         // Load immediately alongside capture. Any windows completed during
         // initialization will already be in the queue on the first receive.
         var engine: RealtimeAsrRecognizer? = RealtimeAsrRecognizer(context, model, language())
+        var window = live(checkNotNull(engine))
+        var consumed = 0L
         try {
             onReady()
             while (worker.isActive) {
-                // A final already in the queue always wins over the preview timer.
+                // A queued block always wins over the preview timer.
                 val result = select<ChannelResult<RealtimeSpeechSegment>?> {
                     segments.onReceiveCatching { it }
                     onTimeout(RealtimeSpeechBuffer.PREVIEW_INTERVAL_MS) { null }
@@ -61,15 +72,39 @@ internal class RealtimeSpeechStream {
                 val final = result?.getOrNull()
                 if (final == null && stopping()) continue
                 val preview = if (final == null) buffer.takePreview() else null
+                // Capture can cross a tick between the timer firing and taking a preview.
+                if (preview != null && preview.start != consumed) continue
+                if (final != null) consumed = final.end
                 val selected = language()
                 if (engine?.language != selected) {
+                    window?.finish()
+                    window?.close()
+                    window = null
                     engine?.close()
                     engine = null
                     engine = RealtimeAsrRecognizer(context, model, selected)
+                    window = live(engine)
                 }
                 val samples = final?.samples ?: preview?.samples ?: continue
                 fun obsolete() = preview != null &&
                     (stopping() || !buffer.isCurrent(preview) || selected != language())
+
+                val rolling = window
+                if (rolling != null) {
+                    if (final != null) {
+                        rolling.accept(final)
+                    } else {
+                        if (obsolete()) continue
+                        try {
+                            rolling.preview(RealtimeSpeechSegment(checkNotNull(preview).start, samples)) {
+                                !worker.isActive || obsolete()
+                            }
+                        } catch (e: CancellationException) {
+                            worker.ensureActive()
+                        }
+                    }
+                    continue
+                }
 
                 // Fun-ASR can abandon a stale draft between tokens. A graceful
                 // stop still needs to decode every final, including the flush.
@@ -80,9 +115,14 @@ internal class RealtimeSpeechStream {
                     if (preview == null) throw e
                     continue
                 }
-                if (final != null || (text.isNotBlank() && !obsolete())) onText(text, final, selected)
+                if (final != null || (text.isNotBlank() && !obsolete())) {
+                    onText(text, final?.let { RealtimeSpeechSpan(it.start, it.samples.size) }, selected)
+                }
             }
+            worker.ensureActive()
+            window?.finish()
         } finally {
+            window?.close()
             engine?.close()
         }
     }

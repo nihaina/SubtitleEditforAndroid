@@ -1,16 +1,19 @@
 package com.subtitleedit.util.realtime
 
 import android.content.Context
+import android.util.Log
 import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.asr.AsrModelFiles
 import com.subtitleedit.util.asr.RecognitionInput
+import com.subtitleedit.util.asr.SenseVoiceBackend
 import com.subtitleedit.util.asr.createAsrBackend
 import java.io.Closeable
+import java.util.concurrent.CancellationException
 
 internal val realtimeModels = listOf(AsrModelChoice.SENSEVOICE, AsrModelChoice.FUNASR)
 
-/** One offline session per language, shared by the previews and completed fixed windows. */
+/** One offline session per language, shared by the previews and completed windows. */
 internal class RealtimeAsrRecognizer(
     context: Context,
     model: AsrModelChoice,
@@ -29,8 +32,7 @@ internal class RealtimeAsrRecognizer(
     private val backend = createAsrBackend(
         modelType = model.type,
         language = language,
-        // Capture supplies the timing. Live captions need only the text.
-        tokenTimestamps = false,
+        tokenTimestamps = model == AsrModelChoice.SENSEVOICE,
         hotwords = if (model == AsrModelChoice.FUNASR) settings.getFunAsrNanoHotwords() else "",
         senseVoiceProvider = SettingsManager.SENSEVOICE_PROVIDER_CPU,
         senseVoiceNpuDurationSeconds = null,
@@ -46,6 +48,19 @@ internal class RealtimeAsrRecognizer(
             close()
             throw error
         }
+    }
+
+    fun recognizeSenseVoice(window: RealtimeSpeechSegment, isCancelled: () -> Boolean): SenseVoiceText {
+        if (window.samples.none { it != 0f }) return SenseVoiceText("")
+        val raw = try {
+            (backend as SenseVoiceBackend).decodeLiveTokens(window.samples, isCancelled)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("RealtimeASR", "SenseVoice 识别窗口失败", e)
+            return SenseVoiceText("")
+        }
+        return SenseVoiceText.fromResult(window, raw.text, raw.tokens, raw.timestamps)
     }
 
     fun recognize(audio: FloatArray, isCancelled: () -> Boolean): String {

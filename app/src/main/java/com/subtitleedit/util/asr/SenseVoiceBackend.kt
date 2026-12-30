@@ -31,6 +31,11 @@ internal class SenseVoiceBackend(
         private set
     override val maxSamples get() = fixedSeconds?.times(ASR_SAMPLE_RATE)
 
+    /** Keep the original token positions, before file transcription groups them into subtitles.
+     * Each CPU call owns its stream, including a concurrent check of a previous boundary. */
+    internal fun decodeLiveTokens(audio: FloatArray, isCancelled: () -> Boolean) =
+        runStream(checkNotNull(recognizer), audio, isCancelled)
+
     private data class ParallelSegment(
         val index: Int,
         val input: RecognitionInput?,

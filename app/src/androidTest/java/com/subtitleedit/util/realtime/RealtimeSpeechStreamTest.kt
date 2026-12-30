@@ -27,6 +27,39 @@ import org.junit.runner.RunWith
 class RealtimeSpeechStreamTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
+    @Test fun languageChangeFlushesOnlyTheOldWindowBeforeReopeningTheSession() {
+        val root = File(context.cacheDir, "realtime")
+        assumeTrue(context.packageName.endsWith(".ci") && File(root, "comma.wav").isFile)
+        val settings = SettingsManager.getInstance(context)
+        val cpu = SettingsManager.SENSEVOICE_PROVIDER_CPU
+        val original = AsrModelChoice.SENSEVOICE.paths(settings)
+        val length = RealtimeSpeechBuffer.SEGMENT_SAMPLES
+        try {
+            settings.setSenseVoiceModelPath(File(root, "sense-ja/model.int8.onnx").path, cpu)
+            settings.setSenseVoiceTokensPath(File(root, "sense-ja/tokens.txt").path, cpu)
+            val stream = RealtimeSpeechStream()
+            var selected = "中文"
+            val finals = mutableListOf<Pair<String, RealtimeSpeechSpan>>()
+            runBlocking {
+                withTimeout(30_000) {
+                    for (name in listOf("zh.wav", "comma.wav")) {
+                        stream.accept(Pcm16WavReader(File(root, name)).use { it.readRange(0, length) })
+                    }
+                    stream.finish()
+                    stream.recognize(context, AsrModelChoice.SENSEVOICE, { selected }, { false }, {}) { _, span, lang ->
+                        if (span != null) finals += lang to span
+                        selected = "英语"
+                    }
+                }
+            }
+            assertEquals(listOf("中文" to RealtimeSpeechSpan(0, length),
+                "英语" to RealtimeSpeechSpan(length.toLong(), length)), finals)
+        } finally {
+            settings.setSenseVoiceModelPath(original.encoder, cpu)
+            settings.setSenseVoiceTokensPath(original.tokens, cpu)
+        }
+    }
+
     @Test fun bothCpuModelsPreviewThenFinalizeSpeechAndFlushOnStop() {
         val path = InstrumentationRegistry.getArguments().getString("realtimeFixture")
         assumeNotNull(path)
@@ -63,9 +96,12 @@ class RealtimeSpeechStreamTest {
     private suspend fun replay(model: AsrModelChoice, audio: FloatArray) {
         val stream = RealtimeSpeechStream()
         val stopping = AtomicBoolean()
-        val finals = mutableListOf<Long>()
-        val previews = mutableSetOf<String>()
-        val firstFinal = CompletableDeferred<Unit>()
+        val finals = mutableListOf<RealtimeSpeechSpan>()
+        val previews = mutableListOf<String>()
+        val firstResult = CompletableDeferred<Unit>()
+        val twoPreviews = CompletableDeferred<Unit>()
+        val length = RealtimeSpeechBuffer.SEGMENT_SAMPLES
+        val tail = length * 9 / 10
         coroutineScope {
             launch(Dispatchers.Default) {
                 stream.recognize(context, model, { "中文" }, stopping::get, onReady = {
@@ -74,10 +110,11 @@ class RealtimeSpeechStreamTest {
                     assertTrue(text.isNotBlank())
                     if (segment == null) {
                         previews += text
+                        if (previews.size == 2) twoPreviews.complete(Unit)
                     } else {
-                        finals += segment.start
-                        firstFinal.complete(Unit)
+                        finals += segment
                     }
+                    firstResult.complete(Unit)
                     Log.i("RealtimeReplay", "${model.label} ${segment?.start ?: "draft"} $text")
                 }
             }
@@ -89,14 +126,61 @@ class RealtimeSpeechStreamTest {
                 }
             }
             // Queue a complete window during cold start, then stop mid-window.
-            val length = RealtimeSpeechBuffer.SEGMENT_SAMPLES
             feed(audio.copyOf(length), realtime = false)
-            firstFinal.await()
-            feed(audio.copyOfRange(length / 3, length), realtime = true)
+            firstResult.await()
+            // Let a slow CPU finish its second draft before stop cancels pending previews.
+            // Two distinct audio snapshots may legitimately produce the same text.
+            val continuation = if (audio.size >= length + tail) {
+                audio.copyOfRange(length, length + tail)
+            } else audio.copyOfRange(length - tail, length)
+            feed(continuation, realtime = true)
+            withTimeout(10_000) { twoPreviews.await() }
             stopping.set(true)
             stream.finish()
         }
-        assertTrue(previews.size >= 2)
-        assertEquals(listOf(0L, RealtimeSpeechBuffer.SEGMENT_SAMPLES.toLong()), finals)
+        assertTrue("${model.label} previews=$previews", previews.size >= 2)
+        assertEquals(0L, finals.first().start)
+        finals.zipWithNext().forEach { (a, b) -> assertEquals(a.start + a.sampleCount, b.start) }
+        assertEquals((length + tail).toLong(), finals.last().start + finals.last().sampleCount)
+        if (model == AsrModelChoice.FUNASR) assertEquals(listOf(0L, length.toLong()), finals.map { it.start })
+    }
+
+    /** 12 s English fixture beginning at 97 s in the continuous FLEURS test replay. */
+    @Test fun commaRecheckKeepsMissingWordsAndDoesNotRepeatTheTail() {
+        val root = File(context.cacheDir, "realtime")
+        val file = File(root, "comma.wav")
+        assumeTrue(context.packageName.endsWith(".ci") && file.isFile)
+        val settings = SettingsManager.getInstance(context)
+        val cpu = SettingsManager.SENSEVOICE_PROVIDER_CPU
+        val original = AsrModelChoice.SENSEVOICE.paths(settings)
+        try {
+            settings.setSenseVoiceModelPath(File(root, "sense-ja/model.int8.onnx").path, cpu)
+            settings.setSenseVoiceTokensPath(File(root, "sense-ja/tokens.txt").path, cpu)
+            val audio = Pcm16WavReader(file).use { it.readRange(0, it.totalSamples.toInt()) }
+            val stream = RealtimeSpeechStream()
+            val lines = mutableListOf<String>()
+            var end = 0L
+            runBlocking {
+                withTimeout(30_000) {
+                    stream.accept(audio)
+                    stream.finish()
+                    stream.recognize(context, AsrModelChoice.SENSEVOICE, { "英语" }, { false }, {}) { text, span, _ ->
+                        Log.i("RealtimeReplay", "comma ${span?.start ?: "draft"} $text")
+                        if (span != null) {
+                            assertEquals(end, span.start)
+                            end += span.sampleCount
+                            lines += text
+                        }
+                    }
+                }
+            }
+            assertEquals(audio.size.toLong(), end)
+            val result = lines.joinToString(" ").lowercase()
+            assertEquals(result, 1, Regex("but not other big cats in behavior").findAll(result).count())
+            assertEquals(result, 1, Regex("their prey").findAll(result).count())
+        } finally {
+            settings.setSenseVoiceModelPath(original.encoder, cpu)
+            settings.setSenseVoiceTokensPath(original.tokens, cpu)
+        }
     }
 }

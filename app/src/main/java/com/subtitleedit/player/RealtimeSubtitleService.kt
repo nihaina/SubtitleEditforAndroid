@@ -241,7 +241,7 @@ class RealtimeSubtitleService : Service() {
                                 val currentLanguage = language == options.language.label
                                 if (final != null) {
                                     // accept() may synchronously reuse a translation from the last preview.
-                                    transcript.append(final.start, final.samples.size, text,
+                                    transcript.append(final.start, final.sampleCount, text,
                                         captions.nextIndex.takeIf { currentLanguage })
                                 }
                                 if ((!stopping.get() || final != null) && currentLanguage) {
