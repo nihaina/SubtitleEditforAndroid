@@ -25,14 +25,13 @@ import com.subtitleedit.translation.OnlinePageTranslation
 import com.subtitleedit.translation.PageTranslationOptions
 import com.subtitleedit.util.realtime.GemmaCaptionTranslator
 import com.subtitleedit.translation.PageTranslationEngine
-import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.asr.ASR_SAMPLE_RATE
 import com.subtitleedit.util.realtime.RealtimeCaptionTranslation
 import com.subtitleedit.util.realtime.RealtimeSpeechBuffer
 import com.subtitleedit.util.realtime.RealtimeSpeechStream
 import com.subtitleedit.util.realtime.RealtimeTranscript
-import com.subtitleedit.util.realtime.realtimeModels
+import com.subtitleedit.util.realtime.realtimeModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,7 +44,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Captures a live audio source and previews fixed-duration ASR windows. */
+/** Captures a live audio source and previews SenseVoice recognition. */
 class RealtimeSubtitleService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val stopping = AtomicBoolean(false)
@@ -141,16 +140,14 @@ class RealtimeSubtitleService : Service() {
 
         source = intent?.getStringExtra(EXTRA_SOURCE)?.takeIf { it == SOURCE_MICROPHONE } ?: SOURCE_SYSTEM
         startAsForeground(source)
-        val requested = intent?.getStringExtra(EXTRA_MODEL)
-        val model = realtimeModels.firstOrNull { it.type == requested } ?: preferences.model
-        options = preferences.optionsFor(model)
+        options = preferences.options
         transcript = RealtimeTranscript()
-        renderStatus(getString(R.string.realtime_subtitle_loading_model, model.label))
+        renderStatus(getString(R.string.realtime_subtitle_loading_model, realtimeModel.label))
 
         val resultCode = intent?.getIntExtra(EXTRA_PROJECTION_RESULT_CODE, 0) ?: 0
         val projectionData = intent?.parcelableIntentExtra(EXTRA_PROJECTION_DATA)
         sessionJob = scope.launch {
-            runCatching { runSession(source, resultCode, projectionData, model) }
+            runCatching { runSession(source, resultCode, projectionData) }
                 .onFailure { error ->
                     warmup?.cancel()
                     captions.reset()
@@ -213,7 +210,7 @@ class RealtimeSubtitleService : Service() {
         }
     }
 
-    private suspend fun runSession(source: String, resultCode: Int, projectionData: Intent?, model: AsrModelChoice) {
+    private suspend fun runSession(source: String, resultCode: Int, projectionData: Intent?) {
         try {
             projection = createProjectionIfNeeded(source, resultCode, projectionData)
             projection?.registerCallback(projectionCallback, Handler(Looper.getMainLooper()))
@@ -225,7 +222,6 @@ class RealtimeSubtitleService : Service() {
                     launch(Dispatchers.Default) {
                         stream.recognize(
                             context = this@RealtimeSubtitleService,
-                            model = model,
                             language = { options.language.label },
                             stopping = stopping::get,
                             onReady = {
@@ -399,7 +395,6 @@ class RealtimeSubtitleService : Service() {
     companion object {
         const val ACTION_STOP = "com.subtitleedit.realtime.STOP"
         const val EXTRA_SOURCE = "source"
-        const val EXTRA_MODEL = "model"
         const val EXTRA_PROJECTION_RESULT_CODE = "projectionResultCode"
         const val EXTRA_PROJECTION_DATA = "projectionData"
         const val SOURCE_SYSTEM = "system"

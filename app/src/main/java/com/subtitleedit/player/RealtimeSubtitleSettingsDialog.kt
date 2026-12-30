@@ -313,7 +313,7 @@ internal class RealtimeSubtitleSettingsSheet(
             val value = if (translation.enabled) context.realtimeLanguageName(translation.target) else off
             section.addView(card().apply {
                 addView(row(source, draft.language.label) {
-                    choose(section, source, AsrLanguageCatalog.optionsFor(draft.model.type), draft.language, { it.label }) {
+                    choose(section, source, AsrLanguageCatalog.senseVoiceOptions, draft.language, { it.label }) {
                         draft = draft.copy(language = it)
                         showSummary()
                     }

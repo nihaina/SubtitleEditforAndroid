@@ -121,7 +121,7 @@ class GemmaCaptionTranslatorDeviceTest {
                 )
                 coroutineScope {
                     launch(Dispatchers.Default) {
-                        stream.recognize(app, AsrModelChoice.SENSEVOICE, { "中文" }, { false }, {}) { text, final, _ ->
+                        stream.recognize(app, { "中文" }, { false }, {}) { text, final, _ ->
                             withContext(Dispatchers.Main) {
                                 if (final == null) previews++ else if (text.isNotBlank()) finals += text
                                 hypotheses += text

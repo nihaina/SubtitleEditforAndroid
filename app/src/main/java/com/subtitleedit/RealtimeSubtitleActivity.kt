@@ -45,8 +45,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
-import com.subtitleedit.feature.ui.SpeechModelOptionsUi
-import com.subtitleedit.feature.ui.SpeechModelPicker
 import com.subtitleedit.ui.settings.SettingsIconBox
 import com.subtitleedit.ui.settings.SettingsTileCard
 import com.subtitleedit.ui.settings.SettingsTileGroup
@@ -71,15 +69,14 @@ import com.subtitleedit.ui.components.SettingsSwitchRow
 import com.subtitleedit.ui.components.AppToolScaffold
 import com.subtitleedit.ui.theme.AppSpacing
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
-import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.SettingsManager
-import com.subtitleedit.util.realtime.realtimeModels
+import com.subtitleedit.util.realtime.realtimeModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Live captions keep their model selection separate from file transcription. */
+/** Live captions always use SenseVoice CPU, independently of file transcription. */
 class RealtimeSubtitleActivity : AppComposeActivity() {
     private var source by mutableStateOf(RealtimeSubtitleService.SOURCE_SYSTEM)
     private val preferences by lazy { RealtimeSubtitlePreferences(this) }
@@ -87,9 +84,8 @@ class RealtimeSubtitleActivity : AppComposeActivity() {
     private var translation by mutableStateOf(RealtimeTranslationOptions())
     private var gemmaIssues by mutableStateOf<Map<GemmaCaptionEngine, Int?>>(emptyMap())
     private var baiduReady by mutableStateOf(false)
-    private var model by mutableStateOf(AsrModelChoice.SENSEVOICE)
-    private var modelOptions by mutableStateOf<SpeechModelOptionsUi?>(null)
-    private var modelOptionsJob: Job? = null
+    private var modelReady by mutableStateOf<Boolean?>(null)
+    private var modelCheck: Job? = null
     private var message by mutableStateOf("")
     private var pendingStart = false
 
@@ -121,7 +117,6 @@ class RealtimeSubtitleActivity : AppComposeActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        model = preferences.model
         source = savedInstanceState?.getString(RealtimeSubtitleService.EXTRA_SOURCE) ?: source
         pendingStart = savedInstanceState?.getBoolean("pendingStart") == true
         setContent {
@@ -129,13 +124,7 @@ class RealtimeSubtitleActivity : AppComposeActivity() {
                 RealtimeSubtitleScreen(
                     source = source,
                     message = message,
-                    model = model,
-                    modelOptions = modelOptions,
-                    onModelSelected = { selected ->
-                        model = selected
-                        preferences.model = selected
-                        message = ""
-                    },
+                    modelReady = modelReady,
                     translation = translation,
                     quick = quick,
                     baiduReady = baiduReady,
@@ -166,23 +155,20 @@ class RealtimeSubtitleActivity : AppComposeActivity() {
         quick = settings.getPageTranslationOptions()
         translation = preferences.translation
         baiduReady = OnlinePageTranslation.isBaiduConfigured(this)
-        modelOptionsJob?.cancel()
-        modelOptions = null
-        modelOptionsJob = lifecycleScope.launch {
+        modelCheck?.cancel()
+        modelReady = null
+        modelCheck = lifecycleScope.launch {
             val gemma = GemmaCaptionTranslator(applicationContext)
             gemmaIssues = GemmaCaptionEngine.entries.associateWith { gemma.issue(it) }
-            modelOptions = withContext(Dispatchers.IO) {
-                val (imported, missing) = realtimeModels.partition { choice ->
-                    choice.isImported(applicationContext, choice.paths(settings))
-                }
-                SpeechModelOptionsUi(imported, missing)
+            modelReady = withContext(Dispatchers.IO) {
+                realtimeModel.isImported(applicationContext, realtimeModel.paths(settings))
             }
         }
     }
 
     private fun beginStart() {
         message = ""
-        if (modelOptions?.imported?.contains(model) != true) return
+        if (modelReady != true) return
         pendingStart = true
         if (!Settings.canDrawOverlays(this)) {
             val intent = Intent(
@@ -223,7 +209,6 @@ class RealtimeSubtitleActivity : AppComposeActivity() {
     private fun startRealtimeService(resultCode: Int = 0, data: Intent? = null) {
         val intent = Intent(this, RealtimeSubtitleService::class.java)
             .putExtra(RealtimeSubtitleService.EXTRA_SOURCE, source)
-            .putExtra(RealtimeSubtitleService.EXTRA_MODEL, model.type)
         if (source == RealtimeSubtitleService.SOURCE_SYSTEM) {
             intent.putExtra(RealtimeSubtitleService.EXTRA_PROJECTION_RESULT_CODE, resultCode)
             intent.putExtra(RealtimeSubtitleService.EXTRA_PROJECTION_DATA, data)
@@ -238,9 +223,7 @@ class RealtimeSubtitleActivity : AppComposeActivity() {
 private fun RealtimeSubtitleScreen(
     source: String,
     message: String,
-    model: AsrModelChoice,
-    modelOptions: SpeechModelOptionsUi?,
-    onModelSelected: (AsrModelChoice) -> Unit,
+    modelReady: Boolean?,
     translation: RealtimeTranslationOptions,
     quick: PageTranslationOptions,
     baiduReady: Boolean,
@@ -253,7 +236,6 @@ private fun RealtimeSubtitleScreen(
     onStart: () -> Unit,
 ) {
     val pageBackground = settingsPageBackground()
-    val modelReady = modelOptions?.imported?.contains(model) == true
     val missingCredentials = translation.enabled && translation.engine == PageTranslationEngine.BAIDU && !baiduReady
     AppToolScaffold(
         title = stringResource(R.string.realtime_subtitle_title),
@@ -265,7 +247,7 @@ private fun RealtimeSubtitleScreen(
             Box(Modifier.background(pageBackground)) {
                 Button(
                     onClick = onStart,
-                    enabled = modelReady && !missingCredentials && !(translation.enabled && gemmaIssue != null),
+                    enabled = modelReady == true && !missingCredentials && !(translation.enabled && gemmaIssue != null),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = AppSpacing.Page, vertical = AppSpacing.Inner)
@@ -287,11 +269,18 @@ private fun RealtimeSubtitleScreen(
             color = settingsSecondaryTextColor(),
         )
 
-        SettingsTileGroup {
-            SpeechModelPicker(model, modelOptions, enabled = true, onSelected = onModelSelected)
+        SettingsTileCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SettingsIconBox(R.drawable.ic_model)
+                Spacer(Modifier.width(16.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(stringResource(R.string.speech_to_subtitle_recognition_model), style = MaterialTheme.typography.bodyLarge)
+                    Text(realtimeModel.label, style = MaterialTheme.typography.bodySmall, color = settingsSecondaryTextColor())
+                }
+            }
         }
 
-        if (modelOptions != null && !modelReady) {
+        if (modelReady == false) {
             SettingsTileSection {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -306,10 +295,7 @@ private fun RealtimeSubtitleScreen(
                     )
                     Column(Modifier.weight(1f)) {
                         Text(
-                            text = stringResource(
-                                if (model == AsrModelChoice.FUNASR) R.string.realtime_subtitle_funasr_required
-                                else R.string.realtime_subtitle_model_required
-                            ),
+                            text = stringResource(R.string.realtime_subtitle_model_required),
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodyMedium,
                         )

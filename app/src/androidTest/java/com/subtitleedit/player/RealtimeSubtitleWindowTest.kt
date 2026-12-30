@@ -136,29 +136,29 @@ class RealtimeSubtitleWindowTest {
         }
     }
 
-    @Test fun liveModelHasItsOwnLanguageAndOnlyOffersSupportedChoices() {
+    @Test fun legacyFunAsrSelectionIsIgnoredAndOnlySenseVoiceLanguagesAreOffered() {
         val file = "realtime-model-test-${System.nanoTime()}"
         val prefs = context.getSharedPreferences(file, 0)
         try {
             val store = RealtimeSubtitlePreferences(prefs)
-            prefs.edit().putString("language", "ko").putString("model_type", "whisper").apply()
-            assertEquals(AsrModelChoice.SENSEVOICE, store.model)
+            val oldModel = AsrModelChoice.FUNASR.type
+            prefs.edit().putString("model_type", oldModel)
+                .putString("language_$oldModel", "en").apply()
+            assertEquals(AsrLanguageCatalog.automatic, store.options.language)
+            prefs.edit().putString("language", "ko").apply()
             assertEquals("ko", store.options.language.id)
-            store.model = AsrModelChoice.FUNASR
-            assertEquals("auto", store.options.language.id)
             instrumentation.runOnMainSync {
                 val sheet = RealtimeSubtitleSettingsSheet(
                     context, RealtimeSubtitleSettingsPage.LANGUAGE, store.options, {},
                 ) { store.options = it }
                 sheet.openLanguage(R.string.realtime_subtitle_language_source)
                 val rows = sheet.descendants.filterIsInstance<RadioButton>().toList()
-                assertEquals(AsrLanguageCatalog.funAsrOptions.map { it.label }, rows.map { it.text.toString() })
+                assertEquals(AsrLanguageCatalog.senseVoiceOptions.map { it.label }, rows.map { it.text.toString() })
                 rows.single { it.text == "日语" }.performClick()
                 sheet.label(R.string.realtime_subtitle_ok).performClick()
             }
-            store.model = AsrModelChoice.SENSEVOICE
-            assertEquals("ko", store.options.language.id)
-            assertEquals("ja", store.optionsFor(AsrModelChoice.FUNASR).language.id)
+            assertEquals("ja", store.options.language.id)
+            assertEquals("en", prefs.getString("language_$oldModel", null))
         } finally {
             context.deleteSharedPreferences(file)
         }

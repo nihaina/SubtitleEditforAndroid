@@ -62,12 +62,6 @@ internal abstract class AsrBackend(
         retry: ((LongRange) -> String)?,
     ): List<SubtitleSegment>
 
-    /** Decode one already captured live-audio segment without reopening the model. */
-    internal fun decodeLive(
-        input: RecognitionInput,
-        isCancelled: () -> Boolean = { false },
-    ): List<SubtitleSegment> = decode(input, isCancelled, null)
-
     open fun processInputs(
         count: Int,
         isCancelled: () -> Boolean,

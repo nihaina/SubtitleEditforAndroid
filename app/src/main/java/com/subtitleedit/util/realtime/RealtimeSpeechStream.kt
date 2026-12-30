@@ -1,7 +1,6 @@
 package com.subtitleedit.util.realtime
 
 import android.content.Context
-import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.asr.ASR_SAMPLE_RATE
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
@@ -43,19 +42,17 @@ internal class RealtimeSpeechStream {
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     suspend fun recognize(
         context: Context,
-        model: AsrModelChoice,
         language: () -> String,
         stopping: () -> Boolean,
         onReady: suspend () -> Unit,
         onText: suspend (text: String, final: RealtimeSpeechSpan?, language: String) -> Unit,
     ) {
         val worker = currentCoroutineContext()
-        fun live(engine: RealtimeAsrRecognizer) = if (model == AsrModelChoice.SENSEVOICE) {
-            SenseVoiceLiveWindow(engine::recognizeSenseVoice) { text, span -> onText(text, span, engine.language) }
-        } else null
+        fun live(engine: RealtimeAsrRecognizer) =
+            SenseVoiceLiveWindow(engine::recognize) { text, span -> onText(text, span, engine.language) }
         // Load immediately alongside capture. Any windows completed during
         // initialization will already be in the queue on the first receive.
-        var engine: RealtimeAsrRecognizer? = RealtimeAsrRecognizer(context, model, language())
+        var engine: RealtimeAsrRecognizer? = RealtimeAsrRecognizer(context, language())
         var window = live(checkNotNull(engine))
         var consumed = 0L
         try {
@@ -75,48 +72,28 @@ internal class RealtimeSpeechStream {
                 if (final != null) consumed = final.end
                 val selected = language()
                 if (engine?.language != selected) {
-                    window?.finish()
+                    window.finish()
                     engine?.close()
                     engine = null
-                    engine = RealtimeAsrRecognizer(context, model, selected)
+                    engine = RealtimeAsrRecognizer(context, selected)
                     window = live(engine)
                 }
-                val samples = final?.samples ?: preview?.samples ?: continue
-                fun obsolete() = preview != null &&
-                    (stopping() || !buffer.isCurrent(preview) || selected != language())
-
-                val rolling = window
-                if (rolling != null) {
-                    if (final != null) {
-                        rolling.accept(final)
-                    } else {
-                        if (obsolete()) continue
-                        try {
-                            rolling.preview(RealtimeSpeechSegment(checkNotNull(preview).start, samples)) {
-                                !worker.isActive || obsolete()
-                            }
-                        } catch (e: CancellationException) {
-                            worker.ensureActive()
+                if (final != null) {
+                    window.accept(final)
+                } else if (preview != null) {
+                    fun obsolete() = stopping() || !buffer.isCurrent(preview) || selected != language()
+                    if (obsolete()) continue
+                    try {
+                        window.preview(RealtimeSpeechSegment(preview.start, preview.samples)) {
+                            !worker.isActive || obsolete()
                         }
+                    } catch (e: CancellationException) {
+                        worker.ensureActive()
                     }
-                    continue
-                }
-
-                // Fun-ASR can abandon a stale draft between tokens. A graceful
-                // stop still needs to decode every final, including the flush.
-                val text = try {
-                    engine.recognize(samples) { !worker.isActive || obsolete() }
-                } catch (e: CancellationException) {
-                    worker.ensureActive()
-                    if (preview == null) throw e
-                    continue
-                }
-                if (final != null || (text.isNotBlank() && !obsolete())) {
-                    onText(text, final?.let { RealtimeSpeechSpan(it.start, it.samples.size) }, selected)
                 }
             }
             worker.ensureActive()
-            window?.finish()
+            window.finish()
         } finally {
             engine?.close()
         }

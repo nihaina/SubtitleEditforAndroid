@@ -22,7 +22,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Optional fixture directory contains model/, sense-ja/{model.int8.onnx,tokens.txt} and zh.wav. */
+/** Optional fixture directory contains sense-ja/{model.int8.onnx,tokens.txt} and zh.wav. */
 @RunWith(AndroidJUnit4::class)
 class RealtimeSpeechStreamTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -46,7 +46,7 @@ class RealtimeSpeechStreamTest {
                         stream.accept(Pcm16WavReader(File(root, name)).use { it.readRange(0, length) })
                     }
                     stream.finish()
-                    stream.recognize(context, AsrModelChoice.SENSEVOICE, { selected }, { false }, {}) { _, span, lang ->
+                    stream.recognize(context, { selected }, { false }, {}) { _, span, lang ->
                         if (span != null) finals += lang to span
                         selected = "英语"
                     }
@@ -60,7 +60,7 @@ class RealtimeSpeechStreamTest {
         }
     }
 
-    @Test fun bothCpuModelsPreviewThenFinalizeSpeechAndFlushOnStop() {
+    @Test fun senseVoicePreviewsThenFinalizesSpeechAndFlushesOnStop() {
         val path = InstrumentationRegistry.getArguments().getString("realtimeFixture")
         assumeNotNull(path)
         assumeTrue(context.packageName.endsWith(".ci"))
@@ -68,32 +68,24 @@ class RealtimeSpeechStreamTest {
         val settings = SettingsManager.getInstance(context)
         val cpu = SettingsManager.SENSEVOICE_PROVIDER_CPU
         val previousSense = AsrModelChoice.SENSEVOICE.paths(settings)
-        val previousFun = settings.getFunAsrNanoModelPath()
         val provider = settings.getSenseVoiceProvider()
-        val npu = settings.isFunAsrNpuEnabled()
         try {
             settings.setSenseVoiceProvider(SettingsManager.SENSEVOICE_PROVIDER_NPU)
-            settings.setFunAsrNpuEnabled(true)
             settings.setSenseVoiceModelPath(File(root, "sense-ja/model.int8.onnx").path, cpu)
             settings.setSenseVoiceTokensPath(File(root, "sense-ja/tokens.txt").path, cpu)
-            settings.setFunAsrNanoModelPath(File(root, "model").path)
             val audio = Pcm16WavReader(File(root, "zh.wav")).use {
                 check(it.sampleRate == 16000)
                 it.readRange(0, it.totalSamples.toInt())
             }
-            for (model in realtimeModels) {
-                runBlocking { withTimeout(60_000) { replay(model, audio) } }
-            }
+            runBlocking { withTimeout(60_000) { replay(audio) } }
         } finally {
             settings.setSenseVoiceModelPath(previousSense.encoder, cpu)
             settings.setSenseVoiceTokensPath(previousSense.tokens, cpu)
-            settings.setFunAsrNanoModelPath(previousFun)
             settings.setSenseVoiceProvider(provider)
-            settings.setFunAsrNpuEnabled(npu)
         }
     }
 
-    private suspend fun replay(model: AsrModelChoice, audio: FloatArray) {
+    private suspend fun replay(audio: FloatArray) {
         val stream = RealtimeSpeechStream()
         val stopping = AtomicBoolean()
         val finals = mutableListOf<RealtimeSpeechSpan>()
@@ -104,8 +96,8 @@ class RealtimeSpeechStreamTest {
         val tail = length * 9 / 10
         coroutineScope {
             launch(Dispatchers.Default) {
-                stream.recognize(context, model, { "中文" }, stopping::get, onReady = {
-                    Log.i("RealtimeReplay", "${model.label} ready")
+                stream.recognize(context, { "中文" }, stopping::get, onReady = {
+                    Log.i("RealtimeReplay", "${realtimeModel.label} ready")
                 }) { text, segment, _ ->
                     assertTrue(text.isNotBlank())
                     if (segment == null) {
@@ -115,7 +107,7 @@ class RealtimeSpeechStreamTest {
                         finals += segment
                     }
                     firstResult.complete(Unit)
-                    Log.i("RealtimeReplay", "${model.label} ${segment?.start ?: "draft"} $text")
+                    Log.i("RealtimeReplay", "${realtimeModel.label} ${segment?.start ?: "draft"} $text")
                 }
             }
             val frame = RealtimeSpeechBuffer.WINDOW_SIZE
@@ -129,7 +121,6 @@ class RealtimeSpeechStreamTest {
             feed(audio.copyOf(length), realtime = false)
             firstResult.await()
             // Let a slow CPU finish its second draft before stop cancels pending previews.
-            // Two distinct audio snapshots may legitimately produce the same text.
             val continuation = if (audio.size >= length + tail) {
                 audio.copyOfRange(length, length + tail)
             } else audio.copyOfRange(length - tail, length)
@@ -138,11 +129,10 @@ class RealtimeSpeechStreamTest {
             stopping.set(true)
             stream.finish()
         }
-        assertTrue("${model.label} previews=$previews", previews.size >= 2)
+        assertTrue("${realtimeModel.label} previews=$previews", previews.size >= 2)
         assertEquals(0L, finals.first().start)
         finals.zipWithNext().forEach { (a, b) -> assertEquals(a.start + a.sampleCount, b.start) }
         assertEquals((length + tail).toLong(), finals.last().start + finals.last().sampleCount)
-        if (model == AsrModelChoice.FUNASR) assertEquals(listOf(0L, length.toLong()), finals.map { it.start })
     }
 
     /** 12 s English fixture beginning at 97 s in the continuous FLEURS test replay. */
@@ -164,7 +154,7 @@ class RealtimeSpeechStreamTest {
                 withTimeout(30_000) {
                     stream.accept(audio)
                     stream.finish()
-                    stream.recognize(context, AsrModelChoice.SENSEVOICE, { "英语" }, { false }, {}) { text, span, _ ->
+                    stream.recognize(context, { "英语" }, { false }, {}) { text, span, _ ->
                         Log.i("RealtimeReplay", "comma ${span?.start ?: "draft"} $text")
                         if (span != null) {
                             assertEquals(end, span.start)
