@@ -54,29 +54,15 @@ internal class SenseVoiceOverlap(
     private val old = tail.words()
     private val lastCommitted = previous.take(cut.tokenCount).words().lastOrNull()
 
-    fun needsCheck(tokens: List<SpeechToken>): Boolean {
-        if (cut.reason != CutReason.COMMA) return false
-        val current = tokens.words()
-        if (current.isEmpty()) return false
-        var missing = 0
-        for (word in old) {
-            if (word.end > previousEnd - ms(300) || word.numeric) continue
-            if (current.none { abs(word.start - it.start) <= ms(240) || word.matches(it, ms(420)) }) {
-                if (++missing >= 2) return true
-            }
-        }
-        return false
-    }
-
-    /** Insert only into gaps. A failed, late or conflicting check never overwrites the primary text. */
+    /** Only use words from earlier ticks on the same recognition stream. */
     fun repair(
         incoming: List<SpeechToken>,
         end: Long,
-        checked: List<SpeechToken>?,
+        previousTick: List<SpeechToken>?,
     ): List<SpeechToken> {
-        if (cut.reason == CutReason.COMMA && checked.isNullOrEmpty()) return incoming
+        if (cut.reason == CutReason.COMMA && previousTick.isNullOrEmpty()) return incoming
         val tokens = trimRepeatedStart(incoming)
-        return insertMissing(tokens, end, checked)
+        return insertMissing(tokens, end, previousTick)
     }
 
     // A low-energy cut can bisect a syllable. Require the following word to align with
@@ -94,10 +80,10 @@ internal class SenseVoiceOverlap(
     private fun insertMissing(
         tokens: List<SpeechToken>,
         end: Long,
-        checked: List<SpeechToken>?,
+        previousTick: List<SpeechToken>?,
     ): List<SpeechToken> {
         val verify = cut.reason == CutReason.COMMA
-        val source = if (verify) checked ?: return tokens else tail
+        val source = if (verify) previousTick ?: return tokens else tail
         if (source.isEmpty() || tokens.isEmpty() || old.isEmpty()) return tokens
         val evidence = if (verify) source.words() else old
         val current = tokens.words()

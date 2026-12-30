@@ -4,7 +4,6 @@ import android.content.Context
 import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.asr.ASR_SAMPLE_RATE
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.coroutines.currentCoroutineContext
@@ -52,8 +51,7 @@ internal class RealtimeSpeechStream {
     ) {
         val worker = currentCoroutineContext()
         fun live(engine: RealtimeAsrRecognizer) = if (model == AsrModelChoice.SENSEVOICE) {
-            SenseVoiceLiveWindow(CoroutineScope(worker), engine::recognizeSenseVoice,
-                publish = { text, span -> onText(text, span, engine.language) })
+            SenseVoiceLiveWindow(engine::recognizeSenseVoice) { text, span -> onText(text, span, engine.language) }
         } else null
         // Load immediately alongside capture. Any windows completed during
         // initialization will already be in the queue on the first receive.
@@ -78,8 +76,6 @@ internal class RealtimeSpeechStream {
                 val selected = language()
                 if (engine?.language != selected) {
                     window?.finish()
-                    window?.close()
-                    window = null
                     engine?.close()
                     engine = null
                     engine = RealtimeAsrRecognizer(context, model, selected)
@@ -122,7 +118,6 @@ internal class RealtimeSpeechStream {
             worker.ensureActive()
             window?.finish()
         } finally {
-            window?.close()
             engine?.close()
         }
     }

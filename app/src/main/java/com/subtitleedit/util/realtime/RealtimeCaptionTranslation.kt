@@ -142,6 +142,9 @@ internal class RealtimeCaptionTranslation(
             }
             if (waitingFinal === row) waitingFinal = null
             val request = Request(row, row.text)
+            // Stream the first translation. Revisions must not clear a readable line
+            // and start typing it again from the first token.
+            val streamPartial = row.translated.isNullOrEmpty()
             row.submitted = request.text
             lastStart = clock.markNow()
             inFlight = request
@@ -150,6 +153,7 @@ internal class RealtimeCaptionTranslation(
                 val timeout = if (row.options.engine is GemmaCaptionEngine) 60_000L else 5_000L
                 val result = withTimeoutOrNull(timeout) {
                     translate(request.text, row.options) { partial ->
+                        if (!streamPartial) return@translate
                         scope.launch {
                             if (inFlight !== request || row.dirty || partial.isBlank() || partial == request.text) {
                                 return@launch

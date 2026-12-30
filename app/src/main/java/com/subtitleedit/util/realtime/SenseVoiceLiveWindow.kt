@@ -1,33 +1,19 @@
 package com.subtitleedit.util.realtime
 
 import com.subtitleedit.util.TimedTextMergePolicy
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.time.TimeSource
 
 /** One owner per language. Capture continues to enqueue 2 s blocks independently of ASR boundaries. */
 internal class SenseVoiceLiveWindow(
-    private val scope: CoroutineScope,
     private val decode: (RealtimeSpeechSegment, () -> Boolean) -> SenseVoiceText,
     private val publish: suspend (String, RealtimeSpeechSpan?) -> Unit,
-    private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private var retained: RealtimeSpeechSegment? = null
     private var last = SenseVoiceText("")
     private var overlap: SenseVoiceOverlap? = null
-    private var checkAudio: RealtimeSpeechSegment? = null
-    private var checkJob: Deferred<List<SpeechToken>?>? = null
-    private var worker: Deferred<List<SpeechToken>?>? = null
+    private var displayed = ""
+    private var previousDraft = ""
     private var prefix = ""
     private var prefixStart = 0L
 
@@ -41,23 +27,22 @@ internal class SenseVoiceLiveWindow(
         val audio = extend(block)
         val hypothesis = decode(audio, obsolete)
         if (!obsolete() && hypothesis.text.isNotEmpty()) {
-            val text = corrected(hypothesis, audio.end, wait = false)
-            publish(joinCaptionText(prefix, text), null)
+            showDraft(hypothesis.text)
         }
     }
 
     suspend fun accept(block: RealtimeSpeechSegment) {
         val audio = extend(block)
-        val result = decode(audio) { !scope.isActive }
+        val context = currentCoroutineContext()
+        val result = decode(audio) { !context.isActive }
         val cut = if (block.samples.size == RealtimeSpeechBuffer.SEGMENT_SAMPLES) result.findCut(audio) else null
-        maybeCheck(audio, result)
         if (cut == null) {
+            last = resolved(result, audio.end)
             retained = audio
-            last = result
             if (block.samples.size < RealtimeSpeechBuffer.SEGMENT_SAMPLES) {
                 finish()
             } else if (result.text.isNotEmpty()) {
-                publish(joinCaptionText(prefix, corrected(result, audio.end, wait = false)), null)
+                showDraft(last.text)
             }
             return
         }
@@ -65,17 +50,12 @@ internal class SenseVoiceLiveWindow(
         val n = (cut.sample - audio.start).toInt()
         val head = result.tokens.take(cut.tokenCount)
         val part = if (result.tokens.isEmpty()) result else SenseVoiceText(head.captionText(), head)
-        val text = corrected(part, cut.sample, wait = true)
+        val text = resolved(part, cut.sample).text
         val tail = result.tokens.drop(cut.tokenCount)
         last = SenseVoiceText(tail.captionText(), tail)
         retained = if (n == audio.samples.size) null else
             RealtimeSpeechSegment(cut.sample, audio.samples.copyOfRange(n, audio.samples.size))
         overlap = if (cut.reason == CutReason.SENTENCE) null else SenseVoiceOverlap(cut, audio.end, result.tokens)
-        checkJob = null
-        checkAudio = if (cut.reason == CutReason.COMMA) {
-            val start = (n - SenseVoiceText.LOOKAHEAD).coerceAtLeast(0)
-            RealtimeSpeechSegment(audio.start + start, audio.samples.copyOfRange(start, n))
-        } else null
 
         // A forced audio cut need not end the sentence. Hold at most one short prefix for translation.
         if (cut.reason != CutReason.SENTENCE && prefix.isEmpty() && text.isNotEmpty() &&
@@ -86,67 +66,50 @@ internal class SenseVoiceLiveWindow(
         } else {
             commit(audio.start, cut.sample, text)
         }
-        val draft = joinCaptionText(prefix, last.text)
-        if (draft.isNotEmpty()) publish(draft, null)
+        showDraft(last.text)
     }
 
-    private fun maybeCheck(audio: RealtimeSpeechSegment, result: SenseVoiceText) {
-        val left = checkAudio ?: return
-        val prior = overlap ?: return
-        if (!prior.needsCheck(result.tokens)) return
-        checkAudio = null // At most one attempt per comma. Never queue a second native call.
-        if (worker?.isCompleted == false) return
-        val count = minOf(audio.samples.size, (prior.previousEnd - audio.start).toInt() + SenseVoiceText.LOOKAHEAD)
-        val probe = RealtimeSpeechSegment(left.start, left.samples + audio.samples.copyOf(count))
-        val started = TimeSource.Monotonic.markNow()
-        val task = scope.async(dispatcher) {
-            val context = currentCoroutineContext()
-            try {
-                val checked = decode(probe) { !context.isActive }
-                checked.tokens.takeIf { started.elapsedNow().inWholeMilliseconds <= CHECK_TIMEOUT_MS }
-            } catch (_: CancellationException) {
-                context.ensureActive()
-                null
-            } catch (_: Exception) {
-                null
-            }
-        }
-        worker = task
-        checkJob = task
+    // Use only already available, consecutive primary decodes. Never schedule a second
+    // recognition or use the same tail as both evidence and the proposed correction.
+    private fun resolved(result: SenseVoiceText, end: Long): SenseVoiceText {
+        val prior = overlap ?: return result
+        val previous = last.tokens.takeIf { (retained?.end ?: 0) > prior.previousEnd }
+        val tokens = prior.repair(result.tokens, end, previous)
+        return if (tokens === result.tokens) result else result.copy(text = tokens.captionText())
     }
 
-    private suspend fun corrected(result: SenseVoiceText, end: Long, wait: Boolean): String {
-        val prior = overlap ?: return result.text
-        val task = checkJob
-        val checked = when {
-            task == null -> null
-            task.isCompleted -> task.await()
-            wait -> withTimeoutOrNull(CHECK_TIMEOUT_MS) { task.await() }
-            else -> null
-        }
-        val tokens = prior.repair(result.tokens, end, checked)
-        return if (tokens === result.tokens) result.text else tokens.captionText()
+    private suspend fun showDraft(text: String) {
+        val draft = joinCaptionText(prefix, text)
+        if (draft.isEmpty()) return
+        // A provisional full stop often moves as the speaker continues. Ignore it
+        // when checking for growth, but keep punctuation for translation triggers.
+        val shown = displayed.trimEnd { it in "。！？.!?．｡؟" }
+        val candidate = draft.trimEnd { it in "。！？.!?．｡؟" }
+        val previous = previousDraft
+        previousDraft = candidate
+        // A newly appended pause can trigger translation once. Never alternate
+        // between punctuation variants on an otherwise unchanged line.
+        val newPause = candidate == displayed && draft.length > displayed.length
+        if (candidate.length <= shown.length && !newPause) return
+        // For a revision to an earlier word, wait until two successive reads agree
+        // past the visible text. A single shorter or conflicting read cannot rewind it.
+        if (!candidate.startsWith(shown) && previous.commonPrefixWith(candidate).length <= shown.length) return
+        displayed = draft
+        publish(draft, null)
     }
 
     private suspend fun commit(start: Long, end: Long, text: String) {
         val from = if (prefix.isEmpty()) start else prefixStart
         publish(joinCaptionText(prefix, text), RealtimeSpeechSpan(from, (end - from).toInt()))
         prefix = ""
+        displayed = ""
+        previousDraft = ""
     }
 
     /** Also used when the last read ended exactly on a tick or when changing language. */
     suspend fun finish() {
         val audio = retained ?: return
-        commit(audio.start, audio.end, corrected(last, audio.end, wait = true))
+        commit(audio.start, audio.end, last.text)
         retained = null
-    }
-
-    suspend fun close() {
-        // Cancelling a coroutine cannot interrupt an in-progress JNI decode.
-        withContext(NonCancellable) { worker?.join() }
-    }
-
-    private companion object {
-        const val CHECK_TIMEOUT_MS = 250L
     }
 }

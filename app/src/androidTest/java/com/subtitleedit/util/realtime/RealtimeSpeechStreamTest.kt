@@ -146,7 +146,7 @@ class RealtimeSpeechStreamTest {
     }
 
     /** 12 s English fixture beginning at 97 s in the continuous FLEURS test replay. */
-    @Test fun commaRecheckKeepsMissingWordsAndDoesNotRepeatTheTail() {
+    @Test fun commaCutKeepsWordsFromThePreviousTickAndDoesNotRepeatTheTail() {
         val root = File(context.cacheDir, "realtime")
         val file = File(root, "comma.wav")
         assumeTrue(context.packageName.endsWith(".ci") && file.isFile)

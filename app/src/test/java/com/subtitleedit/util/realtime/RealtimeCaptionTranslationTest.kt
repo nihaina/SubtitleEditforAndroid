@@ -202,6 +202,28 @@ class RealtimeCaptionTranslationTest {
         assertEquals(RealtimeCaption("有效！", "译"), rows[0])
     }
 
+    @Test fun revisionKeepsThePreviousTranslationUntilTheNewOneIsComplete() = runTest {
+        val first = CompletableDeferred<String>()
+        val second = CompletableDeferred<String>()
+        val stream = RealtimeCaptionTranslation(this, clock = testScheduler.timeSource,
+            translate = { text, _, partial ->
+                partial("你")
+                if (text == "Hello,") first.await() else second.await()
+            },
+            publish = { i, line -> rows[i] = line }, report = { issues.add(it) })
+        stream.accept("Hello,", false, options)
+        runCurrent()
+        assertEquals("你", rows[0]?.translated)
+        first.complete("你好，")
+        runCurrent()
+        stream.accept("Hello, world!", true, options)
+        tick(1000)
+        assertEquals("你好，", rows[0]?.translated)
+        second.complete("你好，世界！")
+        runCurrent()
+        assertEquals(RealtimeCaption("Hello, world!", "你好，世界！"), rows[0])
+    }
+
     @Test fun translationChunksStayOnTheirOwnWindowAndLateChunksAreIgnored() = runTest {
         lateinit var send: (String) -> Unit
         val gate = CompletableDeferred<String>()
