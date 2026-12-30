@@ -130,12 +130,16 @@ internal open class ModelImportDialogState(private val host: ModelImportHost) {
         title: String,
         options: List<String>,
         selectedIndex: Int? = null,
+        groupTitles: Map<Int, String> = emptyMap(),
+        details: List<String> = emptyList(),
         onSelect: (Int) -> Unit
     ) {
         _dialog.value = ModelImportDialogUi.Options(
             title = title,
             options = options,
             selectedIndex = selectedIndex,
+            groupTitles = groupTitles,
+            details = details,
             onSelect = { index -> _dialog.value = null; onSelect(index) },
             onDismiss = { _dialog.value = null }
         )

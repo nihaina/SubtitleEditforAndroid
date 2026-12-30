@@ -622,6 +622,7 @@
     <string name="llm_settings_restore_defaults">恢复 Gemma 4 默认参数</string>
     <string name="llm_settings_context_size">上下文大小</string>
     <string name="llm_settings_context_size_hint">本地模型上下文窗口大小（1024-32768 tokens）。</string>
+    <string name="llm_settings_npu_context_hint">NPU 文本模型支持 1024–%1$d tokens。更改后需重新加载模型。</string>
     <string name="llm_settings_auto_compact_title">自动压缩上下文</string>
     <string name="llm_settings_auto_compact_hint">上下文接近 75% 时，在下次请求前由本地模型总结历史。空间不足或摘要失败时保留最近几轮。关闭后只裁剪历史。完整聊天记录不受影响。</string>
     <string name="chat_compacting_context">正在压缩上下文…</string>

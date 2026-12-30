@@ -12,14 +12,17 @@ import androidx.lifecycle.SavedStateHandle
 import com.subtitleedit.feature.ui.LlmModelImportAction
 import com.subtitleedit.feature.ui.LlmModelImportUiState
 import com.subtitleedit.localllm.GemmaModelSelection
+import com.subtitleedit.localllm.GemmaNpuModels
 import com.subtitleedit.task.TaskStatus
 import com.subtitleedit.util.ModelDownloader
 import com.subtitleedit.util.PickedUriAccess
+import com.subtitleedit.util.QnnRuntimeAvailability
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.UriDisplayName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,6 +42,7 @@ internal class LlmModelImportController(
 
     private val context: Context get() = host.app
     private val settings = SettingsManager.getInstance(host.app)
+    private val deviceSoc = GemmaNpuModels.deviceSoc()
     private var downloadJob: Job? = null
     private var pendingStorageOption: String?
         get() = savedState[KEY_PENDING_STORAGE_OPTION]
@@ -65,29 +69,96 @@ internal class LlmModelImportController(
         val path = settings.getLlmModelPath()
         _state.value = _state.value.copy(
             modelValue = settings.getLlmModelDisplayName(),
+            useNpu = settings.isLlmNpuEnabled(),
+            deviceSoc = deviceSoc,
+            npuAvailable = GemmaNpuModels.available,
             hasModel = path.isNotBlank()
         )
     }
 
-    fun onDocumentPicked(target: ModelPickTarget, uri: Uri) {
-        if (target != ModelPickTarget.LLM_MODEL || !_state.value.actionsEnabled) return
+    private fun selectProvider(npu: Boolean) {
+        if (!_state.value.actionsEnabled || npu == settings.isLlmNpuEnabled()) return
+        if (npu && BuildConfig.FLAVOR != "qnn") {
+            showMessageDialog(
+                title = host.text(R.string.model_mgmt_asr_qnn_required_title),
+                message = host.text(R.string.model_mgmt_asr_qnn_required_message),
+                confirmLabel = host.text(R.string.model_mgmt_asr_open_download_page),
+                dismissLabel = host.text(R.string.cancel),
+                onConfirm = {
+                    host.sendEvent(ModelManagementEvent.OpenUrl(
+                        QnnRuntimeAvailability.QNN_EDITION_RELEASES_URL,
+                        failureMessage = host.text(R.string.model_mgmt_open_download_page_failed)
+                    ))
+                },
+            )
+            return
+        }
+        if (npu && !GemmaNpuModels.available) {
+            host.showToast(R.string.model_mgmt_llm_npu_device, deviceSoc ?: Build.MODEL, duration = Toast.LENGTH_LONG)
+            return
+        }
         _state.value = _state.value.copy(actionsEnabled = false)
         host.scope.launch {
             try {
-                val valid = withContext(Dispatchers.IO) {
+                GemmaModelSelection.switchProvider(context, npu)
+                refresh()
+            } finally {
+                _state.value = _state.value.copy(actionsEnabled = true)
+            }
+        }
+    }
+
+    fun onDocumentPicked(target: ModelPickTarget, uri: Uri) {
+        if (target != ModelPickTarget.LLM_MODEL || !_state.value.actionsEnabled) return
+        val npu = _state.value.useNpu
+        _state.value = _state.value.copy(actionsEnabled = false)
+        host.scope.launch {
+            val job = coroutineContext[Job]
+            val progress = if (npu) {
+                val message = host.text(R.string.model_mgmt_llm_npu_verifying)
+                showProgressDialog(message) { job?.cancel() }.also {
+                    updateProgressDialog(it, ModelDownloader.Progress(message))
+                }
+            } else null
+            try {
+                val optionId = withContext(Dispatchers.IO) {
                     val name = displayName(uri)
-                    if (!name.endsWith(".litertlm", true)) return@withContext false
-                    context.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+                    require(name.endsWith(".litertlm", true)) { host.text(R.string.model_mgmt_llm_pick_litertlm) }
+                    val size = context.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
                         check(descriptor.statSize != 0L) { host.text(R.string.model_mgmt_llm_model_empty) }
+                        descriptor.statSize
                     } ?: error(host.text(R.string.model_mgmt_llm_model_unreadable))
+                    val entry = if (npu) {
+                        val expected = GemmaNpuModels.bySize(size, deviceSoc)
+                        require(size < 0 || expected != null) { host.text(R.string.model_mgmt_llm_npu_invalid) }
+                        if (expected != null) GemmaNpuModels.requireCompatible(expected, deviceSoc)
+                        val digest = context.contentResolver.openInputStream(uri)?.use { input ->
+                            var reported = 0L
+                            GemmaNpuModels.digest(input) { bytes ->
+                                ensureActive()
+                                if (bytes - reported >= 32L * 1024 * 1024) {
+                                    updateProgressDialog(requireNotNull(progress), ModelDownloader.Progress(
+                                        host.text(R.string.model_mgmt_llm_npu_verifying), bytes, size
+                                    ))
+                                    reported = bytes
+                                }
+                            }
+                        }
+                        val verified = requireNotNull(GemmaNpuModels.byDigest(digest, deviceSoc)) {
+                            host.text(R.string.model_mgmt_llm_npu_invalid)
+                        }
+                        GemmaNpuModels.requireCompatible(verified, deviceSoc)
+                        verified
+                    } else {
+                        require(GemmaNpuModels.bySize(size, deviceSoc) == null && !GemmaNpuModels.hasFileName(name)) {
+                            host.text(R.string.model_mgmt_llm_npu_switch_first)
+                        }
+                        null
+                    }
                     PickedUriAccess.retainPermission(context, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    true
+                    entry?.option?.id
                 }
-                if (!valid) {
-                    host.showToast(R.string.model_mgmt_llm_pick_litertlm, duration = Toast.LENGTH_LONG)
-                    return@launch
-                }
-                GemmaModelSelection.select(context, uri)
+                GemmaModelSelection.select(context, uri, npu, optionId)
                 refresh()
                 onModelsChanged()
                 host.showToast(R.string.model_mgmt_llm_model_selected)
@@ -100,6 +171,7 @@ internal class LlmModelImportController(
                     duration = Toast.LENGTH_LONG
                 )
             } finally {
+                progress?.let(::dismissProgressDialog)
                 _state.value = _state.value.copy(actionsEnabled = true)
             }
         }
@@ -107,6 +179,8 @@ internal class LlmModelImportController(
 
     fun onAction(action: LlmModelImportAction) {
         when (action) {
+            LlmModelImportAction.SelectCpu -> selectProvider(false)
+            LlmModelImportAction.SelectNpu -> selectProvider(true)
             LlmModelImportAction.SelectModel -> host.sendEvent(
                 ModelManagementEvent.PickDocument(ModelPickTarget.LLM_MODEL)
             )
@@ -121,7 +195,9 @@ internal class LlmModelImportController(
     private fun showModelGuide() {
         showMessageDialog(
             title = host.text(R.string.model_mgmt_llm_help_title),
-            message = host.text(R.string.model_mgmt_llm_help_gemma4),
+            message = host.text(
+                if (_state.value.useNpu) R.string.model_mgmt_llm_npu_help else R.string.model_mgmt_llm_help_gemma4
+            ),
             confirmLabel = host.text(R.string.model_mgmt_ok)
         )
     }
@@ -147,14 +223,29 @@ internal class LlmModelImportController(
 
     private fun showDownloadOptions() {
         if (downloadJob?.isActive == true) return
+        if (_state.value.useNpu) {
+            val models = GemmaNpuModels.orderedFor(deviceSoc)
+            val groups = buildMap {
+                models.forEachIndexed { index, entry ->
+                    if (entry.soc != models.getOrNull(index - 1)?.soc) {
+                        put(index, if (entry.soc == deviceSoc) {
+                            host.text(R.string.model_mgmt_llm_npu_this_device, entry.chipLabel)
+                        } else entry.chipLabel)
+                    }
+                }
+            }
+            showOptionsDialog(
+                title = host.text(R.string.model_mgmt_llm_npu_title),
+                options = models.map { it.modelLabel },
+                groupTitles = groups,
+                details = models.map { it.option.sizeLabel },
+            ) { index -> models.getOrNull(index)?.let { confirmDownload(it.option) } }
+            return
+        }
         val options = ModelDownloader.LLM_MODELS
         if (options.isEmpty()) return
         val labels = options.map { option ->
-            host.text(
-                R.string.model_mgmt_option_with_size,
-                option.displayName,
-                option.sizeLabel
-            )
+            host.text(R.string.model_mgmt_option_with_size, option.displayName, option.sizeLabel)
         }
         showOptionsDialog(host.text(R.string.model_mgmt_llm_download_title), labels) { index ->
             options.getOrNull(index)?.let(::confirmDownload)
@@ -162,6 +253,13 @@ internal class LlmModelImportController(
     }
 
     private fun confirmDownload(option: ModelDownloader.LlmModelOption) {
+        val entry = GemmaNpuModels.byId(option.id)
+        if (entry != null && entry.soc != deviceSoc) {
+            host.showToast(
+                R.string.model_mgmt_llm_npu_mismatch, deviceSoc ?: Build.MODEL, entry.soc, duration = Toast.LENGTH_LONG
+            )
+            return
+        }
         val directory = "${ModelDownloader.modelsDirectory().path}/${ModelDownloader.LLM_DIRECTORY_NAME}"
         showMessageDialog(
             title = host.text(R.string.model_mgmt_llm_download_title),
@@ -170,7 +268,11 @@ internal class LlmModelImportController(
                 option.displayName,
                 directory,
                 option.sizeLabel
-            ),
+            ) + when {
+                entry == null -> ""
+                entry.experimental -> host.text(R.string.model_mgmt_llm_npu_experimental)
+                else -> host.text(R.string.model_mgmt_llm_npu_download_note)
+            },
             confirmLabel = host.text(R.string.model_mgmt_download_and_import),
             dismissLabel = host.text(R.string.cancel),
             onConfirm = { startModelDownload(option.id) }

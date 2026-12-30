@@ -36,6 +36,7 @@
     <string name="restore_reason_file">需要可读取的非空模型文件。</string>
     <string name="restore_reason_uri">文档引用无法读取或无法解析为本机路径。</string>
     <string name="restore_reason_npu">模型不是本机可用的 FunASR NPU 缓存。</string>
+    <string name="restore_reason_gemma_npu">当前应用版本或处理器不支持备份中的 Gemma 4 NPU 配置。</string>
     <string name="restore_reason_components">模型缺少必需组件或组件格式不符合要求。</string>
     <string name="restore_reason_group">同组有模型组件未能恢复；为避免混用新旧模型，整组保留原配置。</string>
     <string name="restore_reason_dependency">依赖的模型未能恢复，因此保留原设置。</string>

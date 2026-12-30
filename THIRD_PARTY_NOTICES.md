@@ -129,10 +129,12 @@ GPU rendering pipeline used by libmpv. Their upstream license notices and
 source revisions are retained by the reproducible native build described in
 `native/mpv/README.md`.
 
-## Qualcomm QNN Runtime 2.40.0.251030
+## Qualcomm QNN Runtime 2.53.0.261127 and LiteRT Qualcomm Dispatch 2.5.0
 
-The optional arm64 QNN build includes Qualcomm QNN HTP runtime libraries
-distributed by the sherpa-onnx project in its `asr-models-qnn` release. These
-libraries enable NPU execution on compatible Snapdragon devices and remain
-subject to the Qualcomm software terms applicable to the QNN/QAIRT runtime.
-The standard build omits these libraries.
+The optional arm64 QNN build uses Qualcomm's
+[QNN runtime](https://repo.maven.apache.org/maven2/com/qualcomm/qti/qnn-runtime/2.53.0/)
+for speech recognition and LiteRT-LM inference on Snapdragon devices. The
+Qualcomm license and notices are included in `assets/licenses/qnn/`. Google's
+`com.google.ai.edge.litert:litert-npu-runtime-qualcomm:2.5.0` supplies Dispatch
+with notices in `assets/licenses/litert-qualcomm/`. The standard build omits
+these libraries. The community-compiled Gemma 4 models are downloaded separately.

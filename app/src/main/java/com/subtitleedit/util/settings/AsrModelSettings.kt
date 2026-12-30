@@ -9,6 +9,7 @@ import com.subtitleedit.util.ModelDownloader
 import com.subtitleedit.util.PickedUriAccess
 import com.subtitleedit.util.Qwen3ForcedAlignerModelFiles
 import com.subtitleedit.util.QwenHuggingFaceTokenizer
+import com.subtitleedit.util.SenseVoiceNpuModelPathPolicy
 import com.subtitleedit.util.SettingsManager.Companion.ASR_MODEL_SENSEVOICE
 import com.subtitleedit.util.SettingsManager.Companion.ASR_MODEL_TYPES
 import com.subtitleedit.util.SettingsManager.Companion.SENSEVOICE_PROVIDER_CPU
@@ -150,7 +151,12 @@ internal class AsrModelSettings(private val prefs: SharedPreferences) {
         } else {
             KEY_SENSEVOICE_MODEL_PATH
         }
-        return prefs.getString(key, "") ?: ""
+        return senseVoicePath(key, provider)
+    }
+
+    private fun senseVoicePath(key: String, provider: String): String {
+        val path = prefs.getString(key, "").orEmpty()
+        return if (provider == SENSEVOICE_PROVIDER_NPU && SenseVoiceNpuModelPathPolicy.isObsoleteCache(path)) "" else path
     }
 
     fun setSenseVoiceModelPath(path: String, provider: String = getSenseVoiceProvider()) {
@@ -168,7 +174,7 @@ internal class AsrModelSettings(private val prefs: SharedPreferences) {
         } else {
             KEY_SENSEVOICE_TOKENS_PATH
         }
-        return prefs.getString(key, "") ?: ""
+        return senseVoicePath(key, provider)
     }
 
     fun setSenseVoiceTokensPath(path: String, provider: String = getSenseVoiceProvider()) {

@@ -40,6 +40,15 @@ class SenseVoiceNpuModelImporter(
         return InstalledModel(durationSeconds, contextBinary, tokens)
     }
 
+    /** Leave old contexts on disk so the user can remove them in model management. */
+    fun obsoleteCacheDirectories(): List<File> {
+        val current = managedModelsRoot()
+        return current.parentFile?.listFiles().orEmpty().filter { directory ->
+            directory != current && directory.name.matches(Regex("""\d+([.]\d+){3}""")) &&
+                directory.isDirectory && !java.nio.file.Files.isSymbolicLink(directory.toPath())
+        }
+    }
+
     fun importFromUris(
         modelUri: Uri,
         tokensUri: Uri,

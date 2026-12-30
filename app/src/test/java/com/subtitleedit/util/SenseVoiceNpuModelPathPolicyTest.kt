@@ -7,6 +7,23 @@ import java.nio.file.Files
 
 class SenseVoiceNpuModelPathPolicyTest {
     @Test
+    fun previousRuntimeIsRejectedOnlyForKnownCacheAndExportPaths() {
+        val old = "2.40.0.251030"
+        for (dir in listOf(
+            "file:///data/user/0/example/files/models/sensevoice-qnn/$old/8s-0123456789abcdef",
+            "/storage/emulated/0/models/sensevoice-npu-8s-bin-$old",
+        )) {
+            for (name in listOf("model.bin", "tokens.txt")) {
+                val path = "$dir/$name"
+                assertTrue(SenseVoiceNpuModelPathPolicy.isObsoleteCache(path))
+                assertFalse(SenseVoiceNpuModelPathPolicy.isObsoleteCache(path.replace(old, QnnRuntimeAvailability.VERSION)))
+            }
+        }
+        assertFalse(SenseVoiceNpuModelPathPolicy.isObsoleteCache("/custom/$old/model.bin"))
+        assertFalse(SenseVoiceNpuModelPathPolicy.isObsoleteCache("/custom/$old/libmodel.so"))
+    }
+
+    @Test
     fun detectsSupportedDurationsWithoutMatchingLongerNumbers() {
         for (seconds in listOf(5, 8, 10)) {
             for (separator in listOf("-", "_", " ", "%20")) {

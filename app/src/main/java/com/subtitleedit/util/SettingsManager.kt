@@ -206,10 +206,13 @@ class SettingsManager private constructor(context: Context) {
     fun setDemixOrtChunkParallelEnabled(enabled: Boolean) = demix.setDemixOrtChunkParallelEnabled(enabled)
 
     // 本地语言模型
-    fun getLlmModelPath() = llm.getLlmModelPath()
+    fun isLlmNpuEnabled() = llm.isLlmNpuEnabled()
+    fun setLlmNpuEnabled(enabled: Boolean) = llm.setLlmNpuEnabled(enabled)
+    fun getLlmModelPath(npu: Boolean = isLlmNpuEnabled()) = llm.getLlmModelPath(npu)
     fun getLlmModelDisplayName() = llm.getLlmModelDisplayName()
-    fun setLlmModelPath(path: String) = llm.setLlmModelPath(path)
-    fun clearLlmModelPath() = llm.clearLlmModelPath()
+    fun setLlmModelPath(path: String, npu: Boolean = isLlmNpuEnabled(), optionId: String? = null) =
+        llm.setLlmModelPath(path, npu, optionId)
+    fun clearLlmModelPath(npu: Boolean = isLlmNpuEnabled()) = llm.clearLlmModelPath(npu)
     fun resetLlmGenerationSettings() = llm.resetGenerationSettings()
     fun isLlmGpuPreferred() = llm.isLlmGpuPreferred()
     fun setLlmGpuPreferred(enabled: Boolean) = llm.setLlmGpuPreferred(enabled)
@@ -218,6 +221,7 @@ class SettingsManager private constructor(context: Context) {
     fun isLlmAutoCompactEnabled() = llm.isLlmAutoCompactEnabled()
     fun setLlmAutoCompactEnabled(enabled: Boolean) = llm.setLlmAutoCompactEnabled(enabled)
     fun getLlmContextSize() = llm.getLlmContextSize()
+    fun getLlmMaxContextSize() = llm.getLlmMaxContextSize()
     fun setLlmContextSize(size: Int) = llm.setLlmContextSize(size)
     fun getLlmThinkingBudget() = llm.getLlmThinkingBudget()
     fun setLlmThinkingBudget(tokens: Int) = llm.setLlmThinkingBudget(tokens)

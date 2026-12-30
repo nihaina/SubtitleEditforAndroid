@@ -5,7 +5,7 @@ import java.io.File
 import java.util.zip.ZipFile
 
 object QnnRuntimeAvailability {
-    internal const val VERSION = "2.40.0.251030"
+    internal const val VERSION = "2.53.0.261127"
 
     const val QNN_EDITION_RELEASES_URL =
         "https://github.com/nihaina/SubtitleEditforAndroid/releases"
@@ -14,7 +14,7 @@ object QnnRuntimeAvailability {
         add("libQnnHtp.so")
         add("libQnnSystem.so")
         add("libQnnHtpPrepare.so")
-        listOf(68, 69, 73, 75, 79, 81).forEach { architecture ->
+        listOf(68, 69, 73, 75, 79, 81, 85).forEach { architecture ->
             add("libQnnHtpV${architecture}Stub.so")
             add("libQnnHtpV${architecture}Skel.so")
         }

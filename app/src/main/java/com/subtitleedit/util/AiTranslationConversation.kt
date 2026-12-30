@@ -68,6 +68,7 @@ class AiTranslationConversation(
                 ""
             },
             localPreferGpu = settingsManager.isLlmGpuPreferred(),
+            localUseNpu = settingsManager.isLlmNpuEnabled(),
             localMtpEnabled = settingsManager.isLlmMtpEnabled(),
             localAutoCompact = autoCompact,
             localContextSize = settingsManager.getLlmContextSize(),

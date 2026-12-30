@@ -2,6 +2,7 @@ package com.subtitleedit.util
 
 import android.os.Build
 import android.os.Environment
+import com.subtitleedit.localllm.GemmaNpuModels
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -332,10 +333,12 @@ object ModelDownloader {
         File(File(root, SEPARATION_DIRECTORY_NAME), DEMIX_MODEL_NAME).isReadableModel(MIN_ONNX_SIZE) ||
             File(root, DEMIX_MODEL_NAME).isReadableModel(MIN_ONNX_SIZE)
 
-    internal fun canImportLlmLocally(root: File, optionId: String): Boolean =
-        LLM_MODELS.firstOrNull { it.id == optionId }?.let { option ->
-            File(File(root, LLM_DIRECTORY_NAME), option.fileName).isReadableModel(option.minimumSizeBytes)
-        } ?: false
+    internal fun canImportLlmLocally(root: File, optionId: String): Boolean {
+        val npu = GemmaNpuModels.byId(optionId)
+        val option = npu?.option ?: LLM_MODELS.firstOrNull { it.id == optionId } ?: return false
+        val file = File(File(root, LLM_DIRECTORY_NAME), option.fileName)
+        return file.isReadableModel(option.minimumSizeBytes) && (npu == null || file.length() == option.minimumSizeBytes)
+    }
 
     private fun modelArchive(root: File, directoryName: String): File = File(root, "$directoryName.tar.bz2")
 
@@ -661,12 +664,31 @@ object ModelDownloader {
         onProgress: (Progress) -> Unit
     ): File = llmMutex.withLock {
         withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val option = LLM_MODELS.firstOrNull { it.id == optionId }
+            val npu = GemmaNpuModels.byId(optionId)
+            if (npu != null) GemmaNpuModels.requireCompatible(npu)
+            val option = npu?.option ?: LLM_MODELS.firstOrNull { it.id == optionId }
                 ?: throw IllegalArgumentException("不支持的 LLM 模型规格")
             val modelsDir = modelsDirectory()
             val directory = File(modelsDir, LLM_DIRECTORY_NAME)
             val destination = File(directory, option.fileName)
+            suspend fun verifyNpu(file: File): Boolean {
+                if (npu == null) return true
+                val context = currentCoroutineContext()
+                val message = "正在校验 ${option.displayName} 模型"
+                onProgress(Progress(message))
+                var reported = 0L
+                return npu.matches(file) { bytes ->
+                    context.ensureActive()
+                    if (bytes - reported >= 64L * 1024 * 1024) {
+                        onProgress(Progress(message, bytes, option.minimumSizeBytes))
+                        reported = bytes
+                    }
+                }
+            }
             if (destination.isReadableModel(option.minimumSizeBytes)) {
+                if (!verifyNpu(destination)) {
+                    throw IOException("本地 NPU 模型校验失败，请移走损坏的文件后重新下载")
+                }
                 onProgress(Progress("检测到本地 ${option.displayName} 模型，跳过下载并直接导入"))
                 return@withContext destination
             }
@@ -678,12 +700,13 @@ object ModelDownloader {
                 throw IOException("模型目录不可写：${directory.absolutePath}")
             }
 
-            downloadFile(
+            fileDownloader.download(
                 option.url,
                 destination,
                 "正在下载 ${option.displayName} 模型",
                 onProgress,
-                option.minimumSizeBytes
+                option.minimumSizeBytes,
+                verify = ::verifyNpu,
             )
             if (!destination.isFile || destination.length() < option.minimumSizeBytes) {
                 throw IOException("${option.displayName} 文件不完整")

@@ -4,6 +4,15 @@ import java.io.File
 
 internal object SenseVoiceNpuModelPathPolicy {
     private val durationPattern = Regex("""(?<![0-9])([0-9]+)(?:-|_| |%20)seconds""", RegexOption.IGNORE_CASE)
+    private val versionedCache = Regex(
+        """/(?:files/models/sensevoice-qnn/([0-9.]+)/(?:5|8|10)s-[a-f0-9]{16}|sensevoice-npu-(?:5|8|10)s-bin-([0-9.]+))/(?:model[.]bin|tokens[.]txt)$"""
+    )
+
+    /** Only the app's own versioned BIN pairs are tied to a specific QAIRT release. */
+    fun isObsoleteCache(path: String): Boolean {
+        val match = versionedCache.find(path) ?: return false
+        return match.groupValues[1].ifEmpty { match.groupValues[2] } != QnnRuntimeAvailability.VERSION
+    }
 
     fun detectDuration(identity: String): Int? =
         durationPattern.findAll(identity).mapNotNull { it.groupValues[1].toIntOrNull() }

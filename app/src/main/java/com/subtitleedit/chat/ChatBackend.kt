@@ -653,6 +653,7 @@ data class ChatBackendConfig(
     val localTopK: Int = GemmaDefaults.TOP_K,
     val localMtpEnabled: Boolean = GemmaDefaults.ADAPTIVE_MTP,
     val localAutoCompact: Boolean = GemmaDefaults.AUTO_COMPACT,
+    val localUseNpu: Boolean = false,
 )
 
 enum class ChatReasoningLevel(val effort: String) {

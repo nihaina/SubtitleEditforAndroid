@@ -5,6 +5,10 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
+import com.subtitleedit.localllm.GemmaNpuModels
+import com.subtitleedit.util.settings.KEY_LLM_NPU_ENABLED
+import com.subtitleedit.util.settings.KEY_LLM_NPU_OPTION
+import com.subtitleedit.util.settings.KEY_LLM_NPU_PATH
 import com.subtitleedit.library.MediaCreditRole
 import com.subtitleedit.library.MediaLibraryRepository
 import com.subtitleedit.player.PlayerPreferences
@@ -132,6 +136,17 @@ object SettingsBackupManager {
         val durationKey = "sensevoice_npu_duration_seconds"
         val npuModel = (restored[npuModelKey] as? String)?.let(::localFile)
         val npuTokens = (restored[npuTokensKey] as? String)?.let(::localFile)
+        val gemmaSoc = GemmaNpuModels.deviceSoc()
+        val gemmaSupported = GemmaNpuModels.available
+        val gemmaEntry = GemmaNpuModels.byId(restored[KEY_LLM_NPU_OPTION] as? String)
+        if (!gemmaSupported && restored[KEY_LLM_NPU_ENABLED] == true) {
+            restored.remove(KEY_LLM_NPU_ENABLED)
+            settingIssue(KEY_LLM_NPU_ENABLED, RestoreSkipReason.GEMMA_NPU)
+        }
+        // A model's context limit and chip identity belong to its path, even in a partial restore.
+        if (KEY_LLM_NPU_PATH !in restored && restored.remove(KEY_LLM_NPU_OPTION) != null) {
+            settingIssue(KEY_LLM_NPU_OPTION, RestoreSkipReason.DEPENDENCY)
+        }
         settings.modelPathGroups.forEach { group ->
             val failures = mutableMapOf<String, RestoreSkipReason>()
             for (key in group) {
@@ -139,6 +154,10 @@ object SettingsBackupManager {
                 val value = restored[key]
                 if (value !is String) { failures[key] = RestoreSkipReason.TYPE; continue }
                 if (value.isEmpty()) continue
+                if (key == KEY_LLM_NPU_PATH && (!gemmaSupported || gemmaEntry?.soc != gemmaSoc)) {
+                    failures[key] = RestoreSkipReason.GEMMA_NPU
+                    continue
+                }
                 val reference = modelReference(context, key, value)
                 if (reference == null) {
                     val file = localFile(value) ?: resolveLocalDocumentReference(value)
@@ -183,6 +202,15 @@ object SettingsBackupManager {
                 if ("funasr_nano_npu_path" in group && restored["funasr_nano_npu_enabled"] == true) {
                     restored.remove("funasr_nano_npu_enabled")
                     settingIssue("funasr_nano_npu_enabled", RestoreSkipReason.DEPENDENCY)
+                }
+                if (KEY_LLM_NPU_PATH in group) {
+                    if (restored.remove(KEY_LLM_NPU_OPTION) != null) {
+                        settingIssue(KEY_LLM_NPU_OPTION, RestoreSkipReason.DEPENDENCY)
+                    }
+                    if (restored[KEY_LLM_NPU_ENABLED] == true) {
+                        restored.remove(KEY_LLM_NPU_ENABLED)
+                        settingIssue(KEY_LLM_NPU_ENABLED, RestoreSkipReason.DEPENDENCY)
+                    }
                 }
                 if ("vad_model_path" in group && restored["vad_use_built_in_model"] == false) {
                     restored.remove("vad_use_built_in_model")
@@ -359,6 +387,7 @@ object SettingsBackupManager {
     }.getOrDefault(false)
 
     private fun modelReference(context: Context, key: String, value: String): String? = runCatching {
+        if (key.startsWith("sensevoice_npu_") && SenseVoiceNpuModelPathPolicy.isObsoleteCache(value)) return null
         val local = localFile(value)
         val tokenizer = key.startsWith("qwen3_asr_tokenizer_path.")
         val needsLocal = tokenizer || key == "funasr_nano_npu_path" || key == "funasr_nano_model_path" || key == "qwen3_forced_aligner_path"

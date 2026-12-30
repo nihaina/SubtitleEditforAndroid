@@ -40,6 +40,7 @@ import java.util.concurrent.TimeUnit
  * Opt-in, foreground, fixed-workload GPU comparison. Supply -e gemmaBenchmark FILE.litertlm
  * (already in the .ci app cache), -e modes plain,service,plain and -e rounds 3.
  * "plain" and "service" are the app's GPU paths without and with adaptive MTP.
+ * "npu" uses a matching Qualcomm AOT model and "cpu" uses the standard model.
  * "off", "on" and "adaptive" call the engine directly for comparison.
  * The direct runs use Gallery's message options with this APK's LiteRT-LM dependency.
  */
@@ -64,7 +65,7 @@ class GemmaGpuBenchmarkTest {
             val path = file.absolutePath
             for (mode in args.getString("modes", "service").split(",")) {
                 report("start mode=$mode ctx=$tokens temp=$temperature")
-                if (mode == "service" || mode == "plain") benchmarkService(path, mode) else benchmarkDirect(path, mode)
+                if (mode in listOf("service", "plain", "npu", "cpu")) benchmarkService(path, mode) else benchmarkDirect(path, mode)
             }
         }
     }
@@ -75,15 +76,27 @@ class GemmaGpuBenchmarkTest {
 
     private suspend fun benchmarkService(path: String, mode: String) {
         val mtp = mode == "service"
+        val npu = mode == "npu"
+        val gpu = mtp || mode == "plain"
         try {
-            val load = withTimeout(240_000) { LocalLlmEngine.load(app, path, tokens, true, mtp) }
-            assertEquals(load.error, if (mtp) "GPU + MTP" else "GPU", load.backend)
+            val load = withTimeout(240_000) { LocalLlmEngine.load(app, path, tokens, gpu, mtp, useNpu = npu) }
+            val expected = when {
+                npu -> "NPU"
+                mtp -> "GPU + MTP"
+                gpu -> "GPU"
+                else -> "CPU"
+            }
+            assertEquals(load.error, expected, load.backend)
+            if (npu) {
+                assertEquals("NPU", LocalLlmEngine.loadedBackend(app, path, tokens, false, useNpu = true))
+                assertEquals("", LocalLlmEngine.loadedBackend(app, path, tokens, false))
+            }
             report("backend=${load.backend} pss=${load.memoryBytes} topK=$topK")
             workload { name, prompt ->
                 val timing = Timing()
                 val result = withTimeout(120_000) {
                     LocalLlmEngine.generate(
-                        context = app, modelPath = path, preferGpu = true, contextSize = tokens,
+                        context = app, modelPath = path, preferGpu = gpu, useNpu = npu, contextSize = tokens,
                         thinkingBudget = tokens / 4, temperature = temperature, topP = GemmaDefaults.TOP_P,
                         repetitionPenalty = 1f, thinkingEnabled = false, conversation = emptyList(),
                         conversationId = name, inputs = listOf(LocalLlmInput.Text(prompt)),
@@ -92,6 +105,10 @@ class GemmaGpuBenchmarkTest {
                     )
                 }
                 check(timing.output.toString() == result.text)
+                if (npu) {
+                    check(result.text.isNotBlank())
+                    report("output $name=${result.text.take(240)}")
+                }
                 report(timing.summary(mode, name, result.outputTokens, result.generationMs) + " nativeFirst=${result.firstTokenMs}")
             }
         } finally {

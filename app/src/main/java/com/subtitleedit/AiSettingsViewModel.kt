@@ -49,7 +49,7 @@ internal class AiSettingsViewModel(
     private var lastLocalModel = localModelConfig()
 
     private data class LocalModelConfig(
-        val path: String, val contextSize: Int, val preferGpu: Boolean, val enableMtp: Boolean,
+        val path: String, val contextSize: Int, val preferGpu: Boolean, val enableMtp: Boolean, val useNpu: Boolean,
     )
 
     private fun localModelConfig(): LocalModelConfig {
@@ -57,6 +57,7 @@ internal class AiSettingsViewModel(
         return LocalModelConfig(
             settingsManager.getLlmModelPath(), settingsManager.getLlmContextSize(),
             preferGpu = gpu, enableMtp = gpu && settingsManager.isLlmMtpEnabled(),
+            useNpu = settingsManager.isLlmNpuEnabled(),
         )
     }
 
@@ -93,7 +94,9 @@ internal class AiSettingsViewModel(
         if (currentState.localModelLoading) return
         val operation = ++localModelOperation
         viewModelScope.launch(Dispatchers.IO) {
-            val backend = LocalLlmEngine.loadedBackend(app, config.path, config.contextSize, config.preferGpu, config.enableMtp)
+            val backend = LocalLlmEngine.loadedBackend(
+                app, config.path, config.contextSize, config.preferGpu, config.enableMtp, config.useNpu,
+            )
             val loaded = backend.isNotEmpty()
             val memory = if (loaded) LocalLlmEngine.memoryBytes(app) else 0L
             if (operation != localModelOperation) return@launch
@@ -130,7 +133,9 @@ internal class AiSettingsViewModel(
         }
         localLoadJob = viewModelScope.launch(Dispatchers.IO) {
             val result = try {
-                LocalLlmEngine.load(app, config.path, config.contextSize, config.preferGpu, config.enableMtp) { progress ->
+                LocalLlmEngine.load(
+                    app, config.path, config.contextSize, config.preferGpu, config.enableMtp, config.useNpu,
+                ) { progress ->
                     if (operation != localModelOperation) return@load
                     setState {
                         copy(
@@ -555,6 +560,7 @@ internal class AiSettingsViewModel(
                             ""
                         },
                         localPreferGpu = settingsManager.isLlmGpuPreferred(),
+                        localUseNpu = settingsManager.isLlmNpuEnabled(),
                         localMtpEnabled = settingsManager.isLlmMtpEnabled(),
                         localAutoCompact = settingsManager.isLlmAutoCompactEnabled(),
                         localContextSize = settingsManager.getLlmContextSize(),

@@ -17,7 +17,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import com.subtitleedit.R
 import com.subtitleedit.localllm.GemmaDefaults
-import com.subtitleedit.localllm.GemmaDefaults.MAX_CONTEXT
 import com.subtitleedit.localllm.GemmaDefaults.MIN_BUDGET
 import com.subtitleedit.localllm.GemmaDefaults.MIN_CONTEXT
 import com.subtitleedit.ui.settings.ModelSettingsGroup
@@ -35,6 +34,8 @@ fun LlmSettingsScreen(
     settingsManager: SettingsManager,
     onNavigateBack: () -> Unit
 ) {
+    val useNpu = settingsManager.isLlmNpuEnabled()
+    val maxContext = settingsManager.getLlmMaxContextSize()
     var preferGpu by remember { mutableStateOf(settingsManager.isLlmGpuPreferred()) }
     var enableMtp by remember { mutableStateOf(settingsManager.isLlmMtpEnabled()) }
     var autoCompact by remember { mutableStateOf(settingsManager.isLlmAutoCompactEnabled()) }
@@ -54,32 +55,34 @@ fun LlmSettingsScreen(
         onBack = onNavigateBack,
     ) {
         ModelSettingsGroup(title = stringResource(R.string.llm_settings_section)) {
-            SettingsTileSwitchRow(
-                title = stringResource(R.string.llm_settings_gpu_title),
-                description = stringResource(R.string.llm_settings_gpu_hint),
-                checked = preferGpu,
-                onCheckedChange = {
-                    preferGpu = it
-                    settingsManager.setLlmGpuPreferred(it)
-                },
-            )
-            SettingsTileSwitchRow(
-                title = stringResource(R.string.llm_settings_mtp_title),
-                description = stringResource(R.string.llm_settings_mtp_hint),
-                enabled = preferGpu,
-                checked = preferGpu && enableMtp,
-                onCheckedChange = {
-                    enableMtp = it
-                    settingsManager.setLlmMtpEnabled(it)
-                },
-            )
+            if (!useNpu) {
+                SettingsTileSwitchRow(
+                    title = stringResource(R.string.llm_settings_gpu_title),
+                    description = stringResource(R.string.llm_settings_gpu_hint),
+                    checked = preferGpu,
+                    onCheckedChange = {
+                        preferGpu = it
+                        settingsManager.setLlmGpuPreferred(it)
+                    },
+                )
+                SettingsTileSwitchRow(
+                    title = stringResource(R.string.llm_settings_mtp_title),
+                    description = stringResource(R.string.llm_settings_mtp_hint),
+                    enabled = preferGpu,
+                    checked = preferGpu && enableMtp,
+                    onCheckedChange = {
+                        enableMtp = it
+                        settingsManager.setLlmMtpEnabled(it)
+                    },
+                )
+            }
             SettingsTileCard(grouped = true) {
                 OutlinedTextField(
                     value = contextText,
                     onValueChange = { value ->
                         val digits = value.filter(Char::isDigit)
                         contextText = digits
-                        digits.toIntOrNull()?.takeIf { it in MIN_CONTEXT..MAX_CONTEXT }?.let { newSize ->
+                        digits.toIntOrNull()?.takeIf { it in MIN_CONTEXT..maxContext }?.let { newSize ->
                             val oldSize = contextSize
                             val scaledBudget = if (oldSize > 0) {
                                 (thinkingBudget.toLong() * newSize / oldSize).toInt()
@@ -95,11 +98,15 @@ fun LlmSettingsScreen(
                     },
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text(stringResource(R.string.llm_settings_context_size)) },
+                    isError = useNpu && (contextText.toIntOrNull() ?: 0) !in MIN_CONTEXT..maxContext,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     colors = settingsOutlinedTextFieldColors(),
                 )
-                ModelSettingsHint(stringResource(R.string.llm_settings_context_size_hint))
+                ModelSettingsHint(
+                    if (useNpu) stringResource(R.string.llm_settings_npu_context_hint, maxContext)
+                    else stringResource(R.string.llm_settings_context_size_hint)
+                )
             }
 
             SettingsTileSwitchRow(

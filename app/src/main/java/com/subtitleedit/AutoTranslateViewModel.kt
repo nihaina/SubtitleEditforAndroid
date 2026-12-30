@@ -434,7 +434,7 @@ internal class AutoTranslateViewModel @JvmOverloads constructor(
             viewModelScope.launch(Dispatchers.IO) {
                 val loaded = LocalLlmEngine.loadedBackend(
                     app, modelPath, settingsManager.getLlmContextSize(), settingsManager.isLlmGpuPreferred(),
-                    settingsManager.isLlmMtpEnabled(),
+                    settingsManager.isLlmMtpEnabled(), settingsManager.isLlmNpuEnabled(),
                 ).isNotBlank()
                 withContext(Dispatchers.Main) {
                     if (!loaded) {

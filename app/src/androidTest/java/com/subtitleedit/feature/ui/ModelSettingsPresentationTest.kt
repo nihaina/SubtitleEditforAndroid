@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -32,12 +33,44 @@ import org.junit.runner.RunWith
 class ModelSettingsPresentationTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun gemmaDownloadAndResetAreMutuallyExclusiveForBothProviders() {
+        assumeTrue(android.os.Process.is64Bit())
+        val state = mutableStateOf(LlmModelImportUiState())
+        compose.setContent {
+            SubtitleEditComposeTheme {
+                ModelManagementImportContent(
+                    asr = AsrModelImportUiState(),
+                    llm = state.value,
+                    demucs = DemucsModelImportUiState(),
+                    onAsrAction = {},
+                    onBuiltInVadChanged = {},
+                    onLlmAction = {},
+                    onDemucsAction = {},
+                )
+            }
+        }
+        val download = compose.onNodeWithContentDescription(label(R.string.model_mgmt_llm_download_title))
+        val reset = compose.onNodeWithText(label(R.string.activity_model_settings_text_07))
+        for (npu in listOf(false, true)) {
+            compose.runOnIdle { state.value = LlmModelImportUiState(useNpu = npu, npuAvailable = true) }
+            download.assertExists()
+            reset.assertDoesNotExist()
+            compose.runOnIdle { state.value = state.value.copy(hasModel = true, modelValue = "gemma.litertlm") }
+            download.assertDoesNotExist()
+            reset.assertExists()
+            compose.runOnIdle { state.value = state.value.copy(hasModel = false, modelValue = "") }
+            download.assertExists()
+            reset.assertDoesNotExist()
+        }
+    }
+
     @Test fun gemmaControlsPersistAndResetOnlyGenerationParameters() {
         assumeTrue(compose.activity.packageName.endsWith(".ci"))
         val settings = SettingsManager.getInstance(compose.activity)
         val original = settings.exportSettingsSnapshot().filterKeys { it.startsWith("llm_") }
-        val model = settings.getLlmModelPath()
         try {
+            settings.setLlmNpuEnabled(false)
+            val model = settings.getLlmModelPath()
             settings.resetLlmGenerationSettings()
             compose.setContent { SubtitleEditComposeTheme { LlmSettingsScreen(settings, onNavigateBack = {}) } }
             val gpu = compose.onNodeWithText(label(R.string.llm_settings_gpu_title))
@@ -65,6 +98,7 @@ class ModelSettingsPresentationTest {
             compact.performScrollTo().assertIsOn()
         } finally {
             settings.restoreSettingsSnapshot(original)
+            check(compose.activity.getSharedPreferences("subtitle_edit_settings", 0).edit().commit())
         }
     }
 

@@ -71,6 +71,25 @@ fun packagedNotices(coordinate: String) = configurations.detachedConfiguration(
 val liteRtLmNotices = packagedNotices(liteRtLm)
 // LiteRT's API, YNNPACK and GPU AARs carry identical notices.
 val liteRtNotices = packagedNotices("com.google.ai.edge.litert:litert-api:2.5.0")
+
+// One shared HTP runtime for sherpa-onnx, Fun-ASR and LiteRT-LM in the arm64 edition.
+val qualcommDispatch = "com.google.ai.edge.litert:litert-npu-runtime-qualcomm:2.5.0"
+val qnnRuntime = "com.qualcomm.qti:qnn-runtime:2.53.0"
+val dispatchNotices = packagedNotices(qualcommDispatch)
+val qnnNotices = packagedNotices(qnnRuntime)
+val qnnNoticesDir = layout.buildDirectory.dir("generated/qnnNotices")
+val generateQnnNotices = tasks.register<Sync>("generateQnnNotices") {
+    from(dispatchNotices) {
+        include("LICENSE", "THIRD_PARTY_NOTICE.txt")
+        into("licenses/litert-qualcomm")
+    }
+    from(qnnNotices) {
+        include("LICENSE.pdf", "NOTICE.txt")
+        into("licenses/qnn")
+    }
+    into(qnnNoticesDir)
+}
+
 val archiveLicenseAssetsDir = layout.buildDirectory.dir("generated/archiveLicenseAssets")
 val generateArchiveLicenseAssets by tasks.registering(Sync::class) {
     from(liteRtLmNotices) {
@@ -198,6 +217,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures {
+        buildConfig = true
         viewBinding = true
         compose = true
         aidl = true
@@ -228,6 +248,8 @@ android {
                 "**/armeabi-v7a/liblitert_jni.so",
             )
             keepDebugSymbols += setOf("**/libQnn*.so")
+            // AOT Gemma only needs Dispatch. ASR also uses HTP Prepare for local compilation.
+            excludes += setOf("**/libQnnDsp*.so", "**/libQnnGpu.so", "**/libLiteRtCompilerPlugin_Qualcomm.so")
             // The JNI bridge links directly to ONNX Runtime on every supported ABI.
             excludes += setOf("**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-cxx-api.so")
             // sherpa-onnx and the standalone demixing runtime both provide ORT/libc++.
@@ -245,6 +267,7 @@ android {
             dimension = "qnnRuntime"
         }
     }
+    sourceSets.getByName("qnn").assets.srcDir(qnnNoticesDir.get().asFile)
 
     externalNativeBuild {
         cmake {
@@ -256,6 +279,11 @@ android {
 
 androidComponents {
     onVariants(selector().withFlavor("qnnRuntime", "qnn")) { variant ->
+        variant.lifecycleTasks.registerPreBuild(generateQnnNotices)
+        // LiteRT discovers Dispatch by scanning a real directory. Let the package
+        // manager extract the shared libraries once, including the HTP skeletons.
+        variant.packaging.jniLibs.useLegacyPackaging.set(true)
+        variant.packaging.jniLibs.useLegacyPackagingFromBundle.set(true)
         variant.outputs.forEach { output ->
             val isArm64 = output.filters.any { filter ->
                 filter.filterType == FilterConfiguration.FilterType.ABI &&
@@ -312,6 +340,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
     // LiteRT-LM Gemma 4 runtime used by the local model backend.
     implementation(liteRtLm)
+    add("qnnImplementation", "$qualcommDispatch@aar")
+    add("qnnImplementation", "$qnnRuntime@aar")
     implementation("com.google.mlkit:language-id:17.0.6")
 
     // FFmpegKitNext is built locally because upstream does not publish Android artifacts.

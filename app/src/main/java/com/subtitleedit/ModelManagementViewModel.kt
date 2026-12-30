@@ -412,6 +412,12 @@ internal class ModelManagementViewModel(
             )
         }
         val npuImporter = SenseVoiceNpuModelImporter(app, app.contentResolver)
+        npuImporter.obsoleteCacheDirectories().forEach { directory ->
+            items += ModelItem(
+                senseVoice, string(R.string.model_mgmt_sensevoice_npu_obsolete, directory.name),
+                directory, calculateSize(directory)
+            )
+        }
         InternalModelExport.senseVoiceKinds.forEach { kind ->
             val model = npuImporter.findInstalledModel(kind.durationSeconds) ?: return@forEach
             val directory = requireNotNull(model.contextBinary.parentFile)
@@ -514,7 +520,11 @@ internal class ModelManagementViewModel(
     }
 
     private suspend fun clearSettingsReferencing(target: File) {
-        if (pointsInsideTarget(settingsManager.getLlmModelPath(), target)) GemmaModelSelection.select(app, null)
+        for (npu in listOf(false, true)) {
+            if (pointsInsideTarget(settingsManager.getLlmModelPath(npu), target)) {
+                GemmaModelSelection.select(app, null, npu)
+            }
+        }
         val whisperPaths = listOf(
             settingsManager.getWhisperEncoderPath(),
             settingsManager.getWhisperDecoderPath(),

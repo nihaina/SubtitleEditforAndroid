@@ -38,6 +38,7 @@ object LocalLlmEngine {
         contextSize: Int,
         preferGpu: Boolean,
         enableMtp: Boolean = GemmaDefaults.ADAPTIVE_MTP,
+        useNpu: Boolean = false,
         onProgress: (Float) -> Unit = {},
     ): LoadResult = withContext(Dispatchers.IO) {
         require(modelPath.isNotBlank()) { "本地模型路径为空" }
@@ -54,17 +55,20 @@ object LocalLlmEngine {
                     finish(Result.success(LoadResult(backend.isNotEmpty(), memoryBytes, error, backend)))
                 }
             }
-            service.loadModel(modelPath, contextSize, preferGpu, preferGpu && enableMtp, callback)
+            val gpu = preferGpu && !useNpu
+            service.loadModel(modelPath, contextSize, gpu, gpu && enableMtp, useNpu, callback)
         }
     }
 
     suspend fun loadedBackend(
         context: Context, modelPath: String, contextSize: Int, preferGpu: Boolean,
         enableMtp: Boolean = GemmaDefaults.ADAPTIVE_MTP,
+        useNpu: Boolean = false,
     ): String {
         if (!Process.is64Bit() || modelPath.isBlank()) return ""
         return runCatching {
-            service(context).loadedBackend(modelPath, contextSize, preferGpu, preferGpu && enableMtp)
+            val gpu = preferGpu && !useNpu
+            service(context).loadedBackend(modelPath, contextSize, gpu, gpu && enableMtp, useNpu)
         }.getOrDefault("")
     }
 
@@ -91,9 +95,11 @@ object LocalLlmEngine {
         enableMtp: Boolean = GemmaDefaults.ADAPTIVE_MTP,
         summaryMaxTokens: Int = 0,
         measuredHistoryTokens: Int = 0,
+        useNpu: Boolean = false,
     ): GenerationResult = withContext(Dispatchers.IO) {
         require(modelPath.isNotBlank()) { "本地模型路径为空" }
         require(inputs.isNotEmpty()) { "请输入消息或添加图片、音频" }
+        require(!useNpu || inputs.all { it is LocalLlmInput.Text }) { "当前 Gemma 4 NPU 模型仅支持文本输入" }
         if (isCancelled()) throw CancellationException("本地生成已取消")
         val service = service(context)
         val prompt = inputs.filterIsInstance<LocalLlmInput.Text>().joinToString("\n") { it.value }
@@ -161,8 +167,9 @@ object LocalLlmEngine {
                         }
                     }
                 }
+                val gpu = preferGpu && !useNpu
                 service.generate(
-                    modelPath, contextSize, preferGpu, preferGpu && enableMtp, conversationId,
+                    modelPath, contextSize, gpu, gpu && enableMtp, useNpu, conversationId,
                     temperature.coerceIn(0f, 2f), topK.coerceIn(GemmaDefaults.MIN_TOP_K, GemmaDefaults.MAX_TOP_K),
                     topP.coerceIn(0f, 1f), repetitionPenalty.coerceIn(1f, 2f),
                     thinkingBudget.coerceIn(0, contextSize), thinkingEnabled,

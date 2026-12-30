@@ -83,7 +83,7 @@ internal class ChatViewModel(
         conversation = newConversation(config)
         setState {
             copy(
-                allowMedia = config.backendConfig.providerId == AiProviderConfig.LOCAL,
+                allowMedia = config.backendConfig.providerId == AiProviderConfig.LOCAL && !config.backendConfig.localUseNpu,
                 providerSubtitle = string(
                     R.string.chat_provider_subtitle,
                     config.providerName,

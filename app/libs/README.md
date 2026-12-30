@@ -12,9 +12,12 @@
 | sherpa-onnx `v2.0.4` | `libsherpa-onnx-jni.so` 和 [Kotlin API](../src/main/java/com/k2fsa/sherpa/onnx/) | [源码与补丁](#sherpa-onnx) |
 | Qwen 分词器 | `libqwen_tokenizer.so` 用于文本编码和时间戳定位 | [Rust 源码与构建](../../native/qwen-tokenizer/README.md) |
 | Fun-ASR-Nano QNN 适配器 | arm64 QNN 版的 libsubtitleedit_funasr_qnn.so | [源码及构建方法](../../native/funasr/README.md) |
-| Qualcomm QNN `2.40.0.251030` | [QNN 专用目录](../src/qnn/jniLibs/arm64-v8a/) 中的 `libQnnSystem.so`、HTP、Prepare 和六组 Stub/Skel | [sherpa-onnx 的 asr-models-qnn 发行包](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models-qnn) |
+| Qualcomm QNN `2.53.0.261127` | QNN 版通过 Gradle 引入 System、HTP、Prepare 和七组 Stub/Skel | [Qualcomm Maven AAR](https://repo.maven.apache.org/maven2/com/qualcomm/qti/qnn-runtime/2.53.0/) |
+| LiteRT Qualcomm Dispatch `2.5.0` | QNN 版的 `libLiteRtDispatch_Qualcomm.so` | [Google Maven AAR](https://dl.google.com/dl/android/maven2/com/google/ai/edge/litert/litert-npu-runtime-qualcomm/2.5.0/litert-npu-runtime-qualcomm-2.5.0.aar) |
 
-通用 JNI 库按架构放在 [app/src/main/jniLibs](../src/main/jniLibs/)。每个 ABI 只保留 ONNX Runtime 的两个库、sherpa JNI 和 Qwen 分词器。应用通过 JNI 调用 sherpa，四个架构均不依赖独立的 C 或 C++ API 库。QNN 专用库支持 V68、V69、V73、V75、V79 和 V81，Standard 不打包这些库。
+通用 JNI 库按架构放在 [app/src/main/jniLibs](../src/main/jniLibs/)。每个 ABI 只保留 ONNX Runtime 的两个库、sherpa JNI 和 Qwen 分词器。应用通过 JNI 调用 sherpa，四个架构均不依赖独立的 C 或 C++ API 库。QNN 版支持 V68、V69、V73、V75、V79、V81 和 V85，Standard 不打包这些库。
+
+QNN 版由系统在安装时解出原生库，LiteRT-LM 从 `nativeLibraryDir` 发现 Dispatch，语音识别使用同一目录内的 HTP。生成的模型缓存按 QNN 版本隔离。更新运行库时同步检查 `QnnRuntimeAvailability.VERSION`、各芯片库、语音 BIN 的编译与复用，以及 Gemma 4 的预填充和解码。现有 sherpa 与 Fun-ASR 适配器的编译头文件版本可见下文及各自的构建说明。
 
 ONNX Runtime 的上游 ZIP 的 SHA-256 为 `01518867f78241138b6aa25925802e843a4fa9085af8d303d49e35bbb52aff4d`。仓库中各文件的摘要单独记录在清单中。本地 Gemma 4 推理通过 Gradle 引入 LiteRT-LM。7-Zip、TagLib 和 mpv 探测模块由 [CMake](../src/main/cpp/CMakeLists.txt) 构建。组件许可见[第三方声明](../../THIRD_PARTY_NOTICES.md)。
 

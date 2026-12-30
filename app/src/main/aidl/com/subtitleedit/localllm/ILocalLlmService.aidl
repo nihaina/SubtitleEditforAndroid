@@ -5,9 +5,9 @@ import com.subtitleedit.localllm.ILocalLlmLoadCallback;
 
 /** The service owns the model, SAF descriptor and a single active conversation. */
 interface ILocalLlmService {
-    int loadModel(String modelKey, int contextSize, boolean preferGpu, boolean enableMtp, ILocalLlmLoadCallback callback);
+    int loadModel(String modelKey, int contextSize, boolean preferGpu, boolean enableMtp, boolean useNpu, ILocalLlmLoadCallback callback);
     int generate(
-        String modelKey, int contextSize, boolean preferGpu, boolean enableMtp, String conversationId,
+        String modelKey, int contextSize, boolean preferGpu, boolean enableMtp, boolean useNpu, String conversationId,
         float temperature, int topK, float topP, float repetitionPenalty, int thinkingBudget, boolean thinkingEnabled,
         int summaryMaxTokens,
         in String[] roles, in String[] contents,
@@ -16,7 +16,7 @@ interface ILocalLlmService {
     );
     oneway void cancel(int requestId);
     /** Empty until the requested model and engine configuration are ready. */
-    String loadedBackend(String modelKey, int contextSize, boolean preferGpu, boolean enableMtp);
+    String loadedBackend(String modelKey, int contextSize, boolean preferGpu, boolean enableMtp, boolean useNpu);
     long memoryBytes();
     void unload();
 }

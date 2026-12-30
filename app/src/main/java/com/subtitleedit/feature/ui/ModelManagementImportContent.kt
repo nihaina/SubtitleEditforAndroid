@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -98,6 +100,9 @@ data class DemucsModelImportUiState(
 data class LlmModelImportUiState(
     val modelValue: String = "",
     val hasModel: Boolean = false,
+    val useNpu: Boolean = false,
+    val npuAvailable: Boolean = false,
+    val deviceSoc: String? = null,
     val actionsEnabled: Boolean = true
 )
 
@@ -132,8 +137,8 @@ enum class AsrModelImportAction {
     ShowGuide
 }
 
-private data class ModelChoiceOption(
-    val id: AsrModelImportAction,
+private data class ModelChoiceOption<T>(
+    val id: T,
     val label: String,
     val selected: Boolean
 )
@@ -152,6 +157,8 @@ enum class DemucsModelImportAction {
 }
 
 enum class LlmModelImportAction {
+    SelectCpu,
+    SelectNpu,
     Configure,
     SelectModel,
     SelectDocument,
@@ -259,7 +266,11 @@ private fun AsrModelImportCard(
                             ),
                             enabled = state.actionsEnabled,
                             secondOptionAvailable = state.npuAvailable,
-                            funAsr = state.modelTitleRes == R.string.model_import_funasr_model,
+                            secondDescription = stringResource(when {
+                                state.modelTitleRes == R.string.model_import_funasr_model -> R.string.model_import_funasr_npu_description
+                                state.npuAvailable -> R.string.model_import_sensevoice_npu_content_description
+                                else -> R.string.model_import_sensevoice_npu_unavailable
+                            }),
                             onSelected = onAction,
                             modifier = Modifier.padding(top = 12.dp)
                         )
@@ -481,15 +492,28 @@ private fun LlmModelImportCard(
                     )
                 }
             }
-            TextButton(
-                onClick = { onAction(LlmModelImportAction.Configure) },
-                enabled = state.actionsEnabled,
-                modifier = Modifier.padding(start = 12.dp).height(36.dp)
+            Column(
+                modifier = Modifier.padding(start = 12.dp),
+                horizontalAlignment = Alignment.End
             ) {
-                Text(
-                    stringResource(R.string.activity_model_settings_text_08),
-                    maxLines = 1,
-                    softWrap = false
+                TextButton(
+                    onClick = { onAction(LlmModelImportAction.Configure) },
+                    enabled = state.actionsEnabled,
+                    modifier = Modifier.height(36.dp)
+                ) { Text(stringResource(R.string.activity_model_settings_text_08)) }
+                ChoiceOptions(
+                    options = listOf(
+                        ModelChoiceOption(LlmModelImportAction.SelectCpu, "CPU", !state.useNpu),
+                        ModelChoiceOption(LlmModelImportAction.SelectNpu, "NPU", state.useNpu),
+                    ),
+                    enabled = state.actionsEnabled,
+                    secondOptionAvailable = state.npuAvailable,
+                    secondDescription = stringResource(
+                        if (state.npuAvailable) R.string.model_mgmt_llm_npu_description
+                        else R.string.model_mgmt_llm_npu_unavailable
+                    ),
+                    onSelected = onAction,
+                    modifier = Modifier.padding(top = 12.dp)
                 )
             }
         }
@@ -506,7 +530,9 @@ private fun LlmModelImportCard(
             modifier = Modifier.padding(top = 8.dp)
         )
         Text(
-            text = stringResource(R.string.model_mgmt_llm_hint),
+            text = if (state.useNpu) {
+                stringResource(R.string.model_mgmt_llm_npu_hint, state.deviceSoc.orEmpty())
+            } else stringResource(R.string.model_mgmt_llm_hint),
             style = MaterialTheme.typography.bodySmall,
             color = settingsSecondaryTextColor(),
             modifier = Modifier.padding(top = 8.dp)
@@ -703,25 +729,17 @@ private fun ValueField(modifier: Modifier = Modifier, content: @Composable () ->
 }
 
 @Composable
-private fun ChoiceOptions(
-    options: List<ModelChoiceOption>,
+private fun <T> ChoiceOptions(
+    options: List<ModelChoiceOption<T>>,
     enabled: Boolean,
     secondOptionAvailable: Boolean = true,
-    funAsr: Boolean = false,
-    onSelected: (AsrModelImportAction) -> Unit,
+    secondDescription: String? = null,
+    onSelected: (T) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val npuContentDescription = stringResource(
-        if (funAsr) {
-            R.string.model_import_funasr_npu_description
-        } else if (secondOptionAvailable) {
-            R.string.model_import_sensevoice_npu_content_description
-        } else {
-            R.string.model_import_sensevoice_npu_unavailable
-        }
-    )
     Row(
         modifier = modifier
+            .selectableGroup()
             .clip(CircleShape)
             .background(settingsChipColor())
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
@@ -735,11 +753,13 @@ private fun ChoiceOptions(
                     .height(32.dp)
                     .clip(CircleShape)
                     .background(if (option.selected) settingsChoiceSelectedColor() else Color.Transparent)
-                    .clickable(enabled = enabled) { onSelected(option.id) }
+                    .selectable(selected = option.selected, enabled = enabled, role = Role.RadioButton) {
+                        onSelected(option.id)
+                    }
                     .alpha(if (index == 1 && !secondOptionAvailable) 0.55f else 1f)
                     .then(
-                        if (option.id == AsrModelImportAction.SelectAsrNpu) Modifier.semantics {
-                            contentDescription = npuContentDescription
+                        if (index == 1 && secondDescription != null) Modifier.semantics {
+                            contentDescription = secondDescription
                         } else Modifier
                     )
                     .padding(horizontal = 10.dp),

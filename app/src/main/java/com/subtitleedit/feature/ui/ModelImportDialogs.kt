@@ -49,7 +49,9 @@ sealed interface ModelImportDialogUi {
         val options: List<String>,
         val selectedIndex: Int? = null,
         val onSelect: (Int) -> Unit,
-        val onDismiss: () -> Unit
+        val onDismiss: () -> Unit,
+        val groupTitles: Map<Int, String> = emptyMap(),
+        val details: List<String> = emptyList(),
     ) : ModelImportDialogUi
 
     data class Progress(
@@ -135,12 +137,28 @@ private fun OptionsDialog(dialog: ModelImportDialogUi.Options) {
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 dialog.options.forEachIndexed { index, label ->
+                    dialog.groupTitles[index]?.let { title ->
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                        )
+                    }
                     if (dialog.selectedIndex == null) {
                         TextButton(
                             onClick = { dialog.onSelect(index) },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(label, modifier = Modifier.fillMaxWidth())
+                            val detail = dialog.details.getOrNull(index)
+                            if (detail == null) {
+                                Text(label, modifier = Modifier.fillMaxWidth())
+                            } else {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Text(label)
+                                    Text(detail, style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
                         }
                     } else {
                         Row(

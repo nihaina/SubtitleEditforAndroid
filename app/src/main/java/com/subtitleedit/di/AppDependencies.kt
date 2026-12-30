@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import com.subtitleedit.AutoTranslateQueueController
 import com.subtitleedit.localllm.GemmaModelSelection
+import com.subtitleedit.localllm.GemmaNpuModels
 import com.subtitleedit.AutoTranslateQueueStore
 import com.subtitleedit.nativebridge.DefaultNativeMediaEngine
 import com.subtitleedit.nativebridge.NativeMediaEngine
@@ -101,7 +102,9 @@ internal class AppDependencies(application: Application) {
         optionId: String,
         onProgress: (ModelDownloader.Progress) -> Unit
     ): File = ModelDownloader.downloadLlmModel(optionId, onProgress).also { file ->
-        GemmaModelSelection.select(appContext, Uri.fromFile(file))
+        // A background download may finish after the user switched providers.
+        val npu = GemmaNpuModels.byId(optionId)
+        GemmaModelSelection.select(appContext, Uri.fromFile(file), npu = npu != null, optionId = npu?.option?.id)
     }
 
     suspend fun downloadQwen3ForcedAligner(onProgress: (ModelDownloader.Progress) -> Unit): File {

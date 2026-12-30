@@ -60,6 +60,7 @@
     <string name="model_mgmt_item_aligner_selected">Qwen3 ForcedAligner（已选择）</string>
     <string name="model_mgmt_item_npu_exported">SenseVoice NPU %1$d 秒 BIN（已导出）</string>
     <string name="model_mgmt_item_npu_internal">SenseVoice NPU %1$d 秒 BIN</string>
+    <string name="model_mgmt_sensevoice_npu_obsolete">SenseVoice NPU 旧版缓存（QNN %1$s，需重新导入）</string>
     <string name="model_mgmt_funasr_npu_internal">Fun-ASR-Nano NPU FP16 8 秒（本机）</string>
     <string name="model_mgmt_funasr_npu_exported">Fun-ASR-Nano NPU FP16 8 秒 BIN（已导出）</string>
     <string name="model_mgmt_funasr_npu_invalid">Fun-ASR-Nano NPU FP16 8 秒（需要重新导入）</string>
@@ -159,6 +160,19 @@
     <string name="model_mgmt_llm_system_document">通过系统文件选择器导入</string>
     <string name="model_mgmt_llm_hint">请选择 Gemma 4 E2B 或 E4B 的 .litertlm 文件。聊天支持图片和音频，AI 字幕使用本地模型时逐个处理文件。</string>
     <string name="model_mgmt_llm_help_title">LLM 模型说明</string>
+    <string name="model_mgmt_llm_npu_description">NPU，使用骁龙专用的 Gemma 4 文本模型</string>
+    <string name="model_mgmt_llm_npu_unavailable">NPU，需要 QNN 版和受支持的骁龙处理器</string>
+    <string name="model_mgmt_llm_npu_device">暂未找到适用于 %1$s 的 Gemma 4 NPU 模型，请使用 CPU 模式。</string>
+    <string name="model_mgmt_llm_npu_hint">本机 %1$s · NPU 仅支持文本。请下载匹配的模型，再到 AI 设置中加载。</string>
+    <string name="model_mgmt_llm_npu_this_device">本机 · %1$s</string>
+    <string name="model_mgmt_llm_npu_title">Gemma 4 NPU 模型</string>
+    <string name="model_mgmt_llm_npu_mismatch">本机为 %1$s，无法使用 %2$s 专用模型。请选择标有“本机”的选项。</string>
+    <string name="model_mgmt_llm_npu_verifying">正在校验 Gemma 4 NPU 模型</string>
+    <string name="model_mgmt_llm_npu_invalid">文件与支持的 NPU 模型不符，请从一键下载列表选择本机对应的版本。</string>
+    <string name="model_mgmt_llm_npu_switch_first">这是 NPU 专用模型，请先切换到 NPU。</string>
+    <string name="model_mgmt_llm_npu_download_note">\n\n社区编译的文本模型。设备固件会影响 NPU 兼容性。</string>
+    <string name="model_mgmt_llm_npu_experimental">\n\n实验性兼容包。社区作者在 SM8950 参考机上验证过此 SM8850 模型，其他设备的固件可能不兼容。</string>
+    <string name="model_mgmt_llm_npu_help">CPU 与 NPU 分别保存模型。CPU 模式可在配置中优先使用 GPU。NPU 模式使用针对芯片编译的文本模型，仅支持文字聊天与字幕处理。\n\n一键下载会优先列出本机型号。手动导入时请选择列表中对应的 .litertlm 文件，应用会校验文件完整性。切换后请到 AI 设置重新加载。若加载失败，可切回 CPU 使用通用模型。\n\n社区模型来源\nhttps://huggingface.co/Fertroll10/gemma-4-E2B-it-litert-lm-npu\nhttps://huggingface.co/OliverUlm/gemma-4-E4B-it-qat-sm8650-litertlm\nhttps://huggingface.co/mortenfc/gemma-4-litert-npu</string>
     <string name="model_mgmt_llm_help_gemma4">选定模型后，请在 AI 设置中加载。优先直接读取所选文件，文件提供方不支持直读时会在应用缓存中保存副本。\n\nGemma 4 E2B 适用于 8 GB 及以上内存设备。\n\nGemma 4 E4B 适用于 12 GB 及以上内存设备，质量更高但占用更多内存。\n\n模型地址：\nhttps://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm\nhttps://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm</string>
     <string name="model_mgmt_llm_download_title">一键下载 LLM 模型</string>
     <string name="model_mgmt_llm_download_message">将下载并导入 %1$s。

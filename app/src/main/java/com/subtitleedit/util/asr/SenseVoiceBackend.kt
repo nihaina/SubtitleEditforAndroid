@@ -56,6 +56,9 @@ internal class SenseVoiceBackend(
             throw Exception("当前安装包不包含 QNN 运行库，请安装 arm64 QNN 版")
         }
         val runtime = if (SenseVoiceNpuModelPathPolicy.isContextBinarySelection(files.encoderPath)) {
+            require(!SenseVoiceNpuModelPathPolicy.isObsoleteCache(files.encoderPath)) {
+                "QNN 运行库已更新，请重新导入 SenseVoice NPU 模型"
+            }
             SenseVoiceNpuRuntimeFiles(modelPath = "", contextBinaryPath = files.model("model.bin"))
         } else {
             prepareSenseVoiceNpuRuntimeFiles(files.model("libmodel.so"), files.encoderPath)

@@ -17,6 +17,7 @@ enum class RestoreSkipReason(@StringRes val message: Int) {
     FILE(R.string.restore_reason_file),
     URI(R.string.restore_reason_uri),
     NPU(R.string.restore_reason_npu),
+    GEMMA_NPU(R.string.restore_reason_gemma_npu),
     COMPONENTS(R.string.restore_reason_components),
     GROUP(R.string.restore_reason_group),
     DEPENDENCY(R.string.restore_reason_dependency),

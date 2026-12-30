@@ -3,6 +3,7 @@ package com.subtitleedit.util.settings
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.subtitleedit.localllm.GemmaNpuModels
 import com.subtitleedit.util.SettingsManager
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
@@ -27,7 +28,7 @@ class SettingsModulesTest {
     private val credentials = context.getSharedPreferences("$name-credentials", Context.MODE_PRIVATE)
     private val files = FileSettings(prefs)
     private val editor = EditorSettings(prefs)
-    private val llm = LocalLlmSettings(prefs, context)
+    private val llm = LocalLlmSettings(prefs, context, npuAvailable = true)
     private val ai = AiSettings(prefs, credentials, llm)
     private val asr = AsrModelSettings(prefs)
     private val vad = VadSettings(prefs)
@@ -189,6 +190,37 @@ class SettingsModulesTest {
         assertEquals(64, llm.getLlmTopK())
         assertFalse(llm.isLlmMtpEnabled())
         assertEquals("/models/gemma-4-E4B-it.litertlm", llm.getLlmModelPath())
+    }
+
+    @Test
+    fun gemmaNpuSelectionRoundTripsSeparatelyAndMasksOnlyEffectiveGpuPreferences() {
+        val model = GemmaNpuModels.orderedFor("SM8650").first()
+        llm.setLlmModelPath("/cpu/model.litertlm")
+        llm.setLlmGpuPreferred(true)
+        llm.setLlmMtpEnabled(true)
+        llm.setLlmContextSize(8192)
+        llm.setLlmNpuEnabled(true)
+        assertEquals("", llm.getLlmModelPath())
+        llm.setLlmModelPath("/npu/model.litertlm", optionId = model.option.id)
+        assertFalse(llm.isLlmGpuPreferred())
+        assertFalse(llm.isLlmMtpEnabled())
+        assertEquals(4096, llm.getLlmContextSize())
+        val snapshot = snapshots.exportSettingsSnapshot().filterKeys { it.startsWith("llm_") }
+        assertEquals(true, snapshot["llm_prefer_gpu"])
+        assertEquals(true, snapshot["llm_adaptive_mtp"])
+        assertEquals(8192, snapshot["llm_context_size"])
+        prefs.edit().clear().commit()
+        assertEquals(0, snapshots.restoreSettingsSnapshot(snapshot))
+        assertTrue(llm.isLlmNpuEnabled())
+        assertEquals("/npu/model.litertlm", llm.getLlmModelPath())
+        assertEquals("/cpu/model.litertlm", LocalLlmSettings(prefs, context, npuAvailable = false).getLlmModelPath())
+        llm.clearLlmModelPath()
+        assertTrue(llm.getLlmModelPath().isEmpty())
+        llm.setLlmNpuEnabled(false)
+        assertEquals("/cpu/model.litertlm", llm.getLlmModelPath())
+        assertTrue(llm.isLlmGpuPreferred())
+        assertTrue(llm.isLlmMtpEnabled())
+        assertEquals(8192, llm.getLlmContextSize())
     }
 
     @Test

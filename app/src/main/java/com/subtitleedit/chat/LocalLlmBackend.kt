@@ -57,6 +57,7 @@ class LocalLlmBackend(
                 context = context,
                 modelPath = config.localModelPath,
                 preferGpu = config.localPreferGpu,
+                useNpu = config.localUseNpu,
                 enableMtp = config.localMtpEnabled,
                 contextSize = config.localContextSize,
                 thinkingBudget = config.localThinkingBudget,

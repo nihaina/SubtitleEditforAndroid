@@ -16,12 +16,14 @@ import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.ExperimentalFlags
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
+import com.google.ai.edge.litertlm.Modality
 import com.google.ai.edge.litertlm.ModelInfo
 import com.google.ai.edge.litertlm.RepetitionPenaltyConfig
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.SpeculativeDecodingConfig
 import com.google.ai.edge.litertlm.SpeculativeDecodingMode
 import com.google.ai.edge.litertlm.ThinkingConfig
+import com.subtitleedit.util.QnnRuntimeAvailability
 import java.io.File
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
@@ -38,7 +40,9 @@ class LocalLlmService : Service() {
     // Accessed only by the executor. Different clients never share a conversation.
     private var previous: Turn? = null
 
-    private data class Model(val key: String, val contextSize: Int, val preferGpu: Boolean, val enableMtp: Boolean)
+    private data class Model(
+        val key: String, val contextSize: Int, val preferGpu: Boolean, val enableMtp: Boolean, val useNpu: Boolean,
+    )
 
     private data class Accelerator(val backend: Backend, val mtp: Boolean = false) {
         val label get() = if (mtp) "GPU + MTP" else backend.name.uppercase()
@@ -61,10 +65,11 @@ class LocalLlmService : Service() {
 
     private val binder = object : ILocalLlmService.Stub() {
         override fun loadModel(
-            modelKey: String, contextSize: Int, preferGpu: Boolean, enableMtp: Boolean, callback: ILocalLlmLoadCallback,
+            modelKey: String, contextSize: Int, preferGpu: Boolean, enableMtp: Boolean, useNpu: Boolean,
+            callback: ILocalLlmLoadCallback,
         ): Int = submit { request ->
             try {
-                val model = Model(modelKey, contextSize, preferGpu, enableMtp)
+                val model = Model(modelKey, contextSize, preferGpu, enableMtp, useNpu)
                 request.checkActive()
                 if (resident?.model != model) {
                     release()
@@ -84,14 +89,18 @@ class LocalLlmService : Service() {
             }
         }
 
-        override fun loadedBackend(modelKey: String, contextSize: Int, preferGpu: Boolean, enableMtp: Boolean): String =
-            resident?.takeIf { it.model == Model(modelKey, contextSize, preferGpu, enableMtp) }?.accelerator?.label.orEmpty()
+        override fun loadedBackend(
+            modelKey: String, contextSize: Int, preferGpu: Boolean, enableMtp: Boolean, useNpu: Boolean,
+        ): String = resident?.takeIf {
+            it.model == Model(modelKey, contextSize, preferGpu, enableMtp, useNpu)
+        }?.accelerator?.label.orEmpty()
 
         override fun memoryBytes(): Long =
             Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.totalPss * 1024L
 
         override fun generate(
-            modelKey: String, contextSize: Int, preferGpu: Boolean, enableMtp: Boolean, conversationId: String,
+            modelKey: String, contextSize: Int, preferGpu: Boolean, enableMtp: Boolean, useNpu: Boolean,
+            conversationId: String,
             temperature: Float, topK: Int, topP: Float, repetitionPenalty: Float, thinkingBudget: Int,
             thinkingEnabled: Boolean, summaryMaxTokens: Int, roles: Array<String>, contents: Array<String>,
             inputTypes: Array<String>, inputValues: Array<String>, callback: ILocalLlmCallback,
@@ -99,7 +108,7 @@ class LocalLlmService : Service() {
             try {
                 request.checkActive()
                 val loaded = resident
-                check(loaded != null && loaded.model == Model(modelKey, contextSize, preferGpu, enableMtp)) {
+                check(loaded != null && loaded.model == Model(modelKey, contextSize, preferGpu, enableMtp, useNpu)) {
                     "本地模型未加载或配置已更改，请先在 AI 设置中点击“加载”"
                 }
                 require(roles.size == contents.size && inputTypes.size == inputValues.size && inputTypes.isNotEmpty())
@@ -181,6 +190,13 @@ class LocalLlmService : Service() {
 
     @OptIn(ExperimentalApi::class)
     private fun load(model: Model, request: Request, callback: ILocalLlmLoadCallback): Resident {
+        val npu = if (model.useNpu) {
+            val dir = File(applicationInfo.nativeLibraryDir)
+            check(QnnRuntimeAvailability.hasCompleteRuntime(dir) && File(dir, "libLiteRtDispatch_Qualcomm.so").isFile) {
+                "Gemma 4 NPU 需要安装 arm64 QNN 版"
+            }
+            Backend.NPU(nativeLibraryDir = dir.absolutePath)
+        } else null
         val cache = File(cacheDir, "litertlm").apply { mkdirs() }
         var lastError: Throwable? = null
         var progress = 0
@@ -198,9 +214,32 @@ class LocalLlmService : Service() {
             }
             var retained = false
             try {
+                // Imported files can be replaced outside the app. Verify the actual
+                // descriptor before passing compiled bytecode to the vendor driver.
+                val npuEntry = if (npu != null) {
+                    val source = File(file.path)
+                    val chip = GemmaNpuModels.deviceSoc()
+                    val entry = requireNotNull(GemmaNpuModels.bySize(source.length(), chip)) {
+                        "无法识别该 NPU 模型，请使用一键导入中的对应机型版本"
+                    }
+                    GemmaNpuModels.requireCompatible(entry, chip)
+                    require(model.contextSize <= entry.maxTokens) { "该模型最多支持 ${entry.maxTokens} tokens" }
+                    val start = progress
+                    val end = if (file.direct) 25 else 90
+                    require(entry.matches(source) { bytes ->
+                        report(start + (bytes * (end - start) / entry.option.minimumSizeBytes).toInt())
+                    }) { "NPU 模型校验失败，请重新导入匹配当前设备的文件" }
+                    entry
+                } else null
                 val useMtp = try {
                     ModelInfo.from(file.path).use { info ->
                         val modes = info.inputModalities()
+                        if (npuEntry != null) {
+                            require(info is ModelInfo.Llm && modes.text) { "请选择 Gemma 4 NPU 文本模型" }
+                            val soc = info.socName(Modality.TEXT)?.let(GemmaNpuModels::socId)
+                            require(soc == null || soc == npuEntry.compiledSoc) { "NPU 模型的目标芯片不匹配" }
+                            return@use false
+                        }
                         require(info is ModelInfo.Llm && modes.text && modes.vision && modes.audio) {
                             "请选择支持图片和音频的 Gemma 4 E2B 或 E4B 模型"
                         }
@@ -214,7 +253,7 @@ class LocalLlmService : Service() {
                     lastError = error
                     continue
                 }
-                val accelerators = buildList {
+                val accelerators = if (npu != null) listOf(Accelerator(npu)) else buildList {
                     // A rejected drafter must not force the entire model to CPU.
                     if (useMtp) add(Accelerator(Backend.GPU(), mtp = true))
                     if (model.preferGpu) add(Accelerator(Backend.GPU()))
@@ -227,8 +266,8 @@ class LocalLlmService : Service() {
                         EngineConfig(
                             modelPath = file.path,
                             backend = backend,
-                            visionBackend = backend,
-                            audioBackend = Backend.CPU(),
+                            visionBackend = if (model.useNpu) null else backend,
+                            audioBackend = if (model.useNpu) null else Backend.CPU(),
                             maxNumTokens = model.contextSize,
                             cacheDir = cache.absolutePath,
                             speculativeDecodingConfig = if (accelerator.mtp) {
