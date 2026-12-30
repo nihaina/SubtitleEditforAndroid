@@ -1,5 +1,6 @@
 package com.subtitleedit
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
@@ -25,6 +26,7 @@ class PageTranslationSettingsActivity : AppComposeActivity() {
                     onBaiduAppIdChanged = viewModel::setBaiduAppId,
                     onBaiduSecretKeyChanged = viewModel::setBaiduSecretKey,
                     onBack = { onBackPressedDispatcher.onBackPressed() },
+                    onOpenModels = { startActivity(Intent(this, ModelManagementActivity::class.java)) },
                 )
             }
         }

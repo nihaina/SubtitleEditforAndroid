@@ -38,10 +38,6 @@ internal enum class PageTranslationEngine(override val id: String) : Translation
             GOOGLE -> PageTranslationLanguage.googleLanguages
             BAIDU -> PageTranslationLanguage.baiduLanguages
         }
-
-    companion object {
-        fun fromId(id: String?): PageTranslationEngine = entries.firstOrNull { it.id == id } ?: GOOGLE
-    }
 }
 
 @JvmInline
@@ -99,14 +95,17 @@ internal value class PageTranslationLanguage(val tag: String) {
 internal data class PageTranslationOptions(
     val source: PageTranslationLanguage? = null,
     val target: PageTranslationLanguage = PageTranslationLanguage.CHINESE,
-    val engine: PageTranslationEngine = PageTranslationEngine.GOOGLE,
+    val engine: TranslationEngine = PageTranslationEngine.GOOGLE,
 ) {
     fun normalized(): PageTranslationOptions = copy(
         source = source?.takeIf { it in engine.languages },
         target = target.takeIf { it in engine.languages } ?: PageTranslationLanguage.CHINESE,
     )
 
-    fun cacheKey(source: PageTranslationLanguage): String = "online-v1\n${engine.id}\n${source.tag}\n${target.tag}"
+    fun cacheKey(source: PageTranslationLanguage): String {
+        val version = if (engine is GemmaCaptionEngine) "local-v1" else "online-v1"
+        return "$version\n${engine.id}\n${source.tag}\n${target.tag}"
+    }
 
     fun plan(locale: Locale) = PageTranslationPlan(
         normalized(),

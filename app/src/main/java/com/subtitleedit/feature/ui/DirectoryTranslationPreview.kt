@@ -34,7 +34,9 @@ import com.subtitleedit.R
 import com.subtitleedit.translation.DirectoryNamePreviewer
 import com.subtitleedit.translation.DirectoryTranslationEntry
 import com.subtitleedit.translation.DirectoryTranslationResult
+import com.subtitleedit.translation.GemmaCaptionEngine
 import com.subtitleedit.translation.OnlinePageTranslation
+import com.subtitleedit.translation.QuickTranslationDeployment
 import com.subtitleedit.util.SettingsManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +52,7 @@ internal class DirectoryTranslationPreviewState {
     val enabled: Boolean get() = request != null
     val running: Boolean get() = runningRequest != null
     var result by mutableStateOf<DirectoryTranslationResult?>(null)
+    var local by mutableStateOf(false)
 
     fun setPreviewEnabled(value: Boolean) {
         request = if (value) Any() else null
@@ -101,13 +104,15 @@ internal fun rememberDirectoryTranslationPreview(
         val token = preview.beginRequest()
         try {
             val options = SettingsManager.getInstance(context).getPageTranslationOptions()
+            preview.local = options.engine is GemmaCaptionEngine
+            val sessionId = if (preview.local) QuickTranslationDeployment.shared.session() else null
             val entries = withContext(Dispatchers.IO) {
                 state.files.map { file ->
                     val path = file.absolutePath
                     DirectoryTranslationEntry(path, file.name, state.fileMetadata[path]?.isDirectory ?: file.isDirectory)
                 }
             }
-            val result = OnlinePageTranslation.openPreview(context, options, systemLocale).use { session ->
+            val result = OnlinePageTranslation.openPreview(context, options, systemLocale, sessionId).use { session ->
                 previewer.preview(entries, session.plan, session) { path, name ->
                     preview.showName(token, path, name)
                 }
@@ -165,7 +170,8 @@ internal fun DirectoryTranslationStatus(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = stringResource(R.string.page_translation_attribution),
+            text = stringResource(if (preview.local) R.string.page_translation_gemma_attribution
+                else R.string.page_translation_attribution),
             modifier = Modifier.weight(1f).padding(vertical = 4.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.labelSmall,

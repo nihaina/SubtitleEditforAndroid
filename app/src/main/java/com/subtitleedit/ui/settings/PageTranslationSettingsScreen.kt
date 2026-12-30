@@ -8,7 +8,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
@@ -17,11 +22,16 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.subtitleedit.PageTranslationSettingsState
 import com.subtitleedit.R
+import com.subtitleedit.translation.GemmaCaptionEngine
 import com.subtitleedit.translation.PageTranslationEngine
+import com.subtitleedit.translation.TranslationEngine
 import com.subtitleedit.translation.PageTranslationLanguage
 import com.subtitleedit.ui.components.AppOption
 import com.subtitleedit.ui.components.AppOptionSelector
 import com.subtitleedit.ui.components.AppToolScaffold
+import com.subtitleedit.util.realtime.GemmaCaptionTranslator
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 
 @Composable
 private fun PageTranslationLanguage.displayName(): String = when (this) {
@@ -35,17 +45,21 @@ private fun PageTranslationLanguage.displayName(): String = when (this) {
 @Composable
 internal fun PageTranslationSettingsScreen(
     state: PageTranslationSettingsState,
-    onEngineChanged: (PageTranslationEngine) -> Unit,
+    onEngineChanged: (TranslationEngine) -> Unit,
     onSourceChanged: (PageTranslationLanguage?) -> Unit,
     onTargetChanged: (PageTranslationLanguage) -> Unit,
     onBaiduAppIdChanged: (String) -> Unit,
     onBaiduSecretKeyChanged: (String) -> Unit,
     onBack: () -> Unit,
+    onOpenModels: () -> Unit = {},
 ) {
-    val engineOptions = listOf(
-        AppOption(PageTranslationEngine.GOOGLE, stringResource(R.string.page_translation_engine_google)),
-        AppOption(PageTranslationEngine.BAIDU, stringResource(R.string.page_translation_engine_baidu)),
-    )
+    val engineOptions = TranslationEngine.entries.map { engine ->
+        AppOption(engine, stringResource(if (engine == PageTranslationEngine.GOOGLE) {
+            R.string.page_translation_engine_google
+        } else engine.label))
+    }
+    val selected = engineOptions.first { it.id == state.options.engine }
+    val gemma = selected.id as? GemmaCaptionEngine
     val languages = state.options.engine.languages.map { AppOption(it, it.displayName()) }.sortedBy { it.label }
     val sourceOptions = listOf(AppOption<PageTranslationLanguage?>(null, stringResource(R.string.page_translation_auto))) +
         languages.map { AppOption<PageTranslationLanguage?>(it.id, it.label) }
@@ -62,7 +76,9 @@ internal fun PageTranslationSettingsScreen(
         ) {
             AppOptionSelector(
                 label = stringResource(R.string.page_translation_engine),
-                value = engineOptions.first { it.id == state.options.engine },
+                value = if (gemma == null) selected else selected.copy(
+                    label = stringResource(R.string.realtime_subtitle_gemma_selected, gemma.name),
+                ),
                 options = engineOptions,
                 onSelected = onEngineChanged,
             )
@@ -78,6 +94,24 @@ internal fun PageTranslationSettingsScreen(
                 options = languages,
                 onSelected = onTargetChanged,
             )
+        }
+
+        if (gemma != null) {
+            // Checking local file availability never opens the inference engine.
+            val app = LocalContext.current.applicationContext
+            val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+            val issue by produceState<Int?>(null, gemma, lifecycle) {
+                if (lifecycle == androidx.lifecycle.Lifecycle.State.RESUMED) {
+                    value = GemmaCaptionTranslator(app).issue(gemma)
+                }
+            }
+            issue?.let { message ->
+                Text(stringResource(message), color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp))
+            }
+            TextButton(onClick = onOpenModels, modifier = Modifier.align(Alignment.End)) {
+                Text(stringResource(R.string.realtime_subtitle_open_model_management))
+            }
         }
 
         if (state.options.engine == PageTranslationEngine.BAIDU) {
@@ -117,9 +151,11 @@ internal fun PageTranslationSettingsScreen(
 
         Text(
             text = stringResource(
-                if (state.options.engine == PageTranslationEngine.GOOGLE) {
-                    R.string.page_translation_google_disclaimer
-                } else R.string.page_translation_baidu_disclaimer
+                when (state.options.engine) {
+                    PageTranslationEngine.GOOGLE -> R.string.page_translation_google_disclaimer
+                    PageTranslationEngine.BAIDU -> R.string.page_translation_baidu_disclaimer
+                    is GemmaCaptionEngine -> R.string.page_translation_gemma_notice
+                }
             ),
             modifier = Modifier.padding(horizontal = 4.dp),
             color = settingsSecondaryTextColor(),

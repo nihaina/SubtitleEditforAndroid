@@ -68,6 +68,7 @@ import com.subtitleedit.filepicker.AppFilePickerContracts
 import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.repository.MediaRepository
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
+import com.subtitleedit.translation.QuickTranslationDeployment
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.settings.EditorAppearanceSettings
 import com.subtitleedit.util.settings.WaveformCollision
@@ -1314,6 +1315,7 @@ class EditorActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        QuickTranslationDeployment.shared.release()
         refreshAppearance()
         editorCoordinator.onStart()
         waveformController.refreshSettings()

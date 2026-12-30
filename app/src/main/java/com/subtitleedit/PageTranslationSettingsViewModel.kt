@@ -2,7 +2,7 @@ package com.subtitleedit
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
-import com.subtitleedit.translation.PageTranslationEngine
+import com.subtitleedit.translation.TranslationEngine
 import com.subtitleedit.translation.PageTranslationLanguage
 import com.subtitleedit.translation.PageTranslationOptions
 import com.subtitleedit.util.SettingsManager
@@ -27,7 +27,7 @@ internal class PageTranslationSettingsViewModel(application: Application) : Andr
     )
     val state = mutableState.asStateFlow()
 
-    fun selectEngine(engine: PageTranslationEngine) = saveOptions(state.value.options.copy(engine = engine))
+    fun selectEngine(engine: TranslationEngine) = saveOptions(state.value.options.copy(engine = engine))
 
     fun selectSource(language: PageTranslationLanguage?) = saveOptions(state.value.options.copy(source = language))
 

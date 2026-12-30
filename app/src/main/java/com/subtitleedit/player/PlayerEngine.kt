@@ -1,5 +1,6 @@
 package com.subtitleedit.player
 
+import com.subtitleedit.translation.QuickTranslationDeployment
 import android.content.res.Resources
 import android.os.Handler
 import android.os.HandlerThread
@@ -680,7 +681,13 @@ internal class PlayerEngine(
 
     private fun publish(request: Long = mediaGeneration, transform: PlayerEngineState.() -> PlayerEngineState) {
         mainHandler.post {
-            if (!released.get() && request == generation.get()) _state.value = _state.value.transform()
+            if (released.get() || request != generation.get()) return@post
+            val before = _state.value
+            val after = before.transform()
+            if (after.ready && after.playing && !(before.ready && before.playing)) {
+                QuickTranslationDeployment.shared.release()
+            }
+            _state.value = after
         }
     }
 

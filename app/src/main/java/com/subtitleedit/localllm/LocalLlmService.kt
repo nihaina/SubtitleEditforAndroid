@@ -53,6 +53,8 @@ class LocalLlmService : Service() {
         val file: LiteRtModelFileResolver.ModelFile,
         val engine: Engine,
         val accelerator: Accelerator,
+        // Confined to the generation executor. A normal load/turn claims a temporary model.
+        var temporary: Boolean = false,
     )
     private data class Turn(
         val owner: String,
@@ -66,7 +68,7 @@ class LocalLlmService : Service() {
     private val binder = object : ILocalLlmService.Stub() {
         override fun loadModel(
             modelKey: String, contextSize: Int, preferGpu: Boolean, enableMtp: Boolean, useNpu: Boolean,
-            callback: ILocalLlmLoadCallback,
+            temporaryLoad: Boolean, callback: ILocalLlmLoadCallback,
         ): Int = submit { request ->
             try {
                 val model = Model(modelKey, contextSize, preferGpu, enableMtp, useNpu)
@@ -75,12 +77,14 @@ class LocalLlmService : Service() {
                     release()
                     callback.onProgress(0.01f)
                     val loaded = load(model, request, callback)
+                    loaded.temporary = temporaryLoad
                     resident = loaded
                     if (request.cancelled) {
                         release()
                         throw CancellationException()
                     }
                 }
+                if (!temporaryLoad) resident?.temporary = false
                 callback.onProgress(1f)
                 callback.onComplete(checkNotNull(resident).accelerator.label, memoryBytes(), "")
             } catch (error: Throwable) {
@@ -100,7 +104,7 @@ class LocalLlmService : Service() {
 
         override fun generate(
             modelKey: String, contextSize: Int, preferGpu: Boolean, enableMtp: Boolean, useNpu: Boolean,
-            conversationId: String,
+            temporaryLoad: Boolean, conversationId: String,
             temperature: Float, topK: Int, topP: Float, repetitionPenalty: Float, thinkingBudget: Int,
             thinkingEnabled: Boolean, summaryMaxTokens: Int, roles: Array<String>, contents: Array<String>,
             inputTypes: Array<String>, inputValues: Array<String>, callback: ILocalLlmCallback,
@@ -111,6 +115,7 @@ class LocalLlmService : Service() {
                 check(loaded != null && loaded.model == Model(modelKey, contextSize, preferGpu, enableMtp, useNpu)) {
                     "本地模型未加载或配置已更改，请先在 AI 设置中点击“加载”"
                 }
+                if (!temporaryLoad) loaded.temporary = false
                 require(roles.size == contents.size && inputTypes.size == inputValues.size && inputTypes.isNotEmpty())
                 val history = roles.indices.map { LocalChatMessage(roles[it], contents[it]) }
                 val inputs = inputTypes.indices.map { index ->
@@ -152,6 +157,11 @@ class LocalLlmService : Service() {
         }
 
         override fun cancel(requestId: Int) { requests[requestId]?.cancel() }
+
+        override fun unloadTemporary() {
+            // Check ownership on the same queue as load/generate. Never cancel other clients.
+            executor.submit { if (resident?.temporary == true) release() }.get()
+        }
 
         override fun unload() {
             requests.values.forEach { it.cancel() }

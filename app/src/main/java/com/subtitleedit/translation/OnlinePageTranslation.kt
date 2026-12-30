@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.res.Resources
 import com.subtitleedit.R
 import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.realtime.GemmaCaptionTranslator
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -27,13 +30,13 @@ import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Online page translation backed by Google Translate or the Baidu general API. */
+/** Preview sessions dispatch by the explicit provider. Local requests never fall through to HTTP. */
 internal object OnlinePageTranslation {
     private val client = PageTranslationHttpClient()
 
     fun systemLocale(): Locale = Resources.getSystem().configuration.locales[0] ?: Locale.getDefault()
 
-    private fun credentials(context: Context, engine: PageTranslationEngine): PageTranslationCredentials {
+    private fun credentials(context: Context, engine: TranslationEngine): PageTranslationCredentials {
         if (engine != PageTranslationEngine.BAIDU) return PageTranslationCredentials()
         val settings = SettingsManager.getInstance(context)
         return PageTranslationCredentials(settings.getPageTranslationBaiduAppId(), settings.getPageTranslationBaiduSecretKey())
@@ -45,10 +48,14 @@ internal object OnlinePageTranslation {
     // Never write captions to the document cache.
     suspend fun translateCaption(context: Context, text: String, options: PageTranslationOptions): String {
         val keys = credentials(context, options.engine)
-        return client.translate(options.engine, text, options.source, options.target, keys)
+        val engine = options.engine as PageTranslationEngine
+        return client.translate(engine, text, options.source, options.target, keys)
     }
 
-    fun openPreview(context: Context, options: PageTranslationOptions, locale: Locale): Session {
+    fun openPreview(
+        context: Context, options: PageTranslationOptions, locale: Locale,
+        sessionId: Long? = if (options.engine is GemmaCaptionEngine) QuickTranslationDeployment.shared.session() else null,
+    ): Session {
         val credentials = credentials(context, options.engine)
         return Session(
             options = options,
@@ -56,6 +63,8 @@ internal object OnlinePageTranslation {
             credentials = credentials,
             client = client,
             textCache = TextTranslationCache(File(context.cacheDir, "text_translation")),
+            local = if (options.engine is GemmaCaptionEngine) GemmaCaptionTranslator(context.applicationContext) else null,
+            sessionId = sessionId,
         )
     }
 
@@ -65,6 +74,8 @@ internal object OnlinePageTranslation {
         private val credentials: PageTranslationCredentials,
         private val client: PageTranslationHttpClient,
         private val textCache: TextTranslationCache,
+        private val local: GemmaCaptionTranslator? = null,
+        private val sessionId: Long? = null,
     ) : PageTranslationSession, Closeable {
         val plan = options.plan(locale)
         private var identifier: PageTranslationLanguageIdentifier? = null
@@ -81,13 +92,35 @@ internal object OnlinePageTranslation {
         override suspend fun translate(text: String, source: PageTranslationLanguage): String {
             if (!plan.canTranslate(source) || issue != null) return text
             return try {
-                client.translate(plan.options.engine, text, source, plan.options.target, credentials)
+                when (val engine = plan.options.engine) {
+                    is PageTranslationEngine -> client.translate(engine, text, source, plan.options.target, credentials)
+                    is GemmaCaptionEngine -> translateLocal(text, source, engine)
+                }
             } catch (failure: TranslationServiceException) {
                 issue = failure.issue
                 text
             } catch (_: IOException) {
                 issue = PageTranslationIssue.UNAVAILABLE
                 text
+            }
+        }
+
+        private suspend fun translateLocal(
+            text: String, source: PageTranslationLanguage, engine: GemmaCaptionEngine,
+        ): String {
+            val translator = checkNotNull(local)
+            return QuickTranslationDeployment.shared.run(checkNotNull(sessionId)) {
+                val problem = translator.issue(engine)
+                if (problem != null) throw TranslationServiceException(PageTranslationIssue.forModel(problem))
+                try {
+                    withTimeoutOrNull(120_000) {
+                        translator.translatePage(text, source, plan.options.target, engine)
+                    }?.takeIf { it.isNotBlank() } ?: throw TranslationServiceException(PageTranslationIssue.LOCAL)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    throw TranslationServiceException(PageTranslationIssue.LOCAL)
+                }
             }
         }
 
@@ -110,7 +143,17 @@ internal enum class PageTranslationIssue(val message: Int) {
     BAIDU_MISSING(R.string.page_translation_baidu_credentials_required),
     BAIDU_AUTH(R.string.page_translation_baidu_auth_failed),
     RATE_LIMIT(R.string.page_translation_rate_limit),
+    LOCAL(R.string.page_translation_gemma_unavailable),
+    INTERRUPTED(R.string.page_translation_gemma_interrupted),
+    CPU_MISSING(R.string.realtime_subtitle_gemma_cpu_missing),
+    NPU_MISSING(R.string.realtime_subtitle_gemma_npu_missing),
+    NPU_UNSUPPORTED(R.string.realtime_subtitle_gemma_npu_unsupported),
+    NEEDS_64_BIT(R.string.realtime_subtitle_gemma_64bit),
     UNAVAILABLE(R.string.page_translation_unavailable);
+
+    companion object {
+        fun forModel(message: Int) = entries.firstOrNull { it.message == message } ?: LOCAL
+    }
 
     val needsSettings: Boolean get() = this == BAIDU_MISSING || this == BAIDU_AUTH
 }

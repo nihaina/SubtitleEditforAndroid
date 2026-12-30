@@ -1,7 +1,7 @@
 package com.subtitleedit.util.settings
 
 import android.content.SharedPreferences
-import com.subtitleedit.translation.PageTranslationEngine
+import com.subtitleedit.translation.TranslationEngine
 import com.subtitleedit.translation.PageTranslationLanguage
 import com.subtitleedit.translation.PageTranslationOptions
 import com.subtitleedit.util.SettingsManager.Companion.AUTO_ENCODING
@@ -102,7 +102,7 @@ internal class GeneralSettings(private val prefs: SharedPreferences) {
     }
 
     internal fun getPageTranslationOptions(): PageTranslationOptions = PageTranslationOptions(
-        engine = PageTranslationEngine.fromId(prefs.getString(KEY_PAGE_TRANSLATION_ENGINE, null)),
+        engine = TranslationEngine.fromId(prefs.getString(KEY_PAGE_TRANSLATION_ENGINE, null)),
         source = PageTranslationLanguage.fromTag(prefs.getString(KEY_PAGE_TRANSLATION_SOURCE, null)),
         target = PageTranslationLanguage.fromTag(prefs.getString(KEY_PAGE_TRANSLATION_TARGET, null))
             ?: PageTranslationLanguage.CHINESE,
@@ -126,7 +126,7 @@ internal class GeneralSettings(private val prefs: SharedPreferences) {
 
     fun registerLanguageFields(fields: SettingsSnapshotFields) = with(fields) {
         field(KEY_PAGE_TRANSLATION_ENGINE, { getPageTranslationOptions().engine.id }) {
-            PageTranslationEngine.entries.any { engine -> engine.id == it }
+            TranslationEngine.entries.any { engine -> engine.id == it }
         }
         field(KEY_TTS_ENGINE, ::getTtsEngine)
         field(KEY_TTS_LANGUAGE, ::getTtsLanguage) {

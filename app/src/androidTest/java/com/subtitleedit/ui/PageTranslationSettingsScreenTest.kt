@@ -64,5 +64,15 @@ class PageTranslationSettingsScreenTest {
         node(R.string.page_translation_engine_baidu).performScrollTo().performClick()
         node(R.string.page_translation_engine_google).performClick()
         node(R.string.page_translation_baidu_settings).assertDoesNotExist()
+        node(R.string.page_translation_engine_google).performScrollTo().performClick()
+        node(R.string.realtime_subtitle_gemma_cpu).performClick()
+        node(R.string.page_translation_gemma_notice).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(compose.activity.getString(R.string.realtime_subtitle_gemma_selected, "CPU"))
+            .performScrollTo().performClick()
+        node(R.string.realtime_subtitle_gemma_npu).performClick()
+        compose.onNodeWithText(compose.activity.getString(R.string.realtime_subtitle_gemma_selected, "NPU"))
+            .performScrollTo().assertIsDisplayed()
+        node(R.string.page_translation_google_disclaimer).assertDoesNotExist()
+        node(R.string.page_translation_baidu_disclaimer).assertDoesNotExist()
     }
 }

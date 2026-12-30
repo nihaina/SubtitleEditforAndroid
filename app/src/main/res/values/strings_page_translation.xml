@@ -13,6 +13,10 @@
     <string name="page_translation_baidu_credentials_required">使用百度翻译前请填写 APP ID 和密钥。</string>
     <string name="page_translation_google_disclaimer">谷歌翻译使用在线接口，待翻译的名称、文本或字幕会发送到 Google 翻译服务。</string>
     <string name="page_translation_baidu_disclaimer">百度翻译使用通用翻译 API，待翻译的名称、文本或字幕会发送到百度翻译服务并计入 API 用量。</string>
+    <string name="page_translation_gemma_notice">点击翻译后在本机加载 Gemma 4 E2B，使用实时字幕的固定参数，关闭思考和上下文压缩。空闲 3 分钟、进入编辑器或开始音声播放时释放临时模型。</string>
+    <string name="page_translation_gemma_unavailable">Gemma 4 E2B 本地翻译失败，已保留原文。</string>
+    <string name="page_translation_gemma_interrupted">已停止本次本地翻译。</string>
+    <string name="page_translation_gemma_attribution">本地翻译 · Gemma 4 E2B</string>
     <string name="page_translation_source">原语言</string>
     <string name="page_translation_target">目标语言</string>
     <string name="page_translation_auto">自动识别</string>

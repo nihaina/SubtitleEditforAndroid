@@ -13,6 +13,17 @@ import org.junit.Test
 internal val FRENCH = PageTranslationLanguage("fr")
 
 class PageTranslationModelsTest {
+    @Test fun quickAndRealtimeChoicesRoundTripWithoutChangingOnlineCacheKeys() {
+        assertEquals(4, TranslationEngine.entries.distinctBy { it.id }.size)
+        for (engine in TranslationEngine.entries) {
+            assertEquals(engine, TranslationEngine.fromId(engine.id))
+            assertTrue(PageTranslationOptions(ENGLISH, CHINESE, engine).plan(Locale.ENGLISH).canTranslate(ENGLISH))
+        }
+        val keys = TranslationEngine.entries.map { PageTranslationOptions(engine = it).cacheKey(ENGLISH) }
+        assertEquals(4, keys.distinct().size)
+        assertTrue("online-v1\ngoogle\nen\nzh-Hans" in keys)
+    }
+
     @Test fun bothProvidersTranslateDirectlyAndSkipEqualLanguages() {
         for (engine in PageTranslationEngine.entries) {
             val plan = PageTranslationOptions(target = CHINESE, engine = engine).plan(Locale.CANADA_FRENCH)
@@ -55,9 +66,9 @@ class PageTranslationModelsTest {
 
     @Test fun engineDefaultsToGoogleAndUnknownIdsFallBackToGoogle() {
         assertEquals(PageTranslationEngine.GOOGLE, PageTranslationOptions().engine)
-        assertEquals(PageTranslationEngine.GOOGLE, PageTranslationEngine.fromId(null))
-        assertEquals(PageTranslationEngine.GOOGLE, PageTranslationEngine.fromId("unknown"))
-        assertEquals(PageTranslationEngine.BAIDU, PageTranslationEngine.fromId("baidu"))
+        assertEquals(PageTranslationEngine.GOOGLE, TranslationEngine.fromId(null))
+        assertEquals(PageTranslationEngine.GOOGLE, TranslationEngine.fromId("unknown"))
+        assertEquals(PageTranslationEngine.BAIDU, TranslationEngine.fromId("baidu"))
     }
 
     @Test fun mapsIdentifiedTagsToSupportedLanguages() {
