@@ -22,6 +22,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.subtitleedit.R
 import com.subtitleedit.RealtimeSubtitleActivity
 import com.subtitleedit.player.RealtimeSubtitlePreferences
+import com.subtitleedit.translation.GemmaCaptionEngine
 import com.subtitleedit.translation.PageTranslationEngine
 import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.SettingsManager
@@ -140,6 +141,16 @@ class RealtimeTranslationSettingsTest {
             node(R.string.page_translation_baidu_credentials_required).assertDoesNotExist()
             node(R.string.page_translation).performScrollTo().assertIsDisplayed()
             assertEquals("快速翻译设置", activity.getString(R.string.page_translation))
+            node(R.string.page_translation_engine_google_name).performScrollTo().performClick()
+            node(R.string.realtime_subtitle_gemma_cpu).performClick()
+            assertEquals(GemmaCaptionEngine.CPU, prefs.translation.engine)
+            node(R.string.realtime_subtitle_local_notice).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(activity.getString(R.string.realtime_subtitle_gemma_selected, "CPU"))
+                .performScrollTo().performClick()
+            node(R.string.realtime_subtitle_gemma_npu).performClick()
+            assertEquals(GemmaCaptionEngine.NPU, prefs.translation.engine)
+            compose.onNodeWithText(activity.getString(R.string.realtime_subtitle_gemma_selected, "NPU"))
+                .performScrollTo().assertIsDisplayed()
             assertEquals(quick, settings.getPageTranslationOptions())
         } finally {
             prefs.translation = original

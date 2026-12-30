@@ -10,7 +10,7 @@ import java.io.Closeable
 
 internal val realtimeModels = listOf(AsrModelChoice.SENSEVOICE, AsrModelChoice.FUNASR)
 
-/** One offline session per language, shared by the previews and completed VAD segments. */
+/** One offline session per language, shared by the previews and completed fixed windows. */
 internal class RealtimeAsrRecognizer(
     context: Context,
     model: AsrModelChoice,
@@ -29,7 +29,7 @@ internal class RealtimeAsrRecognizer(
     private val backend = createAsrBackend(
         modelType = model.type,
         language = language,
-        // Live captions use the speech boundaries from VAD and need only the text.
+        // Capture supplies the timing. Live captions need only the text.
         tokenTimestamps = false,
         hotwords = if (model == AsrModelChoice.FUNASR) settings.getFunAsrNanoHotwords() else "",
         senseVoiceProvider = SettingsManager.SENSEVOICE_PROVIDER_CPU,
@@ -51,10 +51,13 @@ internal class RealtimeAsrRecognizer(
     fun recognize(audio: FloatArray, isCancelled: () -> Boolean): String {
         if (audio.isEmpty()) return ""
         val input = RecognitionInput(audioData = audio, startTimeMs = 0L)
-        // VAD's maximum duration is a soft limit. Respect Fun-ASR's 30 s window.
+        // Respect the backend limit independently of the capture window.
         val windows = backend.maxSamples?.let(input::split) ?: sequenceOf(input)
         return windows.flatMap { backend.decodeLive(it, isCancelled) }
             .joinToString("") { it.text }.trim()
+            // Still decode every window. A punctuation-only hypothesis or a phrase
+            // invented over digital zero must not become a subtitle or a translation.
+            .takeIf { text -> text.any(Char::isLetterOrDigit) && audio.any { it != 0f } }.orEmpty()
     }
 
     override fun close() {

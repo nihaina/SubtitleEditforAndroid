@@ -17,9 +17,6 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
-import com.k2fsa.sherpa.onnx.SileroVadModelConfig
-import com.k2fsa.sherpa.onnx.Vad
-import com.k2fsa.sherpa.onnx.VadModelConfig
 import com.subtitleedit.R
 import com.subtitleedit.ToolsActivity
 import com.subtitleedit.translation.PageTranslationEngine
@@ -30,6 +27,7 @@ import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.realtime.RealtimeCaption
 import com.subtitleedit.util.ModelDirectoryManager
 import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.realtime.RealtimeSpeechBuffer
 import com.subtitleedit.util.realtime.RealtimeTranscript
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,35 +41,30 @@ class RealtimeSubtitleWindowTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
 
-    @Test fun flushedVadBoundsCanBeExportedToTheSelectedSoftwareDirectory() {
+    @Test fun flushedWindowBoundsCanBeExportedToTheSelectedSoftwareDirectory() {
         val settings = SettingsManager.getInstance(context)
         val original = settings.getSoftwareDirectory()
         val directory = File(context.cacheDir, "字幕测试-${System.nanoTime()}")
-        // Use a low threshold to hold a synthetic signal open until stop, without a microphone.
-        val config = SileroVadModelConfig(model = "silero_vad.onnx", threshold = 0.000001f)
-        val vad = Vad(context.assets, VadModelConfig(sileroVadModelConfig = config))
+        val buffer = RealtimeSpeechBuffer()
         try {
             ModelDirectoryManager.setSoftwareDirectory(directory)
-            repeat(8) {
-                vad.acceptWaveform(FloatArray(2048) { (it % 128 - 64) / 128f })
-            }
-            assertTrue(vad.empty())
-            vad.flush()
-            assertFalse(vad.empty())
-            val segment = vad.front()
+            val length = RealtimeSpeechBuffer.SEGMENT_SAMPLES
+            val first = checkNotNull(buffer.append(FloatArray(length), 0, length))
+            assertEquals(0L, first.start)
+            buffer.append(FloatArray(8000), 0, 8000)
+            val segment = checkNotNull(buffer.flush())
             val transcript = RealtimeTranscript()
             transcript.append(segment.start, segment.samples.size, "最后一段")
             val output = transcript.save(settings.getSoftwareDirectory(), includeTimes = true)
             assertEquals(File(directory, "streaming"), output.parentFile)
             assertEquals("txt", output.extension)
             val line = output.readLines().single()
-            assertTrue(line, line.startsWith("[00:00:00.") && line.endsWith("] 最后一段"))
+            assertEquals("[00:00:02.0 - 00:00:02.5] 最后一段", line)
             val plain = transcript.save(settings.getSoftwareDirectory(), includeTimes = false)
             assertEquals(listOf("最后一段"), plain.readLines())
             assertEquals(line, output.readLines().single())
         } finally {
             ModelDirectoryManager.setSoftwareDirectory(original)
-            vad.release()
             directory.deleteRecursively()
         }
     }
@@ -429,7 +422,7 @@ class RealtimeSubtitleWindowTest {
             var pendingHeight = 0
             fun compact() = root().descendants.filterIsInstance<RealtimeBilingualCaptionView>().single { it.isShown }
             step {
-                assertTrue(compact().descendants.filterIsInstance<TextView>().any { it.text == "下一句" })
+                assertTrue(compact().descendants.filterIsInstance<TextView>().any { it.text.endsWith("下一句") })
                 window.updateCaption(26, RealtimeCaption("Hello", pending = true), options)
             }
             step {
@@ -442,9 +435,24 @@ class RealtimeSubtitleWindowTest {
             }
             step {
                 assertEquals(pendingHeight, root().height)
-                assertEquals(listOf("Hello there", "你好"), compact().descendants.filterIsInstance<TextView>()
-                    .map { it.text.toString() }.toList())
-                savePreview(root(), "bilingual-folded")
+                val strips = compact().descendants.filterIsInstance<TextView>().map { it.text.toString() }.toList()
+                assertTrue(strips.first().endsWith("New speech\nHello there"))
+                assertTrue(strips.last().endsWith("下一句\n你好"))
+            }
+            // Wait for one independent strip advance, then compare rendered pixels
+            // with a fresh two-row layout (the underlying text holds an outgoing row).
+            android.os.SystemClock.sleep(500)
+            step {
+                val actual = compact()
+                val expected = RealtimeBilingualCaptionView(actual.context, compact = true)
+                expected.bind(RealtimeCaption("New speech\nHello there", "下一句\n你好", pending = true), options)
+                expected.measure(
+                    View.MeasureSpec.makeMeasureSpec(actual.width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                )
+                expected.layout(0, 0, expected.measuredWidth, expected.measuredHeight)
+                savePreview(actual, "bilingual-folded")
+                assertTrue(actual.drawToBitmap().sameAs(expected.drawToBitmap()))
                 compact().performClick()
             }
             step {

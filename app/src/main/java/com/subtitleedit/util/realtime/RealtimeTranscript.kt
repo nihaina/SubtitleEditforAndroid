@@ -8,7 +8,7 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** The decoder appends only completed VAD segments. Export starts after it has drained. */
+/** The decoder appends only completed audio windows. Export starts after it has drained. */
 internal class RealtimeTranscript(private val startedAt: LocalDateTime = LocalDateTime.now()) {
     private data class Line(val startSample: Long, val endSample: Long, val text: String)
 

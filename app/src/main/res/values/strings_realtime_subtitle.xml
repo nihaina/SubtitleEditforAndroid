@@ -38,6 +38,15 @@
     <string name="realtime_subtitle_translation_off">不翻译</string>
     <string name="realtime_subtitle_bilingual">同时显示双语</string>
     <string name="realtime_subtitle_follow_engine">跟随设置（%1$s）</string>
+    <string name="realtime_subtitle_gemma_selected">E2B · %1$s</string>
+    <string name="realtime_subtitle_gemma_cpu">Gemma 4 E2B（CPU）</string>
+    <string name="realtime_subtitle_gemma_npu">Gemma 4 E2B（NPU）</string>
+    <string name="realtime_subtitle_local_notice">在本机翻译，使用固定默认参数，关闭思考和上下文压缩。TXT 仅保存原文。</string>
+    <string name="realtime_subtitle_gemma_cpu_missing">请在模型管理中导入 Gemma 4 E2B 通用版。</string>
+    <string name="realtime_subtitle_gemma_npu_missing">请在模型管理中导入适配本机的 Gemma 4 E2B NPU 模型。</string>
+    <string name="realtime_subtitle_gemma_npu_unsupported">NPU 翻译需要 QNN 版和受支持的骁龙芯片。</string>
+    <string name="realtime_subtitle_gemma_64bit">本地翻译需要 64 位运行环境。</string>
+    <string name="realtime_subtitle_gemma_unavailable">本地 Gemma 4 E2B 翻译不可用，暂时显示原文。</string>
     <string name="realtime_subtitle_translation_notice">开启后，识别出的字幕将发送至所选翻译服务。音频留在本机，TXT 仅保存原文。</string>
     <string name="realtime_subtitle_latest">回到最新 ↓</string>
     <string name="realtime_subtitle_translation_issue">%1$s 已切换为原文。</string>
@@ -54,7 +63,6 @@
     <string name="realtime_subtitle_projection_required">需要允许捕获系统声音</string>
     <string name="realtime_subtitle_projection_cancelled">已取消系统声音授权</string>
     <string name="realtime_subtitle_system_audio_unsupported">当前 Android 版本不支持系统声音捕获</string>
-    <string name="realtime_subtitle_vad_model_missing">无法读取 VAD 模型</string>
     <string name="realtime_subtitle_audio_init_failed">音频采集初始化失败</string>
     <string name="realtime_subtitle_error">实时识别失败：%1$s</string>
     <string name="realtime_subtitle_start_failed">无法启动实时字幕：%1$s</string>

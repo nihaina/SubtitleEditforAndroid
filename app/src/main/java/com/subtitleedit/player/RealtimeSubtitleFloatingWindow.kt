@@ -44,6 +44,7 @@ internal class RealtimeSubtitleFloatingWindow(
     private var dialog: Dialog? = null
     private var placement = initialPlacement
     private val lines = mutableListOf<RealtimeCaption>()
+    private var translationStart = 0
     private var showingHistory = false
     private var captionText = ""
     private var options = RealtimeSubtitleOptions()
@@ -60,6 +61,11 @@ internal class RealtimeSubtitleFloatingWindow(
         }
         overlay?.root?.history?.update(position, previousCount)
         refresh(options)
+    }
+
+    fun startTranslationAt(index: Int) {
+        // Earlier translations belong to a different language or provider.
+        translationStart = index
     }
 
     fun refresh(options: RealtimeSubtitleOptions) {
@@ -291,7 +297,7 @@ internal class RealtimeSubtitleFloatingWindow(
 
         fun bindLatest() {
             if (bilingual.visibility == VISIBLE) {
-                lines.lastOrNull()?.let { bilingual.bind(it, options) }
+                bilingual.bindLive(lines, options, translationStart)
             } else if (caption.visibility == VISIBLE) {
                 caption.setCaption(captionText, null)
             }

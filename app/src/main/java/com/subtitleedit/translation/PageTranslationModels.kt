@@ -3,16 +3,37 @@ package com.subtitleedit.translation
 import com.subtitleedit.R
 import java.util.Locale
 
-internal enum class PageTranslationEngine(val id: String) {
+/** Quick previews and live captions share choices. HTTP clients only accept online engines. */
+internal sealed interface TranslationEngine {
+    val id: String
+    val label: Int
+    val languages: List<PageTranslationLanguage>
+
+    companion object {
+        val entries: List<TranslationEngine> get() = PageTranslationEngine.entries + GemmaCaptionEngine.entries
+        fun fromId(id: String?): TranslationEngine = entries.firstOrNull { it.id == id } ?: PageTranslationEngine.GOOGLE
+    }
+}
+
+internal enum class GemmaCaptionEngine(
+    override val id: String, override val label: Int,
+) : TranslationEngine {
+    CPU("gemma4-e2b-cpu", R.string.realtime_subtitle_gemma_cpu),
+    NPU("gemma4-e2b-npu", R.string.realtime_subtitle_gemma_npu);
+
+    override val languages get() = PageTranslationLanguage.googleLanguages
+}
+
+internal enum class PageTranslationEngine(override val id: String) : TranslationEngine {
     GOOGLE("google"),
     BAIDU("baidu");
 
-    val label: Int get() = when (this) {
+    override val label: Int get() = when (this) {
         GOOGLE -> R.string.page_translation_engine_google_name
         BAIDU -> R.string.page_translation_engine_baidu
     }
 
-    val languages: List<PageTranslationLanguage>
+    override val languages: List<PageTranslationLanguage>
         get() = when (this) {
             GOOGLE -> PageTranslationLanguage.googleLanguages
             BAIDU -> PageTranslationLanguage.baiduLanguages

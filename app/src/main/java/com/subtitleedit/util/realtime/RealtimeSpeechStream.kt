@@ -1,8 +1,6 @@
 package com.subtitleedit.util.realtime
 
 import android.content.Context
-import com.k2fsa.sherpa.onnx.SpeechSegment
-import com.k2fsa.sherpa.onnx.Vad
 import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.asr.ASR_SAMPLE_RATE
 import kotlinx.coroutines.CancellationException
@@ -14,31 +12,27 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 
-/** The capture coroutine owns VAD. One decoder handles both previews and ordered finals. */
-internal class RealtimeSpeechStream(private val vad: Vad) {
-    private val segments = Channel<SpeechSegment>(capacity = 8)
-    private val buffer = RealtimeSpeechBuffer(vad.config.sileroVadModelConfig.minSpeechDuration)
+internal data class RealtimeSpeechSegment(val start: Long, val samples: FloatArray)
+
+/** Capture owns fixed PCM boundaries. One decoder handles previews and ordered finals. */
+internal class RealtimeSpeechStream {
+    private val segments = Channel<RealtimeSpeechSegment>(capacity = 8)
+    private val buffer = RealtimeSpeechBuffer()
 
     suspend fun accept(samples: FloatArray) {
-        vad.acceptWaveform(samples)
-        if (vad.empty()) buffer.append(samples, vad.isSpeechDetected()) else drain()
+        var offset = 0
+        while (offset < samples.size) {
+            val count = minOf(buffer.remaining, samples.size - offset)
+            buffer.append(samples, offset, count)?.let { segments.send(it) }
+            offset += count
+        }
     }
 
     suspend fun finish() {
         try {
-            vad.flush()
-            drain()
+            buffer.flush()?.let { segments.send(it) }
         } finally {
             segments.close()
-        }
-    }
-
-    private suspend fun drain() {
-        buffer.clear()
-        while (!vad.empty()) {
-            val segment = vad.front()
-            vad.pop()
-            segments.send(segment)
         }
     }
 
@@ -49,17 +43,17 @@ internal class RealtimeSpeechStream(private val vad: Vad) {
         language: () -> String,
         stopping: () -> Boolean,
         onReady: suspend () -> Unit,
-        onText: suspend (text: String, final: SpeechSegment?, language: String) -> Unit,
+        onText: suspend (text: String, final: RealtimeSpeechSegment?, language: String) -> Unit,
     ) {
         val worker = currentCoroutineContext()
-        // Load immediately alongside capture. Any endpoints detected during
+        // Load immediately alongside capture. Any windows completed during
         // initialization will already be in the queue on the first receive.
         var engine: RealtimeAsrRecognizer? = RealtimeAsrRecognizer(context, model, language())
         try {
             onReady()
             while (worker.isActive) {
                 // A final already in the queue always wins over the preview timer.
-                val result = select<ChannelResult<SpeechSegment>?> {
+                val result = select<ChannelResult<RealtimeSpeechSegment>?> {
                     segments.onReceiveCatching { it }
                     onTimeout(RealtimeSpeechBuffer.PREVIEW_INTERVAL_MS) { null }
                 }
@@ -94,56 +88,49 @@ internal class RealtimeSpeechStream(private val vad: Vad) {
     }
 }
 
-/** Capture writes PCM here. The decoder only ever takes the newest preview of the current utterance. */
-internal class RealtimeSpeechBuffer(minSpeechSeconds: Float) {
-    // As in sherpa-onnx's Android simulated streaming example, keep 400 ms at
-    // speech onset. A longer configured VAD trigger needs more lookback.
-    private val lookback = maxOf(
-        ASR_SAMPLE_RATE * 4 / 10,
-        (minSpeechSeconds * ASR_SAMPLE_RATE).toInt() + 2 * WINDOW_SIZE,
-    )
-    private var samples = FloatArray(lookback + ASR_SAMPLE_RATE)
+/** One writer. Only the current, growing window can be previewed by the decoder. */
+internal class RealtimeSpeechBuffer {
+    private var samples = FloatArray(SEGMENT_SAMPLES)
     private var size = 0
-    private var speechStart = -1
     private var lastPreviewSize = 0
-    @Volatile private var utterance = 0L
+    @Volatile private var start = 0L
+
+    val remaining get() = samples.size - size
 
     @Synchronized
-    fun append(chunk: FloatArray, speechDetected: Boolean) {
-        if (speechStart < 0 && size + chunk.size > lookback) {
-            val keep = (lookback - chunk.size).coerceAtLeast(0)
-            samples.copyInto(samples, 0, size - keep, size)
-            size = keep
-        }
-        val required = size + chunk.size
-        if (required > samples.size) samples = samples.copyOf(maxOf(required, samples.size * 2))
-        chunk.copyInto(samples, size)
-        size = required
-        if (speechDetected && speechStart < 0) speechStart = size
+    fun append(chunk: FloatArray, offset: Int, count: Int): RealtimeSpeechSegment? {
+        require(count in 1..remaining)
+        chunk.copyInto(samples, size, offset, offset + count)
+        size += count
+        return if (remaining == 0) flush() else null
+    }
+
+    @Synchronized
+    fun flush(): RealtimeSpeechSegment? {
+        if (size == 0) return null
+        val segment = RealtimeSpeechSegment(start, if (remaining == 0) samples else samples.copyOf(size))
+        start += size
+        if (remaining == 0) samples = FloatArray(SEGMENT_SAMPLES)
+        size = 0
+        lastPreviewSize = 0
+        return segment
     }
 
     @Synchronized
     fun takePreview(): Preview? {
-        if (speechStart < 0 || size - speechStart < MIN_PREVIEW_SAMPLES || size == lastPreviewSize) return null
+        if (size < MIN_PREVIEW_SAMPLES || size == lastPreviewSize) return null
         lastPreviewSize = size
-        return Preview(samples.copyOf(size), utterance)
+        return Preview(samples.copyOf(size), start)
     }
 
-    @Synchronized
-    fun clear() {
-        utterance++
-        size = 0
-        speechStart = -1
-        lastPreviewSize = 0
-    }
+    fun isCurrent(preview: Preview) = start == preview.start
 
-    fun isCurrent(preview: Preview) = utterance == preview.utterance
-
-    data class Preview(val samples: FloatArray, val utterance: Long)
+    data class Preview(val samples: FloatArray, val start: Long)
 
     companion object {
         const val WINDOW_SIZE = 512
+        const val SEGMENT_SAMPLES = ASR_SAMPLE_RATE * 2
         const val PREVIEW_INTERVAL_MS = 200L
-        private const val MIN_PREVIEW_SAMPLES = (ASR_SAMPLE_RATE * PREVIEW_INTERVAL_MS / 1000).toInt()
+        private const val MIN_PREVIEW_SAMPLES = ASR_SAMPLE_RATE * 4 / 10
     }
 }

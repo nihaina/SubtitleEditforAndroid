@@ -9,7 +9,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.subtitleedit.util.realtime.RealtimeCaption
 
-/** Expanded history. The last row is revised in place until VAD finishes the utterance. */
+/** Expanded history. The last row is revised in place until the window is complete. */
 internal class RealtimeCaptionList(
     context: Context,
     private val lines: List<RealtimeCaption>,

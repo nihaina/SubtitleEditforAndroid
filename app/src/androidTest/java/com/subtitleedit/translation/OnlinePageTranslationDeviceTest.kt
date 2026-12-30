@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.subtitleedit.PageTranslationSettingsViewModel
 import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.realtime.CaptionTranslationRequest
 import com.subtitleedit.util.realtime.RealtimeCaption
 import com.subtitleedit.util.realtime.RealtimeCaptionTranslation
 import kotlinx.coroutines.CompletableDeferred
@@ -54,12 +55,15 @@ class OnlinePageTranslationDeviceTest {
         val result = CompletableDeferred<RealtimeCaption>()
         val stream = RealtimeCaptionTranslation(
             scope = this,
-            translate = { text, options -> OnlinePageTranslation.translateCaption(app, text, options) },
+            translate = { text, options, _ ->
+                OnlinePageTranslation.translateCaption(app, text,
+                    PageTranslationOptions(options.source, options.target, options.engine as PageTranslationEngine))
+            },
             publish = { _, line -> if (line.translated != null) result.complete(line) },
             report = { result.completeExceptionally(AssertionError(it.name)) },
         )
         val sample = "The train will arrive at the station in ten minutes."
-        stream.accept(sample, true, PageTranslationOptions())
+        stream.accept(sample, true, CaptionTranslationRequest())
         val caption = withTimeout(8_000) { result.await() }
         assertEquals(sample, caption.original)
         assertTrue(caption.display(true, true).startsWith("$sample\n"))

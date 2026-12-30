@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Color
 import com.subtitleedit.R
+import com.subtitleedit.translation.TranslationEngine
+import com.subtitleedit.translation.GemmaCaptionEngine
 import com.subtitleedit.translation.PageTranslationEngine
 import com.subtitleedit.translation.PageTranslationLanguage
 import com.subtitleedit.translation.PageTranslationOptions
@@ -11,6 +13,7 @@ import com.subtitleedit.util.AsrLanguageCatalog
 import com.subtitleedit.util.AsrLanguageOption
 import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.realtime.CaptionTranslationRequest
 import com.subtitleedit.util.realtime.realtimeModels
 
 internal fun Context.realtimeLanguageName(language: PageTranslationLanguage): String = when (language) {
@@ -19,14 +22,19 @@ internal fun Context.realtimeLanguageName(language: PageTranslationLanguage): St
     else -> language.toLocale().getDisplayLanguage(resources.configuration.locales[0])
 }
 
+internal val realtimeEngines = TranslationEngine.entries
+
 internal data class RealtimeTranslationOptions(
     val enabled: Boolean = false,
-    val engine: PageTranslationEngine = PageTranslationEngine.GOOGLE,
+    val engine: TranslationEngine = PageTranslationEngine.GOOGLE,
     val followDefault: Boolean = true,
     val target: PageTranslationLanguage = PageTranslationLanguage.CHINESE,
     val bilingual: Boolean = true,
 ) {
-    fun withEngine(selection: PageTranslationEngine?, defaults: PageTranslationOptions): RealtimeTranslationOptions {
+    val notice get() = if (engine is GemmaCaptionEngine) R.string.realtime_subtitle_local_notice
+        else R.string.realtime_subtitle_translation_notice
+
+    fun withEngine(selection: TranslationEngine?, defaults: PageTranslationOptions): RealtimeTranslationOptions {
         val selected = selection ?: defaults.engine
         return copy(
             engine = selected,
@@ -45,14 +53,14 @@ internal data class RealtimeSubtitleOptions(
     val translation: RealtimeTranslationOptions = RealtimeTranslationOptions(),
     val model: AsrModelChoice = AsrModelChoice.SENSEVOICE,
 ) {
-    fun translationOptions(): PageTranslationOptions? {
+    fun translationOptions(): CaptionTranslationRequest? {
         if (!translation.enabled) return null
         val source = when (language.id) {
             "auto" -> null
             "yue" -> PageTranslationLanguage("yue")
             else -> PageTranslationLanguage.fromTag(language.id)
         }
-        return PageTranslationOptions(source, translation.target, translation.engine)
+        return CaptionTranslationRequest(source, translation.target, translation.engine)
     }
 
     fun languageLabel(context: Context): String {
@@ -97,7 +105,7 @@ internal class RealtimeSubtitlePreferences(
         get() {
             val quick = defaults()
             val selection = prefs.getString("translation_engine", null)?.let { id ->
-                PageTranslationEngine.entries.find { it.id == id }
+                realtimeEngines.find { it.id == id }
             }
             return RealtimeTranslationOptions(
                 enabled = prefs.getBoolean("translate", false),

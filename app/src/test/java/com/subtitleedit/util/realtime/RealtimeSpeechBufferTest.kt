@@ -1,5 +1,6 @@
 package com.subtitleedit.util.realtime
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -7,37 +8,48 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RealtimeSpeechBufferTest {
-    private val frame = FloatArray(512) { 1f }
+    private val length = RealtimeSpeechBuffer.SEGMENT_SAMPLES
 
-    @Test fun retainsOnsetWhileIgnoringSilenceAndAvoidingDuplicatePreviews() {
-        val buffer = RealtimeSpeechBuffer(0.25f)
-        repeat(100) { buffer.append(FloatArray(512), false) }
+    @Test fun previewsGrowDuringSilenceAndExpireOnlyAtFixedBoundary() {
+        val buffer = RealtimeSpeechBuffer()
+        val silence = FloatArray(length)
+        assertNull(buffer.append(silence, 0, 6399))
         assertNull(buffer.takePreview())
-        repeat(8) { buffer.append(frame, false) }
-        buffer.append(frame, true)
-        repeat(6) { buffer.append(frame, true) }
-        assertNull(buffer.takePreview())
-        buffer.append(frame, true)
+        assertNull(buffer.append(silence, 6399, 1))
         val first = checkNotNull(buffer.takePreview())
-        assertEquals(6400 + 7 * 512, first.samples.size)
-        assertEquals(16 * 512, first.samples.count { it == 1f })
+        assertEquals(6400, first.samples.size)
         assertNull(buffer.takePreview())
-        repeat(12) { buffer.append(frame, true) }
-        val latest = checkNotNull(buffer.takePreview())
-        assertEquals(first.samples.size + 12 * 512, latest.samples.size)
+        buffer.append(silence, 6400, 512)
+        assertEquals(6912, buffer.takePreview()!!.samples.size)
         assertTrue(buffer.isCurrent(first))
-        buffer.clear()
-        assertFalse(buffer.isCurrent(latest))
-        assertNull(buffer.takePreview())
-        repeat(8) { buffer.append(frame, true) }
-        assertEquals(8 * 512, checkNotNull(buffer.takePreview()).samples.size)
+        val final = checkNotNull(buffer.append(silence, 6912, buffer.remaining))
+        assertEquals(0L, final.start)
+        assertEquals(32_000, final.samples.size)
         assertFalse(buffer.isCurrent(first))
+        assertNull(buffer.flush())
+        assertNull(buffer.takePreview())
     }
 
-    @Test fun honorsLongerVadTriggerAndExtendsThroughContinuousSpeech() {
-        val buffer = RealtimeSpeechBuffer(1f)
-        repeat(60) { buffer.append(frame, false) }
-        repeat(120) { buffer.append(frame, true) }
-        assertEquals(16_000 + 1024 + 119 * 512, checkNotNull(buffer.takePreview()).samples.size)
+    @Test fun unalignedReadsAndTailPreserveEverySampleOnce() {
+        val buffer = RealtimeSpeechBuffer()
+        val audio = FloatArray(2 * length + 317) { it.toFloat() }
+        val segments = mutableListOf<RealtimeSpeechSegment>()
+        for (begin in audio.indices step 777) {
+            var offset = begin
+            val end = minOf(begin + 777, audio.size)
+            while (offset < end) {
+                val count = minOf(buffer.remaining, end - offset)
+                buffer.append(audio, offset, count)?.let(segments::add)
+                offset += count
+            }
+        }
+        segments += checkNotNull(buffer.flush())
+        assertNull(buffer.flush())
+        assertEquals(listOf(0L, 32_000L, 64_000L), segments.map { it.start })
+        assertEquals(listOf(length, length, 317), segments.map { it.samples.size })
+        segments.forEach {
+            val start = it.start.toInt()
+            assertArrayEquals(audio.copyOfRange(start, start + it.samples.size), it.samples, 0f)
+        }
     }
 }

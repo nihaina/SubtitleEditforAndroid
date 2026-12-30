@@ -3,9 +3,6 @@ package com.subtitleedit.util.realtime
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.k2fsa.sherpa.onnx.SileroVadModelConfig
-import com.k2fsa.sherpa.onnx.Vad
-import com.k2fsa.sherpa.onnx.VadModelConfig
 import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.Pcm16WavReader
 import com.subtitleedit.util.SettingsManager
@@ -64,50 +61,42 @@ class RealtimeSpeechStreamTest {
     }
 
     private suspend fun replay(model: AsrModelChoice, audio: FloatArray) {
-        val config = SileroVadModelConfig(model = "silero_vad.onnx", threshold = 0.3f, minSilenceDuration = 0.5f)
-        val vad = Vad(context.assets, VadModelConfig(sileroVadModelConfig = config))
-        val stream = RealtimeSpeechStream(vad)
+        val stream = RealtimeSpeechStream()
         val stopping = AtomicBoolean()
         val finals = mutableListOf<Long>()
         val previews = mutableSetOf<String>()
         val firstFinal = CompletableDeferred<Unit>()
-        try {
-            coroutineScope {
-                launch(Dispatchers.Default) {
-                    stream.recognize(context, model, { "中文" }, stopping::get, onReady = {
-                        Log.i("RealtimeReplay", "${model.label} ready")
-                    }) { text, segment, _ ->
-                        assertTrue(text.isNotBlank())
-                        if (segment == null) {
-                            previews += text
-                        } else {
-                            finals += segment.start
-                            firstFinal.complete(Unit)
-                        }
-                        Log.i("RealtimeReplay", "${model.label} ${segment?.start ?: "draft"} $text")
+        coroutineScope {
+            launch(Dispatchers.Default) {
+                stream.recognize(context, model, { "中文" }, stopping::get, onReady = {
+                    Log.i("RealtimeReplay", "${model.label} ready")
+                }) { text, segment, _ ->
+                    assertTrue(text.isNotBlank())
+                    if (segment == null) {
+                        previews += text
+                    } else {
+                        finals += segment.start
+                        firstFinal.complete(Unit)
                     }
+                    Log.i("RealtimeReplay", "${model.label} ${segment?.start ?: "draft"} $text")
                 }
-                val frame = RealtimeSpeechBuffer.WINDOW_SIZE
-                suspend fun feed(input: FloatArray, realtime: Boolean) {
-                    for (offset in input.indices step frame) {
-                        stream.accept(input.copyOfRange(offset, minOf(offset + frame, input.size)))
-                        if (realtime) delay(32)
-                    }
-                }
-                // Queue an endpoint during cold start. Measure preview revisions only
-                // after the model has opened, then stop during active speech.
-                feed(audio + FloatArray(16000), realtime = false)
-                firstFinal.await()
-                feed(audio.copyOf(72000), realtime = true)
-                assertTrue(vad.isSpeechDetected())
-                stopping.set(true)
-                stream.finish()
             }
-            assertTrue(previews.size >= 2)
-            assertEquals(2, finals.size)
-            assertTrue(finals.last() > finals.first())
-        } finally {
-            vad.release()
+            val frame = RealtimeSpeechBuffer.WINDOW_SIZE
+            suspend fun feed(input: FloatArray, realtime: Boolean) {
+                for (offset in input.indices step frame) {
+                    stream.accept(input.copyOfRange(offset, minOf(offset + frame, input.size)))
+                    if (realtime) delay(32)
+                }
+            }
+            // Queue a complete window during cold start, then stop mid-window.
+            val length = RealtimeSpeechBuffer.SEGMENT_SAMPLES
+            feed(audio.copyOf(length), realtime = false)
+            firstFinal.await()
+            feed(audio.copyOfRange(length / 3, length), realtime = true)
+            stopping.set(true)
+            stream.finish()
         }
+        assertTrue(previews.size >= 2)
+        assertEquals(listOf(0L, RealtimeSpeechBuffer.SEGMENT_SAMPLES.toLong()), finals)
     }
 }

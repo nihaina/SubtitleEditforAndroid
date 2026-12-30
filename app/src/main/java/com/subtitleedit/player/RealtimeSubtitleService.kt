@@ -19,16 +19,15 @@ import android.os.IBinder
 import android.os.Looper
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
-import com.k2fsa.sherpa.onnx.SileroVadModelConfig
-import com.k2fsa.sherpa.onnx.Vad
-import com.k2fsa.sherpa.onnx.VadModelConfig
 import com.subtitleedit.R
+import com.subtitleedit.translation.GemmaCaptionEngine
 import com.subtitleedit.translation.OnlinePageTranslation
+import com.subtitleedit.translation.PageTranslationOptions
+import com.subtitleedit.util.realtime.GemmaCaptionTranslator
 import com.subtitleedit.translation.PageTranslationEngine
 import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.asr.ASR_SAMPLE_RATE
-import com.subtitleedit.util.asr.AsrModelFiles
 import com.subtitleedit.util.realtime.RealtimeCaptionTranslation
 import com.subtitleedit.util.realtime.RealtimeSpeechBuffer
 import com.subtitleedit.util.realtime.RealtimeSpeechStream
@@ -46,7 +45,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Captures a live audio source and uses Silero VAD to drive offline ASR. */
+/** Captures a live audio source and previews fixed-duration ASR windows. */
 class RealtimeSubtitleService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val stopping = AtomicBoolean(false)
@@ -61,16 +60,27 @@ class RealtimeSubtitleService : Service() {
     }
     private var transcript = RealtimeTranscript()
     private var hasCaption = false
+    private var warmup: kotlinx.coroutines.Job? = null
+    private val gemma = GemmaCaptionTranslator(this)
     private val captions = RealtimeCaptionTranslation(
         scope = scope,
-        translate = { text, selection -> OnlinePageTranslation.translateCaption(this, text, selection) },
+        translate = { text, selection, partial ->
+            when (val engine = selection.engine) {
+                is GemmaCaptionEngine -> gemma.translate(text, selection, partial)
+                is PageTranslationEngine -> OnlinePageTranslation.translateCaption(
+                    this, text, PageTranslationOptions(selection.source, selection.target, engine),
+                )
+            }
+        },
         publish = { index, line ->
             hasCaption = index > 0 || line.original.isNotEmpty()
             overlay.updateCaption(index, line, options)
             if (!hasCaption) renderStatus(getString(statusText(source)))
         },
         report = { issue ->
-            val message = getString(R.string.realtime_subtitle_translation_issue, getString(issue.message))
+            val message = if (options.translation.engine is GemmaCaptionEngine) {
+                getString(R.string.realtime_subtitle_gemma_unavailable)
+            } else getString(R.string.realtime_subtitle_translation_issue, getString(issue.message))
             Toast.makeText(this, message, Toast.LENGTH_LONG).show()
         },
     )
@@ -84,19 +94,37 @@ class RealtimeSubtitleService : Service() {
             onStop = ::requestStop,
             onOptionsChanged = { updated ->
                 if (updated.translation.enabled && updated.translation.engine == PageTranslationEngine.BAIDU &&
-                    !options.translation.enabled && !OnlinePageTranslation.isBaiduConfigured(this)
+                    !OnlinePageTranslation.isBaiduConfigured(this)
                 ) {
                     Toast.makeText(this, R.string.page_translation_baidu_credentials_required, Toast.LENGTH_LONG).show()
                     return@RealtimeSubtitleFloatingWindow
                 }
                 if (options.language != updated.language || options.translationOptions() != updated.translationOptions()) {
                     captions.reset()
+                    overlay.startTranslationAt(captions.nextIndex)
+                    if (options.translation.engine != updated.translation.engine ||
+                        options.translation.enabled != updated.translation.enabled
+                    ) warmUpTranslation(updated)
                 }
                 options = updated
                 preferences.options = updated
                 if (hasCaption) overlay.refresh(options) else renderStatus(currentText)
             },
         )
+    }
+
+    private fun warmUpTranslation(value: RealtimeSubtitleOptions) {
+        warmup?.cancel()
+        val engine = value.translationOptions()?.engine as? GemmaCaptionEngine ?: return
+        warmup = scope.launch {
+            try {
+                gemma.prepare(engine)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The first real turn retries loading and reports failure without stopping ASR.
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -123,6 +151,7 @@ class RealtimeSubtitleService : Service() {
         sessionJob = scope.launch {
             runCatching { runSession(source, resultCode, projectionData, model) }
                 .onFailure { error ->
+                    warmup?.cancel()
                     captions.reset()
                     if (!stopping.get()) renderStatus(getString(R.string.realtime_subtitle_error, error.message.orEmpty()))
                 }
@@ -133,15 +162,16 @@ class RealtimeSubtitleService : Service() {
 
     private fun requestStop() {
         if (!stopping.compareAndSet(false, true)) return
-        captions.reset()
         overlay.beginFinishing()
         scope.launch {
-            // Let capture flush VAD and close its channel. Cancelling the job here
+            // Let capture flush the last window and close its channel. Cancelling the job here
             // would lose both the last utterance and any queued final decodes.
             val job = sessionJob
             if (job != null) {
                 renderStatus(getString(R.string.realtime_subtitle_finishing))
                 job.join()
+                captions.finish()
+                warmup?.cancel()
             }
             if (transcript.isEmpty) {
                 Toast.makeText(this@RealtimeSubtitleService, R.string.realtime_subtitle_empty, Toast.LENGTH_SHORT).show()
@@ -183,13 +213,11 @@ class RealtimeSubtitleService : Service() {
     }
 
     private suspend fun runSession(source: String, resultCode: Int, projectionData: Intent?, model: AsrModelChoice) {
-        val settings = SettingsManager.getInstance(this)
-        val (detector, vadFiles) = createVad(settings)
         try {
             projection = createProjectionIfNeeded(source, resultCode, projectionData)
             projection?.registerCallback(projectionCallback, Handler(Looper.getMainLooper()))
             val recorder = createAudioRecord(source, projection)
-            val stream = RealtimeSpeechStream(detector)
+            val stream = RealtimeSpeechStream()
             try {
                 coroutineScope {
                     launch(Dispatchers.IO) { captureAudio(recorder, stream) }
@@ -201,13 +229,16 @@ class RealtimeSubtitleService : Service() {
                             stopping = stopping::get,
                             onReady = {
                                 withContext(Dispatchers.Main.immediate) {
-                                    if (!stopping.get() && !hasCaption) renderStatus(getString(statusText(source)))
+                                    if (!stopping.get()) {
+                                        warmUpTranslation(options)
+                                        if (!hasCaption) renderStatus(getString(statusText(source)))
+                                    }
                                 }
                             },
                         ) { text, final, language ->
                             if (final != null) transcript.append(final.start, final.samples.size, text)
                             withContext(Dispatchers.Main.immediate) {
-                                if (!stopping.get() && language == options.language.label) {
+                                if ((!stopping.get() || final != null) && language == options.language.label) {
                                     captions.accept(text, final != null, options.translationOptions())
                                 }
                             }
@@ -219,8 +250,6 @@ class RealtimeSubtitleService : Service() {
                 recorder.release()
             }
         } finally {
-            detector.release()
-            vadFiles?.close()
             projection?.unregisterCallback(projectionCallback)
             projection?.stop()
             projection = null
@@ -241,48 +270,6 @@ class RealtimeSubtitleService : Service() {
         } finally {
             recorder.stopSafely()
             if (currentCoroutineContext().isActive) stream.finish()
-        }
-    }
-
-    private fun createVad(settings: SettingsManager): Pair<Vad, AsrModelFiles?> {
-        val externalFiles = if (settings.isVadUseBuiltInModel()) {
-            null
-        } else {
-            val path = settings.getVadModelPath().takeIf { it.isNotBlank() }
-                ?: error(getString(R.string.realtime_subtitle_vad_model_missing))
-            AsrModelFiles(this, contentResolver, path, "", "", "").also {
-                if (it.resolveModelPath(path, "vad.onnx") == null) {
-                    it.close()
-                    error(getString(R.string.realtime_subtitle_vad_model_missing))
-                }
-            }
-        }
-        val model = externalFiles?.let { files ->
-            files.resolveModelPath(settings.getVadModelPath(), "vad.onnx")
-                ?: error(getString(R.string.realtime_subtitle_vad_model_missing))
-        } ?: "silero_vad.onnx"
-        val config = VadModelConfig(
-            sileroVadModelConfig = SileroVadModelConfig(
-                model = model,
-                threshold = settings.getVadThreshold(),
-                minSilenceDuration = settings.getVadMinSilenceDuration(),
-                minSpeechDuration = settings.getVadMinSpeechDuration(),
-                windowSize = RealtimeSpeechBuffer.WINDOW_SIZE,
-                maxSpeechDuration = settings.getVadMaxSpeechDuration(),
-            ),
-            sampleRate = SAMPLE_RATE,
-            numThreads = 2,
-            provider = "cpu",
-            debug = true,
-        )
-        return try {
-            Vad(
-                assetManager = if (externalFiles == null) assets else null,
-                config = config,
-            ) to externalFiles
-        } catch (error: Throwable) {
-            externalFiles?.close()
-            throw error
         }
     }
 

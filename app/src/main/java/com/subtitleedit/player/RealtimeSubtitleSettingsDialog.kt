@@ -25,7 +25,9 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import com.subtitleedit.R
+import com.subtitleedit.translation.TranslationEngine
 import com.subtitleedit.translation.PageTranslationLanguage
+import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.AsrLanguageCatalog
 
 internal enum class RealtimeSubtitleSettingsPage(val title: Int) {
@@ -270,7 +272,7 @@ internal class RealtimeSubtitleSettingsSheet(
     }
 
     private fun addLanguages(body: LinearLayout) {
-        val originallyEnabled = draft.translation.enabled
+        val initialTranslation = draft.translation
         val section = LinearLayout(context).apply { orientation = VERTICAL }
         body.addView(section, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
@@ -309,6 +311,18 @@ internal class RealtimeSubtitleSettingsSheet(
                     }
                 })
                 addView(divider(), LayoutParams(MATCH_PARENT, 1))
+                val engine = R.string.page_translation_engine
+                val defaults = SettingsManager.getInstance(context).getPageTranslationOptions()
+                fun engineName(choice: TranslationEngine?) = choice?.let { context.getString(it.label) }
+                    ?: context.getString(R.string.realtime_subtitle_follow_engine, context.getString(defaults.engine.label))
+                val selection = translation.engine.takeUnless { translation.followDefault }
+                addView(row(engine, engineName(selection)) {
+                    choose(section, engine, listOf(null) + realtimeEngines, selection, ::engineName) {
+                        draft = draft.copy(translation = translation.withEngine(it, defaults))
+                        showSummary()
+                    }
+                })
+                addView(divider(), LayoutParams(MATCH_PARENT, 1))
                 addView(row(target, value) {
                     val targets = translation.engine.languages.sortedBy(context::realtimeLanguageName)
                     choose<PageTranslationLanguage?>(
@@ -335,8 +349,8 @@ internal class RealtimeSubtitleSettingsSheet(
                     addView(bilingual)
                     setOnClickListener { bilingual.toggle() }
                 }, cardParams())
-                if (!originallyEnabled) {
-                    section.addView(label(R.string.realtime_subtitle_translation_notice, 13).apply {
+                if (!initialTranslation.enabled || translation.engine != initialTranslation.engine) {
+                    section.addView(label(translation.notice, 13).apply {
                         setPadding(dp(4), dp(10), dp(4), 0)
                         setTextColor(0xFF595D64.toInt())
                     })

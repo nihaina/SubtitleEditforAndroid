@@ -59,7 +59,11 @@ import com.subtitleedit.player.RealtimeSubtitleService
 import com.subtitleedit.player.RealtimeTranslationOptions
 import com.subtitleedit.player.realtimeLanguageName
 import com.subtitleedit.translation.OnlinePageTranslation
+import com.subtitleedit.player.realtimeEngines
+import com.subtitleedit.translation.TranslationEngine
+import com.subtitleedit.translation.GemmaCaptionEngine
 import com.subtitleedit.translation.PageTranslationEngine
+import com.subtitleedit.util.realtime.GemmaCaptionTranslator
 import com.subtitleedit.translation.PageTranslationOptions
 import com.subtitleedit.ui.components.AppOption
 import com.subtitleedit.ui.components.AppOptionSelector
@@ -81,6 +85,7 @@ class RealtimeSubtitleActivity : AppComposeActivity() {
     private val preferences by lazy { RealtimeSubtitlePreferences(this) }
     private var quick by mutableStateOf(PageTranslationOptions())
     private var translation by mutableStateOf(RealtimeTranslationOptions())
+    private var gemmaIssues by mutableStateOf<Map<GemmaCaptionEngine, Int?>>(emptyMap())
     private var baiduReady by mutableStateOf(false)
     private var model by mutableStateOf(AsrModelChoice.SENSEVOICE)
     private var modelOptions by mutableStateOf<SpeechModelOptionsUi?>(null)
@@ -134,6 +139,7 @@ class RealtimeSubtitleActivity : AppComposeActivity() {
                     translation = translation,
                     quick = quick,
                     baiduReady = baiduReady,
+                    gemmaIssue = gemmaIssues[translation.engine as? GemmaCaptionEngine],
                     onTranslationChanged = {
                         translation = it
                         preferences.translation = it
@@ -161,7 +167,10 @@ class RealtimeSubtitleActivity : AppComposeActivity() {
         translation = preferences.translation
         baiduReady = OnlinePageTranslation.isBaiduConfigured(this)
         modelOptionsJob?.cancel()
+        modelOptions = null
         modelOptionsJob = lifecycleScope.launch {
+            val gemma = GemmaCaptionTranslator(applicationContext)
+            gemmaIssues = GemmaCaptionEngine.entries.associateWith { gemma.issue(it) }
             modelOptions = withContext(Dispatchers.IO) {
                 val (imported, missing) = realtimeModels.partition { choice ->
                     choice.isImported(applicationContext, choice.paths(settings))
@@ -235,6 +244,7 @@ private fun RealtimeSubtitleScreen(
     translation: RealtimeTranslationOptions,
     quick: PageTranslationOptions,
     baiduReady: Boolean,
+    gemmaIssue: Int?,
     onTranslationChanged: (RealtimeTranslationOptions) -> Unit,
     onOpenTranslation: () -> Unit,
     onBack: () -> Unit,
@@ -255,7 +265,7 @@ private fun RealtimeSubtitleScreen(
             Box(Modifier.background(pageBackground)) {
                 Button(
                     onClick = onStart,
-                    enabled = modelReady && !missingCredentials,
+                    enabled = modelReady && !missingCredentials && !(translation.enabled && gemmaIssue != null),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = AppSpacing.Page, vertical = AppSpacing.Inner)
@@ -340,7 +350,7 @@ private fun RealtimeSubtitleScreen(
         }
 
         RealtimeTranslationSection(
-            translation, quick, missingCredentials, onTranslationChanged, onOpenTranslation,
+            translation, quick, missingCredentials, gemmaIssue, onTranslationChanged, onOpenTranslation, onOpenModels,
         )
 
         if (message.isNotBlank()) {
@@ -360,22 +370,29 @@ private fun RealtimeTranslationSection(
     translation: RealtimeTranslationOptions,
     quick: PageTranslationOptions,
     missingCredentials: Boolean,
+    gemmaIssue: Int?,
     onChange: (RealtimeTranslationOptions) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenModels: () -> Unit,
 ) {
     val context = LocalContext.current
-    val engines = PageTranslationEngine.entries.map {
-        AppOption<PageTranslationEngine?>(it, stringResource(it.label))
+    val engines = realtimeEngines.map {
+        AppOption<TranslationEngine?>(it, stringResource(it.label))
     }
     val choices = listOf(
-        AppOption<PageTranslationEngine?>(null, stringResource(
+        AppOption<TranslationEngine?>(null, stringResource(
             R.string.realtime_subtitle_follow_engine, stringResource(quick.engine.label),
         )),
     ) + engines
+    val selected = choices.first { it.id == translation.engine.takeUnless { translation.followDefault } }
+    val local = selected.id as? GemmaCaptionEngine
     SettingsTileSection {
         AppOptionSelector(
             label = stringResource(R.string.page_translation_engine),
-            value = choices.first { it.id == translation.engine.takeUnless { translation.followDefault } },
+            // Keep the backend visible even on narrow phones.
+            value = if (local == null) selected else selected.copy(
+                label = stringResource(R.string.realtime_subtitle_gemma_selected, local.name),
+            ),
             options = choices,
             onSelected = { onChange(translation.withEngine(it, quick)) },
         )
@@ -400,6 +417,10 @@ private fun RealtimeTranslationSection(
                 onCheckedChange = { onChange(translation.copy(bilingual = it)) },
             )
         }
+        if (gemmaIssue != null) {
+            Text(stringResource(gemmaIssue), color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall)
+        }
         if (missingCredentials) {
             Text(
                 stringResource(R.string.page_translation_baidu_credentials_required),
@@ -408,12 +429,12 @@ private fun RealtimeTranslationSection(
             )
         }
         Text(
-            stringResource(R.string.realtime_subtitle_translation_notice),
+            stringResource(translation.notice),
             style = MaterialTheme.typography.bodySmall,
             color = settingsSecondaryTextColor(),
         )
-        TextButton(onClick = onOpenSettings, modifier = Modifier.align(Alignment.End)) {
-            Text(stringResource(R.string.page_translation))
+        TextButton(onClick = if (local != null) onOpenModels else onOpenSettings, modifier = Modifier.align(Alignment.End)) {
+            Text(stringResource(if (local != null) R.string.realtime_subtitle_open_model_management else R.string.page_translation))
             Icon(painterResource(R.drawable.ic_arrow_right), contentDescription = null)
         }
     }

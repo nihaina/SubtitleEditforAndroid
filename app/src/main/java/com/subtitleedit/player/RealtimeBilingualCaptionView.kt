@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
+import android.os.SystemClock
 import android.text.Layout
 import android.util.TypedValue
 import android.widget.LinearLayout
@@ -41,11 +42,32 @@ internal class RealtimeBilingualCaptionView(context: Context, compact: Boolean) 
         translation.bind(translated, options, line.pending)
     }
 
+    fun bindLive(history: List<RealtimeCaption>, options: RealtimeSubtitleOptions, translationStart: Int) {
+        val latest = history.lastOrNull() ?: return
+        // Keep the previous two windows for the outgoing line, even if the next
+        // translation trails the source. Never lay out the full session on a token.
+        val start = (history.size - 3).coerceAtLeast(0)
+        val source = history.subList(start, history.size).joinToString("\n") { it.original }
+        original.bind(source, options, latest.pending, history.lastIndex)
+        val targets = (maxOf(translationStart, history.size - 6) until history.size)
+            .filter { i -> history[i].let { !it.translated.isNullOrBlank() && it.translated != it.original } }
+            .takeLast(3)
+        val target = targets.lastOrNull()
+        val value = targets.joinToString("\n") { history[it].translated.orEmpty() }
+        translation.visibility = if (latest.pending || target != null) VISIBLE else GONE
+        translation.bind(value, options, target != null && history[target].pending, target)
+    }
+
     private class Lines(context: Context, private val compact: Boolean) : AppCompatTextView(context) {
         private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val radius = context.captionPixels(6).toFloat()
         private val gap = context.captionPixels(4)
         private var firstLine = 0
+        private var displayedLine = 0f
+        private var lastFrame = 0L
+        private var lastWindow: Int? = null
+        private var newWindow = false
+        private var resetPosition = true
         private var stripHeight = 0
         private var pending = false
         private var tail: Shader? = null
@@ -59,7 +81,7 @@ internal class RealtimeBilingualCaptionView(context: Context, compact: Boolean) 
             hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
         }
 
-        fun bind(value: String, options: RealtimeSubtitleOptions, pending: Boolean) {
+        fun bind(value: String, options: RealtimeSubtitleOptions, pending: Boolean, window: Int? = null) {
             val size = TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_SP, options.fontSize.toFloat(), resources.displayMetrics,
             )
@@ -69,7 +91,13 @@ internal class RealtimeBilingualCaptionView(context: Context, compact: Boolean) 
                 invalidate()
             }
             val textChanged = text.toString() != value
-            if (textSize == size && !textChanged && this.pending == pending) return
+            if (textSize == size && !textChanged && this.pending == pending && window == lastWindow) return
+            if (window == null || lastWindow == null || textSize != size || !isShown) {
+                resetPosition = true
+            } else if (window != lastWindow) {
+                newWindow = true
+            }
+            lastWindow = window
             this.pending = pending
             if (textSize != size) setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
             if (textChanged) text = value
@@ -80,7 +108,23 @@ internal class RealtimeBilingualCaptionView(context: Context, compact: Boolean) 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
             val layout = layout ?: return
+            val previousTarget = firstLine
             firstLine = if (compact) (layout.lineCount - 2).coerceAtLeast(0) else 0
+            // A single update can append multiple physical lines. Advance by one
+            // strip at a time and retain progress through subsequent token updates.
+            if (resetPosition) {
+                displayedLine = firstLine.toFloat()
+            } else if (newWindow) {
+                val boundary = text.lastIndexOf('\n')
+                displayedLine = if (boundary < 0) 0f
+                    else (layout.getLineForOffset(boundary) - 1).coerceAtLeast(0).toFloat()
+            }
+            displayedLine = displayedLine.coerceAtMost(firstLine.toFloat())
+            if (resetPosition || newWindow || previousTarget == displayedLine.toInt()) {
+                lastFrame = SystemClock.uptimeMillis()
+            }
+            resetPosition = false
+            newWindow = false
             val count = layout.lineCount - firstLine
             stripHeight = maxOf((textSize * 1.4f).roundToInt(), paint.fontMetricsInt.let { it.descent - it.ascent })
             setMeasuredDimension(measuredWidth, resolveSize(count * stripHeight + (count - 1) * gap, heightMeasureSpec))
@@ -99,11 +143,21 @@ internal class RealtimeBilingualCaptionView(context: Context, compact: Boolean) 
             if (text.isEmpty()) return
             val layout = layout ?: return
             paint.color = currentTextColor
-            for (line in firstLine until layout.lineCount) {
-                val y = (line - firstLine) * (stripHeight + gap)
+            if (displayedLine < firstLine) {
+                val now = SystemClock.uptimeMillis()
+                val delta = (now - lastFrame).coerceIn(0L, 64L) / 240f
+                displayedLine = (displayedLine + delta).coerceAtMost(firstLine.toFloat())
+                lastFrame = now
+                if (displayedLine < firstLine) postInvalidateOnAnimation()
+            }
+            val start = displayedLine.toInt()
+            val end = if (compact) minOf(start + 3, layout.lineCount) else layout.lineCount
+            for (line in start until end) {
+                val y = (line - displayedLine) * (stripHeight + gap)
+                if (y >= height || y + stripHeight <= 0) continue
                 val top = layout.getLineTop(line)
                 val bottom = layout.getLineBottom(line)
-                canvas.drawRoundRect(0f, y.toFloat(), width.toFloat(), (y + stripHeight).toFloat(),
+                canvas.drawRoundRect(0f, y, width.toFloat(), y + stripHeight,
                     radius, radius, backgroundPaint)
                 val saved = canvas.save()
                 canvas.translate(paddingLeft.toFloat(), y + (stripHeight - (bottom - top)) / 2f - top)
