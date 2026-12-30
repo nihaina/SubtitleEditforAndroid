@@ -142,24 +142,32 @@ internal class RealtimeSubtitleSettingsSheet(
             setPadding(dp(4), dp(8), dp(4), 0)
             setTextColor(0xFF595D64.toInt())
         })
-        val times = toggle(R.string.realtime_subtitle_save_times, draft.includeTimes) {
+        fun addSwitch(title: Int, hint: Int, checked: Boolean, onChange: (Boolean) -> Unit) {
+            val control = toggle(title, checked, onChange)
+            body.addView(card().apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), dp(14), dp(12), dp(14))
+                addView(LinearLayout(context).apply {
+                    orientation = VERTICAL
+                    addView(label(title, 16))
+                    addView(label(hint, 13).apply {
+                        setTextColor(0xFF62666D.toInt())
+                        setPadding(0, dp(4), dp(8), 0)
+                    })
+                }, LayoutParams(0, WRAP_CONTENT, 1f))
+                addView(control)
+                setOnClickListener { control.toggle() }
+            }, cardParams())
+        }
+        addSwitch(R.string.realtime_subtitle_save_times, R.string.realtime_subtitle_save_times_hint, draft.includeTimes) {
             draft = draft.copy(includeTimes = it)
         }
-        body.addView(card().apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(14), dp(12), dp(14))
-            addView(LinearLayout(context).apply {
-                orientation = VERTICAL
-                addView(label(R.string.realtime_subtitle_save_times, 16))
-                addView(label(R.string.realtime_subtitle_save_times_hint, 13).apply {
-                    setTextColor(0xFF62666D.toInt())
-                    setPadding(0, dp(4), dp(8), 0)
-                })
-            }, LayoutParams(0, WRAP_CONTENT, 1f))
-            addView(times)
-            setOnClickListener { times.toggle() }
-        }, cardParams())
+        draft.includeTranslations?.let { checked ->
+            addSwitch(R.string.realtime_subtitle_save_translation, R.string.realtime_subtitle_save_translation_hint, checked) {
+                draft = draft.copy(includeTranslations = it)
+            }
+        }
         if (error != null) {
             body.addView(label(R.string.realtime_subtitle_save_failed, 13).apply {
                 text = context.getString(R.string.realtime_subtitle_save_failed, error)

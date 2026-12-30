@@ -69,6 +69,16 @@ class RealtimeSubtitleWindowTest {
         }
     }
 
+    @Test fun untranslatedSessionOnlyOffersTimestamps() {
+        instrumentation.runOnMainSync {
+            val page = RealtimeSubtitleSettingsSheet(
+                context, RealtimeSubtitleSettingsPage.SAVE, RealtimeSubtitleOptions(), {},
+            ) {}
+            val only = page.descendants.filterIsInstance<Switch>().single()
+            assertEquals(context.getString(R.string.realtime_subtitle_save_times), only.contentDescription)
+        }
+    }
+
     @Test fun appearanceAndLanguageAreDraftsUntilConfirmed() {
         val initial = RealtimeSubtitleOptions()
         var saved = initial
@@ -281,6 +291,7 @@ class RealtimeSubtitleWindowTest {
         var stopped = false
         var placement = RealtimeWindowPlacement(centerY = 0.55f)
         var savedTimes: Boolean? = null
+        var savedTranslations: Boolean? = null
         var discarded = false
         var resizedWidth = 0
         var resizedHeight = 0
@@ -477,28 +488,42 @@ class RealtimeSubtitleWindowTest {
             }
             step {
                 window.beginFinishing()
-                assertTrue(window.askToSave(null, { discarded = true }, { savedTimes = it }))
+                assertTrue(window.askToSave(null, true, { discarded = true }) { times, translations ->
+                    savedTimes = times
+                    savedTranslations = translations
+                })
             }
             step {
                 val page = sheet()
-                val times = page.descendants.filterIsInstance<Switch>().single()
+                val controls = page.descendants.filterIsInstance<Switch>().toList()
+                assertEquals(2, controls.size)
+                val (times, translations) = controls
+                assertFalse(times.isChecked)
+                assertFalse(translations.isChecked)
+                assertEquals(context.getString(R.string.realtime_subtitle_save_translation), translations.contentDescription)
+                translations.performClick()
+                assertTrue(translations.isChecked)
                 assertFalse(times.isChecked)
                 times.performClick()
                 assertTrue(times.isChecked)
                 assertEquals(null, savedTimes)
+                assertEquals(null, savedTranslations)
             }
             step {
                 sheet().jumpDrawablesToCurrentState()
                 savePreview(sheet(), "save")
                 sheet().label(R.string.realtime_subtitle_save).performClick()
                 assertEquals(true, savedTimes)
+                assertEquals(true, savedTranslations)
                 assertFalse(discarded)
             }
             step {
-                assertTrue(window.askToSave("无法写入", { discarded = true }, { savedTimes = it }))
+                assertTrue(window.askToSave("无法写入", true, { discarded = true }) { _, _ ->
+                    error("Discard must not save")
+                })
             }
             step {
-                assertTrue(sheet().descendants.filterIsInstance<Switch>().single().isChecked)
+                assertEquals(listOf(true, true), sheet().descendants.filterIsInstance<Switch>().map { it.isChecked }.toList())
                 assertTrue(sheet().label(R.string.realtime_subtitle_retry).isShown)
                 sheet().label(R.string.realtime_subtitle_discard).performClick()
                 assertTrue(discarded)

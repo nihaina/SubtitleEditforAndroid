@@ -73,6 +73,7 @@ class RealtimeSubtitleService : Service() {
             }
         },
         publish = { index, line ->
+            transcript.onCaption(index, line)
             hasCaption = index > 0 || line.original.isNotEmpty()
             overlay.updateCaption(index, line, options)
             if (!hasCaption) renderStatus(getString(statusText(source)))
@@ -184,13 +185,13 @@ class RealtimeSubtitleService : Service() {
 
     private fun promptSave(error: String? = null) {
         updateSavingNotification(R.string.realtime_subtitle_save_title)
-        if (!overlay.askToSave(error, ::stopSelf, ::saveTranscript)) {
+        if (!overlay.askToSave(error, transcript.hasTranslations, ::stopSelf, ::saveTranscript)) {
             Toast.makeText(this, R.string.realtime_subtitle_overlay_permission_required, Toast.LENGTH_LONG).show()
             stopSelf()
         }
     }
 
-    private fun saveTranscript(includeTimes: Boolean) {
+    private fun saveTranscript(includeTimes: Boolean, includeTranslations: Boolean) {
         options = options.copy(includeTimes = includeTimes)
         preferences.options = options
         updateSavingNotification(R.string.realtime_subtitle_saving)
@@ -198,7 +199,7 @@ class RealtimeSubtitleService : Service() {
             val file = try {
                 withContext(Dispatchers.IO) {
                     val directory = SettingsManager.getInstance(this@RealtimeSubtitleService).getSoftwareDirectory()
-                    transcript.save(directory, includeTimes)
+                    transcript.save(directory, includeTimes, includeTranslations)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -236,9 +237,14 @@ class RealtimeSubtitleService : Service() {
                                 }
                             },
                         ) { text, final, language ->
-                            if (final != null) transcript.append(final.start, final.samples.size, text)
                             withContext(Dispatchers.Main.immediate) {
-                                if ((!stopping.get() || final != null) && language == options.language.label) {
+                                val currentLanguage = language == options.language.label
+                                if (final != null) {
+                                    // accept() may synchronously reuse a translation from the last preview.
+                                    transcript.append(final.start, final.samples.size, text,
+                                        captions.nextIndex.takeIf { currentLanguage })
+                                }
+                                if ((!stopping.get() || final != null) && currentLanguage) {
                                     captions.accept(text, final != null, options.translationOptions())
                                 }
                             }

@@ -52,6 +52,8 @@ internal data class RealtimeSubtitleOptions(
     val includeTimes: Boolean = false,
     val translation: RealtimeTranslationOptions = RealtimeTranslationOptions(),
     val model: AsrModelChoice = AsrModelChoice.SENSEVOICE,
+    // Only the save dialog has this choice. Never carry it into another recording.
+    val includeTranslations: Boolean? = null,
 ) {
     fun translationOptions(): CaptionTranslationRequest? {
         if (!translation.enabled) return null

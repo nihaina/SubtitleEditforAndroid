@@ -8,20 +8,43 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** The decoder appends only completed audio windows. Export starts after it has drained. */
+/** Main-thread capture and translation callbacks finish before export starts on IO. */
 internal class RealtimeTranscript(private val startedAt: LocalDateTime = LocalDateTime.now()) {
-    private data class Line(val startSample: Long, val endSample: Long, val text: String)
-
-    private val lines = mutableListOf<Line>()
-    val isEmpty get() = lines.isEmpty()
-
-    fun append(startSample: Long, sampleCount: Int, text: String) {
-        if (sampleCount <= 0 || text.isBlank()) return
-        val start = startSample.coerceAtLeast(0)
-        lines += Line(start, start + sampleCount, text.trim().lineSequence().joinToString(" "))
+    private class Line(val startSample: Long, val endSample: Long, val text: String) {
+        var translation: String? = null
     }
 
-    fun save(softwareDirectory: File, includeTimes: Boolean): File {
+    private val lines = mutableListOf<Line>()
+    private val awaiting = mutableMapOf<Int, Line>()
+    val isEmpty get() = lines.isEmpty()
+    var hasTranslations = false
+        private set
+
+    fun append(startSample: Long, sampleCount: Int, text: String, captionIndex: Int? = null) {
+        if (sampleCount <= 0 || text.isBlank()) return
+        val start = startSample.coerceAtLeast(0)
+        val line = Line(start, start + sampleCount, text.singleLine())
+        lines += line
+        // A language change can leave a transcript line without a corresponding overlay row.
+        if (captionIndex != null) awaiting[captionIndex] = line
+    }
+
+    fun onCaption(index: Int, caption: RealtimeCaption) {
+        if (caption.pending) return
+        val line = awaiting.remove(index) ?: return
+        val translation = caption.translated?.singleLine() ?: return
+        if (translation.isBlank() || translation == line.text || caption.original.singleLine() != line.text) return
+        line.translation = translation
+        hasTranslations = true
+    }
+
+    private fun String.singleLine() = trim().lineSequence().joinToString(" ")
+
+    fun save(
+        softwareDirectory: File,
+        includeTimes: Boolean,
+        includeTranslations: Boolean = false,
+    ): File {
         check(!isEmpty)
         val directory = File(softwareDirectory, "streaming")
         if (!directory.mkdirs() && !directory.isDirectory) throw IOException("无法创建目录 ${directory.absolutePath}")
@@ -42,6 +65,12 @@ internal class RealtimeTranscript(private val startedAt: LocalDateTime = LocalDa
                     }
                     writer.write(line.text)
                     writer.newLine()
+                    if (includeTranslations) {
+                        line.translation?.let { translation ->
+                            writer.write(translation)
+                            writer.newLine()
+                        }
+                    }
                 }
             }
             return file

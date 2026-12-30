@@ -38,6 +38,37 @@ class RealtimeCaptionTranslationTest {
         runCurrent()
     }
 
+    @Test fun exportWaitsForFinalTextAndReusesAnIdenticalPreview() = runTest {
+        val transcript = RealtimeTranscript()
+        val stream = RealtimeCaptionTranslation(
+            scope = this, clock = testScheduler.timeSource,
+            translate = { text, _, partial ->
+                calls += text
+                partial("临时")
+                "完成"
+            },
+            publish = transcript::onCaption,
+            report = { error("Unexpected issue $it") },
+        )
+        stream.accept("Hello!", false, options)
+        runCurrent()
+        assertTrue(transcript.isEmpty)
+        transcript.append(0, 32000, "Hello!", stream.nextIndex)
+        stream.accept("Hello!", true, options)
+        assertTrue(transcript.hasTranslations)
+        transcript.append(32000, 8000, "Goodbye", stream.nextIndex)
+        stream.accept("Goodbye", true, options)
+        stream.finish()
+        assertEquals(listOf("Hello!", "Goodbye"), calls)
+        val root = org.junit.rules.TemporaryFolder().apply { create() }
+        try {
+            assertEquals(listOf("Hello!", "完成", "Goodbye", "完成"),
+                transcript.save(root.root, false, true).readLines())
+        } finally {
+            root.delete()
+        }
+    }
+
     @Test fun pauseTriggersDuringPreviewAndIdenticalFinalReusesIt() = runTest {
         val stream = pipeline()
         repeat(20) {

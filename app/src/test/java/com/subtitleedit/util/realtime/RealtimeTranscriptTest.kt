@@ -2,6 +2,7 @@ package com.subtitleedit.util.realtime
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
@@ -37,6 +38,42 @@ class RealtimeTranscriptTest {
         )
     }
 
+    @Test fun optInExportsOnlyCompletedTranslationsAlongsideTheirOwnOriginal() {
+        val transcript = RealtimeTranscript(start)
+        transcript.append(0, 32_000, "Hello", 0)
+        transcript.onCaption(0, RealtimeCaption("Hello", "未完成", pending = true))
+        transcript.append(32_000, 32_000, "换语言时的原文")
+        transcript.append(64_000, 32_000, "Hello", 1)
+        assertFalse(transcript.hasTranslations)
+        transcript.onCaption(1, RealtimeCaption("Hello", "你好呀"))
+        transcript.onCaption(0, RealtimeCaption("Hello", " 你\r\n好 "))
+        assertTrue(transcript.hasTranslations)
+        assertEquals(listOf("Hello", "换语言时的原文", "Hello"), transcript.save(temp.root, false).readLines())
+        assertEquals(
+            listOf("Hello", "你 好", "换语言时的原文", "Hello", "你好呀"),
+            transcript.save(temp.root, includeTimes = false, includeTranslations = true).readLines(),
+        )
+        assertEquals(
+            listOf("[00:00:00.0 - 00:00:02.0] Hello", "你 好",
+                "[00:00:02.0 - 00:00:04.0] 换语言时的原文", "[00:00:04.0 - 00:00:06.0] Hello", "你好呀"),
+            transcript.save(temp.root, includeTimes = true, includeTranslations = true).readLines(),
+        )
+    }
+
+    @Test fun incompleteFailedEchoedAndStaleTranslationsAreNeverExported() {
+        val transcript = RealtimeTranscript(start)
+        val originals = listOf("partial", "failed", "echo", "revised", "blank")
+        originals.forEachIndexed { i, text -> transcript.append(i * 16_000L, 16_000, text, i) }
+        transcript.onCaption(0, RealtimeCaption("partial", "半", pending = true))
+        transcript.onCaption(1, RealtimeCaption("failed"))
+        transcript.onCaption(1, RealtimeCaption("failed", "迟到的回调"))
+        transcript.onCaption(2, RealtimeCaption("echo", "echo"))
+        transcript.onCaption(3, RealtimeCaption("draft", "错误草稿"))
+        transcript.onCaption(4, RealtimeCaption("blank", "  "))
+        assertFalse(transcript.hasTranslations)
+        assertEquals(originals, transcript.save(temp.root, false, true).readLines())
+    }
+
     @Test fun simultaneousNamesNeverOverwriteAnotherTranscript() {
         val first = RealtimeTranscript(start).apply { append(0, 16_000, "早") }.save(temp.root, false)
         val next = RealtimeTranscript(start).apply { append(0, 16_000, "晚") }.save(temp.root, false)
@@ -48,10 +85,13 @@ class RealtimeTranscriptTest {
     @Test fun failedSaveCanBeRetriedWithoutDroppingAnyLines() {
         val blocked = temp.newFolder("不可写")
         File(blocked, "streaming").writeText("保留")
-        val transcript = RealtimeTranscript(start).apply { append(0, 16_000, "保留字幕") }
-        assertThrows(IOException::class.java) { transcript.save(blocked, false) }
+        val transcript = RealtimeTranscript(start).apply {
+            append(0, 16_000, "保留字幕", 0)
+            onCaption(0, RealtimeCaption("保留字幕", "Keep captions"))
+        }
+        assertThrows(IOException::class.java) { transcript.save(blocked, false, true) }
         assertEquals("保留", File(blocked, "streaming").readText())
-        assertEquals(listOf("保留字幕"), transcript.save(temp.root, false).readLines())
+        assertEquals(listOf("保留字幕", "Keep captions"), transcript.save(temp.root, false, true).readLines())
     }
 
     @Test fun noFileForAnEmptySession() {

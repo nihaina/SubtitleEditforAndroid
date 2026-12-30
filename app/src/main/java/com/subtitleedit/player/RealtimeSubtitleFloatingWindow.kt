@@ -212,11 +212,18 @@ internal class RealtimeSubtitleFloatingWindow(
         dialog = null
     }
 
-    fun askToSave(error: String?, onDiscard: () -> Unit, onSave: (Boolean) -> Unit): Boolean =
-        openSettings(RealtimeSubtitleSettingsPage.SAVE, error, onDiscard) {
+    fun askToSave(
+        error: String?,
+        hasTranslations: Boolean,
+        onDiscard: () -> Unit,
+        onSave: (includeTimes: Boolean, includeTranslations: Boolean) -> Unit,
+    ): Boolean {
+        options = options.copy(includeTranslations = if (hasTranslations) options.includeTranslations ?: false else null)
+        return openSettings(RealtimeSubtitleSettingsPage.SAVE, error, onDiscard) {
             options = it
-            onSave(it.includeTimes)
+            onSave(it.includeTimes, it.includeTranslations == true)
         }
+    }
 
     private fun openSettings(
         page: RealtimeSubtitleSettingsPage,

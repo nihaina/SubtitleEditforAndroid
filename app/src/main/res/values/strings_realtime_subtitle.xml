@@ -17,6 +17,8 @@
     <string name="realtime_subtitle_save_location">TXT 将保存到「软件目录/streaming」</string>
     <string name="realtime_subtitle_save_times">保存说话时间</string>
     <string name="realtime_subtitle_save_times_hint">从识别开始计时，标注每段起止时间</string>
+    <string name="realtime_subtitle_save_translation">保存翻译内容</string>
+    <string name="realtime_subtitle_save_translation_hint">在每段原文下方保存译文，未翻译的段落仅保留原文</string>
     <string name="realtime_subtitle_discard">不保存</string>
     <string name="realtime_subtitle_save">保存</string>
     <string name="realtime_subtitle_saving">正在保存字幕…</string>
@@ -41,13 +43,13 @@
     <string name="realtime_subtitle_gemma_selected">E2B · %1$s</string>
     <string name="realtime_subtitle_gemma_cpu">Gemma 4 E2B（CPU）</string>
     <string name="realtime_subtitle_gemma_npu">Gemma 4 E2B（NPU）</string>
-    <string name="realtime_subtitle_local_notice">在本机翻译，使用固定默认参数，关闭思考和上下文压缩。TXT 仅保存原文。</string>
+    <string name="realtime_subtitle_local_notice">在本机翻译，使用固定默认参数，关闭思考和上下文压缩。保存 TXT 时可选择同时保存译文。</string>
     <string name="realtime_subtitle_gemma_cpu_missing">请在模型管理中导入 Gemma 4 E2B 通用版。</string>
     <string name="realtime_subtitle_gemma_npu_missing">请在模型管理中导入适配本机的 Gemma 4 E2B NPU 模型。</string>
     <string name="realtime_subtitle_gemma_npu_unsupported">NPU 翻译需要 QNN 版和受支持的骁龙芯片。</string>
     <string name="realtime_subtitle_gemma_64bit">本地翻译需要 64 位运行环境。</string>
     <string name="realtime_subtitle_gemma_unavailable">本地 Gemma 4 E2B 翻译不可用，暂时显示原文。</string>
-    <string name="realtime_subtitle_translation_notice">开启后，识别出的字幕将发送至所选翻译服务。音频留在本机，TXT 仅保存原文。</string>
+    <string name="realtime_subtitle_translation_notice">开启后，识别出的字幕将发送至所选翻译服务。音频留在本机，保存 TXT 时可选择同时保存译文。</string>
     <string name="realtime_subtitle_latest">回到最新 ↓</string>
     <string name="realtime_subtitle_translation_issue">%1$s 已切换为原文。</string>
     <string name="realtime_subtitle_target_simplified">简体中文</string>
