@@ -11,8 +11,10 @@ import com.subtitleedit.translation.PageTranslationLanguage
 import com.subtitleedit.translation.PageTranslationOptions
 import com.subtitleedit.util.AsrLanguageCatalog
 import com.subtitleedit.util.AsrLanguageOption
+import com.subtitleedit.util.RestoreSkipReason
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.realtime.CaptionTranslationRequest
+import com.subtitleedit.util.restoreSettingsSnapshot
 
 internal fun Context.realtimeLanguageName(language: PageTranslationLanguage): String = when (language) {
     PageTranslationLanguage.CHINESE -> getString(R.string.realtime_subtitle_target_simplified)
@@ -160,4 +162,41 @@ internal class RealtimeSubtitlePreferences(
             .putInt("width_dp", value.widthDp)
             .putInt("height_dp", value.heightDp)
             .apply()
+
+    fun exportSettingsSnapshot(): Map<String, Any> {
+        val current = options
+        val window = placement
+        return linkedMapOf(
+            "language" to current.language.id,
+            "font_size" to current.fontSize,
+            "opacity" to current.opacity,
+            "include_times" to current.includeTimes,
+            "translate" to current.translation.enabled,
+            "bilingual" to current.translation.bilingual,
+            // An unset engine or target follows quick translation, even when its defaults change later.
+            "translation_engine" to prefs.getString("translation_engine", null).orEmpty(),
+            "translation_target" to prefs.getString("translation_target", null).orEmpty(),
+            "center_x" to window.centerX,
+            "center_y" to window.centerY,
+            "width_dp" to window.widthDp,
+            "height_dp" to window.heightDp,
+        )
+    }
+
+    fun restoreSettingsSnapshot(values: Map<String, Any>, onSkip: (String, RestoreSkipReason) -> Unit) {
+        val followDefault = setOf("translation_engine", "translation_target").filterTo(mutableSetOf()) { values[it] == "" }
+        prefs.restoreSettingsSnapshot(values - followDefault, exportSettingsSnapshot(), followDefault, onSkip) { key, value ->
+            when (key) {
+                "language" -> AsrLanguageCatalog.senseVoiceOptions.any { it.id == value }
+                "font_size" -> value is Int && value in RealtimeSubtitleOptions.fontSizes
+                "opacity" -> value is Int && value in 0..100
+                "translation_engine" -> realtimeEngines.any { it.id == value }
+                "translation_target" -> value is String && PageTranslationLanguage.fromTag(value) != null
+                "center_x", "center_y" -> value is Float && value in 0f..1f
+                "width_dp" -> value is Int && value >= 0
+                "height_dp" -> value is Int && value > 0
+                else -> true
+            }
+        }
+    }
 }

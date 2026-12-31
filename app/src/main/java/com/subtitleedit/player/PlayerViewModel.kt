@@ -1321,6 +1321,14 @@ internal class PlayerViewModel @JvmOverloads constructor(
         if (current.showAudioQualityInfo != next.showAudioQualityInfo && next.showAudioQualityInfo) {
             refreshAudioQualityInfo()
         }
+        val track = current.currentTrack ?: return
+        viewModelScope.launch {
+            val marks = withContext(Dispatchers.IO) { bookmarkStore.load(track.path) }
+            val latest = _state.value
+            if (settingsRevision == revision && latest.currentTrack == track && latest.bookmarks === current.bookmarks) {
+                _state.value = latest.copy(bookmarks = marks)
+            }
+        }
     }
 
     fun setSpeed(speed: Float) {

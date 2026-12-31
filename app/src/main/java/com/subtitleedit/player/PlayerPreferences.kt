@@ -10,6 +10,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import org.json.JSONObject
 import kotlin.math.roundToInt
 
 internal enum class PlayerFloatingSubtitleWeight(val value: Int) {
@@ -429,6 +430,26 @@ internal class PlayerPreferences(private val prefs: SharedPreferences) : Setting
 
     fun saveLastPosition(mediaPath: String, positionMs: Long) {
         prefs.edit().putLong("$KEY_LAST_POS$mediaPath", positionMs.coerceAtLeast(0L)).apply()
+    }
+
+    fun exportPositions(): JSONObject = JSONObject().apply {
+        for ((key, value) in prefs.all) {
+            if (key.startsWith(KEY_LAST_POS) && value is Long && value >= 0) {
+                val path = key.removePrefix(KEY_LAST_POS)
+                if (path.isNotBlank()) put(path, value)
+            }
+        }
+    }
+
+    fun restorePositions(positions: JSONObject): Boolean {
+        val editor = prefs.edit()
+        for (path in positions.keys()) {
+            if (path.isBlank() || '\u0000' in path) return false
+            val position = positions.opt(path).backupMillis() ?: return false
+            editor.putLong("$KEY_LAST_POS$path", position)
+        }
+        editor.apply()
+        return true
     }
 
     override fun exportSettingsSnapshot(): Map<String, Any> {

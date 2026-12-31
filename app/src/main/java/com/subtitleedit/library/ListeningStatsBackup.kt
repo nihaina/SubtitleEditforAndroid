@@ -4,19 +4,11 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteStatement
 import android.util.JsonReader
 import android.util.JsonToken
-import android.util.JsonWriter
-import java.io.ByteArrayOutputStream
-import java.io.InputStreamReader
 import java.time.LocalDate
-import java.util.Base64
-import java.util.zip.GZIPInputStream
-import java.util.zip.GZIPOutputStream
 import org.json.JSONObject
 
 /** A versioned snapshot of just the statistics tables. The repository owns the transaction. */
 internal object ListeningStatsBackup {
-    private const val VERSION = 1
-
     // Each row is an array in this fixed column order. Never take SQL identifiers from a backup.
     private val tables = linkedMapOf(
         "daily_stats" to "date,duration_ms,track_count,play_count",
@@ -29,46 +21,10 @@ internal object ListeningStatsBackup {
         "listening_intervals" to "playback_id,started_at_ms,duration_ms",
     )
 
-    fun export(db: SQLiteDatabase): JSONObject? {
-        // The player flushes every five seconds. Stream rows into gzip instead of building a
-        // JSON object tree for potentially hundreds of thousands of intervals.
-        val bytes = ByteArrayOutputStream()
-        var hasRows = false
-        JsonWriter(GZIPOutputStream(bytes).bufferedWriter()).use { writer ->
-            writer.beginObject()
-            for ((table, columns) in tables) {
-                writer.name(table).beginArray()
-                db.rawQuery("SELECT $columns FROM $table", null).use { cursor ->
-                    while (cursor.moveToNext()) {
-                        hasRows = true
-                        writer.beginArray()
-                        for (i in 0 until cursor.columnCount) {
-                            if (cursor.getType(i) == android.database.Cursor.FIELD_TYPE_STRING) {
-                                writer.value(cursor.getString(i))
-                            } else {
-                                writer.value(cursor.getLong(i))
-                            }
-                        }
-                        writer.endArray()
-                    }
-                }
-                writer.endArray()
-            }
-            writer.endObject()
-        }
-        // A settings-only backup must not clear another device's history.
-        if (!hasRows) return null
-        return JSONObject()
-            .put("version", VERSION)
-            .put("gzipBase64", Base64.getEncoder().encodeToString(bytes.toByteArray()))
-    }
+    fun export(db: SQLiteDatabase): JSONObject? = LibraryBackupRows.export(db, tables)
 
     fun restore(db: SQLiteDatabase, snapshot: JSONObject) {
-        require(snapshot.opt("version") == VERSION)
-        val data = requireNotNull(snapshot.opt("gzipBase64") as? String)
-        val gzip = GZIPInputStream(Base64.getDecoder().decode(data).inputStream())
-        JsonReader(InputStreamReader(gzip, Charsets.UTF_8.newDecoder())).use { reader ->
-            reader.beginObject()
+        LibraryBackupRows.read(snapshot) { reader ->
             var hasRows = false
             for ((table, columns) in tables) {
                 require(reader.nextName() == table)
@@ -87,9 +43,7 @@ internal object ListeningStatsBackup {
                 }
                 reader.endArray()
             }
-            reader.endObject()
-            // Read through the gzip trailer (including its checksum) before committing.
-            require(reader.peek() == JsonToken.END_DOCUMENT && hasRows)
+            require(hasRows)
         }
     }
 

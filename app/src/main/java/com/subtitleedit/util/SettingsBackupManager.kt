@@ -11,7 +11,9 @@ import com.subtitleedit.util.settings.KEY_LLM_NPU_OPTION
 import com.subtitleedit.util.settings.KEY_LLM_NPU_PATH
 import com.subtitleedit.library.MediaCreditRole
 import com.subtitleedit.library.MediaLibraryRepository
+import com.subtitleedit.player.PlaybackBackup
 import com.subtitleedit.player.PlayerPreferences
+import com.subtitleedit.player.RealtimeSubtitlePreferences
 import com.subtitleedit.ui.MediaAlbumPreferences
 import com.subtitleedit.ui.MediaFolderPreferences
 import com.subtitleedit.ui.MediaSingerPreferences
@@ -61,28 +63,28 @@ object SettingsBackupManager {
             .put("schemaVersion", SCHEMA_VERSION)
             .put("exportedAt", System.currentTimeMillis())
             .put("softwareDirectory", settings.getSoftwareDirectoryPath())
-        val settingsJson = JSONObject()
-        settings.exportSettingsSnapshot().forEach { (key, value) ->
-            encodeValue(value)?.let { settingsJson.put(key, it) }
-        }
-        root.put("settings", settingsJson)
+        root.put("settings", encodeSettings(settings.exportSettingsSnapshot()))
+        root.put("realtimeSubtitle", encodeSettings(RealtimeSubtitlePreferences(context).exportSettingsSnapshot()))
 
         val audioModeSettings = JSONObject()
         audioModeStores(context).forEach { (name, store) ->
-            val snapshot = JSONObject()
-            store.exportSettingsSnapshot().forEach { (key, value) ->
-                encodeValue(value)?.let { snapshot.put(key, it) }
-            }
-            audioModeSettings.put(name, snapshot)
+            audioModeSettings.put(name, encodeSettings(store.exportSettingsSnapshot()))
         }
         root.put("audioModeSettings", audioModeSettings)
+        PlaybackBackup(context, library).export()?.let { root.put("playback", it) }
         library.exportListeningStats()?.let { root.put("listeningStats", it) }
 
-        val credentials = JSONObject()
+        val apiKeys = JSONObject()
         settings.exportAiApiKeys().forEach { (provider, keys) ->
-            credentials.put(provider, AiApiKeyCodec.encodeBackup(keys))
+            apiKeys.put(provider, AiApiKeyCodec.encodeBackup(keys))
         }
-        root.put("credentials", JSONObject().put("aiApiKeys", credentials))
+        val credentials = JSONObject().put("aiApiKeys", apiKeys)
+        val appId = settings.getPageTranslationBaiduAppId()
+        val secret = settings.getPageTranslationBaiduSecretKey()
+        if (appId.isNotBlank() && secret.isNotBlank()) {
+            credentials.put("baiduTranslation", JSONObject().put("appId", appId).put("secretKey", secret))
+        }
+        root.put("credentials", credentials)
 
         val favorites = FavoriteDirectoryStore(context).load()
         root.put("favorites", JSONObject()
@@ -148,7 +150,11 @@ object SettingsBackupManager {
             settingIssue(KEY_LLM_NPU_OPTION, RestoreSkipReason.DEPENDENCY)
         }
         settings.modelPathGroups.forEach { group ->
+            if (group.none(settingsJson::has)) return@forEach
             val failures = mutableMapOf<String, RestoreSkipReason>()
+            // An omitted component or a mix of blank and populated paths would leave a hybrid model.
+            val complete = group.all { !(restored[it] as? String).isNullOrBlank() }
+            val cleared = group.all { restored[it] == "" }
             for (key in group) {
                 if (!settingsJson.has(key)) continue
                 val value = restored[key]
@@ -171,6 +177,9 @@ object SettingsBackupManager {
                         else -> RestoreSkipReason.FILE
                     }
                 } else restored[key] = reference
+            }
+            if (!complete && !cleared) {
+                for (key in group) if (settingsJson.has(key)) failures.putIfAbsent(key, RestoreSkipReason.GROUP)
             }
             if (failures.isNotEmpty()) {
                 // Resolve an entire matching local SenseVoice pair before deciding it was skipped.
@@ -228,6 +237,16 @@ object SettingsBackupManager {
         }
         settings.restoreSettingsSnapshot(restored, settingIssue)
 
+        if (root.has("realtimeSubtitle")) {
+            val snapshot = root.optJSONObject("realtimeSubtitle")
+            if (snapshot == null) {
+                issues += RestoreIssue("实时字幕", RestoreSkipReason.BAD_ENTRY)
+            } else {
+                val issue = reporter("实时字幕", snapshot)
+                RealtimeSubtitlePreferences(context).restoreSettingsSnapshot(decodeSettings(snapshot, issue), issue)
+            }
+        }
+
         // This optional section extends version 1; older backups preserve current audio settings.
         val audioModeSettings = root.optJSONObject("audioModeSettings")
         audioModeSettings?.let { audioSettings ->
@@ -247,6 +266,13 @@ object SettingsBackupManager {
             }
         }
 
+        val playback = root.optJSONObject("playback")
+        if (playback != null) {
+            PlaybackBackup(context, library).restore(playback, issues)
+        } else if (root.has("playback")) {
+            issues += RestoreIssue("播放数据", RestoreSkipReason.BAD_ENTRY)
+        }
+
         if (root.has("listeningStats")) {
             val stats = root.optJSONObject("listeningStats")
             if (stats == null || !library.restoreListeningStats(stats)) {
@@ -254,8 +280,19 @@ object SettingsBackupManager {
             }
         }
 
-        val apiKeys = root.optJSONObject("credentials")?.optJSONObject("aiApiKeys")
-        if (root.optJSONObject("credentials")?.has("aiApiKeys") == true && apiKeys == null) {
+        val credentials = root.optJSONObject("credentials")
+        if (credentials?.has("baiduTranslation") == true) {
+            val baidu = credentials.optJSONObject("baiduTranslation")
+            val appId = baidu?.opt("appId") as? String
+            val secret = baidu?.opt("secretKey") as? String
+            if (!appId.isNullOrBlank() && !secret.isNullOrBlank()) {
+                settings.setPageTranslationBaiduCredentials(appId, secret)
+            } else {
+                issues += RestoreIssue("百度翻译凭据", RestoreSkipReason.BAD_ENTRY)
+            }
+        }
+        val apiKeys = credentials?.optJSONObject("aiApiKeys")
+        if (credentials?.has("aiApiKeys") == true && apiKeys == null) {
             issues += RestoreIssue("AI 服务商密钥列表", RestoreSkipReason.BAD_ENTRY)
         }
         if (apiKeys != null) {
@@ -316,7 +353,9 @@ object SettingsBackupManager {
                 FavoriteDirectoryStore(context).replace(valid, mediaLibraryPaths)
             }
         }
-        if (audioModeSettings?.optJSONObject("player") != null) restoredPlayerSettingsRevision.update { it + 1L }
+        if (audioModeSettings?.optJSONObject("player") != null || playback?.has("bookmarks") == true) {
+            restoredPlayerSettingsRevision.update { it + 1L }
+        }
         if (audioModeSettings != null) restoredAudioModeSettingsRevision.update { it + 1L }
         return RestoreResult(skippedPaths, skippedFavorites, issues.size - skippedPaths - skippedFavorites, issues.toList())
     }
@@ -337,6 +376,10 @@ object SettingsBackupManager {
         "composers" to MediaSingerPreferences(context, MediaCreditRole.COMPOSER),
         "genres" to MediaSingerPreferences(context, MediaCreditRole.GENRE)
     )
+
+    private fun encodeSettings(values: Map<String, Any>) = JSONObject().apply {
+        values.forEach { (key, value) -> encodeValue(value)?.let { put(key, it) } }
+    }
 
     private fun encodeValue(value: Any?): JSONObject? = when (value) {
         is String -> JSONObject().put("type", "string").put("value", value)

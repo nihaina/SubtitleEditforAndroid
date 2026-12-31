@@ -1,6 +1,7 @@
 package com.subtitleedit.player
 
 import android.content.Context
+import com.subtitleedit.library.MediaLibraryRepository
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -37,6 +38,12 @@ internal class MainPlayerSessionStore(context: Context) {
     }.getOrNull()
 
     fun save(session: MainPlayerSession) {
+        preferences.edit().putString(KEY_SESSION, encode(session).toString()).apply()
+    }
+
+    fun exportSession(): JSONObject? = read()?.let(::encode)
+
+    private fun encode(session: MainPlayerSession): JSONObject {
         val data = JSONObject()
             .put("paths", JSONArray(session.paths))
             .put("index", session.index)
@@ -47,7 +54,37 @@ internal class MainPlayerSessionStore(context: Context) {
             data.put("source", JSONObject().put("kind", source.kind.name).put("key", source.key)
                 .put("roots", JSONArray(source.roots)))
         }
-        preferences.edit().putString(KEY_SESSION, data.toString()).apply()
+        return data
+    }
+
+    fun restoreSession(data: JSONObject, playlistIds: Map<Long, Long>): Boolean {
+        val paths = data.optJSONArray("paths")?.backupStrings() ?: return false
+        val index = data.opt("index") as? Int ?: return false
+        if (index !in paths.indices) return false
+        val mode = if (data.has("mode")) {
+            PlayerPlayMode.entries.find { it.name == data.opt("mode") } ?: return false
+        } else null
+        val position = data.opt("position_ms").backupMillis() ?: return false
+        val audio = data.opt("audio_mode") as? Boolean ?: return false
+        var source: PlayerQueueSource? = null
+        if (data.has("source")) {
+            val entry = data.optJSONObject("source") ?: return false
+            val kind = PlayerQueueSourceKind.entries.find { it.name == entry.opt("kind") } ?: return false
+            val key = entry.opt("key") as? String ?: return false
+            val roots = entry.optJSONArray("roots")?.backupStrings() ?: return false
+            // Never bind a foreign playlist ID to an unrelated local playlist.
+            val mapped = if (kind == PlayerQueueSourceKind.PLAYLIST) {
+                val id = key.toLongOrNull() ?: return false
+                if (id == MediaLibraryRepository.FAVORITES_PLAYLIST_ID) key else playlistIds[id]?.toString()
+            } else key
+            if (mapped != null) source = PlayerQueueSource(kind, mapped, roots)
+        }
+        save(MainPlayerSession(paths, index, mode, position, source, audio))
+        return true
+    }
+
+    private fun JSONArray.backupStrings(): List<String>? = List(length()) { index ->
+        (opt(index) as? String)?.takeIf { it.isNotBlank() && '\u0000' !in it } ?: return null
     }
 
     fun clear() {

@@ -17,12 +17,39 @@ internal class PlayerBookmarkStore(private val storeFile: File) {
         val all = readAll()
         val valid = bookmarks.filter { it.positionMs >= 0L }.distinctBy { it.positionMs }.sortedBy { it.positionMs }
         if (valid.isEmpty()) all.remove(mediaPath) else all[mediaPath] = valid.toMutableList()
+        writeAll(all)
+    }
+
+    fun exportBookmarks(): JSONObject = synchronized(storeLock) { encode(readAll()) }
+
+    fun restoreBookmarks(data: JSONObject): Boolean = synchronized(storeLock) {
+        if (data.length() == 0) return true
+        val all = readAll()
+        for (path in data.keys()) {
+            if (path.isBlank() || '\u0000' in path) return false
+            val entries = data.optJSONArray(path) ?: return false
+            val merged = all.getOrPut(path) { mutableListOf() }
+            val positions = merged.mapTo(mutableSetOf()) { it.positionMs }
+            for (i in 0 until entries.length()) {
+                val item = entries.optJSONObject(i) ?: return false
+                val position = item.opt(KEY_POSITION).backupMillis() ?: return false
+                val created = item.opt(KEY_CREATED).backupMillis() ?: return false
+                val label = item.opt(KEY_LABEL) as? String ?: return false
+                if (positions.add(position)) merged += PlayerBookmark(position, created, label)
+            }
+            merged.sortBy { it.positionMs }
+        }
+        writeAll(all)
+    }
+
+    private fun encode(all: Map<String, List<PlayerBookmark>>) = JSONObject().apply {
+        all.forEach { (path, list) -> put(path, JSONArray(list.map(::toJson))) }
+    }
+
+    private fun writeAll(all: Map<String, List<PlayerBookmark>>): Boolean =
         runCatching {
             storeFile.parentFile?.mkdirs()
-            val json = JSONObject()
-            all.forEach { (path, list) ->
-                json.put(path, JSONArray(list.map(::toJson)))
-            }
+            val json = encode(all)
             val pending = File.createTempFile("bookmarks-", ".tmp", storeFile.absoluteFile.parentFile)
             try {
                 pending.outputStream().use { output ->
@@ -35,7 +62,6 @@ internal class PlayerBookmarkStore(private val storeFile: File) {
                 pending.delete()
             }
         }.isSuccess
-    }
 
     private fun toJson(bookmark: PlayerBookmark): JSONObject = JSONObject().apply {
         put(KEY_POSITION, bookmark.positionMs)

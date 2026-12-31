@@ -51,15 +51,12 @@ internal class SettingsSnapshots(
 
     /** Merge partial backups, rejecting unknown keys and mismatches before changing preferences. */
     fun restoreSettingsSnapshot(values: Map<String, Any?>, onSkip: (String, RestoreSkipReason) -> Unit = { _, _ -> }): Int {
-        val restoredProviders = (values[KEY_AI_CUSTOM_PROVIDERS] as? String)?.let(CustomAiProviders::decodeBackup)
-        val fields = snapshotFields(AiProviderConfig.providers + (restoredProviders ?: ai.getCustomAiProviders()))
+        val localProviders = ai.getCustomAiProviders()
+        val restoredProviders = (values[KEY_AI_CUSTOM_PROVIDERS] as? String)
+            ?.let(CustomAiProviders::decodeBackup)
+            ?.let { CustomAiProviders.mergeBackup(localProviders, it) }
+        val fields = snapshotFields(AiProviderConfig.providers + (restoredProviders ?: localProviders))
         val editor = prefs.edit()
-        if (restoredProviders != null) {
-            val restoredIds = restoredProviders.map { it.id }.toSet()
-            ai.getCustomAiProviders().filter { it.id !in restoredIds }.forEach { provider ->
-                ai.removeAiProviderPreferences(provider.id, editor)
-            }
-        }
         var skipped = 0
         values.forEach { (key, value) ->
             if (key == "waveform_cache_location") return@forEach // Obsolete in older backups.

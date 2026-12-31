@@ -7,7 +7,7 @@
     <string name="page_translation_engine_google">谷歌翻译（默认）</string>
     <string name="page_translation_engine_baidu">百度翻译</string>
     <string name="page_translation_baidu_settings">百度翻译 API</string>
-    <string name="page_translation_baidu_description">请在百度翻译开放平台申请 APP ID 和密钥。密钥仅保存在本机凭据设置中。</string>
+    <string name="page_translation_baidu_description">请在百度翻译开放平台申请 APP ID 和密钥。手动备份配置时，两者将以明文写入 JSON。</string>
     <string name="page_translation_baidu_app_id">APP ID</string>
     <string name="page_translation_baidu_secret_key">密钥</string>
     <string name="page_translation_baidu_credentials_required">使用百度翻译前请填写 APP ID 和密钥。</string>

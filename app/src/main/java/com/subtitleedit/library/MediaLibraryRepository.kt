@@ -845,18 +845,26 @@ private constructor(
     // Keep the history, aggregates and deduplication keys at the same point in time.
     fun exportListeningStats(): JSONObject? = write { ListeningStatsBackup.export(this) }
 
-    fun restoreListeningStats(snapshot: JSONObject): Boolean {
-        try {
-            write { ListeningStatsBackup.restore(this, snapshot) }
+    fun restoreListeningStats(snapshot: JSONObject): Boolean =
+        restoreBackup { ListeningStatsBackup.restore(this, snapshot) } != null
+
+    fun exportCollections(): JSONObject? = write { MediaCollectionsBackup.export(this) }
+
+    fun restoreCollections(snapshot: JSONObject): Map<Long, Long>? =
+        restoreBackup { MediaCollectionsBackup.restore(this, snapshot) }
+
+    private fun <T : Any> restoreBackup(block: SQLiteDatabase.() -> T): T? {
+        val result = try {
+            write(block)
         } catch (e: Exception) {
             // Invalid data must escape the transaction before it can be reported as skipped.
             if (e is IOException || e is IllegalArgumentException || e is IllegalStateException ||
                 e is SQLiteConstraintException
-            ) return false
+            ) return null
             throw e
         }
         changed()
-        return true
+        return result
     }
 
     fun getAllDailyStats(): List<ListeningDayStat> = ListeningStatsStore.daily(db)

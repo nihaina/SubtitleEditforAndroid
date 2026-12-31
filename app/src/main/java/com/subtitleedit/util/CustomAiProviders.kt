@@ -34,6 +34,22 @@ internal object CustomAiProviders {
         return decode(json).takeIf { it.size == array.length() }
     }
 
+    /** Settings and credentials are scoped by ID. A matching display name alone is not an identity. */
+    fun mergeBackup(
+        local: List<AiProviderConfig.Provider>,
+        incoming: List<AiProviderConfig.Provider>,
+    ): List<AiProviderConfig.Provider> {
+        val ids = incoming.mapTo(mutableSetOf()) { it.id }
+        val retained = local.filterNot { it.id in ids }
+        val names = retained.mapTo(mutableSetOf()) { it.displayName.lowercase() }
+        return incoming.map { provider ->
+            var name = provider.displayName
+            var suffix = 1
+            while (!names.add(name.lowercase())) name = "${provider.displayName}（导入 ${suffix++}）"
+            provider.copy(displayName = name)
+        } + retained
+    }
+
     fun decode(json: String): List<AiProviderConfig.Provider> {
         val array = runCatching { JSONArray(json) }.getOrNull() ?: return emptyList()
         if (array.length() == 0) return emptyList()

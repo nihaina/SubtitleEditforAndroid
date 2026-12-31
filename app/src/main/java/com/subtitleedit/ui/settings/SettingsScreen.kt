@@ -3,6 +3,8 @@ package com.subtitleedit.ui.settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -315,7 +317,9 @@ fun SettingsScreen(
         AppDialog(
             onDismissRequest = { showBackupWarning = false },
             title = { Text(stringResource(R.string.settings_backup_warning_title)) },
-            text = { Text(stringResource(R.string.settings_backup_warning_message)) },
+            text = {
+                Text(stringResource(R.string.settings_backup_warning_message), Modifier.verticalScroll(rememberScrollState()))
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
