@@ -2,6 +2,7 @@ package com.subtitleedit.util.realtime
 
 import android.content.Context
 import android.net.Uri
+import android.os.Binder
 import android.os.Process
 import com.subtitleedit.R
 import com.subtitleedit.localllm.GemmaDefaults
@@ -22,6 +23,10 @@ import java.util.Locale
 
 /** Local caption turns share weights, never chat history, sampling preferences or a KV session. */
 internal class GemmaCaptionTranslator(private val context: Context) {
+    private val realtimeSession = Binder()
+
+    fun unloadRealtime() = LocalLlmEngine.unloadRealtime(realtimeSession)
+
     data class Model(val path: String, val engine: GemmaCaptionEngine) {
         val npu get() = engine == GemmaCaptionEngine.NPU
     }
@@ -75,6 +80,7 @@ internal class GemmaCaptionTranslator(private val context: Context) {
         val result = LocalLlmEngine.load(
             context, model.path, GemmaDefaults.CONTEXT_SIZE, preferGpu = false,
             enableMtp = false, useNpu = model.npu, temporaryLoad = temporaryLoad,
+            realtimeSession = if (temporaryLoad) null else realtimeSession,
         )
         check(result.loaded && result.backend == engine.name) { result.error.ifBlank { result.backend } }
         model
@@ -106,6 +112,7 @@ internal class GemmaCaptionTranslator(private val context: Context) {
             context = context,
             modelPath = model.path,
             temporaryLoad = temporaryLoad,
+            realtimeSession = if (temporaryLoad) null else realtimeSession,
             preferGpu = false,
             useNpu = model.npu,
             enableMtp = false,

@@ -40,6 +40,7 @@ object LocalLlmEngine {
         enableMtp: Boolean = GemmaDefaults.ADAPTIVE_MTP,
         useNpu: Boolean = false,
         temporaryLoad: Boolean = false,
+        realtimeSession: IBinder? = null,
         onProgress: (Float) -> Unit = {},
     ): LoadResult = withContext(Dispatchers.IO) {
         require(modelPath.isNotBlank()) { "本地模型路径为空" }
@@ -57,7 +58,7 @@ object LocalLlmEngine {
                 }
             }
             val gpu = preferGpu && !useNpu
-            service.loadModel(modelPath, contextSize, gpu, gpu && enableMtp, useNpu, temporaryLoad, callback)
+            service.loadModel(modelPath, contextSize, gpu, gpu && enableMtp, useNpu, temporaryLoad, realtimeSession, callback)
         }
     }
 
@@ -98,6 +99,7 @@ object LocalLlmEngine {
         measuredHistoryTokens: Int = 0,
         useNpu: Boolean = false,
         temporaryLoad: Boolean = false,
+        realtimeSession: IBinder? = null,
     ): GenerationResult = withContext(Dispatchers.IO) {
         require(modelPath.isNotBlank()) { "本地模型路径为空" }
         require(inputs.isNotEmpty()) { "请输入消息或添加图片、音频" }
@@ -171,7 +173,7 @@ object LocalLlmEngine {
                 }
                 val gpu = preferGpu && !useNpu
                 service.generate(
-                    modelPath, contextSize, gpu, gpu && enableMtp, useNpu, temporaryLoad, conversationId,
+                    modelPath, contextSize, gpu, gpu && enableMtp, useNpu, temporaryLoad, realtimeSession, conversationId,
                     temperature.coerceIn(0f, 2f), topK.coerceIn(GemmaDefaults.MIN_TOP_K, GemmaDefaults.MAX_TOP_K),
                     topP.coerceIn(0f, 1f), repetitionPenalty.coerceIn(1f, 2f),
                     thinkingBudget.coerceIn(0, contextSize), thinkingEnabled,
@@ -183,6 +185,11 @@ object LocalLlmEngine {
         } finally {
             temporary.forEach { it.delete() }
         }
+    }
+
+    internal fun unloadRealtime(session: IBinder) {
+        val binder = synchronized(connectionLock) { connectedBinder } ?: return
+        runCatching { ILocalLlmService.Stub.asInterface(binder).unloadRealtime(session) }
     }
 
     internal suspend fun unloadTemporary() = withContext(Dispatchers.IO) {

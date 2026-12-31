@@ -16,7 +16,10 @@ import com.subtitleedit.util.ModelDirectoryManager
 import com.subtitleedit.util.Pcm16WavReader
 import com.subtitleedit.util.SettingsManager
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -48,15 +51,26 @@ class GemmaCaptionTranslatorDeviceTest {
             settings.setLlmContextSize(1536)
             settings.setLlmTemperature(0.25f)
             settings.setLlmNpuEnabled(engine != GemmaCaptionEngine.NPU)
+            val previous = GemmaCaptionTranslator(app)
+            val previousService = CoroutineScope(Job())
+            previousService.captionTranslationScope({ engine }, previous::unloadRealtime)
             val local = GemmaCaptionTranslator(app)
+            val service = CoroutineScope(Job())
+            val translation = service.captionTranslationScope({ engine }, local::unloadRealtime)
             assertNull(local.issue(engine))
             val options = CaptionTranslationRequest(PageTranslationLanguage.ENGLISH,
                 PageTranslationLanguage.CHINESE, engine)
             val start = SystemClock.elapsedRealtime()
-            val model = withTimeout(60_000) { local.prepare(engine) }
-            assertEquals(engine.name, LocalLlmEngine.loadedBackend(
-                app, model.path, GemmaDefaults.CONTEXT_SIZE, preferGpu = false, useNpu = model.npu))
+            val model = withTimeout(60_000) { previous.prepare(engine) }
+            suspend fun backend() = LocalLlmEngine.loadedBackend(
+                app, model.path, GemmaDefaults.CONTEXT_SIZE, preferGpu = false, useNpu = model.npu)
+            assertEquals(engine.name, backend())
             Log.i("CaptionTest", "$engine loadMs=${SystemClock.elapsedRealtime() - start}")
+            // A stale stop must not evict a newer session, even with identical weights and backend.
+            local.prepare(engine)
+            previousService.cancel()
+            LocalLlmEngine.unloadTemporary()
+            assertEquals(engine.name, backend())
             for (sample in listOf("The weather is nice today.", "Please open the window.")) {
                 val t = SystemClock.elapsedRealtime()
                 var last = ""
@@ -73,6 +87,16 @@ class GemmaCaptionTranslatorDeviceTest {
             }
             assertEquals(1536, settings.getLlmContextSize())
             assertEquals(0.25f, settings.getLlmTemperature(), 0.001f)
+
+            translation.cancel()
+            // The service stays active while the user decides whether to save.
+            LocalLlmEngine.unloadTemporary()
+            assertEquals(engine.name, backend())
+            Log.i("CaptionTest", "$engine still loaded after translation stopped")
+            val stop = SystemClock.elapsedRealtime()
+            service.cancel()
+            withTimeout(5_000) { while (backend().isNotEmpty()) delay(20) }
+            Log.i("CaptionTest", "$engine unloaded after service stop in ${SystemClock.elapsedRealtime() - stop} ms")
         } finally {
             LocalLlmEngine.unload()
             ModelDirectoryManager.setSoftwareDirectory(directory)

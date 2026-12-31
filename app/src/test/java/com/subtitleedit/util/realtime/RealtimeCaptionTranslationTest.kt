@@ -1,10 +1,16 @@
 package com.subtitleedit.util.realtime
 
+import com.subtitleedit.translation.GemmaCaptionEngine
 import com.subtitleedit.translation.PageTranslationIssue
 import com.subtitleedit.translation.PageTranslationLanguage
 import com.subtitleedit.translation.TranslationServiceException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
@@ -36,6 +42,39 @@ class RealtimeCaptionTranslationTest {
     private fun TestScope.tick(ms: Long) {
         advanceTimeBy(ms)
         runCurrent()
+    }
+
+    @Test fun stoppingTranslationKeepsGemmaUntilTheSaveFlowEnds() = runTest {
+        for (engine in GemmaCaptionEngine.entries) {
+            val events = mutableListOf<String>()
+            val service = CoroutineScope(coroutineContext + Job())
+            val translation = service.captionTranslationScope({ engine }) { events += "unload" }
+            translation.launch {
+                try { awaitCancellation() } finally { events += "warmup stopped" }
+            }
+            runCurrent()
+            translation.cancel()
+            runCurrent()
+            assertEquals(listOf("warmup stopped"), events)
+            // The prompt can stay open past the quick translation idle timeout.
+            tick(180_001)
+            assertEquals(listOf("warmup stopped"), events)
+            service.cancel()
+            service.cancel()
+            assertEquals(listOf("warmup stopped", "unload"), events)
+        }
+    }
+
+    @Test fun serviceDestructionChecksTheLastSelectedEngine() = runTest {
+        val released = mutableListOf<String>()
+        val service = CoroutineScope(Job())
+        var selection = options.copy(engine = GemmaCaptionEngine.CPU)
+        service.captionTranslationScope({ null }) { released += "uninitialized" }
+        service.captionTranslationScope({ selection.engine }) { released += "online" }
+        selection = options
+        service.captionTranslationScope({ GemmaCaptionEngine.NPU }) { released += "npu" }
+        service.cancel()
+        assertEquals(listOf("npu"), released)
     }
 
     @Test fun exportWaitsForFinalTextAndReusesAnIdenticalPreview() = runTest {

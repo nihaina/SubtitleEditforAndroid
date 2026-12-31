@@ -9,10 +9,13 @@ import com.subtitleedit.translation.TranslationServiceException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -36,6 +39,18 @@ internal data class RealtimeCaption(
         bilingual -> "$original\n$translated"
         else -> translated
     }
+}
+
+/** Stop translation before the save prompt, but keep Gemma until the subtitle service ends. */
+internal fun CoroutineScope.captionTranslationScope(
+    selectedEngine: () -> TranslationEngine?,
+    unloadGemma: () -> Unit,
+): CoroutineScope {
+    val service = coroutineContext.job
+    service.invokeOnCompletion {
+        if (selectedEngine() is GemmaCaptionEngine) unloadGemma()
+    }
+    return this + SupervisorJob(service)
 }
 
 /** Confined to the service's main dispatcher. Only completed speech advances the history index. */

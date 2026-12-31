@@ -5,9 +5,11 @@ import com.subtitleedit.localllm.ILocalLlmLoadCallback;
 
 /** The service owns the model, SAF descriptor and a single active conversation. */
 interface ILocalLlmService {
-    int loadModel(String modelKey, int contextSize, boolean preferGpu, boolean enableMtp, boolean useNpu, boolean temporaryLoad, ILocalLlmLoadCallback callback);
+    int loadModel(String modelKey, int contextSize, boolean preferGpu, boolean enableMtp, boolean useNpu,
+        boolean temporaryLoad, @nullable IBinder realtimeSession, ILocalLlmLoadCallback callback);
     int generate(
-        String modelKey, int contextSize, boolean preferGpu, boolean enableMtp, boolean useNpu, boolean temporaryLoad, String conversationId,
+        String modelKey, int contextSize, boolean preferGpu, boolean enableMtp, boolean useNpu,
+        boolean temporaryLoad, @nullable IBinder realtimeSession, String conversationId,
         float temperature, int topK, float topP, float repetitionPenalty, int thinkingBudget, boolean thinkingEnabled,
         int summaryMaxTokens,
         in String[] roles, in String[] contents,
@@ -21,4 +23,6 @@ interface ILocalLlmService {
     void unload();
     /** Release only a model loaded exclusively by quick translation. */
     void unloadTemporary();
+    /** Queue release only if the closing subtitle session still owns the resident model. */
+    oneway void unloadRealtime(IBinder realtimeSession);
 }

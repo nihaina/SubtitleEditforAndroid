@@ -31,6 +31,7 @@ import com.subtitleedit.util.realtime.RealtimeCaptionTranslation
 import com.subtitleedit.util.realtime.RealtimeSpeechBuffer
 import com.subtitleedit.util.realtime.RealtimeSpeechStream
 import com.subtitleedit.util.realtime.RealtimeTranscript
+import com.subtitleedit.util.realtime.captionTranslationScope
 import com.subtitleedit.util.realtime.realtimeModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -61,8 +62,12 @@ class RealtimeSubtitleService : Service() {
     private var hasCaption = false
     private var warmup: kotlinx.coroutines.Job? = null
     private val gemma = GemmaCaptionTranslator(this)
+    private val translationScope = scope.captionTranslationScope(
+        selectedEngine = { if (::options.isInitialized) options.translation.engine else null },
+        unloadGemma = gemma::unloadRealtime,
+    )
     private val captions = RealtimeCaptionTranslation(
-        scope = scope,
+        scope = translationScope,
         translate = { text, selection, partial ->
             when (val engine = selection.engine) {
                 is GemmaCaptionEngine -> gemma.translate(text, selection, partial)
@@ -116,7 +121,7 @@ class RealtimeSubtitleService : Service() {
     private fun warmUpTranslation(value: RealtimeSubtitleOptions) {
         warmup?.cancel()
         val engine = value.translationOptions()?.engine as? GemmaCaptionEngine ?: return
-        warmup = scope.launch {
+        warmup = translationScope.launch {
             try {
                 gemma.prepare(engine)
             } catch (e: CancellationException) {
@@ -169,8 +174,9 @@ class RealtimeSubtitleService : Service() {
                 renderStatus(getString(R.string.realtime_subtitle_finishing))
                 job.join()
                 captions.finish()
-                warmup?.cancel()
             }
+            // Keep the service scope alive through the save decision and any retries.
+            translationScope.cancel()
             if (transcript.isEmpty) {
                 Toast.makeText(this@RealtimeSubtitleService, R.string.realtime_subtitle_empty, Toast.LENGTH_SHORT).show()
                 stopSelf()
