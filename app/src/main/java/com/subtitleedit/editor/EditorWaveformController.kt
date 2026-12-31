@@ -10,14 +10,14 @@ import androidx.compose.runtime.setValue
 import com.subtitleedit.EditorWaveformDragEvent
 import com.subtitleedit.audio.FfmpegWaveformChunkLoader
 import com.subtitleedit.audio.WaveformAudioSource
-import com.subtitleedit.audio.executeWaveformFfmpeg
+import com.subtitleedit.audio.WaveformChunkRequest
+import com.subtitleedit.audio.executeTimelineCommand
 import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.repository.MediaRepository
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.view.WaveformTimelineView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -41,10 +41,11 @@ internal class EditorWaveformController(
     private val onCollapsed: () -> Unit,
     private val showMessage: (String) -> Unit
 ) {
+    // Old sessions can still be closing their native outputs during a rapid media change.
+    private val decoderSlots = Semaphore(FfmpegWaveformChunkLoader.MAX_DECODES)
     private var chunkLoader: FfmpegWaveformChunkLoader? = null
     private var transcriptionKeyJob: Job? = null
     private var transcriptionKey: String? = null
-    private var durationMs = 0L
     private var audioSource: WaveformAudioSource? = null
     private var hasAudioTrack = true
     var expanded by mutableStateOf(true)
@@ -55,15 +56,7 @@ internal class EditorWaveformController(
     var cacheButton by mutableStateOf<CacheButton?>(null)
         private set
     private var timestampStartMs = 0L
-    private var spectrogramEnabled = false
-    private val spectrogramGenerationSemaphore = Semaphore(2)
-    private val spectrogramJobs = mutableMapOf<SpectrogramChunkKey, Job>()
-
-    private data class SpectrogramChunkKey(
-        val chunkIndex: Int,
-        val width: Int,
-        val height: Int
-    )
+    private val enabledModes = mutableSetOf<WaveformTimelineView.DisplayMode>()
 
     fun refreshSettings() {
         val options = SettingsManager.getInstance(context).editorWaveform
@@ -71,38 +64,28 @@ internal class EditorWaveformController(
         timeline.options = options
         val source = audioSource
         if (source != null && !previous.sameExtraction(options)) {
-            load(source.file, durationMs, timeline.getSubtitles(), source.streamIndex)
+            // Changing the extraction format doesn't change the document, selection or viewport.
+            resetSession()
+            timeline.clearMediaChunks()
+            startSession(source.copy(options = options))
         } else updateGeneration()
     }
 
-    private fun updateGeneration() {
-        if (timeline.options.autoGenerate) generateVisibleMode()
+    private fun updateGeneration(manual: Boolean = false) {
+        val loader = chunkLoader
+        if (loader != null && (manual || timeline.options.autoGenerate)) enabledModes.add(currentDisplayMode)
+        val enabled = currentDisplayMode in enabledModes
+        if (loader != null && expanded && enabled) {
+            timeline.onChunkRequests = loader::replace
+        } else {
+            timeline.onChunkRequests = null
+            loader?.replace(emptyList(), IntRange.EMPTY)
+        }
         cacheButton = when {
             !hasAudioTrack -> CacheButton(context.getString(com.subtitleedit.R.string.editor_video_no_audio))
-            audioSource == null -> null
-            currentDisplayMode == WaveformTimelineView.DisplayMode.SPECTROGRAM ->
-                if (spectrogramEnabled) null else CacheButton("生成频谱图", true)
-            chunkLoader == null -> CacheButton("生成波形图", true)
-            else -> null
-        }
-    }
-
-    private fun generateVisibleMode() {
-        val source = audioSource ?: return
-        if (currentDisplayMode == WaveformTimelineView.DisplayMode.SPECTROGRAM) {
-            if (!spectrogramEnabled) {
-                spectrogramEnabled = true
-                timeline.resetSpectrogramCache()
-            }
-        } else if (chunkLoader == null) {
-            val loader = FfmpegWaveformChunkLoader(context, scope, source)
-            chunkLoader = loader
-            timeline.onChunkLoadRequest = { index, start, end, samples ->
-                loader.requestChunk(index, start, end, samples) { chunk, data ->
-                    if (chunkLoader === loader) timeline.updateChunk(chunk, data)
-                }
-            }
-            timeline.refreshVisibleChunks()
+            audioSource == null || enabled -> null
+            currentDisplayMode == WaveformTimelineView.DisplayMode.SPECTROGRAM -> CacheButton("生成频谱图", true)
+            else -> CacheButton("生成波形图", true)
         }
     }
 
@@ -113,19 +96,6 @@ internal class EditorWaveformController(
             onSelectedIndicesChanged(indices)
             indices.firstOrNull()?.let(onSelectedIndexChanged)
         }
-
-        timeline.onSpectrogramChunkRequest =
-            { chunkIndex, startMs, endMs, widthPx, heightPx ->
-                if (spectrogramEnabled) {
-                    generateSpectrogramChunkAsync(
-                        chunkIndex,
-                        startMs,
-                        endMs,
-                        widthPx,
-                        heightPx
-                    )
-                }
-            }
     }
 
     fun toggleExpanded() = updateExpanded(!expanded)
@@ -137,6 +107,7 @@ internal class EditorWaveformController(
             } else {
                 WaveformTimelineView.DisplayMode.WAVEFORM
             }
+        timeline.onChunkRequests = null
         timeline.setDisplayMode(currentDisplayMode)
         updateGeneration()
     }
@@ -151,8 +122,7 @@ internal class EditorWaveformController(
 
     fun generateCache() {
         if (cacheButton?.enabled != true) return
-        generateVisibleMode()
-        updateGeneration()
+        updateGeneration(manual = true)
     }
 
     fun beginTimestamp() {
@@ -176,6 +146,7 @@ internal class EditorWaveformController(
         if (this.expanded == expanded) return
         if (!expanded) onCollapsed()
         this.expanded = expanded
+        updateGeneration()
     }
 
     /** Makes the waveform/media panel available after opening media in subtitle-only mode. */
@@ -190,21 +161,29 @@ internal class EditorWaveformController(
         audioFile: File,
         durationMs: Long,
         subtitles: List<SubtitleEntry>,
-        audioStreamIndex: Int? = null
+        audioStreamIndex: Int? = null,
+        preparedWav: File? = null
     ) {
         resetSession()
-        this.durationMs = durationMs
-        val source = WaveformAudioSource(audioFile, audioStreamIndex, timeline.options)
+        timeline.initialize(durationMs, subtitles, currentPlaybackPositionMs())
+        onSelectedIndicesChanged(emptySet())
+        startSession(WaveformAudioSource(audioFile, audioStreamIndex, timeline.options, preparedWav))
+    }
+
+    private fun startSession(source: WaveformAudioSource) {
         audioSource = source
         hasAudioTrack = true
-        timeline.initialize(durationMs, subtitles)
-        onSelectedIndicesChanged(emptySet())
+        chunkLoader = FfmpegWaveformChunkLoader(scope, { request, error ->
+            Log.e(TAG, "时间轴分块处理失败：$request", error)
+        }) { request ->
+            decoderSlots.withPermit { loadChunk(source, request) }
+        }
         updateGeneration()
 
         // Only quick transcription needs the file hash. It never gates timeline rendering.
         transcriptionKeyJob = scope.launch {
             try {
-                val key = mediaRepository.getCacheKey(audioFile)
+                val key = mediaRepository.getCacheKey(source.file)
                 if (audioSource === source) transcriptionKey = key
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -217,7 +196,7 @@ internal class EditorWaveformController(
     fun showNoAudioTrack(durationMs: Long, subtitles: List<SubtitleEntry>) {
         resetSession()
         hasAudioTrack = false
-        timeline.initialize(durationMs, subtitles)
+        timeline.initialize(durationMs, subtitles, currentPlaybackPositionMs())
         onSelectedIndicesChanged(emptySet())
         updateGeneration()
     }
@@ -283,41 +262,36 @@ internal class EditorWaveformController(
         transcriptionKeyJob?.cancel()
         transcriptionKeyJob = null
         transcriptionKey = null
-        timeline.onChunkLoadRequest = null
+        timeline.onChunkRequests = null
         chunkLoader?.release()
         chunkLoader = null
         audioSource = null
-        spectrogramEnabled = false
-        spectrogramJobs.values.toList().forEach { it.cancel() }
-        spectrogramJobs.clear()
+        enabledModes.clear()
     }
 
-    private fun generateSpectrogramChunkAsync(
-        chunkIndex: Int, startMs: Long, endMs: Long, widthPx: Int, heightPx: Int
-    ) {
-        val source = audioSource ?: return
-        val key = SpectrogramChunkKey(chunkIndex, widthPx, heightPx)
-        if (key in spectrogramJobs) return
-        val job = scope.launch(start = CoroutineStart.LAZY) {
+    private suspend fun loadChunk(source: WaveformAudioSource, request: WaveformChunkRequest) {
+        val size = request.spectrumSize
+        if (size == null) {
+            val data = withContext(Dispatchers.IO) {
+                source.waveform(appCacheDir, request.startMs, request.endMs)
+            }
+            if (audioSource === source) timeline.updateChunk(request.index, data)
+        } else {
+            // Cancellation may arrive after decoding and before dispatch back to the UI.
+            var pending: Bitmap? = null
             try {
                 val bitmap = withContext(Dispatchers.IO) {
-                    spectrogramGenerationSemaphore.withPermit {
-                        renderSpectrogram(source, startMs, endMs, widthPx, heightPx)
-                    }
+                    renderSpectrogram(source, request.startMs, request.endMs, size.first, size.second)
+                        .also { pending = it }
                 }
-                if (audioSource === source) timeline.updateSpectrogramChunk(chunkIndex, bitmap)
-                else bitmap.recycle()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                Log.e(TAG, "频谱图分块处理失败：$chunkIndex", error)
-                if (audioSource === source) timeline.markSpectrogramChunkFailed(chunkIndex)
+                if (audioSource === source) {
+                    timeline.updateSpectrogramChunk(request.index, bitmap)
+                    pending = null
+                }
             } finally {
-                if (audioSource === source) spectrogramJobs.remove(key)
+                pending?.recycle()
             }
         }
-        spectrogramJobs[key] = job
-        job.start()
     }
 
     private suspend fun renderSpectrogram(
@@ -327,12 +301,11 @@ internal class EditorWaveformController(
         val image = File.createTempFile("spectrum_", ".png", appCacheDir)
         try {
             val filter = "showspectrumpic=s=${width}x${height}:mode=combined:color=intensity:scale=log:legend=0"
-            val result = executeWaveformFfmpeg(arrayOf(
+            executeTimelineCommand(arrayOf(
                 "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
                 "-i", audio.absolutePath, "-lavfi", filter,
                 "-frames:v", "1", "-f", "image2", "-c:v", "png", image.absolutePath
             ))
-            check(result.getReturnCode()?.isValueSuccess() == true) { result.getOutput().orEmpty().takeLast(500) }
             checkNotNull(BitmapFactory.decodeFile(image.absolutePath))
         } finally {
             image.delete()

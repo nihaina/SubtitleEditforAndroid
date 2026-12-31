@@ -2,10 +2,10 @@ package com.subtitleedit
 
 import com.subtitleedit.audio.FfmpegWaveformExtractor
 import com.subtitleedit.audio.WaveformAudioSource
+import com.subtitleedit.audio.WaveformPeaks
 import com.subtitleedit.util.settings.ExtractAudioFormat
 import com.subtitleedit.util.settings.WaveformSettings
 import com.subtitleedit.util.settings.WaveformTapAction
-import java.io.ByteArrayInputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -30,15 +30,42 @@ class WaveformSettingsTest {
         }
     }
 
-    @Test fun inMemoryPeaksRetainTheLastPartialFrameWithOddReads() {
-        val pcm = ByteBuffer.allocate(129 * 2).order(ByteOrder.LITTLE_ENDIAN)
+    @Test fun directPcmRetainsTheLastPartialFrame() {
+        val pcm = ByteBuffer.allocateDirect(129 * 2).order(ByteOrder.LITTLE_ENDIAN)
         pcm.putShort(Short.MIN_VALUE).putShort(16384)
         repeat(126) { pcm.putShort(0) }
         pcm.putShort(-8192)
-        val input = object : ByteArrayInputStream(pcm.array()) {
-            override fun read(b: ByteArray, off: Int, len: Int) = super.read(b, off, minOf(7, len))
-        }
-        assertArrayEquals(floatArrayOf(0.5f, 1f, 0.25f, 0.25f), FfmpegWaveformExtractor.readAmplitudes(input), 0f)
+        pcm.flip()
+        assertArrayEquals(floatArrayOf(0.5f, 1f, 0.25f, 0.25f),
+            FfmpegWaveformExtractor.readAmplitudes(pcm.asReadOnlyBuffer()), 0f)
+        pcm.limit(pcm.limit() - 1)
+        assertThrows(IllegalArgumentException::class.java) { FfmpegWaveformExtractor.readAmplitudes(pcm) }
+    }
+
+    @Test fun peaksStayAlignedAcrossDirectBufferBatches() {
+        val pcm = ByteBuffer.allocateDirect(2 * (128 * 128 + 1)).order(ByteOrder.LITTLE_ENDIAN)
+        pcm.putShort(pcm.capacity() - 4, 16384)
+        pcm.putShort(pcm.capacity() - 2, Short.MIN_VALUE)
+        val peaks = FfmpegWaveformExtractor.readAmplitudes(pcm)
+        assertEquals(129 * 2, peaks.size)
+        assertArrayEquals(floatArrayOf(0.5f, 0f, 1f, 1f), peaks.copyOfRange(254, 258), 0f)
+    }
+
+    @Test fun coarsePeaksPreserveBothExtremaAndPartialGroupsWithoutLosingZoomDetail() {
+        val full = FloatArray(513 * 2)
+        full[0] = 0.75f
+        full[7] = 1f
+        full[8] = 0.5f
+        full[full.lastIndex] = 0.25f
+        val peaks = WaveformPeaks(full)
+        val level = peaks.forPixels(30f)
+        val coarse = level.data
+        assertEquals(129 * 2, coarse.size)
+        assertArrayEquals(floatArrayOf(0.75f, 1f, 0.5f, 0f), coarse.copyOf(4), 0f)
+        assertEquals(0.25f, coarse.last(), 0f)
+        assertEquals(44.1 / 512, level.framesPerMs, 1e-12)
+        assertSame(full, peaks.forPixels(500f).data)
+        assertEquals((full.size + coarse.size) * Float.SIZE_BYTES, peaks.byteCount)
     }
 
     @Test fun sixTapActionsHaveDistinctEffects() {

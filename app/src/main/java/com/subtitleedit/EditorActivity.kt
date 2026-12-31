@@ -67,6 +67,7 @@ import com.subtitleedit.editor.ui.editorProgress
 import com.subtitleedit.filepicker.AppFilePickerContracts
 import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.repository.MediaRepository
+import com.subtitleedit.repository.PreparedAudioFile
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 import com.subtitleedit.translation.QuickTranslationDeployment
 import com.subtitleedit.util.SettingsManager
@@ -140,6 +141,7 @@ class EditorActivity : AppCompatActivity() {
     private lateinit var subtitlePreviewController: EditorSubtitlePreviewController
     private var longClickPosition: Int = -1
     private var waveformMediaFile: File? = null
+    private var waveformPlaybackWav: File? = null
     private var pendingFontPositions: Set<Int>? = null
     private var pendingFontParentDialog: ComposeDialogHandle? = null
     private var pendingStyleFontSelection: ((String) -> Unit)? = null
@@ -772,7 +774,8 @@ class EditorActivity : AppCompatActivity() {
                 mediaFile,
                 durationMs,
                 stateModel.subtitleEntries.toList(),
-                ffmpegAudioStreamIndex
+                ffmpegAudioStreamIndex,
+                waveformPlaybackWav
             )
         }
         scheduleSubtitlePreview()
@@ -1385,7 +1388,6 @@ class EditorActivity : AppCompatActivity() {
 
         if (stateModel.mediaType == EditorMediaType.VIDEO) {
             doLoadMediaFile(
-                playbackFile = originalFile,
                 analysisFile = originalFile,
                 subtitleFilePath = subtitleFilePath,
                 restoreDocument = restoreDocument
@@ -1423,10 +1425,10 @@ class EditorActivity : AppCompatActivity() {
                 if (!isActive) return@launch
 
                 doLoadMediaFile(
-                    playbackFile = preparedAudio.playbackFile,
                     analysisFile = originalFile,
                     subtitleFilePath = subtitleFilePath,
-                    restoreDocument = restoreDocument
+                    restoreDocument = restoreDocument,
+                    preparedAudio = preparedAudio
                 )
                 val issues = mp3Issues ?: Mp3FileIssues()
                 Log.d(
@@ -1463,15 +1465,16 @@ class EditorActivity : AppCompatActivity() {
     }
 
     private fun doLoadMediaFile(
-        playbackFile: File,
         analysisFile: File,
         subtitleFilePath: String?,
-        restoreDocument: Boolean
+        restoreDocument: Boolean,
+        preparedAudio: PreparedAudioFile? = null
     ) {
         waveformMediaFile = analysisFile
+        waveformPlaybackWav = preparedAudio?.takeIf { it.wasFixed }?.playbackFile
         prepareMediaDocument(subtitleFilePath, restoreDocument)
         stateModel.documentLoaded = true
-        playbackController.prepare(playbackFile)
+        playbackController.prepare(preparedAudio?.playbackFile ?: analysisFile)
     }
 
     private fun prepareMediaDocument(

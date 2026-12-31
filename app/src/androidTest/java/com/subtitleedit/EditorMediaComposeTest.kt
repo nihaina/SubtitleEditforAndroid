@@ -521,10 +521,7 @@ class EditorMediaComposeTest {
         val settings = SettingsManager.getInstance(context)
         val original = settings.editorWaveform
         fun controller(activity: EditorActivity) = activity.editorField<EditorWaveformController>("waveformController")
-        fun hasWaveform(view: WaveformTimelineView): Boolean {
-            val data = WaveformTimelineView::class.java.getDeclaredField("chunkData").apply { isAccessible = true }
-            return ((data.get(view) as Array<*>).firstOrNull() as? FloatArray)?.isNotEmpty() == true
-        }
+        fun hasWaveform(view: WaveformTimelineView) = view.hasWaveformChunk(0)
         fun hasSpectrum(view: WaveformTimelineView): Boolean {
             val data = WaveformTimelineView::class.java.getDeclaredField("spectrogramChunks").apply { isAccessible = true }
             return (data.get(view) as android.util.LruCache<*, *>).size() > 0
@@ -652,9 +649,11 @@ class EditorMediaComposeTest {
         scenario.onActivity {
             // A chunk may finish while the AndroidView is detached. Its indices are still valid.
             val size = requireNotNull(timeline.getSpectrogramCacheDimensions())
+            val stale = Bitmap.createBitmap(size.first, size.second + 1, Bitmap.Config.ARGB_8888)
+            assertFalse(timeline.updateSpectrogramChunk(0, stale))
+            assertTrue(stale.isRecycled)
             val sample = Bitmap.createBitmap(size.first, size.second, Bitmap.Config.ARGB_8888)
             assertTrue(timeline.updateSpectrogramChunk(0, sample))
-            timeline.markSpectrogramChunkFailed(0)
         }
         clickIcon(R.string.activity_editor_contentdescription_02)
         scenario.await { timeline.isAttachedToWindow }

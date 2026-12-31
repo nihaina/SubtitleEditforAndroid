@@ -413,8 +413,7 @@ internal class EditorPlaybackController(
     }
 
     private fun renderProgress(positionMs: Long) {
-        val wavePosition = if (durationMs > 0L) positionMs.toFloat() / durationMs else 0f
-        surfaces.timeline.setCurrentPosition(wavePosition)
+        surfaces.timeline.setPlaybackPositionMs(positionMs)
         highlightSubtitleAtTime(positionMs)
     }
 

@@ -8,7 +8,6 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.DashPathEffect
-import android.os.SystemClock
 import android.util.AttributeSet
 import android.util.LruCache
 import android.view.GestureDetector
@@ -16,6 +15,8 @@ import android.view.MotionEvent
 import android.view.View
 import com.subtitleedit.EditorTimingRange
 import com.subtitleedit.EditorWaveformDragEvent
+import com.subtitleedit.audio.WaveformChunkRequest
+import com.subtitleedit.audio.WaveformPeaks
 import com.subtitleedit.model.SubtitleEntry
 import com.subtitleedit.util.SubtitleEntryOps
 import com.subtitleedit.util.SubtitleFormattingTagOps
@@ -24,30 +25,13 @@ import com.subtitleedit.util.settings.WaveformSettings
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToLong
 
-/**
- * 波形时间轴视图 —— 分块加载版本
- *
- * 核心设计：
- * 1. 音频时间轴划分为固定长度的 chunk（每块 30 秒）
- * 2. 默认视图显示 3 分钟，最大缩小到 10 分钟（不再显示全部）
- * 3. 初始化时只请求可见区域的 chunk，其余后台加载
- * 4. 缩放时根据屏幕像素密度动态调整采样精度
- * 5. 跳转播放位置时优先加载播放头附近的 chunk
- *
- * 使用方式：
- *   // 1. 初始化（无需波形数据）
- *   view.initialize(durationMs, subtitles)
- *
- *   // 2. 注册 chunk 加载回调
- *   view.onChunkLoadRequest = { chunkIndex, startMs, endMs, targetSamples ->
- *       // 在后台线程解码音频并调用：
- *       view.post { view.updateChunk(chunkIndex, amplitudeArray) }
- *   }
- */
+/** Thirty-second chunks are shared across zoom levels within the current media session. */
 class WaveformTimelineView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
@@ -60,13 +44,10 @@ class WaveformTimelineView @JvmOverloads constructor(
 
     companion object {
         /** 每个 chunk 的时长（毫秒）*/
-        const val CHUNK_DURATION_MS = 30_000L
+        const val CHUNK_DURATION_MS = WaveformChunkRequest.DURATION_MS
 
-        /** 低精度采样数（未聚焦 chunk，约 5 点/秒）*/
-        private const val LOW_RES_SAMPLES = 150
-
-        /** 高精度采样数上限（聚焦 chunk）—— 提高到 30000，支持最大缩放时保持 4x 超采样 */
-        private const val HIGH_RES_SAMPLES = 30_000
+        private const val WAVEFORM_CACHE_BYTES = 8 * 1024 * 1024
+        private const val PREFETCH_CHUNKS = 2
 
         /** 最大放大：屏幕显示 2 秒 */
         private const val MIN_VISIBLE_MS = 2_000L
@@ -91,14 +72,7 @@ class WaveformTimelineView @JvmOverloads constructor(
          */
         private const val SINGLE_TAP_SELECTION_DELAY_MS = 120L
 
-        /** 重新请求高精度的阈值：现有精度低于目标的 60% 时触发 */
-        private const val RESAMPLE_THRESHOLD = 0.6f
-
-        /** 频谱图每个 chunk 的固定生成宽度（像素），与缩放无关，保证放大后仍清晰 */
         private const val SPECTROGRAM_CHUNK_WIDTH = 2048
-
-        /** 频谱生成失败后等待一段时间再重试，避免播放刷新触发紧密失败循环。 */
-        private const val SPECTROGRAM_RETRY_DELAY_MS = 5_000L
 
         private const val MIN_SUBTITLE_DURATION_MS = 100L
 
@@ -116,11 +90,20 @@ class WaveformTimelineView @JvmOverloads constructor(
     private var durationMs: Long = 0
     private var totalChunks = 0
 
-    /** 每个 chunk 的波形数据，null = 尚未加载 */
-    private var chunkData: Array<FloatArray?> = emptyArray()
+    private val chunkData = object : LruCache<Int, WaveformPeaks>(WAVEFORM_CACHE_BYTES) {
+        override fun sizeOf(key: Int, value: WaveformPeaks) = value.byteCount
+    }
 
-    /** 已请求的采样数（0 = 未请求），用于避免重复请求 */
-    private var chunkRequestedSamples: IntArray = IntArray(0)
+    private data class ChunkWindow(val range: IntRange, val focus: Int, val spectrumSize: Pair<Int, Int>?)
+    private var lastWindow: ChunkWindow? = null
+    private var detached = false
+
+    internal var onChunkRequests: ((List<WaveformChunkRequest>, IntRange) -> Unit)? = null
+        set(value) {
+            field = value
+            lastWindow = null
+            requestVisibleChunks()
+        }
 
     // ==================== 视口 ====================
 
@@ -130,12 +113,13 @@ class WaveformTimelineView @JvmOverloads constructor(
     // ==================== 状态 ====================
 
     private var isInitialized = false
-    private var currentPosition = 0f
+    private var playheadMs = 0L
     private var browsingAway = false
     internal var referenceHeightPx = 0
         set(value) {
             if (field == value) return
             field = value
+            if (displayMode == DisplayMode.SPECTROGRAM) requestVisibleChunks()
             invalidate()
         }
     internal var options = WaveformSettings()
@@ -177,17 +161,9 @@ class WaveformTimelineView @JvmOverloads constructor(
     // ==================== Bitmap 缓存 ====================
 
     private var waveformCache: Bitmap? = null
-    private var cacheVisibleStart: Long = -1
-    private var cacheVisibleDuration: Long = -1
-    private var cacheWidth: Int = -1
-    private var cacheWaveHeight: Int = -1
-
-    /**
-     * chunk 数据版本号：每次 updateChunk 都递增。
-     * 缓存记录生成时的版本，版本不同则重绘。
-     */
-    private var chunkVersion = 0
-    private var cachedChunkVersion = -1
+    private var waveformCanvas: Canvas? = null
+    private var waveformDirty = true
+    private var waveformLines = FloatArray(0)
 
     // ==================== 选中 ====================
 
@@ -208,35 +184,12 @@ class WaveformTimelineView @JvmOverloads constructor(
         override fun sizeOf(key: Int, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
 
         override fun entryRemoved(evicted: Boolean, key: Int, oldValue: Bitmap, newValue: Bitmap?) {
-            spectrogramRequested.remove(key)
             if (oldValue !== newValue && !oldValue.isRecycled) {
                 oldValue.recycle()
             }
         }
     }
-    /** 已发起请求的 chunk 集合，避免重复请求 */
-    private val spectrogramRequested = mutableSetOf<Int>()
-    private var spectrogramRetryAfterMs = LongArray(0)
-
-    var onSpectrogramChunkRequest: ((chunkIndex: Int, startMs: Long, endMs: Long, widthPx: Int, heightPx: Int) -> Unit)? = null
-
-    private val spectrogramHintPaint = Paint().apply {
-        color = Color.parseColor("#9E9E9E")
-        textSize = 28f
-        isAntiAlias = true
-        textAlign = Paint.Align.CENTER
-    }
-
     // ==================== 回调 ====================
-
-    /**
-     * 需要加载某个 chunk 时触发（可能在主线程调用，请在回调内切换到后台线程）
-     * @param chunkIndex chunk 索引
-     * @param startMs    该 chunk 起始时间（毫秒）
-     * @param endMs      该 chunk 结束时间（毫秒）
-     * @param targetSamples 期望的采样点数（根据当前缩放动态计算）
-     */
-    var onChunkLoadRequest: ((chunkIndex: Int, startMs: Long, endMs: Long, targetSamples: Int) -> Unit)? = null
 
     var onSelectedIndicesChangeListener: ((Set<Int>) -> Unit)? = null
     var onTimelineClickListener: ((Float) -> Unit)? = null
@@ -423,6 +376,9 @@ class WaveformTimelineView @JvmOverloads constructor(
 
     // 播放头上次绘制的 X 坐标，用于局部刷新（脏区更新）
     private var lastPlayheadX = -1f
+    private val playheadDirtyRect = Rect()
+    private val spectrumSource = Rect()
+    private val spectrumDestination = RectF()
 
     init {
         // 软件渲染对 invalidate(Rect) 的响应更直接，且方便局部绘制缓存
@@ -435,22 +391,42 @@ class WaveformTimelineView @JvmOverloads constructor(
     fun release() {
         finishSubtitleDrag()
         cancelPendingSingleTap()
-        waveformCache?.recycle()
-        waveformCache = null
-        spectrogramChunks.evictAll()
-        spectrogramRequested.clear()
-        spectrogramRetryAfterMs = LongArray(0)
-        totalChunks = 0
-        selectedIndices = emptySet()
         isInitialized = false
+        totalChunks = 0
+        durationMs = 0L
+        clearMediaChunks()
+        waveformLines = FloatArray(0)
+        selectedIndices = emptySet()
+    }
+
+    internal fun clearMediaChunks() {
+        lastWindow = null
+        chunkData.evictAll()
+        spectrogramChunks.evictAll()
+        releaseWaveformBitmap()
+        invalidateCache()
+        invalidate()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        detached = false
+        requestVisibleChunks()
     }
 
     override fun onDetachedFromWindow() {
-        // Compose may remove the timeline temporarily when collapsed, in fullscreen
-        // or during an IME resize. The media session still owns its in-flight chunks.
+        // A temporary Compose detach stops queued work without dropping cached or running chunks.
+        detached = true
+        requestVisibleChunks()
         finishSubtitleDrag()
         cancelPendingSingleTap()
         super.onDetachedFromWindow()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        invalidateCache()
+        requestVisibleChunks()
     }
 
     // ==================== 坐标转换 ====================
@@ -478,82 +454,61 @@ class WaveformTimelineView @JvmOverloads constructor(
     private fun chunkEndMs(idx: Int) = min((idx + 1) * CHUNK_DURATION_MS, durationMs)
     private fun timeToChunkIndex(ms: Long) = (ms / CHUNK_DURATION_MS).toInt()
 
-    /**
-     * 根据当前可见时长动态计算期望精度。
-     * 原则：屏幕上每个像素对应 >= 2 个采样点（4x 超采样保证 peak 捕获准确）
-     */
-    private fun targetSamplesForZoom(): Int {
-        val pixelsPerMs = width.toFloat() / visibleDurationMs
-        val pixelsPerChunk = pixelsPerMs * CHUNK_DURATION_MS
-        return (pixelsPerChunk * 4).toInt().coerceIn(LOW_RES_SAMPLES, HIGH_RES_SAMPLES)
+    // The viewport is half-open. Timestamping can move either edge outside the media.
+    private fun visibleChunks(): IntRange {
+        val start = max(0L, visibleStartMs)
+        val end = min(durationMs, visibleStartMs + visibleDurationMs)
+        return if (end <= start) IntRange.EMPTY else timeToChunkIndex(start)..timeToChunkIndex(end - 1)
     }
 
-    /**
-     * 请求当前可见区域的 chunk，同时预加载左右各 2 个 chunk（低精度）
-     */
     private fun requestVisibleChunks() {
-        if (totalChunks == 0) return
+        val submit = onChunkRequests ?: return
+        val range = if (isInitialized && !detached && width > 0 && height > 0) visibleChunks()
+            else IntRange.EMPTY
+        if (range.isEmpty()) {
+            if (lastWindow != null) submit(emptyList(), IntRange.EMPTY)
+            lastWindow = null
+            return
+        }
+        val focus = timeToChunkIndex(playheadMs).coerceIn(range)
+        val size = if (displayMode == DisplayMode.SPECTROGRAM) getSpectrogramCacheDimensions() else null
+        val window = ChunkWindow(range, focus, size)
+        if (window == lastWindow) return
+        lastWindow = window
 
-        val startChunk = timeToChunkIndex(visibleStartMs).coerceIn(0, totalChunks - 1)
-        val endChunk = timeToChunkIndex(visibleStartMs + visibleDurationMs).coerceIn(0, totalChunks - 1)
-        val targetSamples = targetSamplesForZoom()
-
-        // 可见区域：高精度
-        for (i in startChunk..endChunk) {
-            val existing = chunkData[i]
-            val requested = chunkRequestedSamples[i]
-            val needUpgrade = existing != null && existing.size < targetSamples * RESAMPLE_THRESHOLD
-            val notRequested = requested < targetSamples
-            if ((existing == null && requested == 0) || (needUpgrade && notRequested)) {
-                chunkRequestedSamples[i] = targetSamples
-                onChunkLoadRequest?.invoke(i, chunkStartMs(i), chunkEndMs(i), targetSamples)
+        val requests = mutableListOf<WaveformChunkRequest>()
+        fun request(index: Int) {
+            if (index !in 0 until totalChunks) return
+            if (size == null) {
+                if (hasWaveformChunk(index)) return
+            } else {
+                val bitmap = spectrogramChunks.get(index)
+                if (bitmap != null && bitmap.width == size.first && bitmap.height == size.second) return
+                if (bitmap != null) spectrogramChunks.remove(index)
             }
+            requests.add(WaveformChunkRequest(index, chunkStartMs(index), chunkEndMs(index), size))
         }
 
-        // 相邻预加载：低精度
-        val prefetch = LOW_RES_SAMPLES
-        for (i in max(0, startChunk - 2) until startChunk) {
-            if (chunkData[i] == null && chunkRequestedSamples[i] == 0) {
-                chunkRequestedSamples[i] = prefetch
-                onChunkLoadRequest?.invoke(i, chunkStartMs(i), chunkEndMs(i), prefetch)
+        range.sortedBy { abs(it - focus) }.forEach(::request)
+        if (size == null) {
+            for (distance in 1..PREFETCH_CHUNKS) {
+                request(range.last + distance)
+                request(range.first - distance)
             }
         }
-        for (i in (endChunk + 1)..min(totalChunks - 1, endChunk + 2)) {
-            if (chunkData[i] == null && chunkRequestedSamples[i] == 0) {
-                chunkRequestedSamples[i] = prefetch
-                onChunkLoadRequest?.invoke(i, chunkStartMs(i), chunkEndMs(i), prefetch)
-            }
-        }
-    }
-
-    /**
-     * 跳转时优先加载播放头附近 chunk，由近到远
-     */
-    private fun requestChunksAroundTime(timeMs: Long) {
-        val center = timeToChunkIndex(timeMs)
-        val target = targetSamplesForZoom()
-        for (offset in 0..4) {
-            for (delta in if (offset == 0) listOf(0) else listOf(-offset, offset)) {
-                val idx = center + delta
-                if (idx < 0 || idx >= totalChunks) continue
-                val existing = chunkData[idx]
-                val requested = chunkRequestedSamples[idx]
-                if (existing == null && requested == 0) {
-                    chunkRequestedSamples[idx] = target
-                    onChunkLoadRequest?.invoke(idx, chunkStartMs(idx), chunkEndMs(idx), target)
-                }
-            }
-        }
+        submit(requests, range)
     }
 
     // ==================== 缓存管理 ====================
 
-    private fun invalidateCache() {
+    private fun releaseWaveformBitmap() {
+        waveformCanvas = null
         waveformCache?.recycle()
         waveformCache = null
-        cacheVisibleStart = -1
-        cacheVisibleDuration = -1
-        // 缓存失效时重置播放头位置，下次需要全屏重绘
+    }
+
+    private fun invalidateCache() {
+        waveformDirty = true
         lastPlayheadX = -1f
     }
 
@@ -735,10 +690,7 @@ class WaveformTimelineView @JvmOverloads constructor(
 
         if (durationMs <= 0) { canvas.restore(); return }
 
-        val startChunk = timeToChunkIndex(visibleStartMs).coerceIn(0, totalChunks - 1)
-        val endChunk   = timeToChunkIndex(visibleStartMs + visibleDurationMs).coerceIn(0, totalChunks - 1)
-
-        for (chunkIdx in startChunk..endChunk) {
+        for (chunkIdx in visibleChunks()) {
             val chunkStart = chunkStartMs(chunkIdx)
             val chunkEnd   = chunkEndMs(chunkIdx)
             val chunkDur   = (chunkEnd - chunkStart).toFloat()
@@ -751,36 +703,21 @@ class WaveformTimelineView @JvmOverloads constructor(
             val dstRight = timeToX(visEnd)
             if (dstLeft >= dstRight) continue
 
-            val targetHeight = spectH.toInt().coerceAtLeast(64)
             val bmp = spectrogramChunks.get(chunkIdx)
-            if (bmp == null || bmp.height != targetHeight) {
-                // Eviction also clears the request marker so this chunk can be rendered again.
-                if (bmp != null) spectrogramChunks.remove(chunkIdx)
-                // 占位灰块 + 触发请求（固定宽度，与缩放无关）
+            if (bmp == null) {
                 canvas.drawRect(dstLeft, yOffset, dstRight, yOffset + spectH, placeholderPaint)
-                if (chunkIdx !in spectrogramRequested &&
-                    SystemClock.uptimeMillis() >= spectrogramRetryAfterMs.getOrElse(chunkIdx) { 0L }
-                ) {
-                    spectrogramRequested.add(chunkIdx)
-                    onSpectrogramChunkRequest?.invoke(
-                        chunkIdx, chunkStart, chunkEnd,
-                        SPECTROGRAM_CHUNK_WIDTH,
-                        targetHeight
-                    )
-                }
                 continue
             }
 
             // 将可见时间段映射到 bitmap 的像素列范围（src），绘制到屏幕范围（dst）
-            // 无论缩放级别，bitmap 始终以固定 2048px 宽生成，由 Android 负责缩放插值
             val srcLeft  = ((visStart  - chunkStart) / chunkDur * bmp.width)
                 .toInt().coerceIn(0, bmp.width - 1)
             val srcRight = ((visEnd    - chunkStart) / chunkDur * bmp.width)
                 .toInt().coerceIn(srcLeft + 1, bmp.width)
 
-            val src = android.graphics.Rect(srcLeft, 0, srcRight, bmp.height)
-            val dst = RectF(dstLeft, yOffset, dstRight, yOffset + spectH)
-            canvas.drawBitmap(bmp, src, dst, null)
+            spectrumSource.set(srcLeft, 0, srcRight, bmp.height)
+            spectrumDestination.set(dstLeft, yOffset, dstRight, yOffset + spectH)
+            canvas.drawBitmap(bmp, spectrumSource, spectrumDestination, null)
         }
 
         canvas.restore()
@@ -789,107 +726,66 @@ class WaveformTimelineView @JvmOverloads constructor(
     // ---------- 波形（带 Bitmap 缓存）----------
 
     private fun drawWaveform(canvas: Canvas, yOffset: Float, waveH: Float) {
-        canvas.save()
-        canvas.clipRect(0f, yOffset, width.toFloat(), yOffset + waveH)
-
-        val cacheValid = waveformCache != null &&
-                cacheVisibleStart == visibleStartMs &&
-                cacheVisibleDuration == visibleDurationMs &&
-                cacheWidth == width &&
-                cacheWaveHeight == waveH.toInt() &&
-                cachedChunkVersion == chunkVersion
-
-        if (cacheValid) {
-            canvas.drawBitmap(waveformCache!!, 0f, yOffset, null)
-            canvas.restore()
-            return
+        val waveHeight = waveH.toInt()
+        val cached = waveformCache
+        if (cached == null || cached.width != width || cached.height != waveHeight) {
+            releaseWaveformBitmap()
+            val bitmap = Bitmap.createBitmap(width, waveHeight, Bitmap.Config.ARGB_8888)
+            waveformCache = bitmap
+            waveformCanvas = Canvas(bitmap)
+            waveformLines = FloatArray(width * 4)
+            waveformDirty = true
         }
-
-        renderWaveformToCache(waveH.toInt())
-        canvas.drawBitmap(waveformCache!!, 0f, yOffset, null)
-        canvas.restore()
+        if (waveformDirty) {
+            renderWaveformToCache(requireNotNull(waveformCanvas), waveHeight)
+            waveformDirty = false
+        }
+        canvas.drawBitmap(requireNotNull(waveformCache), 0f, yOffset, null)
     }
 
-    /**
-     * 按 chunk 渲染波形到 Bitmap 缓存。
-     * Bitmap 坐标系从 0 开始，绘制完后 drawBitmap 时传入 yOffset。
-     */
-    private fun renderWaveformToCache(waveHeight: Int) {
-        waveformCache?.recycle()
-        val bmp = Bitmap.createBitmap(width, waveHeight, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-
-        c.drawRect(0f, 0f, width.toFloat(), waveHeight.toFloat(), waveformBgPaint)
-
+    private fun renderWaveformToCache(c: Canvas, waveHeight: Int) {
+        c.drawColor(waveformBgPaint.color)
         val centerY = waveHeight / 2f
-        val amplitude = waveHeight / 2f * 0.9f
-
-        if (durationMs <= 0) {
-            waveformCache = bmp
-            cacheVisibleStart = visibleStartMs
-            cacheVisibleDuration = visibleDurationMs
-            cacheWidth = width
-            cacheWaveHeight = waveHeight
-            cachedChunkVersion = chunkVersion
-            return
-        }
-
-        val startChunk = timeToChunkIndex(visibleStartMs).coerceIn(0, totalChunks - 1)
-        val endChunk = timeToChunkIndex(visibleStartMs + visibleDurationMs).coerceIn(0, totalChunks - 1)
-
-        for (chunkIdx in startChunk..endChunk) {
-            val data = chunkData[chunkIdx]
-
-            // 该 chunk 在屏幕上的像素范围
-            val px1 = timeToX(chunkStartMs(chunkIdx)).toInt().coerceIn(0, width)
-            val px2 = timeToX(chunkEndMs(chunkIdx)).toInt().coerceIn(0, width)
+        val amplitude = centerY * 0.9f
+        val lines = waveformLines
+        for (chunkIdx in visibleChunks()) {
+            val chunkStart = chunkStartMs(chunkIdx)
+            val chunkEnd = chunkEndMs(chunkIdx)
+            val px1 = timeToX(chunkStart).toInt().coerceIn(0, width)
+            // A column crossing a chunk boundary must include peaks from both chunks.
+            val px2 = ceil(timeToX(chunkEnd)).toInt().coerceIn(0, width)
             if (px1 >= px2) continue
 
-            if (data == null || data.isEmpty()) {
-                // 未加载：绘制灰色占位线
-                for (px in px1 until px2) {
-                    c.drawLine(px.toFloat(), centerY - 4f, px.toFloat(), centerY + 4f, placeholderPaint)
-                }
+            val chunk = chunkData.get(chunkIdx)
+            if (chunk == null) {
+                c.drawRect(px1.toFloat(), centerY - 4f, px2.toFloat(), centerY + 4f, placeholderPaint)
                 continue
             }
 
-            val chunkStart = chunkStartMs(chunkIdx).toFloat()
-            val chunkDur = (chunkEndMs(chunkIdx) - chunkStartMs(chunkIdx)).toFloat()
-
-            // data 为交错格式 [max₀, absMin₀, max₁, absMin₁ …]
+            val chunkDuration = chunkEnd - chunkStart
+            val level = chunk.forPixels(width.toFloat() * chunkDuration / visibleDurationMs)
+            val data = level.data
             val frameCount = data.size / 2
-
+            // Work relative to this chunk. Absolute Float timestamps lose precision on long media.
+            val framesPerPixel = visibleDurationMs * level.framesPerMs / width
+            val firstFrame = (visibleStartMs - chunkStart) * level.framesPerMs
+            var count = 0
             for (px in px1 until px2) {
-                val tStart = xToTime(px.toFloat())
-                val tEnd   = xToTime((px + 1).toFloat())
-
-                val posStart = ((tStart - chunkStart) / chunkDur).coerceIn(0f, 1f)
-                val posEnd   = ((tEnd   - chunkStart) / chunkDur).coerceIn(0f, 1f)
-
-                val fromFrame = (posStart * frameCount).toInt().coerceIn(0, frameCount - 1)
-                val toFrame   = (posEnd   * frameCount).toInt().coerceIn(fromFrame + 1, frameCount)
-
+                val from = (firstFrame + px * framesPerPixel).toInt().coerceIn(0, frameCount - 1)
+                val to = ceil(firstFrame + (px + 1) * framesPerPixel).toInt().coerceIn(from + 1, frameCount)
                 var peakMax = 0f
                 var peakMin = 0f
-                for (i in fromFrame until toFrame) {
-                    val mx = data[i * 2]
-                    val mn = data[i * 2 + 1]
-                    if (mx > peakMax) peakMax = mx
-                    if (mn > peakMin) peakMin = mn
+                for (i in from until to) {
+                    peakMax = max(peakMax, data[i * 2])
+                    peakMin = max(peakMin, data[i * 2 + 1])
                 }
-
-                val topH    = (peakMax * amplitude * amplitudeScale).coerceAtMost(amplitude)
-                val bottomH = (peakMin * amplitude * amplitudeScale).coerceAtMost(amplitude)
-                c.drawLine(px.toFloat(), centerY - topH, px.toFloat(), centerY + bottomH, waveformPaint)
+                lines[count++] = px.toFloat()
+                lines[count++] = centerY - (peakMax * amplitude * amplitudeScale).coerceAtMost(amplitude)
+                lines[count++] = px.toFloat()
+                lines[count++] = centerY + (peakMin * amplitude * amplitudeScale).coerceAtMost(amplitude)
             }
+            c.drawLines(lines, 0, count, waveformPaint)
         }
-
-        waveformCache = bmp
-        cacheVisibleStart = visibleStartMs
-        cacheVisibleDuration = visibleDurationMs
-        cacheWidth = width
-        cacheWaveHeight = waveHeight
-        cachedChunkVersion = chunkVersion
     }
 
     // ---------- 字幕块 ----------
@@ -1070,7 +966,7 @@ class WaveformTimelineView @JvmOverloads constructor(
 
     private fun drawPlayhead(canvas: Canvas, viewH: Float) {
         if (durationMs <= 0) return
-        val x = timeToXUnclamped((durationMs * currentPosition).toLong())
+        val x = timeToXUnclamped(playheadMs)
         if (x < 0 || x > width) return
         canvas.drawLine(x, 0f, x, viewH, playheadPaint)
         canvas.drawLine(x - 8f, 0f, x, 8f, playheadPaint)
@@ -1104,7 +1000,7 @@ class WaveformTimelineView @JvmOverloads constructor(
 
     private fun isNearPlayhead(x: Float): Boolean {
         if (durationMs <= 0L || width <= 0) return false
-        val playheadX = timeToXUnclamped((durationMs * currentPosition).toLong())
+        val playheadX = timeToXUnclamped(playheadMs)
         val tolerance = PLAYHEAD_TOUCH_TOLERANCE_DP * resources.displayMetrics.density
         return abs(x - playheadX) <= tolerance
     }
@@ -1113,8 +1009,9 @@ class WaveformTimelineView @JvmOverloads constructor(
     private fun seekPlayheadAtX(x: Float) {
         if (durationMs <= 0L || width <= 0) return
         val timeMs = xToTime(x)
-        currentPosition = timeMs.toFloat() / durationMs.toFloat()
-        onTimelineClickListener?.invoke(currentPosition)
+        playheadMs = timeMs
+        if (lastWindow?.focus != timeToChunkIndex(timeMs)) requestVisibleChunks()
+        onTimelineClickListener?.invoke(timeMs.toFloat() / durationMs)
         invalidate()
     }
 
@@ -1157,10 +1054,15 @@ class WaveformTimelineView @JvmOverloads constructor(
                     val dx = touchX - lastTouchXForTimestamp
                     val dMs = (-dx / width * visibleDurationMs).toLong()
                     val virtualPaddingMs = timestampVirtualPaddingMs()
-                    visibleStartMs = (visibleStartMs + dMs).coerceIn(
+                    val startMs = (visibleStartMs + dMs).coerceIn(
                         -virtualPaddingMs,
                         maxOf(0L, durationMs - visibleDurationMs) + virtualPaddingMs
                     )
+                    if (startMs != visibleStartMs) {
+                        visibleStartMs = startMs
+                        invalidateCache()
+                        requestVisibleChunks()
+                    }
                     lastTouchXForTimestamp = touchX
                     lastActiveTouchX = touchX
                     invalidate()
@@ -1447,12 +1349,11 @@ class WaveformTimelineView @JvmOverloads constructor(
     /** 用户拖动视口使播放头离开屏幕时，将播放头强制移到当前视口左边缘。 */
     private fun correctPlayheadAfterViewportDrag() {
         if (durationMs <= 0L) return
-        val playheadMs = (durationMs * currentPosition).toLong()
         val visibleEndMs = visibleStartMs + visibleDurationMs
         if (playheadMs >= visibleStartMs && playheadMs <= visibleEndMs) return
 
         val correctedPositionMs = visibleStartMs.coerceIn(0L, durationMs)
-        currentPosition = correctedPositionMs.toFloat() / durationMs
+        playheadMs = correctedPositionMs
         onDraggedViewportPlayheadCorrection?.invoke(correctedPositionMs)
     }
 
@@ -1644,102 +1545,74 @@ class WaveformTimelineView @JvmOverloads constructor(
      * 初始化时间轴（不含波形数据）。
      * 调用后立即可渲染，波形区域显示占位灰线，chunk 数据按需加载后自动刷新。
      */
-    fun initialize(durationMs: Long, subtitles: List<SubtitleEntry>) {
+    fun initialize(durationMs: Long, subtitles: List<SubtitleEntry>, positionMs: Long = 0L) {
         finishSubtitleDrag()
         cancelPendingSingleTap()
         browsingAway = false
-        this.durationMs = durationMs
+        this.durationMs = durationMs.coerceAtLeast(0L)
         this.subtitles = subtitles.toMutableList()
         selectedIndices = emptySet()
-        this.limitedPlaybackIndex = null
+        limitedPlaybackIndex = null
         onLimitedPlaybackRangeChange?.invoke(null)
-        this.totalChunks = ((durationMs + CHUNK_DURATION_MS - 1) / CHUNK_DURATION_MS).toInt()
-        this.chunkData = Array(totalChunks) { null }
-        this.chunkRequestedSamples = IntArray(totalChunks)
-        this.spectrogramChunks.evictAll()
-        this.spectrogramRequested.clear()
-        this.spectrogramRetryAfterMs = LongArray(totalChunks)
-        this.isInitialized = true
-
-        // 默认视口：从头开始，显示 3 分钟（或音频更短时显示全部）
-        visibleStartMs = 0L
-        visibleDurationMs = minOf(DEFAULT_VISIBLE_MS, durationMs)
-
-        invalidateCache()
-        invalidate()
-
-        // View 尺寸确定后触发首批加载
-        post { requestVisibleChunks() }
+        totalChunks = ((this.durationMs + CHUNK_DURATION_MS - 1) / CHUNK_DURATION_MS).toInt()
+        isInitialized = true
+        val position = positionMs.coerceIn(0L, this.durationMs)
+        playheadMs = position
+        visibleDurationMs = minOf(DEFAULT_VISIBLE_MS, this.durationMs)
+        visibleStartMs = if (position < visibleDurationMs) 0L
+            else min(position, this.durationMs - visibleDurationMs)
+        clearMediaChunks()
+        requestVisibleChunks()
     }
 
-    /**
-     * 提供某个 chunk 的波形数据（必须在主线程调用）。
-     * Activity/ViewModel 在后台解码完成后通过 view.post { view.updateChunk(...) } 调用。
-     */
-    fun updateChunk(chunkIndex: Int, data: FloatArray) {
+    internal fun hasWaveformChunk(index: Int) = chunkData.get(index) != null
+
+    internal fun updateChunk(chunkIndex: Int, data: WaveformPeaks) {
         if (chunkIndex !in 0 until totalChunks) return
-        chunkData[chunkIndex] = data
-        chunkVersion++
-
-        // 只有该 chunk 在可见区域内才立即重绘
-        val cs = chunkStartMs(chunkIndex); val ce = chunkEndMs(chunkIndex)
-        if (ce >= visibleStartMs && cs <= visibleStartMs + visibleDurationMs) {
+        chunkData.put(chunkIndex, data)
+        if (displayMode == DisplayMode.WAVEFORM && chunkIndex in visibleChunks()) {
             invalidateCache()
-            invalidate()
+            postInvalidateOnAnimation()
         }
     }
 
-    /**
-     * 更新播放头位置，播放头超出可见区域时自动跟随滚动
-     * 使用脏区更新（Dirty Rect）技术，只刷新受影响的矩形区域，提高性能
-     */
     fun setCurrentPosition(position: Float) {
-        val newPos = position.coerceIn(0f, 1f)
-        val changed = newPos != currentPosition
-        currentPosition = newPos
+        setPlaybackPositionMs((durationMs * position.coerceIn(0f, 1f).toDouble()).roundToLong())
+    }
 
-        if (changed && durationMs > 0) {
-            val pt = (durationMs * currentPosition).toLong()
-            val newX = timeToX(pt)
-            val oldX = lastPlayheadX
-            
-            // 播放头超出可见区域时，贴左边跟随（与旧版一致）
-            val ratio = if (visibleDurationMs > 0) {
-                (pt - visibleStartMs).toFloat() / visibleDurationMs
-            } else 0f
-            
-            if (ratio in 0f..1f) browsingAway = false
-            if (browsingAway) return
-            if (ratio > 1f || ratio < 0f) {
-                visibleStartMs = pt.coerceIn(0L, max(0L, durationMs - visibleDurationMs))
-                invalidateCache()
-                requestVisibleChunks()
-                // 视口变化后需要全屏重绘
-                lastPlayheadX = newX
-                invalidate()
-            } else {
-                // 视口未变化，使用局部刷新优化性能
-                if (oldX != newX) {
-                    // 播放头宽度假设为 4dp，加上阴影或缓冲，取左右 10px 范围
-                    val padding = 10f
-                    val dirtyRect = android.graphics.Rect(
-                        (minOf(oldX, newX) - padding).toInt().coerceAtLeast(0),
-                        0,
-                        (maxOf(oldX, newX) + padding).toInt().coerceAtMost(width),
-                        height
-                    )
-                    
-                    lastPlayheadX = newX
-                    
-                    // 关键：只刷新受影响的矩形区域
-                    if (dirtyRect.left < dirtyRect.right) {
-                        invalidate(dirtyRect)
-                    } else {
-                        invalidate()
-                    }
-                }
-            }
+    /** Keep the player's exact millisecond when prioritizing a block on a long timeline. */
+    internal fun setPlaybackPositionMs(positionMs: Long) {
+        if (durationMs <= 0) return
+        val position = positionMs.coerceIn(0L, durationMs)
+        if (playheadMs == position) return
+        playheadMs = position
+
+        val end = visibleStartMs + visibleDurationMs
+        val inView = position >= visibleStartMs && (position < end || position == durationMs && position == end)
+        if (inView) browsingAway = false
+        if (browsingAway) return
+        if (!inView) {
+            visibleStartMs = position.coerceIn(0L, max(0L, durationMs - visibleDurationMs))
+            invalidateCache()
+            requestVisibleChunks()
+            lastPlayheadX = timeToX(position)
+            invalidate()
+            return
         }
+
+        if (lastWindow?.focus != timeToChunkIndex(position)) requestVisibleChunks()
+        val newX = timeToX(position)
+        val oldX = lastPlayheadX
+        if (oldX == newX) return
+        lastPlayheadX = newX
+        val padding = 10f
+        playheadDirtyRect.set(
+            (minOf(oldX, newX) - padding).toInt().coerceAtLeast(0),
+            0,
+            (maxOf(oldX, newX) + padding).toInt().coerceAtMost(width),
+            height
+        )
+        if (playheadDirtyRect.isEmpty) invalidate() else invalidate(playheadDirtyRect)
     }
 
     /**
@@ -1750,7 +1623,7 @@ class WaveformTimelineView @JvmOverloads constructor(
         browsingAway = false
         visibleStartMs = timeMs.coerceIn(0L, max(0L, durationMs - visibleDurationMs))
         invalidateCache()
-        requestChunksAroundTime(timeMs)
+        requestVisibleChunks()
         invalidate()
     }
 
@@ -2022,7 +1895,7 @@ class WaveformTimelineView @JvmOverloads constructor(
 
     /**
      * 兼容旧版 API：一次性传入字幕列表，立即渲染字幕块。
-     * 波形数据忽略（由 onChunkLoadRequest 分块加载）。
+     * 波形数据忽略（由 onChunkRequests 分块加载）。
      * Activity 未迁移到 initialize() 之前调用此方法可确保字幕正常显示。
      */
     fun setTimelineData(
@@ -2045,12 +1918,8 @@ class WaveformTimelineView @JvmOverloads constructor(
      * 用于在回调设置完成后重新加载已缓存的数据
      */
     fun refreshVisibleChunks() {
-        if (isInitialized && totalChunks > 0) {
-            // 重置请求计数，允许重新请求
-            chunkRequestedSamples = IntArray(totalChunks)
-            // 触发可见区域 chunk 加载
-            requestVisibleChunks()
-        }
+        lastWindow = null
+        requestVisibleChunks()
     }
 
     // ==================== 公共 API - 振幅缩放 ====================
@@ -2084,62 +1953,35 @@ class WaveformTimelineView @JvmOverloads constructor(
     fun setDisplayMode(mode: DisplayMode) {
         if (displayMode == mode) return
         displayMode = mode
-        invalidateCache()   // 波形缓存在频谱模式下不需要，切回时需重建
+        if (mode == DisplayMode.SPECTROGRAM) releaseWaveformBitmap()
+        invalidateCache()
+        requestVisibleChunks()
         invalidate()
     }
     fun getDisplayMode(): DisplayMode = displayMode
 
-    /** 返回当前频谱缓存文件应使用的固定尺寸；视图未完成布局时返回 null。 */
+    /** Budget for a non-aligned viewport too, so panning does not resize every tile. */
     fun getSpectrogramCacheDimensions(): Pair<Int, Int>? {
         if (height <= 0) return null
-        return SPECTROGRAM_CHUNK_WIDTH to waveformHeight().toInt().coerceAtLeast(64)
+        val h = waveformHeight().toInt().coerceAtLeast(64)
+        val visibleCount = ((visibleDurationMs + CHUNK_DURATION_MS - 1) / CHUNK_DURATION_MS).toInt() + 1
+        val count = min(totalChunks, visibleCount).coerceAtLeast(1)
+        val widthBudget = spectrogramChunks.maxSize() / (count * h * 4)
+        val w = Integer.highestOneBit(widthBudget.coerceIn(1, SPECTROGRAM_CHUNK_WIDTH))
+        return w to h
     }
 
-    /**
-     * 注入某个 chunk 的频谱图 Bitmap（主线程调用）
-     */
     fun updateSpectrogramChunk(chunkIndex: Int, bmp: Bitmap): Boolean {
-        if (chunkIndex !in 0 until totalChunks) {
+        val size = getSpectrogramCacheDimensions()
+        if (chunkIndex !in visibleChunks() || size == null ||
+            bmp.width != size.first || bmp.height != size.second
+        ) {
             bmp.recycle()
             return false
         }
-        val dimensions = getSpectrogramCacheDimensions()
-        if (dimensions == null || bmp.width != dimensions.first || bmp.height != dimensions.second) {
-            bmp.recycle()
-            spectrogramRequested.remove(chunkIndex)
-            spectrogramRetryAfterMs[chunkIndex] = 0L
-            invalidate()
-            return false
-        }
-        spectrogramRetryAfterMs[chunkIndex] = 0L
         spectrogramChunks.put(chunkIndex, bmp)
-        if (displayMode == DisplayMode.SPECTROGRAM) invalidate()
+        if (displayMode == DisplayMode.SPECTROGRAM) postInvalidateOnAnimation()
         return true
-    }
-
-    fun markSpectrogramChunkFailed(chunkIndex: Int) {
-        if (chunkIndex !in 0 until totalChunks) return
-        spectrogramRequested.remove(chunkIndex)
-        spectrogramRetryAfterMs[chunkIndex] =
-            SystemClock.uptimeMillis() + SPECTROGRAM_RETRY_DELAY_MS
-        postDelayed({
-            if (chunkIndex in 0 until totalChunks &&
-                spectrogramChunks.get(chunkIndex) == null &&
-                displayMode == DisplayMode.SPECTROGRAM
-            ) {
-                invalidate()
-            }
-        }, SPECTROGRAM_RETRY_DELAY_MS)
-    }
-
-    /**
-     * 切换模式时重置频谱请求（允许重新请求尺寸变化后的 chunk）
-     */
-    fun resetSpectrogramCache() {
-        spectrogramChunks.evictAll()
-        spectrogramRequested.clear()
-        spectrogramRetryAfterMs.fill(0L)
-        invalidate()
     }
 
     private fun spectrogramCacheBytes(): Int {

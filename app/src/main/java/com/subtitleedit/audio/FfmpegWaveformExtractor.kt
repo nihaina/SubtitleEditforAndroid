@@ -1,198 +1,108 @@
 package com.subtitleedit.audio
 
-import android.content.Context
-import android.util.Log
-import com.arthenica.ffmpegkit.FFmpegKit
-import com.arthenica.ffmpegkit.FFmpegKitConfig
-import com.arthenica.ffmpegkit.FFmpegSession
-import com.arthenica.ffmpegkit.ReturnCode
+import com.arthenica.ffmpegkit.FFmpegKitOutputBuffer
+import com.subtitleedit.util.Pcm16WavReader
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
-import java.util.concurrent.atomic.AtomicReference
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.abs
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
-/** A single chunk is decoded through a FIFO. Only its amplitude envelope survives in memory. */
+/** Decode only the requested time range. The native buffer lives until its peaks are collected. */
 internal object FfmpegWaveformExtractor {
-    private const val TAG = "FfmpegWaveformExtractor"
-
-    /** 每帧的采样点数（128 samples @ 44100Hz 约 2.9ms） */
     const val SAMPLES_PER_FRAME = 128
+    const val SAMPLE_RATE = 44_100
 
-    /** PCM 采样率 */
-    const val SAMPLE_RATE = 44100
+    suspend fun generateWaveformChunk(audio: File, durationMs: Long): FloatArray =
+        generateWaveformChunk(
+            listOf("-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", audio.absolutePath),
+            durationMs
+        )
 
-    private const val PCM_READ_BUFFER_SIZE = 32 * 1024
-    private const val PIPE_READER_SHUTDOWN_TIMEOUT_MS = 5_000L
+    private fun pcmOptions(durationMs: Long, samples: Int): List<String> = listOf(
+        // Each active 30 s block already has its own decoder and resampler.
+        "-filter_threads", "1",
+        "-af", "${alignedAudioFilter(durationMs, SAMPLE_RATE)},apad=whole_len=$samples,atrim=end_sample=$samples",
+        "-ac", "1", "-ar", SAMPLE_RATE.toString(), "-f", "s16le"
+    )
 
-    private class PipeReaderState {
-        var opened = false
+    private fun sampleCount(durationMs: Long): Int {
+        require(durationMs in 1L..WaveformChunkRequest.DURATION_MS)
+        return ((durationMs * SAMPLE_RATE + 500L) / 1000L).toInt()
     }
 
-    suspend fun generateWaveformChunk(
-        context: Context,
-        audioFile: File,
-        durationMs: Long
-    ): FloatArray = coroutineScope {
-        require(durationMs > 0)
-        val pipePath = FFmpegKitConfig.registerNewFFmpegPipe(context.applicationContext)
-        if (pipePath.isNullOrBlank()) {
-            Log.e(TAG, "创建 FFmpeg PCM 管道失败")
-            return@coroutineScope FloatArray(0)
-        }
-
-        val readerState = PipeReaderState()
-        val sessionRef = AtomicReference<FFmpegSession?>()
-        val sessionComplete = CompletableDeferred<FFmpegSession>()
-
-        val reader = async(Dispatchers.IO) {
-            FileInputStream(pipePath).use { input ->
-                synchronized(readerState) {
-                    readerState.opened = true
-                }
-                readAmplitudes(input)
+    suspend fun generateWaveformChunk(input: List<String>, durationMs: Long): FloatArray {
+        val samples = sampleCount(durationMs)
+        // At most 2.53 MiB per decoder. No FIFO open/read can outlive a cancelled session.
+        val bytes = samples * Short.SIZE_BYTES.toLong()
+        return FFmpegKitOutputBuffer.create("pcm", bytes, bytes).use { output ->
+            val arguments = input + pcmOptions(durationMs, samples) + output.getUrl()
+            executeTimelineCommand(arguments.toTypedArray())
+            if (output.getSize() != bytes) {
+                throw IOException("波形数据长度异常 (${output.getSize()}/$bytes)")
             }
-        }
-        reader.invokeOnCompletion { error ->
-            if (error != null && error !is CancellationException) {
-                sessionRef.get()?.cancel()
-            }
-        }
-
-        try {
-            val arguments = arrayOf(
-                "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", audioFile.absolutePath,
-                "-t", formatSeconds(durationMs), "-vn", "-sn", "-dn", "-f", "s16le",
-                "-ac", "1", "-ar", SAMPLE_RATE.toString(), pipePath
-            )
-            val session = FFmpegKit.executeWithArgumentsAsync(arguments) { completedSession ->
-                if (!ReturnCode.isSuccess(completedSession.getReturnCode())) {
-                    unblockPipeReaderIfNeeded(pipePath, readerState)
-                }
-                sessionComplete.complete(completedSession)
-            }
-            sessionRef.set(session)
-            if (reader.isCancelled) {
-                session.cancel()
-            }
-
-            val completedSession = sessionComplete.await()
-            val amplitudes = reader.await()
-            if (ReturnCode.isSuccess(completedSession.getReturnCode())) amplitudes else {
-                Log.e(TAG, "波形块生成失败：${completedSession.getOutput()}")
-                FloatArray(0)
-            }
-        } catch (e: CancellationException) {
-            sessionRef.get()?.cancel()
-            throw e
-        } catch (e: Exception) {
-            sessionRef.get()?.cancel()
-            Log.e(TAG, "生成波形块失败", e)
-            FloatArray(0)
-        } finally {
-            sessionRef.get()?.let { session ->
-                if (session.getReturnCode() == null) {
-                    session.cancel()
-                }
-            }
-            unblockPipeReaderIfNeeded(pipePath, readerState)
-            withContext(NonCancellable) {
-                withTimeoutOrNull(PIPE_READER_SHUTDOWN_TIMEOUT_MS) {
-                    reader.join()
-                }
-            }
-            runCatching { FFmpegKitConfig.closeFFmpegPipe(pipePath) }
-                .onFailure { Log.w(TAG, "关闭 FFmpeg PCM 管道失败：$pipePath", it) }
+            readAmplitudes(output.asDirectByteBuffer())
         }
     }
 
-    private fun formatSeconds(milliseconds: Long): String {
-        val seconds = milliseconds / 1000L
-        val remainder = milliseconds % 1000L
-        return "$seconds.${remainder.toString().padStart(3, '0')}"
-    }
-
-    /**
-     * 失败发生在 FFmpeg 打开输出端之前时，FIFO 读端会阻塞在 open()。
-     * 短暂打开并关闭一个写端可让读端得到 EOF 并正常退出。
-     */
-    private fun unblockPipeReaderIfNeeded(pipePath: String, state: PipeReaderState) {
-        synchronized(state) {
-            if (state.opened) return
-            runCatching {
-                FileOutputStream(pipePath).use { }
-            }.onFailure {
-                Log.w(TAG, "解除 PCM 管道读端阻塞失败：$pipePath", it)
+    /** Only for the editor's own 44.1 kHz stereo PCM file, never an arbitrary file named .wav. */
+    suspend fun readPreparedWav(file: File, startMs: Long, durationMs: Long): FloatArray? {
+        val context = currentCoroutineContext()
+        context.ensureActive()
+        val start = startMs * SAMPLE_RATE / 1000L
+        val count = sampleCount(durationMs)
+        return try {
+            Pcm16WavReader(file).use { reader ->
+                if (reader.channels != 2 || reader.sampleRate != SAMPLE_RATE || start >= reader.totalSamples) {
+                    return null
+                }
+                val peaks = PeakBuffer(count, channels = 2)
+                reader.forEachPcm16Block(start, minOf(start + count, reader.totalSamples)) { block, _ ->
+                    context.ensureActive()
+                    peaks.append(block)
+                }
+                peaks.data
             }
+        } catch (_: IOException) {
+            // The temporary playback file can disappear while the editor is still open.
+            null
         }
     }
 
-    internal fun readAmplitudes(input: java.io.InputStream): FloatArray {
-        val buffer = ByteArray(PCM_READ_BUFFER_SIZE)
-        var trailingByte = -1
-        var samplesInFrame = 0
-        var minValue = Short.MAX_VALUE
-        var maxValue = Short.MIN_VALUE
-        var result = FloatArray(2048)
-        var size = 0
+    internal fun readAmplitudes(pcm: ByteBuffer): FloatArray {
+        require(pcm.remaining() % Short.SIZE_BYTES == 0) { "PCM 包含不完整的 16-bit sample" }
+        return PeakBuffer(pcm.remaining() / Short.SIZE_BYTES, channels = 1).apply { append(pcm) }.data
+    }
 
-        fun appendFrame() {
-            if (size == result.size) result = result.copyOf(size * 2)
-            result[size++] = kotlin.math.abs(maxValue.toFloat()) / 32768f
-            result[size++] = kotlin.math.abs(minValue.toFloat()) / 32768f
-        }
+    /** PCM reader blocks and all full batches are multiples of 128 samples per channel. */
+    private class PeakBuffer(samples: Int, private val channels: Int) {
+        val data = FloatArray(((samples + SAMPLES_PER_FRAME - 1) / SAMPLES_PER_FRAME) * 2)
+        private val batch = ShortArray(minOf(samples * channels, 128 * SAMPLES_PER_FRAME))
+        private val scale = 1f / (32768f * channels)
+        private var out = 0
 
-        fun acceptSample(sample: Short) {
-            if (sample < minValue) minValue = sample
-            if (sample > maxValue) maxValue = sample
-            samplesInFrame++
-
-            if (samplesInFrame == SAMPLES_PER_FRAME) {
-                appendFrame()
-                samplesInFrame = 0
-                minValue = Short.MAX_VALUE
-                maxValue = Short.MIN_VALUE
+        fun append(pcm: ByteBuffer) {
+            val input = pcm.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            while (input.hasRemaining()) {
+                val count = minOf(input.remaining(), batch.size)
+                input.get(batch, 0, count)
+                var offset = 0
+                while (offset < count) {
+                    val end = minOf(offset + SAMPLES_PER_FRAME * channels, count)
+                    var low = Int.MAX_VALUE
+                    var high = Int.MIN_VALUE
+                    while (offset < end) {
+                        var sample = batch[offset++].toInt()
+                        if (channels == 2) sample += batch[offset++]
+                        if (sample < low) low = sample
+                        if (sample > high) high = sample
+                    }
+                    data[out++] = abs(high) * scale
+                    data[out++] = abs(low) * scale
+                }
             }
         }
-
-        while (true) {
-            val read = input.read(buffer)
-            if (read < 0) break
-            if (read == 0) continue
-
-            var offset = 0
-            if (trailingByte >= 0) {
-                val sample = (trailingByte or (buffer[0].toInt() shl 8)).toShort()
-                acceptSample(sample)
-                trailingByte = -1
-                offset = 1
-            }
-
-            while (offset + 1 < read) {
-                val sample = (
-                    (buffer[offset].toInt() and 0xff) or
-                        (buffer[offset + 1].toInt() shl 8)
-                    ).toShort()
-                acceptSample(sample)
-                offset += 2
-            }
-
-            if (offset < read) {
-                trailingByte = buffer[offset].toInt() and 0xff
-            }
-        }
-
-        if (trailingByte >= 0) {
-            throw IllegalStateException("PCM 管道包含不完整的 16-bit sample")
-        }
-        if (samplesInFrame > 0) appendFrame()
-        return result.copyOf(size)
     }
 }
