@@ -182,13 +182,16 @@ class RealtimeSubtitleService : Service() {
 
     private fun promptSave(error: String? = null) {
         updateSavingNotification(R.string.realtime_subtitle_save_title)
-        if (!overlay.askToSave(error, transcript.hasTranslations, ::stopSelf, ::saveTranscript)) {
+        val shown = overlay.askToSave(
+            error, transcript.hasTranslations, transcript.defaultFileName, ::stopSelf, ::saveTranscript,
+        )
+        if (!shown) {
             Toast.makeText(this, R.string.realtime_subtitle_overlay_permission_required, Toast.LENGTH_LONG).show()
             stopSelf()
         }
     }
 
-    private fun saveTranscript(includeTimes: Boolean, includeTranslations: Boolean) {
+    private fun saveTranscript(fileName: String, includeTimes: Boolean, includeTranslations: Boolean) {
         options = options.copy(includeTimes = includeTimes)
         preferences.options = options
         updateSavingNotification(R.string.realtime_subtitle_saving)
@@ -196,7 +199,7 @@ class RealtimeSubtitleService : Service() {
             val file = try {
                 withContext(Dispatchers.IO) {
                     val directory = SettingsManager.getInstance(this@RealtimeSubtitleService).getSoftwareDirectory()
-                    transcript.save(directory, includeTimes, includeTranslations)
+                    transcript.save(directory, includeTimes, includeTranslations, fileName)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -204,8 +207,8 @@ class RealtimeSubtitleService : Service() {
                 promptSave(e.message.orEmpty())
                 return@launch
             }
-            Toast.makeText(this@RealtimeSubtitleService,
-                getString(R.string.realtime_subtitle_saved, file.absolutePath), Toast.LENGTH_LONG).show()
+            val message = getString(R.string.realtime_subtitle_saved, file.name)
+            Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
             stopSelf()
         }
     }

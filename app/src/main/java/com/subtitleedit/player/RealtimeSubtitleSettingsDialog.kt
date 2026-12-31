@@ -14,6 +14,9 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -29,6 +32,7 @@ import com.subtitleedit.translation.TranslationEngine
 import com.subtitleedit.translation.PageTranslationLanguage
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.AsrLanguageCatalog
+import com.subtitleedit.util.realtime.RealtimeTranscript
 
 internal enum class RealtimeSubtitleSettingsPage(val title: Int) {
     APPEARANCE(R.string.realtime_subtitle_preferences),
@@ -63,6 +67,11 @@ internal fun realtimeSubtitleDialog(
     dialog.setCanceledOnTouchOutside(!saving)
     dialog.window?.apply {
         setType(windowType)
+        if (saving) {
+            @Suppress("DEPRECATION") // Keep the actions above the keyboard in this platform dialog.
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN or
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
         setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
         attributes = attributes.apply { y = context.captionPixels(16) }
@@ -84,6 +93,7 @@ internal class RealtimeSubtitleSettingsSheet(
     onConfirm: (RealtimeSubtitleOptions) -> Unit,
 ) : LinearLayout(context) {
     private var draft = options
+    private var fileNameInput: EditText? = null
 
     init {
         orientation = VERTICAL
@@ -116,7 +126,19 @@ internal class RealtimeSubtitleSettingsSheet(
             gravity = Gravity.CENTER_VERTICAL
             addView(action(negative, onCancel), LayoutParams(0, MATCH_PARENT, 1f))
             addView(divider(), LayoutParams(1, dp(20)))
-            addView(action(positive) { onConfirm(draft) }, LayoutParams(0, MATCH_PARENT, 1f))
+            addView(action(positive) {
+                fileNameInput?.let { input ->
+                    val name = input.text.toString().trim()
+                    val error = RealtimeTranscript.fileNameError(name)
+                    if (error != null) {
+                        input.requestFocus()
+                        input.error = error
+                        return@action
+                    }
+                    draft = draft.copy(saveFileName = name)
+                }
+                onConfirm(draft)
+            }, LayoutParams(0, MATCH_PARENT, 1f))
         }, LayoutParams(MATCH_PARENT, dp(66)))
     }
 
@@ -142,6 +164,22 @@ internal class RealtimeSubtitleSettingsSheet(
             setPadding(dp(4), dp(8), dp(4), 0)
             setTextColor(0xFF595D64.toInt())
         })
+        val input = EditText(context).apply {
+            id = View.generateViewId()
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            textSize = 16f
+            setTextColor(INK)
+            setText(draft.saveFileName)
+            setSelectAllOnFocus(true)
+            setHint(R.string.file_name)
+        }
+        fileNameInput = input
+        body.addView(card().apply {
+            setPadding(dp(16), dp(14), dp(16), dp(6))
+            addView(label(R.string.file_name, 16).apply { labelFor = input.id })
+            addView(input, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }, cardParams())
         fun addSwitch(title: Int, hint: Int, checked: Boolean, onChange: (Boolean) -> Unit) {
             val control = toggle(title, checked, onChange)
             body.addView(card().apply {

@@ -16,13 +16,13 @@
     <string name="realtime_subtitle_save_title">是否保存实时字幕？</string>
     <string name="realtime_subtitle_save_location">TXT 将保存到「软件目录/streaming」</string>
     <string name="realtime_subtitle_save_times">保存说话时间</string>
-    <string name="realtime_subtitle_save_times_hint">从识别开始计时，标注每段起止时间</string>
+    <string name="realtime_subtitle_save_times_hint">从识别开始计时，在每段原文上方单独一行标注起止时间</string>
     <string name="realtime_subtitle_save_translation">保存翻译内容</string>
     <string name="realtime_subtitle_save_translation_hint">在每段原文下方保存译文，未翻译的段落仅保留原文</string>
     <string name="realtime_subtitle_discard">不保存</string>
     <string name="realtime_subtitle_save">保存</string>
     <string name="realtime_subtitle_saving">正在保存字幕…</string>
-    <string name="realtime_subtitle_saved">字幕已保存到 %1$s</string>
+    <string name="realtime_subtitle_saved">实时字幕已保存\n%1$s</string>
     <string name="realtime_subtitle_save_failed">保存失败，请重试。%1$s</string>
     <string name="realtime_subtitle_retry">重试</string>
     <string name="realtime_subtitle_collapse">收起实时字幕控件</string>

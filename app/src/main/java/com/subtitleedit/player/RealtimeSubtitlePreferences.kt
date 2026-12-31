@@ -49,8 +49,9 @@ internal data class RealtimeSubtitleOptions(
     val language: AsrLanguageOption = AsrLanguageCatalog.automatic,
     val includeTimes: Boolean = false,
     val translation: RealtimeTranslationOptions = RealtimeTranslationOptions(),
-    // Only the save dialog has this choice. Never carry it into another recording.
+    // These fields belong to the current save dialog and its retries only.
     val includeTranslations: Boolean? = null,
+    val saveFileName: String = "",
 ) {
     fun translationOptions(): CaptionTranslationRequest? {
         if (!translation.enabled) return null

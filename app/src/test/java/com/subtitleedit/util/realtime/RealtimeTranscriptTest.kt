@@ -33,7 +33,7 @@ class RealtimeTranscriptTest {
         transcript.append(16_000L * 3_661, 8_000, "第二句")
         val output = transcript.save(temp.root, includeTimes = true)
         assertEquals(
-            listOf("[00:00:01.2 - 00:00:03.2] 第一句", "[01:01:01.0 - 01:01:01.5] 第二句"),
+            listOf("[00:00:01.2 - 00:00:03.2]", "第一句", "[01:01:01.0 - 01:01:01.5]", "第二句"),
             output.readLines(),
         )
     }
@@ -54,8 +54,11 @@ class RealtimeTranscriptTest {
             transcript.save(temp.root, includeTimes = false, includeTranslations = true).readLines(),
         )
         assertEquals(
-            listOf("[00:00:00.0 - 00:00:02.0] Hello", "你 好",
-                "[00:00:02.0 - 00:00:04.0] 换语言时的原文", "[00:00:04.0 - 00:00:06.0] Hello", "你好呀"),
+            listOf(
+                "[00:00:00.0 - 00:00:02.0]", "Hello", "你 好",
+                "[00:00:02.0 - 00:00:04.0]", "换语言时的原文",
+                "[00:00:04.0 - 00:00:06.0]", "Hello", "你好呀",
+            ),
             transcript.save(temp.root, includeTimes = true, includeTranslations = true).readLines(),
         )
     }
@@ -80,6 +83,27 @@ class RealtimeTranscriptTest {
         assertEquals("实时字幕_20260509_070803_1.txt", next.name)
         assertEquals(listOf("早"), first.readLines())
         assertEquals(listOf("晚"), next.readLines())
+    }
+
+    @Test fun customNameAcceptsOptionalTxtExtensionAndPreservesExistingFiles() {
+        val transcript = RealtimeTranscript(start).apply { append(0, 16_000, "会议内容") }
+        assertEquals("实时字幕_20260509_070803", transcript.defaultFileName)
+        val first = transcript.save(temp.root, false, fileName = " 会议 1.2.TXT ")
+        assertEquals(File(temp.root, "streaming/会议 1.2.txt"), first)
+        first.writeText("已有记录")
+        val next = transcript.save(temp.root, false, fileName = "会议 1.2")
+        assertEquals("会议 1.2_1.txt", next.name)
+        assertEquals("已有记录", first.readText())
+        assertEquals(listOf("会议内容"), next.readLines())
+    }
+
+    @Test fun invalidNamesFailBeforeCreatingFilesAndCanBeCorrected() {
+        val transcript = RealtimeTranscript(start).apply { append(0, 16_000, "保留字幕") }
+        for (name in listOf(" ", ".", "..", ".txt", "../越界", "子目录\\记录", "a:b", "a\u0000b", "字".repeat(84))) {
+            assertThrows(IllegalArgumentException::class.java) { transcript.save(temp.root, false, fileName = name) }
+        }
+        assertTrue(temp.root.listFiles()!!.isEmpty())
+        assertEquals(listOf("保留字幕"), transcript.save(temp.root, false, fileName = "修正").readLines())
     }
 
     @Test fun failedSaveCanBeRetriedWithoutDroppingAnyLines() {

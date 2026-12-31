@@ -7,6 +7,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inspector.WindowInspector
+import android.widget.EditText
 import android.widget.RadioButton
 import android.widget.SeekBar
 import android.widget.Switch
@@ -55,14 +56,14 @@ class RealtimeSubtitleWindowTest {
             val segment = checkNotNull(buffer.flush())
             val transcript = RealtimeTranscript()
             transcript.append(segment.start, segment.samples.size, "最后一段")
-            val output = transcript.save(settings.getSoftwareDirectory(), includeTimes = true)
+            val output = transcript.save(settings.getSoftwareDirectory(), includeTimes = true, fileName = "最后一段.txt")
             assertEquals(File(directory, "streaming"), output.parentFile)
-            assertEquals("txt", output.extension)
-            val line = output.readLines().single()
-            assertEquals("[00:00:02.0 - 00:00:02.5] 最后一段", line)
+            assertEquals("最后一段.txt", output.name)
+            val lines = listOf("[00:00:02.0 - 00:00:02.5]", "最后一段")
+            assertEquals(lines, output.readLines())
             val plain = transcript.save(settings.getSoftwareDirectory(), includeTimes = false)
             assertEquals(listOf("最后一段"), plain.readLines())
-            assertEquals(line, output.readLines().single())
+            assertEquals(lines, output.readLines())
         } finally {
             ModelDirectoryManager.setSoftwareDirectory(original)
             directory.deleteRecursively()
@@ -71,11 +72,23 @@ class RealtimeSubtitleWindowTest {
 
     @Test fun untranslatedSessionOnlyOffersTimestamps() {
         instrumentation.runOnMainSync {
+            var saved: RealtimeSubtitleOptions? = null
             val page = RealtimeSubtitleSettingsSheet(
-                context, RealtimeSubtitleSettingsPage.SAVE, RealtimeSubtitleOptions(), {},
-            ) {}
+                context, RealtimeSubtitleSettingsPage.SAVE, RealtimeSubtitleOptions(saveFileName = "默认名称"), {},
+            ) { saved = it }
             val only = page.descendants.filterIsInstance<Switch>().single()
             assertEquals(context.getString(R.string.realtime_subtitle_save_times), only.contentDescription)
+            val input = page.descendants.filterIsInstance<EditText>().single()
+            assertEquals("默认名称", input.text.toString())
+            for (invalid in listOf(" ", "../越界")) {
+                input.setText(invalid)
+                page.label(R.string.realtime_subtitle_save).performClick()
+                assertFalse(input.error.isNullOrEmpty())
+                assertEquals(null, saved)
+            }
+            input.setText(" 课程笔记 ")
+            page.label(R.string.realtime_subtitle_save).performClick()
+            assertEquals("课程笔记", saved?.saveFileName)
         }
     }
 
@@ -124,7 +137,7 @@ class RealtimeSubtitleWindowTest {
         try {
             val store = RealtimeSubtitlePreferences(prefs)
             val options = RealtimeSubtitleOptions(19, 65, AsrLanguageCatalog.senseVoiceOptions.last(), includeTimes = true)
-            store.options = options
+            store.options = options.copy(saveFileName = "仅本次保存", includeTranslations = true)
             val placement = RealtimeWindowPlacement(0.3f, 0.4f, 245, 178)
             store.placement = placement
             assertEquals(options, RealtimeSubtitlePreferences(prefs).options)
@@ -290,6 +303,7 @@ class RealtimeSubtitleWindowTest {
         var options = RealtimeSubtitleOptions()
         var stopped = false
         var placement = RealtimeWindowPlacement(centerY = 0.55f)
+        var savedFileName: String? = null
         var savedTimes: Boolean? = null
         var savedTranslations: Boolean? = null
         var discarded = false
@@ -488,13 +502,17 @@ class RealtimeSubtitleWindowTest {
             }
             step {
                 window.beginFinishing()
-                assertTrue(window.askToSave(null, true, { discarded = true }) { times, translations ->
+                assertTrue(window.askToSave(null, true, "默认名称", { discarded = true }) { name, times, translations ->
+                    savedFileName = name
                     savedTimes = times
                     savedTranslations = translations
                 })
             }
             step {
                 val page = sheet()
+                val input = page.descendants.filterIsInstance<EditText>().single()
+                assertEquals("默认名称", input.text.toString())
+                input.setText("双语会议")
                 val controls = page.descendants.filterIsInstance<Switch>().toList()
                 assertEquals(2, controls.size)
                 val (times, translations) = controls
@@ -506,6 +524,7 @@ class RealtimeSubtitleWindowTest {
                 assertFalse(times.isChecked)
                 times.performClick()
                 assertTrue(times.isChecked)
+                assertEquals(null, savedFileName)
                 assertEquals(null, savedTimes)
                 assertEquals(null, savedTranslations)
             }
@@ -513,16 +532,18 @@ class RealtimeSubtitleWindowTest {
                 sheet().jumpDrawablesToCurrentState()
                 savePreview(sheet(), "save")
                 sheet().label(R.string.realtime_subtitle_save).performClick()
+                assertEquals("双语会议", savedFileName)
                 assertEquals(true, savedTimes)
                 assertEquals(true, savedTranslations)
                 assertFalse(discarded)
             }
             step {
-                assertTrue(window.askToSave("无法写入", true, { discarded = true }) { _, _ ->
+                assertTrue(window.askToSave("无法写入", true, "默认名称", { discarded = true }) { _, _, _ ->
                     error("Discard must not save")
                 })
             }
             step {
+                assertEquals("双语会议", sheet().descendants.filterIsInstance<EditText>().single().text.toString())
                 assertEquals(listOf(true, true), sheet().descendants.filterIsInstance<Switch>().map { it.isChecked }.toList())
                 assertTrue(sheet().label(R.string.realtime_subtitle_retry).isShown)
                 sheet().label(R.string.realtime_subtitle_discard).performClick()
