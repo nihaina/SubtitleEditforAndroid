@@ -156,8 +156,8 @@ android {
         applicationId = "com.TusmugiSub"
         minSdk = 27
         targetSdk = 34
-        versionCode = 20
-        versionName = "1.3.0"
+        versionCode = 21
+        versionName = "1.3.1"
 
         ndk {
             // LiteRT-LM supplies the 64-bit Gemma 4 runtime. The existing
