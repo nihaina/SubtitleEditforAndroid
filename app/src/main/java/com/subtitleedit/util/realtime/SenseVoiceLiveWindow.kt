@@ -1,6 +1,7 @@
 package com.subtitleedit.util.realtime
 
 import com.subtitleedit.util.TimedTextMergePolicy
+import com.subtitleedit.util.asr.ASR_SAMPLE_RATE
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 
@@ -10,9 +11,12 @@ internal class SenseVoiceLiveWindow(
     private val publish: suspend (String, RealtimeSpeechSpan?) -> Unit,
 ) {
     private var retained: RealtimeSpeechSegment? = null
+    val hasRetainedAudio get() = retained != null
     private var last = SenseVoiceText("")
     private var overlap: SenseVoiceOverlap? = null
     private var displayed = ""
+    private var displayedTokens = emptyList<SpeechToken>()
+    private var lastGrowth = 0L
     private var previousDraft = ""
     private var prefix = ""
     private var prefixStart = 0L
@@ -27,7 +31,7 @@ internal class SenseVoiceLiveWindow(
         val audio = extend(block)
         val hypothesis = decode(audio, obsolete)
         if (!obsolete() && hypothesis.text.isNotEmpty()) {
-            showDraft(hypothesis.text)
+            showDraft(hypothesis, audio.end)
         }
     }
 
@@ -42,7 +46,7 @@ internal class SenseVoiceLiveWindow(
             if (block.samples.size < RealtimeSpeechBuffer.SEGMENT_SAMPLES) {
                 finish()
             } else if (result.text.isNotEmpty()) {
-                showDraft(last.text)
+                showDraft(last, audio.end)
             }
             return
         }
@@ -66,7 +70,10 @@ internal class SenseVoiceLiveWindow(
         } else {
             commit(audio.start, cut.sample, text)
         }
-        showDraft(last.text)
+        // The next hypothesis starts at the cut. Do not match its tokens against
+        // a prefix already included in the new row.
+        displayedTokens = emptyList()
+        showDraft(last, audio.end)
     }
 
     // Use only already available, consecutive primary decodes. Never schedule a second
@@ -78,31 +85,46 @@ internal class SenseVoiceLiveWindow(
         return if (tokens === result.tokens) result else result.copy(text = tokens.captionText())
     }
 
-    private suspend fun showDraft(text: String) {
-        val draft = joinCaptionText(prefix, text)
+    private suspend fun showDraft(result: SenseVoiceText, end: Long) {
+        var draft = joinCaptionText(prefix, result.text)
         if (draft.isEmpty()) return
-        // A provisional full stop often moves as the speaker continues. Ignore it
-        // when checking for growth, but keep punctuation for translation triggers.
-        val shown = displayed.trimEnd { it in "。！？.!?．｡؟" }
-        val candidate = draft.trimEnd { it in "。！？.!?．｡؟" }
+        val shown = displayed.withoutStop()
+        val holdExpired = end - lastGrowth >= MAX_HOLD_SAMPLES
+        var tokens = result.tokens
+        if (!draft.startsWith(shown) && displayedTokens.isNotEmpty()) {
+            // Only the preview can reuse a visible prefix. Cuts, export and final
+            // translations still use the actual recognition of the entire window.
+            val aligned = alignPreviewTail(displayedTokens, tokens, lastGrowth.takeIf { holdExpired })
+            if (aligned != null) {
+                tokens = aligned
+                draft = joinCaptionText(prefix, tokens.captionText())
+            }
+        }
+        val candidate = draft.withoutStop()
         val previous = previousDraft
         previousDraft = candidate
-        // A newly appended pause can trigger translation once. Never alternate
-        // between punctuation variants on an otherwise unchanged line.
         val newPause = candidate == displayed && draft.length > displayed.length
         if (candidate.length <= shown.length && !newPause) return
-        // For a revision to an earlier word, wait until two successive reads agree
-        // past the visible text. A single shorter or conflicting read cannot rewind it.
-        if (!candidate.startsWith(shown) && previous.commonPrefixWith(candidate).length <= shown.length) return
+        // Do not let a changing first word block new speech indefinitely. Use the
+        // PCM clock so missed ticks and faster-than-real-time replay behave alike.
+        if (!candidate.startsWith(shown) && !holdExpired &&
+            previous.commonPrefixWith(candidate).length <= shown.length
+        ) return
+        if (!newPause) lastGrowth = end
+        displayedTokens = tokens
         displayed = draft
         publish(draft, null)
     }
+
+    private fun String.withoutStop() = trimEnd { it in "。！？.!?．｡؟" }
 
     private suspend fun commit(start: Long, end: Long, text: String) {
         val from = if (prefix.isEmpty()) start else prefixStart
         publish(joinCaptionText(prefix, text), RealtimeSpeechSpan(from, (end - from).toInt()))
         prefix = ""
         displayed = ""
+        displayedTokens = emptyList()
+        lastGrowth = 0L
         previousDraft = ""
     }
 
@@ -111,5 +133,9 @@ internal class SenseVoiceLiveWindow(
         val audio = retained ?: return
         commit(audio.start, audio.end, last.text)
         retained = null
+    }
+
+    private companion object {
+        const val MAX_HOLD_SAMPLES = ASR_SAMPLE_RATE * 8 / 10
     }
 }

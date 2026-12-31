@@ -3,6 +3,7 @@ package com.subtitleedit.util.realtime
 import com.subtitleedit.util.asr.ASR_SAMPLE_RATE
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -166,6 +167,82 @@ class SenseVoiceLiveWindowTest {
             window.preview(audio(0, 400 + i * 200)) { false }
         }
         assertEquals(listOf("Their", "There are two", "There are two cats"), values)
+    }
+
+    @Test fun changingPrefixCannotSuppressGrowthPastEightHundredMsOfAudio() = runTest {
+        val shown = mutableListOf<String>()
+        var value = ""
+        val window = SenseVoiceLiveWindow({ _, _ -> SenseVoiceText(value) }) { s, _ -> shown += s }
+        suspend fun read(ms: Int, hypothesis: String) {
+            value = hypothesis
+            window.preview(audio(0, ms)) { false }
+        }
+        read(400, "今天")
+        read(600, "今天。") // Punctuation alone does not reset the growth deadline.
+        read(800, "昨天是")
+        read(1199, "明天是个")
+        assertEquals(listOf("今天", "今天。"), shown)
+        read(1200, "后天是晴天")
+        read(1600, "今天是晴天啊")
+        read(2400, "今")
+        read(2600, "后天是晴天")
+        assertEquals(listOf("今天", "今天。", "后天是晴天"), shown)
+    }
+
+    @Test fun alignedGrowthProtectsWordsAlreadyReadButFinalUsesTheOriginalDecode() = runTest {
+        val drafts = mutableListOf<String>()
+        val finals = mutableListOf<String>()
+        var result = text(100 to "We", 300 to " like", 500 to " cat")
+        val window = SenseVoiceLiveWindow({ _, _ -> result }) { s, span ->
+            if (span == null) drafts += s else finals += s
+        }
+        window.preview(audio(0, 600)) { false }
+        result = text(310 to "Like", 510 to " cats", 710 to " and", 880 to " dogs")
+        window.preview(audio(0, 1000)) { false }
+        assertEquals(listOf("We like cat", "We like cats and dogs"), drafts)
+        result = text(80 to "I", 310 to " like", 510 to " cats", 710 to " and", 880 to " dogs")
+        window.accept(audio(0))
+        window.finish()
+        assertEquals(listOf("I like cats and dogs"), finals)
+    }
+
+    @Test fun alignOnlyAtTheSameMomentAndKeepWordsBeforeAPause() {
+        val before = text(100 to "in", 300 to " modern", 580 to " times")
+        val continuation = text(320 to "Modern", 1600 to " the", 1800 to " next")
+        val aligned = checkNotNull(alignPreviewTail(before.tokens, continuation.tokens))
+        assertEquals("in modern times the next", aligned.captionText())
+        assertTrue(aligned.zipWithNext().all { (a, b) -> a.sample <= b.sample })
+        val repeated = text(1200 to "Modern", 1600 to " art")
+        assertNull(alignPreviewTail(before.tokens, repeated.tokens))
+    }
+
+    @Test fun finishingOneSentenceResetsTheHoldForTheNextPreview() = runTest {
+        val shown = mutableListOf<String>()
+        var result = text(200 to "The", 510 to " first", 710 to " sentence", 1050 to ".")
+        val window = SenseVoiceLiveWindow({ _, _ -> result }) { value, _ -> shown += value }
+        window.preview(audio(0, 1200)) { false }
+        result = text(200 to "The", 510 to " first", 710 to " sentence", 1050 to ".", 1460 to " Then")
+        window.accept(audio(0))
+        assertTrue(window.hasRetainedAudio)
+        assertEquals("Then", shown.last())
+        result = text(1460 to "Then", 2100 to " go")
+        window.preview(audio(2000, 200)) { false }
+        assertEquals("Then go", shown.last())
+        window.finish()
+        assertFalse(window.hasRetainedAudio)
+    }
+
+    @Test fun newSpeechAfterAPauseCanContinueEvenIfTheOldSentenceDisappears() = runTest {
+        val shown = mutableListOf<String>()
+        var result = text(100 to "Come", 400 to " here", 580 to ".")
+        val window = SenseVoiceLiveWindow({ _, _ -> result }) { value, _ -> shown += value }
+        window.preview(audio(0, 600)) { false }
+        result = text(410 to "There")
+        window.preview(audio(0, 1400)) { false }
+        result = text(1470 to "Now", 1750 to " go")
+        window.preview(audio(0, 1900)) { false }
+        window.preview(audio(0, 1980)) { false }
+        assertEquals(listOf("Come here.", "Come here. Now go"), shown)
     }
 
     @Test fun newlyAppendedPauseCanTriggerTranslationWithoutPunctuationFlicker() = runTest {

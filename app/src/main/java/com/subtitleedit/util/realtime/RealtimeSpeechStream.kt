@@ -8,7 +8,6 @@ import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 
 internal data class RealtimeSpeechSegment(val start: Long, val samples: FloatArray) {
@@ -20,7 +19,10 @@ internal data class RealtimeSpeechSpan(val start: Long, val sampleCount: Int)
 /** Capture owns the PCM clock. A recognizer can retain speech across consecutive ticks. */
 internal class RealtimeSpeechStream {
     private val segments = Channel<RealtimeSpeechSegment>(capacity = 8)
-    private val buffer = RealtimeSpeechBuffer()
+    // Capture drives the preview clock. Keep at most one wake-up while the decoder
+    // is busy, then snapshot the newest samples instead of replaying missed ticks.
+    private val previews = Channel<Unit>(Channel.CONFLATED)
+    private val buffer = RealtimeSpeechBuffer { previews.trySend(Unit) }
 
     suspend fun accept(samples: FloatArray) {
         var offset = 0
@@ -39,7 +41,6 @@ internal class RealtimeSpeechStream {
         }
     }
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     suspend fun recognize(
         context: Context,
         language: () -> String,
@@ -58,18 +59,14 @@ internal class RealtimeSpeechStream {
         try {
             onReady()
             while (worker.isActive) {
-                // A queued block always wins over the preview timer.
+                // Biased select gives every queued block (including the final flush) priority.
                 val result = select<ChannelResult<RealtimeSpeechSegment>?> {
                     segments.onReceiveCatching { it }
-                    onTimeout(RealtimeSpeechBuffer.PREVIEW_INTERVAL_MS) { null }
+                    previews.onReceive { null }
                 }
                 if (result?.isClosed == true) break
                 val final = result?.getOrNull()
                 if (final == null && stopping()) continue
-                val preview = if (final == null) buffer.takePreview() else null
-                // Capture can cross a tick between the timer firing and taking a preview.
-                if (preview != null && preview.start != consumed) continue
-                if (final != null) consumed = final.end
                 val selected = language()
                 if (engine?.language != selected) {
                     window.finish()
@@ -80,7 +77,9 @@ internal class RealtimeSpeechStream {
                 }
                 if (final != null) {
                     window.accept(final)
-                } else if (preview != null) {
+                    consumed = final.end
+                } else {
+                    val preview = buffer.takePreview(consumed, window.hasRetainedAudio) ?: continue
                     fun obsolete() = stopping() || !buffer.isCurrent(preview) || selected != language()
                     if (obsolete()) continue
                     try {
@@ -101,10 +100,10 @@ internal class RealtimeSpeechStream {
 }
 
 /** One writer. Only the current, growing window can be previewed by the decoder. */
-internal class RealtimeSpeechBuffer {
+internal class RealtimeSpeechBuffer(private val onPreviewTick: () -> Unit = {}) {
     private var samples = FloatArray(SEGMENT_SAMPLES)
     private var size = 0
-    private var lastPreviewSize = 0
+    private var lastPreviewTick = 0
     @Volatile private var start = 0L
 
     val remaining get() = samples.size - size
@@ -112,9 +111,12 @@ internal class RealtimeSpeechBuffer {
     @Synchronized
     fun append(chunk: FloatArray, offset: Int, count: Int): RealtimeSpeechSegment? {
         require(count in 1..remaining)
+        val previousTick = size / PREVIEW_SAMPLES
         chunk.copyInto(samples, size, offset, offset + count)
         size += count
-        return if (remaining == 0) flush() else null
+        if (remaining == 0) return flush()
+        if (size / PREVIEW_SAMPLES > previousTick) onPreviewTick()
+        return null
     }
 
     @Synchronized
@@ -124,14 +126,18 @@ internal class RealtimeSpeechBuffer {
         start += size
         if (remaining == 0) samples = FloatArray(SEGMENT_SAMPLES)
         size = 0
-        lastPreviewSize = 0
+        lastPreviewTick = 0
         return segment
     }
 
     @Synchronized
-    fun takePreview(): Preview? {
-        if (size < MIN_PREVIEW_SAMPLES || size == lastPreviewSize) return null
-        lastPreviewSize = size
+    fun takePreview(consumed: Long, hasRetainedAudio: Boolean): Preview? {
+        // A late wake-up may belong to the previous block. Do not consume the
+        // new block's tick before its predecessor has been decoded.
+        if (start != consumed) return null
+        val tick = size / PREVIEW_SAMPLES
+        if (tick <= lastPreviewTick || (!hasRetainedAudio && size < MIN_PREVIEW_SAMPLES)) return null
+        lastPreviewTick = tick
         return Preview(samples.copyOf(size), start)
     }
 
@@ -142,7 +148,7 @@ internal class RealtimeSpeechBuffer {
     companion object {
         const val WINDOW_SIZE = 512
         const val SEGMENT_SAMPLES = ASR_SAMPLE_RATE * 2
-        const val PREVIEW_INTERVAL_MS = 200L
+        private const val PREVIEW_SAMPLES = ASR_SAMPLE_RATE / 5 // 200 ms, independent of decode time
         private const val MIN_PREVIEW_SAMPLES = ASR_SAMPLE_RATE * 4 / 10
     }
 }

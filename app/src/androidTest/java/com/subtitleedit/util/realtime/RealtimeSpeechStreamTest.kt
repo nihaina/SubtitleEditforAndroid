@@ -1,5 +1,6 @@
 package com.subtitleedit.util.realtime
 
+import android.os.SystemClock
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -26,6 +27,62 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class RealtimeSpeechStreamTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test fun englishPreviewsAdvanceAcrossBlocks() = checkPreviewGrowth("comma.wav", "英语")
+
+    @Test fun chinesePreviewsAdvanceAcrossBlocks() = checkPreviewGrowth("zh.wav", "中文")
+
+    private fun checkPreviewGrowth(name: String, language: String) {
+        val root = File(context.cacheDir, "realtime")
+        assumeTrue(context.packageName.endsWith(".ci") && File(root, name).isFile)
+        val settings = SettingsManager.getInstance(context)
+        val cpu = SettingsManager.SENSEVOICE_PROVIDER_CPU
+        val original = realtimeModel.paths(settings)
+        try {
+            settings.setSenseVoiceModelPath(File(root, "sense-ja/model.int8.onnx").path, cpu)
+            settings.setSenseVoiceTokensPath(File(root, "sense-ja/tokens.txt").path, cpu)
+            val audio = Pcm16WavReader(File(root, name)).use { it.readRange(0, it.totalSamples.toInt()) }
+            val stream = RealtimeSpeechStream()
+            val ready = CompletableDeferred<Unit>()
+            val updates = mutableListOf<Long>()
+            var lastLength = 0
+            var committed = 0L
+            runBlocking {
+                withTimeout(40_000) {
+                    launch(Dispatchers.Default) {
+                        stream.recognize(context, { language }, { false }, { ready.complete(Unit) }) { text, span, _ ->
+                            if (span != null) {
+                                assertEquals(committed, span.start)
+                                committed += span.sampleCount
+                                lastLength = 0
+                            } else {
+                                val length = text.trimEnd { it in "。！？.!?．｡؟" }.length
+                                assertTrue("Preview retracted at $length from $lastLength", length >= lastLength)
+                                if (length > lastLength) {
+                                    updates += SystemClock.elapsedRealtime()
+                                    Log.i("RealtimeReplay", "$name preview chars=$length")
+                                }
+                                lastLength = length
+                            }
+                        }
+                    }
+                    ready.await()
+                    for (offset in audio.indices step 512) {
+                        stream.accept(audio.copyOfRange(offset, minOf(offset + 512, audio.size)))
+                        delay(32)
+                    }
+                    stream.finish()
+                }
+            }
+            assertEquals(audio.size.toLong(), committed)
+            assertTrue("Too few previews for $name", updates.size > 3)
+            val gaps = updates.zipWithNext { a, b -> b - a }
+            File(root, "$name-refresh.txt").writeText("updates=${updates.size} gapsMs=$gaps")
+        } finally {
+            settings.setSenseVoiceModelPath(original.encoder, cpu)
+            settings.setSenseVoiceTokensPath(original.tokens, cpu)
+        }
+    }
 
     @Test fun languageChangeFlushesOnlyTheOldWindowBeforeReopeningTheSession() {
         val root = File(context.cacheDir, "realtime")

@@ -44,6 +44,43 @@ private fun needsSpace(left: String, right: String): Boolean {
 internal fun joinCaptionText(left: String, right: String): String =
     if (needsSpace(left, right)) "$left $right" else left + right
 
+/** Match a recent whole word at the same audio position, even if the decoder
+ * revised or dropped the beginning. At most two trailing words can change. */
+internal fun alignPreviewTail(
+    displayed: List<SpeechToken>,
+    incoming: List<SpeechToken>,
+    resumeAfter: Long? = null,
+): List<SpeechToken>? {
+    if (incoming.isEmpty()) return null
+    val before = displayed.words()
+    val after = incoming.words()
+    if (before.isEmpty() || after.isEmpty()) return null
+    for (i in before.lastIndex downTo maxOf(0, before.lastIndex - 2)) {
+        val anchor = before[i]
+        if (anchor.numeric) continue
+        val match = after.asSequence().filter { anchor.matches(it, ms(240)) }
+            .minByOrNull { abs(anchor.start - it.start) } ?: continue
+        val next = after.firstOrNull { it.first > match.last } ?: continue
+        // A decode can skip a word before a pause. Keep it when the new
+        // speech starts well beyond the end of the old phrase.
+        if (i < before.lastIndex && next.start - before.last().end > ms(360)) {
+            return displayed.take(before.last().last + 1) + incoming.drop(next.first)
+        }
+        val tail = incoming.subList(match.last + 1, incoming.size)
+        if (tail.first().sample < anchor.end) continue
+        return displayed.take(anchor.last + 1) + tail
+    }
+    // Sometimes the whole end of the previous sentence disappears. Once the
+    // hold expires, accept speech from beyond the displayed audio after a pause.
+    if (resumeAfter == null) return null
+    val next = after.firstOrNull { it.start >= resumeAfter } ?: return null
+    if (next.start - before.last().end < ms(800)) return null
+    val rest = incoming.drop(next.first)
+    return if (needsSpace(displayed.last().text, rest.first().text)) {
+        displayed + rest.first().copy(text = " " + rest.first().text) + rest.drop(1)
+    } else displayed + rest
+}
+
 /** The uncommitted suffix of just one boundary. Uses absolute PCM positions throughout. */
 internal class SenseVoiceOverlap(
     private val cut: SpeechCut,
