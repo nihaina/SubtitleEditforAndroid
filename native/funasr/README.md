@@ -6,17 +6,17 @@
 
 ## 可选的 QNN 编码器
 
-arm64 QNN 版一键导入 [8 秒 FP16 编码器模型库](https://github.com/nihaina/funasr-nano-with-ctc/releases/tag/qnn-sm8650-v1.0.0)。设备需要支持 HTP FP16。手动导入使用同一份 `libfunasr_encoder_fp16.so`。原有的 SM8650 专用 BIN 可在原机型继续使用。
+arm64 QNN 版一键导入 [8 秒 INT8 权重编码器](https://github.com/nihaina/funasr-nano-with-ctc/releases/tag/qnn-int8-v1.0.0)。设备需要支持 HTP FP16。手动导入使用同一份 `libfunasr_encoder_int8.so`。旧版 BIN 需要重新导入生成。
 
-模型库保留原始浮点权重，由 HTP 在本机编译时转换为 FP16。导入器只加载应用私有目录中与发布版 SHA-256 一致的只读模型库。QNN 根据设备选择 SoC、HTP 架构和 VTCM 容量，图优化等级为 3。生成 BIN 后重新加载并试跑，成功后才发布到 `files/models/funasr-qnn`。缓存按 QNN 版本、模型摘要和设备区分。后续识别校验 BIN 摘要，加载失败可使用 CPU。换机或运行库升级后请重新导入。
+模型库将权重按 64 个一组量化为有符号 INT8，构图时展开，HTP 使用 FP16 计算。导入器只加载应用私有目录中与发布版 SHA-256 一致的只读模型库。QNN 根据设备选择 SoC、HTP 架构和 VTCM 容量，图优化等级为 3。生成 BIN 后重新加载并试跑，成功后才发布到 `files/models/funasr-qnn`。缓存按 QNN 版本、模型摘要和设备区分。后续识别校验 BIN 摘要，加载失败可使用 CPU。换机或运行库升级后请重新导入。
 
 应用复用 v1.1.0 INT8 目录。只替换音频编码器，按实际帧数传入注意力和卷积掩码，裁掉填充行后交给适配器和 CTC。固定分段使用 8 秒上限，VAD 和打轴模式下过长的输入也会切分。
 
 CPU 和 NPU 模式共用 Fun-ASR-Nano 的「实验功能 → 双路并行」开关，默认关闭。NPU 模式始终使用一个 HTP 上下文。关闭时提前编码下一段，CPU 顺序解码。开启后，两个 CPU 解码通道共享 3 线程的模型会话，各自最多预取一段。调用线程按原顺序提交结果，遇到异常重复时在发起请求的通道上重试。第二个通道初始化失败时继续单路解码。
 
-在模型管理中点击本机 FP16 编码器旁的“导出”，可将 BIN 备份到软件目录下的 `models/funasr-nano-npu-fp16-8s-bin-<QNN 版本>/`。导出保留内部模型和当前选择，完整 INT8 组件目录需另行保留。恢复时请手动选择自己导出的 BIN 并保留原文件名。应用会检查机型、QNN 版本、模型版本和文件摘要，恢复前还会在本机试跑。换机或版本不匹配时请重新导入模型库。
+在模型管理中点击本机 INT8 权重编码器旁的“导出”，可将 BIN 备份到软件目录下的 `models/funasr-nano-npu-int8-8s-bin-<QNN 版本>/`。导出保留内部模型和当前选择，完整 INT8 组件目录需另行保留。恢复时请手动选择自己导出的 BIN 并保留原文件名。应用会检查机型、QNN 版本、模型版本和文件摘要，恢复前还会在本机试跑。换机或版本不匹配时请重新导入模型库。
 
-在 SM8650 单机上，840.28 MiB 模型库导入后生成约 448 MiB 的 BIN。首次手动导入约 32 秒，测试进程峰值 RSS 约 3.74 GiB。137.82 秒和 291.98 秒两组录音共 68 段，生成 Token、CTC 对齐和 164 条字幕与之前的 SM8650 FP16 BIN 一致。其他机型的耗时、内存和结果仍需单独验证。
+同一适配器也负责 [SenseVoice 5、8 和 10 秒模型](https://github.com/nihaina/SenseVoiceSmall-ONNX/releases/tag/qnn-v1.0.0)。每种时长分别编译。导出的目录包含 `model.bin`、`context.txt`、`tokens.txt` 和 `frontend.bin`，缺少任一项时需要重新导入。长期保存应同时保留发布的原始 ZIP，以便在其他设备上编译。
 
 [适配器源码](qnn_encoder.cpp) 使用 QAIRT 2.40.0.251030 头文件。常规 Gradle 构建直接使用 QNN 目录的预编译库。需要更新适配器时，设置 ANDROID_NDK_HOME 和 QNN_SDK_ROOT，运行以下命令并检查校验清单差异。
 

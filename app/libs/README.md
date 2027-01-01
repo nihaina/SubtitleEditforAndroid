@@ -9,15 +9,15 @@
 | FFmpegKit Next `8.1.0-mpv5` | `app/libs/ffmpeg-kit-next-maven/` 中的 AAR 和 POM，包含 FFmpeg n8.1.2、编解码器与字幕渲染 | [构建、打包和测试](../../native/ffmpeg/README.md) |
 | mpv `0.41.0-ffmpeg8.1.2-9` | `app/libs/mpv-runtime-maven/` 中的 AAR 和 POM，播放与媒体探测复用上述 FFmpeg 库 | [构建、USB 输出与验证](../../native/mpv/README.md) |
 | ONNX Runtime `1.28.2` | `app/libs/onnxruntime-java-1.28.2.jar`、`libonnxruntime4j_jni.so` 和 `libonnxruntime.so`，供人声分离、对齐与识别使用 | [上游 Android 包](https://github.com/csukuangfj/onnxruntime-libs/releases/download/v1.28.2/onnxruntime-android-1.28.2.zip) |
-| sherpa-onnx `v2.0.4` | `libsherpa-onnx-jni.so` 和 [Kotlin API](../src/main/java/com/k2fsa/sherpa/onnx/) | [源码与补丁](#sherpa-onnx) |
+| 语音识别 | 从源码编译 `libsubtitleedit_speech.so` 和 `libsubtitleedit_funasr.so` | [模型和导入说明](#语音识别模型) |
 | Qwen 分词器 | `libqwen_tokenizer.so` 用于文本编码和时间戳定位 | [Rust 源码与构建](../../native/qwen-tokenizer/README.md) |
-| Fun-ASR-Nano QNN 适配器 | arm64 QNN 版的 libsubtitleedit_funasr_qnn.so | [源码及构建方法](../../native/funasr/README.md) |
+| SenseVoice 和 Fun-ASR-Nano QNN 适配器 | arm64 QNN 版的 libsubtitleedit_funasr_qnn.so | [源码及构建方法](../../native/funasr/README.md) |
 | Qualcomm QNN `2.53.0.261127` | QNN 版通过 Gradle 引入 System、HTP、Prepare 和七组 Stub/Skel | [Qualcomm Maven AAR](https://repo.maven.apache.org/maven2/com/qualcomm/qti/qnn-runtime/2.53.0/) |
 | LiteRT Qualcomm Dispatch `2.5.0` | QNN 版的 `libLiteRtDispatch_Qualcomm.so` | [Google Maven AAR](https://dl.google.com/dl/android/maven2/com/google/ai/edge/litert/litert-npu-runtime-qualcomm/2.5.0/litert-npu-runtime-qualcomm-2.5.0.aar) |
 
-通用 JNI 库按架构放在 [app/src/main/jniLibs](../src/main/jniLibs/)。每个 ABI 只保留 ONNX Runtime 的两个库、sherpa JNI 和 Qwen 分词器。应用通过 JNI 调用 sherpa，四个架构均不依赖独立的 C 或 C++ API 库。QNN 版支持 V68、V69、V73、V75、V79、V81 和 V85，Standard 不打包这些库。
+通用 JNI 库按架构放在 [app/src/main/jniLibs](../src/main/jniLibs/)。这里预置 ONNX Runtime 的两个库和 Qwen 分词器。识别器通过 JNI 共享同一份 ONNX Runtime。QNN 版支持 V68、V69、V73、V75、V79、V81 和 V85，Standard 不打包这些库。
 
-QNN 版由系统在安装时解出原生库，LiteRT-LM 从 `nativeLibraryDir` 发现 Dispatch，语音识别使用同一目录内的 HTP。生成的模型缓存按 QNN 版本隔离。更新运行库时同步检查 `QnnRuntimeAvailability.VERSION`、各芯片库、语音 BIN 的编译与复用，以及 Gemma 4 的预填充和解码。现有 sherpa 与 Fun-ASR 适配器的编译头文件版本可见下文及各自的构建说明。
+QNN 版由系统在安装时解出原生库，LiteRT-LM 从 `nativeLibraryDir` 发现 Dispatch，语音识别使用同一目录内的 HTP。生成的模型缓存按 QNN 版本隔离。更新运行库时同步检查 `QnnRuntimeAvailability.VERSION`、各芯片库、语音 BIN 的编译与复用，以及 Gemma 4 的预填充和解码。[QNN 适配器构建说明](../../native/funasr/README.md)记录了所用的 SDK 版本。
 
 ONNX Runtime 的上游 ZIP 的 SHA-256 为 `01518867f78241138b6aa25925802e843a4fa9085af8d303d49e35bbb52aff4d`。仓库中各文件的摘要单独记录在清单中。本地 Gemma 4 推理通过 Gradle 引入 LiteRT-LM。7-Zip、TagLib 和 mpv 探测模块由 [CMake](../src/main/cpp/CMakeLists.txt) 构建。组件许可见[第三方声明](../../THIRD_PARTY_NOTICES.md)。
 
@@ -49,37 +49,24 @@ git archive --format=zip -o ../ffmpeg-mpv4.zip cce791f7 -- app/libs/ffmpeg-kit-n
 和上表中随 APK 打包的 `libonnxruntime.so`。升级时一并核对 `OrtGetApiBase`、四种 ABI 和
 内存加载模型时外部参数文件的路径。详见[计算图补丁与验证](../../native/funasr/)。
 
-## sherpa-onnx
+## 语音识别模型
 
-使用 [sherpa-onnx v2.0.4](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.4)，源码提交 `4d40f91e0ddedf4bc7937aee5a2ca5862785a745`。在上游源码根目录按以下顺序应用补丁。
+“模型管理”的一键导入使用下表中的量化版本。每个发布页都提供导出代码或对应的源码提交。下载包的版本、文件大小与 SHA-256 固定在 [AsrReleases.kt](../src/main/java/com/subtitleedit/util/asr/AsrReleases.kt)、[FunAsrNanoModel.kt](../src/main/java/com/subtitleedit/util/FunAsrNanoModel.kt)、[FunAsrNpu.kt](../src/main/java/com/subtitleedit/util/FunAsrNpu.kt) 和 [对齐模型下载器](../src/main/java/com/subtitleedit/util/Qwen3ForcedAlignerReleaseDownloader.kt)。
 
-```bash
-patches=/path/to/SubtitleEditforAndroid/app/libs
-git apply "$patches/sherpa-onnx-v2.0.4-sensevoice-ctc-durations.patch"
-git apply "$patches/sherpa-onnx-v2.0.4-qwen3-asr-detected-language.patch"
-git apply "$patches/sherpa-onnx-v2.0.4-qwen3-asr-hotword-cache.patch"
-git apply "$patches/sherpa-onnx-v2.0.4-vad-pcm16.patch"
-```
+| 模型 | 发布版本 | 识别与时间轴 |
+| --- | --- | --- |
+| SenseVoice Small | [CPU INT8](https://github.com/nihaina/SenseVoiceSmall-ONNX/releases/tag/v1.0.0) · [QNN 5、8、10 秒](https://github.com/nihaina/SenseVoiceSmall-ONNX/releases/tag/qnn-v1.0.0) | CTC 帧时间。实时字幕使用 CPU 单路滑窗，文件转录可选双路 |
+| Fun-ASR-Nano | [完整 INT8 组件](https://github.com/nihaina/funasr-nano-with-ctc/releases/tag/v1.1.0) · [QNN 8 秒编码器](https://github.com/nihaina/funasr-nano-with-ctc/releases/tag/qnn-int8-v1.0.0) | 自回归转录和 CTC 强制对齐。NPU 与 CPU 共用完整组件 |
+| Parakeet、Haas-ja、Qwen3-ASR | [ASR-ONNX INT8](https://github.com/nihaina/ASR-ONNX/releases/tag/v1.0.0) | 日语 Parakeet 可选 TDT 转录加 CTC 对齐或纯 CTC。Parakeet TDT v3 和 Haas-ja 使用转导器帧时间。Qwen3-ASR 提供 0.6B 和 1.7B，可指定语言、自动识别语言和使用热词 |
+| Qwen3-ForcedAligner | [0.6B INT8](https://github.com/nihaina/Qwen3-ForcedAligner-0.6B-onnx/releases/tag/v1.2.0) | 可为 Qwen3-ASR 转录或已有文稿生成时间轴 |
 
-构建使用 Android API 26、NDK `28.2.13676358`、静态 libc++ 和共享 ONNX Runtime 1.28.2，启用 JNI、TTS 和说话人分离。新版 kaldifst 用到了 `LINK_LIBRARY:WHOLE_ARCHIVE`，需要 CMake 3.24 或更高版本。仅 arm64-v8a 启用 `SHERPA_ONNX_ENABLE_QNN=ON`，使用 QAIRT 2.40.0.251030 的头文件。Haas TDT 兼容修复已由上游 [#4310](https://github.com/k2-fsa/sherpa-onnx/pull/4310) 合入。每个 ABI 只复制去除调试符号后的 `libsherpa-onnx-jni.so`。
+手动导入 SenseVoice、Parakeet、Haas-ja 或 Qwen3-ASR 时直接选择对应的完整 ZIP。保留 SenseVoice QNN 压缩包原名，以便区分时长。Fun-ASR-Nano 使用完整组件目录，QNN 编码器可以另行导入发布的模型库。安装中止或文件校验失败时保留原有模型。重置会取消选择，重新一键导入时优先复用本地有效文件。
 
-同步上游 Kotlin API 时需保留本地 `Vad.kt` 的 PCM16 接口和 `Qwen3HotwordTokenizer.kt`。v2.0.4 的 JNI 会读取 `OfflineModelConfig.w2vBertCtc` 以及离线、在线配置中的 `kaldi`，需同时更新 `OfflineRecognizer.kt`、`OnlineRecognizer.kt` 和 `KaldiModelConfig.kt`。
+CPU 模型的主要矩阵使用 INT8 量化，部分运算保留浮点精度。两个 QNN 系列的模型库按每 64 个权重一组保存 INT8 值，导入时在本机展开并编译为 HTP FP16 计算图。BIN 与模型版本、设备和 QNN 运行库绑定。首次编译需预留额外内存和磁盘空间。Standard 版仅提供 CPU 模型。
 
-核对版本时，`VersionInfo.version` 返回 `2.0.4`，`VersionInfo.gitSha1` 返回[上游 version.cc](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.4/sherpa-onnx/csrc/version.cc) 写入的父提交 `a6201488`。构建源码以发布标签指向的 `4d40f91e` 为准。
+[识别后端](../src/main/java/com/subtitleedit/util/asr/)通过 [JNI](../src/main/cpp/speech_ort.cpp) 调用 ONNX Runtime。SenseVoice 的声学特征使用 [Kaldi Native Fbank](../src/main/cpp/third_party/asr/kaldi-native-fbank/LICENSE) 和 [KissFFT](../src/main/cpp/third_party/asr/kissfft/COPYING)。Silero VAD 通过 ONNX Runtime 直接运行。Qwen3-ASR 使用与 Fun-ASR 共用的字节级 BPE 分词器，将热词按完整词条放入提示词中。
 
-补丁统计 CTC greedy search 中连续相同非 blank token 的帧数，并由通用 CTC 结果转换器输出秒单位的
-`durations`；SenseVoice、QNN/Ascend CTC 路径也复用这套转换。它不是基于指定文本的强制对齐，
-而是 CTC 贪心解码中每个 token 连续占用的输出帧数，因此 Parakeet CTC 也会返回对应的 `durations`。
-
-`vad-pcm16` 补丁和 Kotlin `Vad` 接口需一同更新。Android 直接传入交错的小端 PCM16 缓冲区，每块最多 16 帧。原生层按原顺序每 512 个采样点调用一次 Silero。固定分段只计算完整帧的概率，流式检测保留尾帧并在区间末尾刷新。仅需语音边界时，`popBounds` 返回起点与采样数。
-
-### Qwen3-ASR 热词
-
-Qwen3-ASR 和 Fun-ASR-Nano 共用词表界面和 JSON 格式 `{"hotwords":["USB DAC","采样率"]}`，开关与词表分别保存。
-Qwen3-ASR 使用 sherpa-onnx 的 `hotwords` 流选项。原生层将英文逗号分隔的词条用空格连接，放入 system 消息。
-`Qwen3HotwordTokenizer.measureNative` 使用同一分词器计算相对空提示的增量，返回可用的连续完整词条数和实际 Token 数。
-识别时按解码器 KV 长度保留音频和文本生成空间，热词最多占用 128 Token。超长旧词表只取能放下的前缀，保留原设置。
-每个识别器缓存空提示和最近一次非空热词的提示头。热词预算和推理使用相同的系统提示构造逻辑，包括上游对 Rumble-2-Flash 默认控制标记的处理。各段仍独立处理语言、音频和 KV 状态。
+已移除 Whisper 和 sherpa-onnx 运行库。旧格式文件保留在“其他模型文件”，不会自动转换或用于识别。已验证的 Fun-ASR-Nano v1.1.0 完整组件仍可直接使用。
 
 ### Qwen3-ForcedAligner 实验接口
 
@@ -102,12 +89,12 @@ Qwen3-ASR 的生成式解码不会返回 token 时间。项目现在包含一个
 
 仓库中的 `tools/export_qwen3_forced_aligner_onnx.py` 使用官方 `qwen-asr` 和 PyTorch
 导出动态音频/文本长度模型，桌面参考校验见 [ForcedAligner 导出和验证说明](../../tools/README_qwen3_forced_aligner.md)。
-FP32 产物为 `.onnx` 与同名 `.onnx.data` 两个文件，需在模型管理的 Qwen3-ASR 区域
-同时多选导入，保留原文件名。应用会在同一暂存目录中校验后整组安装，并显示导入进度。
+手动导入时请使用 v1.2.0 的 `forced_aligner.int8.onnx` 与 `forced_aligner.int8.onnx.data`，
+在模型管理的 Qwen3-ASR 区域同时选择这两个文件，保留原文件名。
 
 JNI 文本编码之后，Kotlin 按 log-mel 有效帧数展开 `<|audio_pad|>`，同步平移
 timestamp positions，并用新序列长度构造 attention mask。模型和外部权重缺一时
-不会视为已配置。当前桌面数值验证和单元测试不代表已经完成真机内存/性能验证。
+不会视为已配置。
 
 Qwen 官方当前仓库通常提供 `vocab.json`、`merges.txt`、`tokenizer_config.json` 等六个
 tokenizer 配置文件而不提供 `tokenizer.json`。Android JNI 会从这些官方文件重建 ByteLevel

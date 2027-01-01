@@ -56,7 +56,7 @@
 
 ### 2. 语音转字幕与文稿匹配（离线 ASR）
 
-- **多引擎本地识别**：基于 `sherpa-onnx` 集成 **Whisper**、**SenseVoice**、**Parakeet**、**Qwen3-ASR** 等多种本地离线语音识别模型。
+- **本地语音识别** 支持 SenseVoice、Fun-ASR-Nano、Parakeet、Haas-ja 和 Qwen3-ASR。CPU 通过 ONNX Runtime 推理，模型管理提供 INT8 一键导入。
 - **VAD 语音分段**：支持配置与更换 VAD 模型及分段参数，精准切分长音频中的有效语音段，提升识别准确率。
 - **QNN NPU 硬件加速** 支持兼容骁龙设备上的 SenseVoice、Fun-ASR-Nano 和 Gemma 4 文本推理。
 - **文稿匹配（强制对齐）**：提供纯文本文稿（`.txt`）与对应音频文件，基于 Qwen 强制对齐能力一键输出带精确时间戳的字幕文件。
@@ -184,7 +184,7 @@ Windows 包与 Android 包内的 libtheora 版本不同。已准备好 FFmpegKit
 ## 快速使用指南
 
 1. **编辑字幕与波形打轴**：在「目录」页点击字幕或音视频文件进入编辑器。点击条目可修改时间轴与文本；长按条目可唤出更多菜单；勾选多条后点击「对勾选字幕操作」可进行批量处理。打开关联音频后，可在上方波形图拖动字幕边界或长按快速打轴按钮进行打轴，建议随时使用「草稿箱」保存进度。
-2. **使用语音转字幕**：前往 sherpa-onnx ASR 模型发布页下载所需模型并解压至手机目录；在「工具 → 语音转字幕」或「设置 → 模型管理」中选择对应模型与 VAD 参数，添加音视频文件并设置输出格式与路径即可开始转录。
+2. **使用语音转字幕** 在「设置 → 模型管理」中选择语音识别模型并一键导入，然后在「工具 → 语音转字幕」选择模型、分段方式和输出格式。升级后，已停用的旧模型文件保留在「其他模型文件」，请重新导入[当前支持的模型](app/libs/README.md#语音识别模型)。
 3. **配置 AI 翻译**：在「设置」中配置 AI 服务地址、API Key 与模型后，即可在编辑器中长按字幕进行单条/多选翻译，或在「工具 → AI 字幕处理」中批量翻译整个字幕文件。
 4. **开启音声模式**：在「目录」页右上角点击音声模式图标（或在「设置」中开启），底部导航栏将切换为「媒体库」与「数据统计」，在「媒体库 → 文件」中添加本地文件夹即可自动扫描归类并播放。
 
@@ -196,7 +196,7 @@ Windows 包与 Android 包内的 libtheora 版本不同。已准备好 FFmpegKit
 
 本项目在开发过程中，部分核心功能基于以下项目实现，感谢大佬的开源！
 
-语音转字幕：[github.com/k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
+语音转字幕使用 [ONNX Runtime](https://github.com/microsoft/onnxruntime)、[Kaldi Native Fbank](https://github.com/csukuangfj/kaldi-native-fbank) 和 [KissFFT](https://github.com/mborgerding/kissfft)。[模型和导出脚本](app/libs/README.md#语音识别模型)
 
 人声分离：[github.com/demixr/demixr-app](https://github.com/demixr/demixr-app)
 

@@ -90,11 +90,11 @@ $qwenPython = Join-Path $PWD '.venv-qwen3-export/Scripts/python.exe'
 ## Android 接入
 
 在“模型管理 → Qwen3-ASR”一键下载 ForcedAligner 会把六个官方 tokenizer 文件下载到
-`models/qwen3-asr-tokenizer`，并从该路径直接读取。已有对齐模型时，一键下载可以单独补齐
+`models/qwen3-forced-aligner-tokenizer-v1.2.0`，并从该路径直接读取。已有对齐模型时，一键下载可以单独补齐
 tokenizer。文稿对齐可使用这个 tokenizer，无需安装 Qwen3-ASR 权重。
 
 在“模型管理 → Qwen3-ASR”点击“导入 ONNX + DATA（两个文件）”，在系统文件
-选择器中长按、多选同次导出的 `forced_aligner.onnx` 与 `forced_aligner.onnx.data`。
+选择器中同时选中 [v1.2.0](https://github.com/nihaina/Qwen3-ForcedAligner-0.6B-onnx/releases/tag/v1.2.0) 的 `forced_aligner.int8.onnx` 与 `forced_aligner.int8.onnx.data`。
 两个文件保留导出时的原名，一起复制至暂存目录；ONNX Runtime 校验成功后整组
 替换，失败或复制过程中取消则保留旧模型。0.6B / 1.7B 共用这组对齐模型。
 
@@ -109,8 +109,9 @@ ASR 下载包的 tokenizer 不含对齐用的 `<timestamp>`。JNI 会检查基�
 受支持；ID 冲突或不兼容时明确报错。该检查在开始识别前执行。
 
 对应单元测试覆盖完整双文件安装、复制/校验失败、取消和回滚，以及基于官方
-processor 生成的四组 token ID/时间戳位置样例。桌面数值校验、Android 构建和
-单元测试不能替代真机端到端及内存测试；FP16/INT8 量化仍未包含在本次产物中。
+processor 生成的四组 token ID/时间戳位置样例。上方浮点导出用于桌面对照。
+Android 使用从折叠版计算图生成的 [INT8 模型和量化脚本](https://github.com/nihaina/Qwen3-ForcedAligner-0.6B-onnx/blob/v1.2.0/tools/quantize_int8.py)。
+在 SM8650 上通过了中文短句的转录后对齐和文稿对齐测试。
 
 ### 可选真机回归测试
 

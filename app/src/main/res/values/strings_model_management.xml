@@ -75,7 +75,6 @@
     <string name="model_mgmt_delete_failed">删除失败，请检查存储权限</string>
 
     <!-- ASR model import -->
-    <string name="model_mgmt_asr_npu_found">已找到 SenseVoice NPU BIN 模型</string>
     <string name="model_mgmt_asr_downloading">模型正在下载</string>
     <string name="model_mgmt_asr_select_npu_model">选择 SenseVoice NPU 模型</string>
     <string name="model_mgmt_asr_npu_download_note">\n\n本机将 INT8 权重编译为 FP16 计算图并保存 model.bin。需要 arm64 QNN 版和支持 HTP FP16 的骁龙设备。</string>
@@ -84,7 +83,6 @@
     <string name="model_mgmt_asr_parakeet_download_message">%1$s\n\n从 GitHub 下载并校验 INT8 模型包，下载量%3$s。\n\n保存到\n%2$s</string>
     <string name="model_mgmt_asr_qwen_download_title">一键下载导入 Qwen3-ASR %1$s</string>
     <string name="model_mgmt_asr_qwen_download_message">从 GitHub 下载并校验 INT8 模型包，下载量%2$s。请为压缩包和解压后的模型预留空间。\n\n保存到\n%1$s</string>
-    <string name="model_mgmt_asr_select_qwen">选择 Qwen3-ASR 模型</string>
     <string name="model_mgmt_asr_aligner_found">已找到 ForcedAligner 模型，无需重新下载</string>
     <string name="model_mgmt_asr_aligner_already_imported">ForcedAligner 已导入，可在模型管理中查看或删除</string>
     <string name="model_mgmt_asr_aligner_download_title">一键下载导入 Qwen3 ForcedAligner</string>
@@ -99,27 +97,7 @@
     <string name="model_mgmt_asr_download_failed_title">模型下载或导入失败</string>
     <string name="model_mgmt_asr_reset_message">确定清除当前 %1$s 模型选择吗？\n\n模型文件不会被删除，重置后需要重新选择或导入。</string>
     <string name="model_mgmt_asr_reset_done">已清除当前模型选择，请重新选择</string>
-    <string name="model_mgmt_asr_pick_npu_libmodel">请选择 SenseVoice NPU 模型文件 libmodel.so</string>
-    <string name="model_mgmt_asr_pick_onnx">请选择 ONNX 模型文件（以 .onnx 结尾）</string>
-    <string name="model_mgmt_asr_pick_named_onnx">请选择 %1$s 模型文件（文件名应包含 \'%1$s\' 且以 .onnx 结尾）</string>
-    <string name="model_mgmt_asr_pick_tokens">请选择 tokens 文件（文件名应包含 \'token\' 且以 .txt 结尾）</string>
     <string name="model_mgmt_asr_pick_vad">请选择 VAD 模型文件（文件名应包含 \'vad\' 且以 .onnx 结尾）</string>
-    <string name="model_mgmt_asr_npu_duration_title">选择 SenseVoice NPU 模型时长</string>
-    <string name="model_mgmt_asr_npu_duration_option">%1$d 秒模型</string>
-    <string name="model_mgmt_asr_npu_tokens_first">请先选择 SenseVoice NPU 模型对应的 tokens.txt，再导入 libmodel.so</string>
-    <string name="model_mgmt_asr_npu_import_title">导入 SenseVoice NPU 模型</string>
-    <string name="model_mgmt_asr_npu_imported">SenseVoice NPU BIN 模型已生成并导入</string>
-    <string name="model_mgmt_asr_npu_import_failed">SenseVoice NPU 模型导入失败：%1$s</string>
-    <string name="model_mgmt_asr_pick_tokenizer_folder">请选择包含六个 Qwen3-ASR tokenizer 配置文件的文件夹</string>
-    <string name="model_mgmt_asr_tokenizer_import_title">导入 Qwen3-ASR tokenizer</string>
-    <string name="model_mgmt_asr_tokenizer_mkdir_failed">无法创建 Qwen3-ASR 模型目录</string>
-    <string name="model_mgmt_asr_tokenizer_staging_failed">无法创建 tokenizer 暂存目录</string>
-    <string name="model_mgmt_asr_tokenizer_read_failed">无法读取 %1$s</string>
-    <string name="model_mgmt_asr_tokenizer_file_empty">%1$s 文件为空</string>
-    <string name="model_mgmt_asr_tokenizer_backup_failed">无法备份现有 tokenizer 文件夹</string>
-    <string name="model_mgmt_asr_tokenizer_install_failed">无法安装 tokenizer 文件夹</string>
-    <string name="model_mgmt_asr_tokenizer_restore_failed">无法恢复原 tokenizer 文件夹</string>
-    <string name="model_mgmt_asr_tokenizer_import_failed">Tokenizer 导入失败：%1$s</string>
     <string name="model_mgmt_asr_aligner_read_info_failed">无法读取所选文件信息</string>
     <string name="model_mgmt_asr_aligner_read_name_failed">无法读取模型文件名，请保留原始文件名</string>
     <string name="model_mgmt_asr_aligner_local_path_failed">无法取得 %1$s 的本地文件路径，请从设备本地存储选择</string>
@@ -130,8 +108,6 @@
     <string name="model_mgmt_asr_aligner_import_failed">ForcedAligner 导入失败：%1$s</string>
     <string name="model_mgmt_asr_vad_selected">外部 VAD 模型已选择</string>
     <string name="model_mgmt_asr_guide_title">模型下载指引</string>
-    <string name="model_mgmt_asr_guide_open_modelscope">打开魔塔</string>
-    <string name="model_mgmt_asr_guide_open_hugging_face">打开 Hugging Face</string>
     <string name="model_mgmt_asr_guide_open_github">打开 GitHub</string>
     <string name="model_mgmt_asr_guide_aligner_project">%1$s\n\n强制对齐模型项目地址：%2$s</string>
     <string name="model_mgmt_asr_guide_sensevoice_npu">点击下载按钮可选择 5 秒、8 秒或 10 秒的 SenseVoice NPU 模型。推荐 8 秒。手动导入请选择 GitHub 上对应的完整 ZIP 并保留原始文件名。\n\n首次导入会将 INT8 权重编译为本机 FP16 计算图。需要 arm64 QNN 版和支持 HTP FP16 的骁龙设备。音频超过窗口时会自动分段。换机或运行库更新后请重新导入。</string>

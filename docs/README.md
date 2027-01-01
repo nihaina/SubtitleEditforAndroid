@@ -19,7 +19,7 @@
 | --- | --- |
 | [FFmpegKit](../native/ffmpeg/README.md) 和 [mpv](../native/mpv/README.md) | 共享 FFmpeg 动态库、编解码器、字幕渲染与播放 |
 | [Qwen 分词器](../native/qwen-tokenizer/README.md) | Rust JNI、分词资源和对齐输入测试 |
-| [sherpa-onnx 与 ONNX Runtime](../app/libs/README.md#sherpa-onnx) | 识别器补丁、模型推理和 QNN 运行库 |
+| [语音识别模型](../app/libs/README.md#语音识别模型) | INT8 版本、导入方式、ONNX Runtime 和 QNN 运行库 |
 | [CMake 构建入口](../app/src/main/cpp/CMakeLists.txt) | 7-Zip、TagLib、Fun-ASR-Nano 与 mpv 探测模块 |
 | [第三方声明](../THIRD_PARTY_NOTICES.md) | 许可证和上游来源 |
 
