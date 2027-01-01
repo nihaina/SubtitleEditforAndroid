@@ -66,17 +66,28 @@ internal fun playerVolumePercentAt(positionY: Float, trackTop: Float, trackBotto
 internal fun PlayerHardwareVolumeBar(viewModel: PlayerViewModel) {
     val visible by viewModel.hardwareVolumeBar.collectAsStateWithLifecycle()
     val state by viewModel.state.collectAsStateWithLifecycle()
+    if (state.usbHardwareVolume) {
+        PlayerHardwareVolumeBar(visible, state.volumePercent, state.showsVideo, viewModel::setVolume, viewModel::showHardwareVolumeBar)
+    }
+}
+
+@Composable
+internal fun PlayerHardwareVolumeBar(
+    visible: Boolean,
+    percentValue: Int,
+    video: Boolean,
+    setVolume: (Int) -> Unit,
+    showBar: () -> Unit,
+) {
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current
     val landscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val requestedHeight = if (landscape) 200.dp else 240.dp
-    val description = stringResource(R.string.player_usb_hardware_volume_level, state.volumePercent)
-    val video = state.showsVideo
+    val description = stringResource(R.string.player_usb_hardware_volume_level, percentValue)
     val containerColor = if (video) Color.Black.copy(alpha = 0.58f) else PlayerColors.Surface.copy(alpha = 0.96f)
     val foreground = if (video) Color.White else PlayerColors.Accent
     val inactiveTrack = if (video) Color.White.copy(alpha = 0.4f) else PlayerColors.Accent.copy(alpha = 0.3f)
 
-    if (!state.usbHardwareVolume) return
 
     BoxWithConstraints(
         modifier = Modifier
@@ -116,12 +127,12 @@ internal fun PlayerHardwareVolumeBar(viewModel: PlayerViewModel) {
                     .semantics(mergeDescendants = true) {
                         contentDescription = description
                         progressBarRangeInfo = ProgressBarRangeInfo(
-                            state.volumePercent.toFloat(),
+                            percentValue.toFloat(),
                             0f..100f,
                             steps = 99,
                         )
                         setProgress { progress ->
-                            viewModel.setVolume(progress.roundToInt().coerceIn(0, 100))
+                            setVolume(progress.roundToInt().coerceIn(0, 100))
                             true
                         }
                     }
@@ -136,17 +147,17 @@ internal fun PlayerHardwareVolumeBar(viewModel: PlayerViewModel) {
                             fun updateVolume(positionY: Float) {
                                 val percent = playerVolumePercentAt(positionY, trackTop, trackBottom)
                                 if (percent == lastRequestedPercent) {
-                                    viewModel.showHardwareVolumeBar()
+                                    showBar()
                                 } else {
                                     lastRequestedPercent = percent
-                                    viewModel.setVolume(percent)
+                                    setVolume(percent)
                                 }
                             }
                             down.consume()
                             if (adjustsVolume) {
                                 updateVolume(down.position.y)
                             } else {
-                                viewModel.showHardwareVolumeBar()
+                                showBar()
                             }
 
                             var pressed = true
@@ -160,7 +171,7 @@ internal fun PlayerHardwareVolumeBar(viewModel: PlayerViewModel) {
                                 }
                                 event.changes.forEach { it.consume() }
                                 pressed = activeChanges.isNotEmpty()
-                                if (pressed && !adjustsVolume) viewModel.showHardwareVolumeBar()
+                                if (pressed && !adjustsVolume) showBar()
                             }
                         }
                     },
@@ -180,7 +191,7 @@ internal fun PlayerHardwareVolumeBar(viewModel: PlayerViewModel) {
                         verticalArrangement = Arrangement.Center,
                     ) {
                         Text(
-                            text = "${state.volumePercent}%",
+                            text = "${percentValue}%",
                             color = foreground,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 16.sp,
@@ -205,7 +216,7 @@ internal fun PlayerHardwareVolumeBar(viewModel: PlayerViewModel) {
                         contentAlignment = Alignment.Center,
                     ) {
                         VerticalVolumeTrack(
-                            percent = state.volumePercent,
+                            percent = percentValue,
                             foreground = foreground,
                             inactiveTrack = inactiveTrack,
                             modifier = Modifier.fillMaxSize(),
@@ -220,7 +231,7 @@ internal fun PlayerHardwareVolumeBar(viewModel: PlayerViewModel) {
                     ) {
                         Image(
                             painter = painterResource(
-                                if (state.volumePercent == 0) R.drawable.ic_player_muted
+                                if (percentValue == 0) R.drawable.ic_player_muted
                                 else R.drawable.ic_player_volume
                             ),
                             contentDescription = null,

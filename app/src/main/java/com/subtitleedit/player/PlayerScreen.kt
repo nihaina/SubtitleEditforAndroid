@@ -1110,7 +1110,7 @@ private fun PlayerToolsRow(state: PlayerUiState, viewModel: PlayerViewModel, com
 }
 
 @Composable
-private fun PlayerTransportIcon(icon: Int, description: Int, enabled: Boolean, rotate: Float = 0f,
+internal fun PlayerTransportIcon(icon: Int, description: Int, enabled: Boolean, rotate: Float = 0f,
     tag: String? = null, onClick: () -> Unit) {
     IconButton(onClick = onClick, enabled = enabled,
         modifier = Modifier.size(46.dp).then(if (tag != null) Modifier.testTag(tag) else Modifier)) {
@@ -1124,7 +1124,7 @@ private fun PlayerTransportIcon(icon: Int, description: Int, enabled: Boolean, r
 }
 
 @Composable
-private fun PlayerPlayButton(playing: Boolean, video: Boolean, tag: String? = null, onClick: () -> Unit) {
+internal fun PlayerPlayButton(playing: Boolean, video: Boolean, tag: String? = null, onClick: () -> Unit) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(

@@ -44,6 +44,7 @@ class PlayerMediaNotificationService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var mediaSession: MediaSession
     private var mediaSessionId = -1L
+    private var remoteVolume: android.media.VolumeProvider? = null
     private lateinit var manager: NotificationManager
     private var observer: Job? = null
     private var metadataJob: Job? = null
@@ -102,6 +103,7 @@ class PlayerMediaNotificationService : Service() {
 
     private fun createMediaSession(sessionId: Long): MediaSession {
         mediaSessionId = sessionId
+        remoteVolume = null
         return MediaSession(this, "AudioModePlayer").apply {
             setPlaybackToLocal(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
@@ -110,6 +112,8 @@ class PlayerMediaNotificationService : Service() {
                 override fun onPause() = PlayerMediaNotifications.dispatch(sessionId, PlayerMediaNotifications.ACTION_PAUSE)
                 override fun onSkipToPrevious() = PlayerMediaNotifications.dispatch(sessionId, PlayerMediaNotifications.ACTION_PREVIOUS)
                 override fun onSkipToNext() = PlayerMediaNotifications.dispatch(sessionId, PlayerMediaNotifications.ACTION_NEXT)
+                override fun onRewind() = PlayerMediaNotifications.dispatch(sessionId, PlayerMediaNotifications.ACTION_PREVIOUS)
+                override fun onFastForward() = PlayerMediaNotifications.dispatch(sessionId, PlayerMediaNotifications.ACTION_NEXT)
                 override fun onStop() = PlayerMediaNotifications.dispatch(sessionId, PlayerMediaNotifications.ACTION_STOP)
                 override fun onSeekTo(pos: Long) = PlayerMediaNotifications.dispatch(sessionId, "seek", pos)
             }, Handler(Looper.getMainLooper()))
@@ -228,15 +232,21 @@ class PlayerMediaNotificationService : Service() {
             mediaSession = createMediaSession(state.sessionId)
             metadataKey = null
         }
-        val changedTrack = current?.sessionId != state.sessionId || current?.track?.path != state.track.path
+        val changedTrack = current?.sessionId != state.sessionId || current?.track?.path != state.track.path ||
+            (state.onlineSource != null && (current?.track?.name != state.track.name || current?.onlineSource != state.onlineSource))
         current = state
+        updateVolumeProvider(state)
         updateForegroundType(state)
         mediaSession.isActive = true
         if (changedTrack) {
             details = null
             floatingTrackTitle.value = null
             metadataJob?.cancel()
-            metadataJob = scope.launch {
+            if (state.onlineSource != null) {
+                // Online tracks never go through local file / media library lookup.
+                details = PlayerMediaNotificationMetadata(state.track.path, state.track.name, state.onlineSource,
+                    "", null, state.durationMs)
+            } else metadataJob = scope.launch {
                 observePlayerStoredMedia(state.track.path, MediaLibraryRepository.getInstance(applicationContext))
                     .collectLatest {
                         val loaded = withContext(Dispatchers.IO) {
@@ -254,9 +264,12 @@ class PlayerMediaNotificationService : Service() {
         updateMetadata()
         var actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
             PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP
-        if (state.hasPrevious) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
-        if (state.hasNext) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
-        if (state.ready && state.error == null) actions = actions or PlaybackState.ACTION_SEEK_TO
+        if (state.hasPrevious) actions = actions or if (state.onlineSource == null)
+            PlaybackState.ACTION_SKIP_TO_PREVIOUS else PlaybackState.ACTION_REWIND
+        if (state.hasNext) actions = actions or if (state.onlineSource == null)
+            PlaybackState.ACTION_SKIP_TO_NEXT else PlaybackState.ACTION_FAST_FORWARD
+        if (state.ready && state.error == null && (state.onlineSource == null || state.durationMs > 0))
+            actions = actions or PlaybackState.ACTION_SEEK_TO
         val playbackState = when {
             state.error != null -> PlaybackState.STATE_ERROR
             !state.ready || state.playing && state.usbStalled -> PlaybackState.STATE_BUFFERING
@@ -267,6 +280,37 @@ class PlayerMediaNotificationService : Service() {
             .setState(playbackState, state.positionMs, if (playbackState == PlaybackState.STATE_PLAYING) state.speed else 0f,
                 SystemClock.elapsedRealtime()).apply { state.error?.let(::setErrorMessage) }.build())
         publishNotification()
+    }
+
+    private fun updateVolumeProvider(state: PlayerMediaNotificationState) {
+        val level = state.dacPercent
+        if (level == null) {
+            if (remoteVolume != null) {
+                remoteVolume = null
+                mediaSession.setPlaybackToLocal(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+            }
+            return
+        }
+        val active = remoteVolume
+        if (active != null) {
+            if (active.currentVolume != level) active.setCurrentVolume(level)
+            return
+        }
+        val id = state.sessionId
+        val main = Handler(Looper.getMainLooper())
+        val provider = object : android.media.VolumeProvider(VOLUME_CONTROL_ABSOLUTE, 100, level) {
+            override fun onAdjustVolume(direction: Int) {
+                if (direction == -1 || direction == 1) main.post {
+                    PlayerMediaNotifications.adjustOnlineVolume(id, delta = direction * 5)
+                }
+            }
+            override fun onSetVolumeTo(volume: Int) {
+                main.post { PlayerMediaNotifications.adjustOnlineVolume(id, level = volume) }
+            }
+        }
+        remoteVolume = provider
+        mediaSession.setPlaybackToRemote(provider)
     }
 
     private fun updateForegroundType(state: PlayerMediaNotificationState) {
@@ -346,7 +390,7 @@ class PlayerMediaNotificationService : Service() {
         val builder = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_music_note)
             .setContentTitle(info?.title ?: state?.track?.name ?: getString(R.string.app_name))
-            .setContentText(state?.error ?: state?.lyricText.forMediaControls() ?: info?.artist?.takeIf { it.isNotBlank() }
+            .setContentText(state?.error ?: state?.onlineSource ?: state?.lyricText.forMediaControls() ?: info?.artist?.takeIf { it.isNotBlank() }
                 ?: info?.album?.takeIf { it.isNotBlank() } ?: getString(R.string.player_media_notification_channel))
             .setContentIntent(openPlayerIntent())
             .setCategory(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA)
@@ -369,14 +413,19 @@ class PlayerMediaNotificationService : Service() {
         }
         info?.artwork?.let(builder::setLargeIcon)
         if (state != null) {
+            val web = state.onlineSource != null
             builder.setDeleteIntent(actionIntent(PlayerMediaNotifications.ACTION_STOP, state))
-                .addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_skip_previous), getString(R.string.player_previous),
+                .addAction(Notification.Action.Builder(Icon.createWithResource(this,
+                    if (web) R.drawable.ic_history else R.drawable.ic_skip_previous),
+                    getString(if (web) R.string.player_seek_back else R.string.player_previous),
                     actionIntent(PlayerMediaNotifications.ACTION_PREVIOUS, state).takeIf { state.hasPrevious }).build())
                 .addAction(Notification.Action.Builder(Icon.createWithResource(this,
                     if (playing) R.drawable.ic_video_pause else R.drawable.ic_video_play),
                     getString(if (playing) R.string.player_pause else R.string.player_play),
                     actionIntent(if (playing) PlayerMediaNotifications.ACTION_PAUSE else PlayerMediaNotifications.ACTION_PLAY, state)).build())
-                .addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_skip_next), getString(R.string.player_next),
+                .addAction(Notification.Action.Builder(Icon.createWithResource(this,
+                    if (web) R.drawable.ic_seek_back else R.drawable.ic_skip_next),
+                    getString(if (web) R.string.player_seek_forward else R.string.player_next),
                     actionIntent(PlayerMediaNotifications.ACTION_NEXT, state).takeIf { state.hasNext }).build())
                 .addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_stop), getString(R.string.player_end_stop),
                     actionIntent(PlayerMediaNotifications.ACTION_STOP, state)).build())

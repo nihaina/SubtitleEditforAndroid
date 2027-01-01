@@ -11,12 +11,19 @@ import com.subtitleedit.mpv.MPVLib
 import com.subtitleedit.online.OnlineNavigation
 import com.subtitleedit.online.OnlineRoute
 import com.subtitleedit.online.OnlineSignal
+import com.subtitleedit.player.hasAudioOutput
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+
+internal fun connectedOnlineDac(): Boolean {
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    val manager = context.getSystemService(android.hardware.usb.UsbManager::class.java)
+    return manager?.deviceList?.values?.any { it.hasAudioOutput() } == true
+}
 
 @RunWith(AndroidJUnit4::class)
 class OnlineBrowserTest {
@@ -45,7 +52,7 @@ class OnlineBrowserTest {
         ActivityScenario.launch(OnlineBrowserActivity::class.java).use { scenario ->
             for ((url, check) in checks) {
                 scenario.onActivity {
-                    it.browser.changeVolume(0)
+                    it.browser.volume.setMuted(true)
                     it.browser.select(OnlineRoute.MPV)
                     it.browser.open(url)
                 }
@@ -101,6 +108,7 @@ class OnlineBrowserTest {
         publicPage: Boolean = false,
         probe: Boolean = false,
     ) {
+        if (route == OnlineRoute.USB) assumeTrue("An attached USB audio device is required", connectedOnlineDac())
         // Generated 18 s H.264/AAC clip with a white frame group and a quiet tone each second.
         // Both video tests are muted. Compare frame timestamps to the mpv playout clock.
 
@@ -114,7 +122,7 @@ class OnlineBrowserTest {
             }
             assumeTrue(supported)
             scenario.onActivity {
-                it.browser.changeVolume(if (route == OnlineRoute.USB && !publicPage && !probe) 55 else 0)
+                it.browser.volume.setMuted(true)
                 if (route == OnlineRoute.USB) it.browser.select(route)
                 it.browser.open(if (publicPage) "https://www.w3schools.com/html/html5_audio.asp" else OnlineNavigation.TEST_URL)
             }

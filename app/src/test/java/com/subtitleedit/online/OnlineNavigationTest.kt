@@ -46,6 +46,20 @@ class OnlineNavigationTest {
         assertEquals("https://xn--fsqu00a.xn--0zwm56d", OnlineNavigation.resolve("例子.测试"))
     }
 
+    @Test fun netEaseSharedLinksRespectTheMobileChoiceAndPreserveTheTrack() {
+        val shared = "https://y.music.163.com/m/song?id=42&from=share"
+        val canonical = "https://music.163.com/#/song?id=42&from=share"
+        assertEquals(canonical, OnlineNavigation.siteUrl(shared, SiteMode.AUTO))
+        assertEquals(canonical, OnlineNavigation.siteUrl(canonical, SiteMode.AUTO))
+        assertEquals(shared, OnlineNavigation.siteUrl(shared, SiteMode.MOBILE))
+        assertEquals("https://music.163.com/#/playlist?id=13",
+            OnlineNavigation.siteUrl("https://music.163.com/m/playlist?id=13", SiteMode.DESKTOP))
+        for (url in listOf("https://music.163.com/m/song?invalid=2",
+            "https://music.163.com.example.com/m/song?id=42", "https://music.163.com/song/media/outer/url?id=42")) {
+            assertEquals(url, OnlineNavigation.siteUrl(url, SiteMode.AUTO))
+        }
+    }
+
     @Test fun neverPassArbitrarySchemesToTheWebViewOrAudioPort() {
         listOf("", "javascript:alert(1)", "intent://example.com", "file:///etc/passwd",
             "data:text/html,hello", "http://www.example.com", "content://com.test/data",

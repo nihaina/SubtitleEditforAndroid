@@ -29,6 +29,8 @@ import androidx.core.view.WindowInsetsControllerCompat
 import android.view.WindowManager
 import android.view.KeyEvent
 import com.subtitleedit.player.MainPlayerController
+import com.subtitleedit.online.MainOnlineSession
+import com.subtitleedit.online.OnlineWorkspace
 import com.subtitleedit.player.PlayerMediaNotifications
 import com.subtitleedit.player.MainPlayerHost
 import com.subtitleedit.player.LocalPlayerLauncher
@@ -140,6 +142,8 @@ class MainActivity : AppComposeActivity() {
     private lateinit var archives: MainArchiveCoordinator
     private val stateModel: MainViewModel by viewModels()
     private lateinit var playerController: MainPlayerController
+    internal lateinit var online: MainOnlineSession
+        private set
     private val playerModel: PlayerViewModel?
         get() = if (::playerController.isInitialized) playerController.connectedPlayer else null
     private var playerImmersive = false
@@ -229,6 +233,7 @@ class MainActivity : AppComposeActivity() {
         }
         if (Build.VERSION.SDK_INT >= 28) mainCutoutMode = window.attributes.layoutInDisplayCutoutMode
         playerController = MainPlayerController(this)
+        online = MainOnlineSession(this) { playerModel }
         playerController.restoreState(savedInstanceState)
         openPlayerFromNotification(intent)
         activeInstance = WeakReference(this)
@@ -352,7 +357,9 @@ class MainActivity : AppComposeActivity() {
                         onNavigateToCategory = ::revealPlayerTrackInCategory
                     )
                 }
+                OnlineWorkspace(this@MainActivity, online) {
                 MainPlayerHost(player, playerController::openTagEditor, playerController::openSubtitlePicker,
+                    onlineSession = online,
                     onImmersiveChanged = ::updatePlayerWindow,
                     onNavigateToCategory = ::revealPlayerTrackInCategory,
                     onLocate = ::locateMediaFile) { miniPlayerSlot ->
@@ -376,7 +383,7 @@ class MainActivity : AppComposeActivity() {
                         onSortDirectionChanged = ::changeFileSortDirection,
                         onViewModeChanged = ::changeFileViewMode,
                         onTogglePlayerMode = ::togglePlayerMode,
-                        onOnlineClicked = { startActivity(Intent(this, OnlineBrowserActivity::class.java)) },
+                        onOnlineClicked = online::show,
                         onOpenFileManagementSettings = {
                             startActivity(Intent(this@MainActivity, FileManagementSettingsActivity::class.java))
                         },
@@ -447,6 +454,7 @@ class MainActivity : AppComposeActivity() {
                 }
                 }
                 }
+                }
             }
         }
         setupBackNavigation()
@@ -499,6 +507,10 @@ class MainActivity : AppComposeActivity() {
     private fun openPlayerFromNotification(intent: Intent?) {
         if (intent?.getBooleanExtra(PlayerMediaNotifications.EXTRA_OPEN_PLAYER, false) != true) return
         intent.removeExtra(PlayerMediaNotifications.EXTRA_OPEN_PLAYER)
+        if (online.state != null) {
+            online.expand()
+            return
+        }
         if (com.subtitleedit.player.PlayerPreferences.getInstance(this).playerModeEnabled) {
             playerController.connect().takeIf { it.state.value.currentTrack != null }?.expand()
         }
@@ -520,10 +532,12 @@ class MainActivity : AppComposeActivity() {
         showFullFileNames = SettingsManager.getInstance(this).isShowFullFileNamesEnabled()
         lifecycleCoordinator.onResume()
         refreshPlayerModeNavigation()
+        online.resume()
         topLevelPageRefreshVersion++
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (::online.isInitialized && online.handleKey(event)) return true
         if (playerModel?.handleHardwareVolumeKey(event) == true) return true
         return super.dispatchKeyEvent(event)
     }
@@ -544,7 +558,10 @@ class MainActivity : AppComposeActivity() {
         val ownsMpv = target == EditorActivity::class.java.name ||
             target == com.subtitleedit.player.PlayerActivity::class.java.name ||
             target == OnlineBrowserActivity::class.java.name
-        if (ownsMpv) playerModel?.suspendOutput()
+        if (ownsMpv) {
+            com.subtitleedit.player.PlayerOutputHandoff.beforeLocalPlayback()
+            playerModel?.suspendOutput()
+        }
         try {
             super.startActivityForResult(intent, requestCode, options)
         } catch (error: RuntimeException) {
@@ -588,7 +605,13 @@ class MainActivity : AppComposeActivity() {
         UpdateChecker.showUpdateDialog(this, update)
     }
 
+    override fun onStop() {
+        online.browser?.tabs?.save()
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        if (::online.isInitialized) online.dispose()
         if (::lifecycleCoordinator.isInitialized) lifecycleCoordinator.onDestroy()
         if (activeInstance?.get() === this) activeInstance = null
         super.onDestroy()
@@ -1532,6 +1555,7 @@ class MainActivity : AppComposeActivity() {
         if (now - lastBackExitPromptAt <= BACK_EXIT_CONFIRM_WINDOW_MS) {
             lastBackExitPromptAt = 0L
             playerModel?.pauseForAppExit()
+            online.stop()
             backNavigationCallback.isEnabled = false
             onBackPressedDispatcher.onBackPressed()
         } else {

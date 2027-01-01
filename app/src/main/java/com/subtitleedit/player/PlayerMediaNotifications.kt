@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import java.lang.ref.WeakReference
 
 internal data class PlayerMediaNotificationState(
     val sessionId: Long,
@@ -28,7 +29,14 @@ internal data class PlayerMediaNotificationState(
     val lyricText: String? = null,
     val floatingSubtitleText: String? = null,
     val floatingSubtitleAvailable: Boolean = false,
+    val onlineSource: String? = null,
+    val dacPercent: Int? = null,
 )
+
+internal interface OnlineMediaControls {
+    fun dispatch(action: String, seekMs: Long?)
+    fun adjustVolume(delta: Int?, level: Int?)
+}
 
 /** One main-window session owns the notification; no Activity or second mpv engine is created. */
 internal object PlayerMediaNotifications {
@@ -47,12 +55,33 @@ internal object PlayerMediaNotifications {
     val subtitleCue = mutableSubtitleCue.asStateFlow()
     private var owner: PlayerMediaNotificationConnection? = null
     private var model: PlayerViewModel? = null
+    private var online: WeakReference<OnlineMediaControls>? = null
     private var serviceRequested = false
     private var serviceContext: Context? = null
     private var retryAfterMs = 0L
     private var nextSessionId = 0L
 
     fun newSessionId(): Long = ++nextSessionId
+
+    fun publishOnline(context: Context, controls: OnlineMediaControls, snapshot: PlayerMediaNotificationState) {
+        if (online?.get() !== controls) online = WeakReference(controls)
+        owner = null
+        model = null
+        mutableSubtitleCue.value = null
+        serviceContext = context.applicationContext
+        publishSnapshot(snapshot)
+    }
+
+    fun removeOnline(controls: OnlineMediaControls) {
+        if (online?.get() !== controls) return
+        online = null
+        mutableState.value = null
+    }
+
+    fun adjustOnlineVolume(sessionId: Long, delta: Int? = null, level: Int? = null) {
+        val current = state.value ?: return
+        if (current.sessionId == sessionId && current.dacPercent != null) online?.get()?.adjustVolume(delta, level)
+    }
 
     fun publish(
         connection: PlayerMediaNotificationConnection,
@@ -66,6 +95,7 @@ internal object PlayerMediaNotifications {
             remove(connection)
             return
         }
+        if (online?.get() != null) return
         owner = connection
         model = viewModel
         serviceContext = context.applicationContext
@@ -77,6 +107,10 @@ internal object PlayerMediaNotifications {
             val previous = mutableSubtitleCue.value
             previous?.takeIf { it == sample.copy(sampledAtMs = it.sampledAtMs) } ?: sample
         }
+        publishSnapshot(snapshot)
+    }
+
+    private fun publishSnapshot(snapshot: PlayerMediaNotificationState) {
         val previous = mutableState.value
         if (previous == null || previous.positionMs / 1_000L != snapshot.positionMs / 1_000L ||
             previous.copy(positionMs = snapshot.positionMs) != snapshot) {
@@ -116,8 +150,13 @@ internal object PlayerMediaNotifications {
 
     fun dispatch(sessionId: Long, action: String, seekMs: Long? = null) {
         val snapshot = state.value ?: return
+        if (snapshot.sessionId != sessionId) return
+        if (snapshot.onlineSource != null) {
+            online?.get()?.dispatch(action, seekMs)
+            return
+        }
         val current = model ?: return
-        if (snapshot.sessionId != sessionId || current.outputSuspended.value ||
+        if (current.outputSuspended.value ||
             !PlayerPreferences.getInstance(current.getApplication()).playerModeEnabled) return
         when (action) {
             ACTION_PLAY -> current.play()
@@ -130,7 +169,9 @@ internal object PlayerMediaNotifications {
     }
 
     fun closeRemovedTask(sessionId: Long) {
-        if (state.value?.sessionId == sessionId) model?.closeSession(preserveForRestore = true)
+        if (state.value?.sessionId != sessionId) return
+        if (online != null) online?.get()?.dispatch(ACTION_STOP, null)
+        else model?.closeSession(preserveForRestore = true)
     }
 }
 

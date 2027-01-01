@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.subtitleedit.ui.MediaCategoryRevealRequest
+import com.subtitleedit.online.MainOnlineSession
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -39,11 +40,15 @@ internal fun MainPlayerHost(
     onImmersiveChanged: (Boolean, Boolean) -> Unit,
     onNavigateToCategory: ((MediaCategoryRevealRequest) -> Unit)? = null,
     onLocate: ((String) -> Unit)? = null,
+    onlineSession: MainOnlineSession? = null,
     content: @Composable (@Composable () -> Unit) -> Unit
 ) {
     // Keep content at one composition location when the user toggles player mode.
-    val state = viewModel?.state?.collectAsState()?.value
-    val expanded = viewModel?.expanded?.collectAsState()?.value == true
+    val online = onlineSession?.takeIf { it.state != null && !it.visible }
+    val local = viewModel?.state?.collectAsState()?.value
+    val state = online?.state ?: local
+    val localExpanded = viewModel?.expanded?.collectAsState()?.value == true
+    val expanded = online?.expanded ?: localExpanded
     val outputSuspended = viewModel?.outputSuspended?.collectAsState()?.value == true
     val outputGeneration = viewModel?.outputGeneration?.collectAsState()?.value
     val inPictureInPicture = viewModel != null && rememberPlayerPictureInPicture()
@@ -58,9 +63,11 @@ internal fun MainPlayerHost(
     var settleRevision by remember { mutableIntStateOf(0) }
     var miniBounds by remember { mutableStateOf<Rect?>(null) }
     var audioArtworkBounds by remember { mutableStateOf<Rect?>(null) }
-    val hasTrack = state?.currentTrack != null
+    val hasTrack = state?.currentTrack != null && onlineSession?.visible != true
+    fun collapse() { if (online != null) online.collapse() else viewModel?.collapse() }
+    fun expand() { if (online != null) online.expand() else viewModel?.expand() }
     BackHandler(enabled = !inPictureInPicture && hasTrack && (expanded || dragging || animation.value > 0f)) {
-        viewModel?.collapse()
+        collapse()
     }
 
     LaunchedEffect(expanded, dragging, settleRevision) {
@@ -94,8 +101,8 @@ internal fun MainPlayerHost(
         val flingThreshold = with(density) { 700.dp.toPx() }
         val travel = (mini?.top ?: heightPx).coerceAtLeast(heightPx * 0.5f)
 
-        Box(Modifier.fillMaxSize().pointerInput(hasTrack, widthPx, heightPx, mini, inPictureInPicture) {
-            if (viewModel == null || !hasTrack || inPictureInPicture) return@pointerInput
+        Box(Modifier.fillMaxSize().pointerInput(hasTrack, online, widthPx, heightPx, mini, inPictureInPicture) {
+            if ((viewModel == null && online == null) || !hasTrack || inPictureInPicture) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 val snapshot = currentState ?: return@awaitEachGesture
@@ -139,7 +146,7 @@ internal fun MainPlayerHost(
                         settleVelocity = -velocityY / travel
                         val open = if (cancelled || !completed) currentExpanded else
                             PlayerSheetMotion.settleExpanded(dragProgress, velocityY, flingThreshold)
-                        if (open) viewModel.expand() else viewModel.collapse()
+                        if (open) expand() else collapse()
                         settleRevision++
                         dragging = false
                     }
@@ -151,7 +158,7 @@ internal fun MainPlayerHost(
                     .onGloballyPositioned { miniBounds = it.boundsInRoot() })
             }
             if (inPictureInPicture) Box(Modifier.fillMaxSize().background(Color.Black))
-            if (viewModel != null && hasTrack && (mini != null || inPictureInPicture) && widthPx > 0f && heightPx > 0f) {
+            if ((viewModel != null || online != null) && hasTrack && (mini != null || inPictureInPicture) && widthPx > 0f && heightPx > 0f) {
                 val dockBounds = mini ?: fullBounds
                 val sheet = PlayerSheetMotion.mediaBounds(dockBounds, fullBounds, progress)
                 val thumbnail = with(density) {
@@ -179,6 +186,9 @@ internal fun MainPlayerHost(
                     bottomPadding.toPx() / 2f + if (!state.isVideo && state.showLoudnessWaveform) 30.dp.toPx() else 0f
                 }
                 val artScale = thumbnail.height / discPx + (1f - thumbnail.height / discPx) * progress
+                if (online != null) {
+                    OnlinePlayerLayer(online, state, progress, travel, sheet.top)
+                } else if (viewModel != null) {
                 if (!outputSuspended) key(outputGeneration) { PlayerMediaStage(
                     viewModel = viewModel,
                     modifier = Modifier.playerMediaViewport(media),
@@ -217,6 +227,7 @@ internal fun MainPlayerHost(
                     modifier = Modifier.offset { IntOffset(0, sheet.top.roundToInt()) },
                     contentAlpha = (1f - progress * 3f).coerceIn(0f, 1f))
                 if (!inPictureInPicture) PlayerHardwareVolumeBar(viewModel)
+                }
             }
         }
     }

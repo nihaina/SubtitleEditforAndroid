@@ -27,7 +27,8 @@ internal fun PlayerMiniBar(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
-    contentAlpha: Float = 1f
+    contentAlpha: Float = 1f,
+    onlineSource: String? = null,
 ) {
     Box(modifier.fillMaxWidth().height(72.dp).testTag("mini-player")
         .clickable(role = Role.Button, onClickLabel = stringResource(R.string.player_expand), onClick = onExpand)) {
@@ -37,13 +38,14 @@ internal fun PlayerMiniBar(
             Column(Modifier.weight(1f).graphicsLayer { alpha = contentAlpha }) {
                 Text(state.currentTrack?.name.orEmpty(), color = PlayerColors.OnDark,
                     fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(state.currentTrack?.file?.parentFile?.name.orEmpty(), color = PlayerColors.OnDarkVariant,
+                Text(onlineSource ?: state.currentTrack?.file?.parentFile?.name.orEmpty(), color = PlayerColors.OnDarkVariant,
                     fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Row(Modifier.graphicsLayer { alpha = contentAlpha }, verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onPrevious, enabled = state.hasPrevious,
+                IconButton(onClick = onPrevious, enabled = if (onlineSource == null) state.hasPrevious else state.durationMs > 0,
                     modifier = Modifier.size(36.dp).testTag("mini-player-previous")) {
-                    Icon(painterResource(R.drawable.ic_skip_previous), stringResource(R.string.player_previous),
+                    Icon(painterResource(if (onlineSource == null) R.drawable.ic_skip_previous else R.drawable.ic_history),
+                        stringResource(if (onlineSource == null) R.string.player_previous else R.string.player_seek_back),
                         Modifier.size(20.dp), tint = PlayerColors.OnDark)
                 }
                 IconButton(onClick = onTogglePlay,
@@ -52,9 +54,10 @@ internal fun PlayerMiniBar(
                         stringResource(if (state.playing) R.string.player_pause else R.string.player_play),
                         Modifier.size(26.dp), tint = PlayerColors.OnDark)
                 }
-                IconButton(onClick = onNext, enabled = state.hasNext,
+                IconButton(onClick = onNext, enabled = if (onlineSource == null) state.hasNext else state.durationMs > 0,
                     modifier = Modifier.size(36.dp).testTag("mini-player-next")) {
-                    Icon(painterResource(R.drawable.ic_skip_next), stringResource(R.string.player_next),
+                    Icon(painterResource(if (onlineSource == null) R.drawable.ic_skip_next else R.drawable.ic_seek_back),
+                        stringResource(if (onlineSource == null) R.string.player_next else R.string.player_seek_forward),
                         Modifier.size(20.dp), tint = PlayerColors.OnDark)
                 }
             }

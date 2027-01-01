@@ -26,7 +26,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.UUID
 import kotlin.math.roundToLong
-import kotlin.math.roundToInt
 
 /** Owns one player session. Commands and native callbacks are serialized on the access thread. */
 internal class PlayerEngine(
@@ -79,9 +78,7 @@ internal class PlayerEngine(
     private var usbSampleRate = PlayerUsbSampleRate.AUTO
     private var appliedUsbSampleRate = PlayerUsbSampleRate.AUTO
     private var usbBitDepth = PlayerUsbBitDepth.AUTO
-    private val usbHardwareVolume = PlayerUsbHardwareVolume()
-    private var usbHardwareCeiling: Int? = null
-    private var usbHardwareCeilingDeadlineMs = 0L
+    private val usbHardwareVolume = PlayerDacVolume()
     private var usbExclusiveRequested = false
     private var usbFailedPath: String? = null
     @Volatile private var usbOutputDescriptor: Int? = null
@@ -381,63 +378,21 @@ internal class PlayerEngine(
     fun setUsbHardwareVolume(percent: Int) = adjustUsbHardwareVolume { percent }
 
     fun adjustUsbHardwareVolume(adjust: (Int) -> Int) = post {
-        if (usbVolumeMode != PlayerUsbVolumeMode.HARDWARE || usbHardwareVolume.confirmedPercent == null ||
-            MPVLib.getPropertyString("current-ao") != "android-usb") return@post
-        val target = usbHardwareVolume.request(SystemClock.elapsedRealtime(), adjust) ?: return@post
-        MPVLib.setPropertyDouble("ao-volume", target.toDouble())
+        usbHardwareVolume.adjust(usbVolumeMode, adjust)
     }
 
     private fun readUsbHardwareVolume() {
-        if (MPVLib.getPropertyString("current-ao") != "android-usb") return
-        val rawPercent = MPVLib.getPropertyDouble("ao-volume")?.takeIf { it.isFinite() }
-        if (usbVolumeMode != PlayerUsbVolumeMode.HARDWARE) {
-            PlayerUsbDiagnostics.setHardwareVolumeSupported(rawPercent != null)
-            return
-        }
-        val previous = usbHardwareVolume.confirmedPercent
-        if (rawPercent == null) {
-            PlayerUsbDiagnostics.setHardwareVolumeSupported(false)
-            if (previous != null) {
-                resetUsbHardwareVolume()
-                applyVolume()
-                PlayerUsbDiagnostics.record("DAC hardware volume unavailable; using software volume")
-            }
-            return
-        }
-        val percent = rawPercent.roundToInt().coerceIn(0, 100)
-        if (previous == null) {
-            // Keep software attenuation until the DAC has read back a safe initial setting.
-            val ceiling = usbHardwareCeiling ?: systemVolumePercent.coerceIn(0, 100).also {
-                usbHardwareCeiling = it
-                usbHardwareCeilingDeadlineMs = SystemClock.elapsedRealtime() + USB_HARDWARE_VOLUME_TIMEOUT_MS
-                if (percent > it) MPVLib.setPropertyDouble("ao-volume", it.toDouble())
-            }
-            if (percent > ceiling + 1) {
-                val timedOut = SystemClock.elapsedRealtime() >= usbHardwareCeilingDeadlineMs
-                if (timedOut && PlayerUsbDiagnostics.hardwareVolumeSupported.value != false) {
-                    PlayerUsbDiagnostics.record("DAC hardware volume handoff timed out; using software volume")
-                }
-                PlayerUsbDiagnostics.setHardwareVolumeSupported(if (timedOut) false else null)
-                return
-            }
-        }
-        PlayerUsbDiagnostics.setHardwareVolumeSupported(true)
-        val settledRequest = usbHardwareVolume.readBack(percent, SystemClock.elapsedRealtime())
-        if (previous != percent) {
+        usbHardwareVolume.poll(usbVolumeMode, systemVolumePercent) { previous, percent ->
             applyVolume()
             if (previous != null && percent == 0) pauseForZeroVolume()
         }
-        if (previous == null || settledRequest != null) {
-            val requested = settledRequest?.let { ", requested $it%" }.orEmpty()
-            PlayerUsbDiagnostics.record("DAC volume: readback $rawPercent%, displayed $percent%$requested")
-        }
-        publish { copy(usbHardwareVolume = percent) }
+        // A new track resets PlayerEngineState even when the DAC did not change.
+        val level = usbHardwareVolume.confirmedPercent
+        if (_state.value.usbHardwareVolume != level) publish { copy(usbHardwareVolume = level) }
     }
 
     private fun resetUsbHardwareVolume() {
         usbHardwareVolume.reset()
-        usbHardwareCeiling = null
-        usbHardwareCeilingDeadlineMs = 0L
         publish { copy(usbHardwareVolume = null) }
     }
 
@@ -1028,6 +983,5 @@ internal class PlayerEngine(
         const val TAG = "PlayerEngine"
         const val USB_PROGRESS_INTERVAL_MS = 1_000L
         const val USB_PROGRESS_TIMEOUT_MS = 3_000L
-        const val USB_HARDWARE_VOLUME_TIMEOUT_MS = 1_500L
     }
 }

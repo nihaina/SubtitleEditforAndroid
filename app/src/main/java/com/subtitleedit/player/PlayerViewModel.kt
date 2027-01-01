@@ -362,12 +362,15 @@ internal class PlayerViewModel @JvmOverloads constructor(
             hint(R.string.player_playlist_empty)
             return
         }
+        val returningFromOnline = PlayerOutputHandoff.onlineActive && mainPlayerConnected
+        if (mainPlayerConnected) PlayerOutputHandoff.beforeLocalPlayback()
         cancelNextQueue()
         val selected = playlist.getOrNull(startIndex)?.path
         if (selected == _state.value.currentTrack?.path &&
             playlist.map { it.path } == _state.value.playlist.map { it.path } && initialMode == null &&
             (!allowDuplicates || startIndex == _state.value.currentIndex)) {
             _state.value = _state.value.copy(queueSource = queueSource)
+            if (returningFromOnline && !_outputSuspended.value) playOnAttach = true
             expand()
             return
         }
@@ -714,6 +717,11 @@ internal class PlayerViewModel @JvmOverloads constructor(
     }
 
     fun playIndex(index: Int) {
+        if (mainPlayerConnected && _outputSuspended.value && index in _state.value.playlist.indices &&
+            PlayerOutputHandoff.onlineActive) {
+            playOnAttach = true
+            PlayerOutputHandoff.beforeLocalPlayback()
+        }
         cancelNextQueue()
         if (index !in _state.value.playlist.indices) return
         if (index == _state.value.currentIndex) togglePlay() else jumpTo(index)

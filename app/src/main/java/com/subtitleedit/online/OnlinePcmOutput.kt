@@ -12,6 +12,7 @@ import android.system.OsConstants
 import android.util.Log
 import com.subtitleedit.mpv.MPVLib
 import com.subtitleedit.player.PlayerPreferences
+import com.subtitleedit.player.PlayerDacVolume
 import com.subtitleedit.player.PlayerUsbAudio
 import com.subtitleedit.player.PlayerUsbDiagnostics
 import com.subtitleedit.player.UsbRouteChange
@@ -23,6 +24,17 @@ internal enum class OnlineRoute(val label: String) {
     WEB("网页原声"), MPV("mpv 系统输出"), USB("USB 独占")
 }
 
+internal enum class AudioRequestState(val code: String, val message: String, val warning: Boolean = false) {
+    NORMAL("", ""),
+    CHECKING("checking", "正在检查跨域媒体的音频信号"),
+    RETRYING("retrying", "检测到跨域静音，正在匿名重试"),
+    ANONYMOUS("anonymous", "已使用匿名请求"),
+    ORIGINAL("cors", "跨域媒体未授权网页取音", true),
+    RESTORING("restoring", "匿名请求失败，正在恢复网页请求"),
+    RESTORED("restored", "已恢复网页请求，音频可能仍受跨域限制", true),
+    FAILED("cors-error", "恢复网页请求后媒体加载失败", true),
+}
+
 internal data class OnlineSignal(
     val message: String = "等待网页播放",
     val sampleRate: Int = 0,
@@ -30,13 +42,17 @@ internal data class OnlineSignal(
     val blocks: Long = 0,
     val dropped: Long = 0,
     val hasSignal: Boolean = false,
+    val hardwarePercent: Int? = null,
+    val failed: Boolean = false,
+    val request: AudioRequestState = AudioRequestState.NORMAL,
 )
 
 /** One active document, one raw stereo PCM pipe. No website-supplied URL or command reaches mpv. */
 internal class OnlinePcmOutput(
     context: Context,
     private val route: OnlineRoute,
-    private var volume: Int,
+    private var gain: OnlineGain,
+    private val pauseAtZero: () -> Unit,
     private val report: (OnlineSignal) -> Unit,
 ) : MPVLib.EventObserver, MPVLib.LogObserver, AutoCloseable {
     private val app = context.applicationContext
@@ -50,6 +66,7 @@ internal class OnlinePcmOutput(
         else if (change == UsbRouteChange.PERMISSION_RESULT) fail("未获得 USB 访问权限")
     }
     @Volatile private var closed = false
+    @Volatile private var suspended = false
     private var failed = false
     private var created = false
     private var rate = 0
@@ -57,7 +74,7 @@ internal class OnlinePcmOutput(
     private var writeEnd: ParcelFileDescriptor? = null
     private val pending = ArrayDeque<ByteArray>()
     private val retryWrite = Runnable {
-        synchronized(lock) { if (!closed && !failed) drain() }
+        synchronized(lock) { if (!closed && !failed && !suspended) drain() }
     }
     private var stalledSince = 0L
     private var blocks = 0L
@@ -66,36 +83,92 @@ internal class OnlinePcmOutput(
     private var signal = false
     private var output = ""
     private var message = "等待网页播放"
+    private val dac = PlayerDacVolume()
+    private var startBlocks = 0L
+    private var active = false
+    @Volatile private var epoch = 0L
+    private var request = AudioRequestState.NORMAL
 
     private fun publish() {
         lastReport = SystemClock.elapsedRealtime()
-        val snapshot = OnlineSignal(message, rate, output, blocks, dropped, signal)
-        main.post { if (!closed) report(snapshot) }
+        val snapshot = OnlineSignal(message, rate, output, blocks, dropped, signal, dac.confirmedPercent, failed, request)
+        val expected = epoch
+        main.post { if (!closed && !suspended && expected == epoch) report(snapshot) }
     }
 
     private fun usbReady() = usb.descriptor != null
 
     private fun runOnAudioThread(block: () -> Unit) {
+        val expected = epoch
+        if (closed || suspended) return
         handler.post {
             synchronized(lock) {
-                if (!closed && !failed) block()
+                if (!closed && !failed && !suspended && expected == epoch) block()
             }
         }
     }
 
-    fun setVolume(value: Int) = runOnAudioThread {
-        volume = value.coerceIn(0, 100)
-        if (created) MPVLib.setPropertyDouble("volume", volume.toDouble())
+    private fun applyGain() {
+        MPVLib.setPropertyDouble("volume", gain.mpv(route, dac.confirmedPercent))
+    }
+
+    fun adjustDac(change: (Int) -> Int) = runOnAudioThread {
+        if (created && output == "android-usb") dac.adjust(gain.mode, change)
+    }
+
+    fun updateGain(value: OnlineGain) = runOnAudioThread {
+        val old = gain
+        gain = value
+        if (old.mode != value.mode) {
+            dac.reset()
+            publish()
+        }
+        if (created && value != old) applyGain()
+        if (created && output == "android-usb" && gain.muted) {
+            if (PlayerUsbDiagnostics.hardwareVolumeSupported.value == null) {
+                // Silent diagnostics must never adjust a physical DAC or the phone volume.
+                val actual = MPVLib.getPropertyDouble("ao-volume")?.takeIf { it.isFinite() }
+                PlayerUsbDiagnostics.setHardwareVolumeSupported(actual != null)
+                PlayerUsbDiagnostics.record("DAC volume readback (silent test): ${actual ?: "unavailable"}")
+            }
+        } else if (created && output == "android-usb") {
+            dac.poll(gain.mode, gain.volume.percent) { before, now ->
+                applyGain()
+                if (before != null && now == 0 && PlayerPreferences.getInstance(app).pauseAtZeroVolume) {
+                    val expected = epoch
+                    main.post { if (!closed && !suspended && epoch == expected) pauseAtZero() }
+                }
+                publish()
+            }
+        }
     }
 
     // Called by the private message port on the audio handler. Keep untrusted format input bounded.
     fun control(event: String): Unit = synchronized(lock) {
-        if (closed || failed) return
+        if (closed || failed || suspended) return
+        val update = AudioRequestState.entries.firstOrNull { it.code == event && it != AudioRequestState.NORMAL }
+        if (update != null) {
+            request = update
+            if (route != OnlineRoute.USB || created || update.warning) message = update.message
+            publish()
+            return
+        }
         when (event) {
-            "idle" -> message = "已暂停"
+            "idle" -> {
+                active = false
+                if (request != AudioRequestState.RESTORING && request != AudioRequestState.RETRYING &&
+                    request != AudioRequestState.FAILED) message = "已暂停"
+            }
             "playing" -> {
+                active = true
+                startBlocks = blocks
+                request = AudioRequestState.NORMAL
                 signal = false
-                message = if (route == OnlineRoute.USB && !created) "等待 USB DAC" else "等待音频信号"
+                message = when {
+                    route != OnlineRoute.USB || created -> "等待音频信号"
+                    usb.awaitingPermission -> "等待 USB 授权"
+                    else -> "等待 USB DAC"
+                }
             }
             "unsupported" -> message = "无法接入此播放器，请切换网页原声"
             "blocked" -> message = "请在网页上点击播放"
@@ -123,7 +196,7 @@ internal class OnlinePcmOutput(
     }
 
     private fun openPlayer() {
-        if (closed || failed || created || rate == 0) return
+        if (closed || suspended || failed || created || rate == 0) return
         try {
             val pipe = ParcelFileDescriptor.createPipe()
             readEnd = pipe[0]
@@ -155,7 +228,8 @@ internal class OnlinePcmOutput(
             option("cache", "no")
             option("cache-pause", "no")
             option("audio-buffer", "0")
-            option("volume", volume.toString())
+            option("volume-max", "130")
+            option("volume", gain.mpv(route, null).toString())
             option("audio-fallback-to-null", "no")
             if (route == OnlineRoute.USB) {
                 val prefs = PlayerPreferences.getInstance(app)
@@ -185,7 +259,7 @@ internal class OnlinePcmOutput(
 
     // One packet fits in PIPE_BUF. A nonblocking atomic write never leaves a partial frame.
     fun pcm(data: ByteArray): Unit = synchronized(lock) {
-        if (closed || failed || writeEnd == null || data.size != OnlinePcmFormat.BYTES) return
+        if (closed || suspended || failed || writeEnd == null || data.size != OnlinePcmFormat.BYTES) return
         val samples = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
         var peak = 0f
         while (samples.hasRemaining()) {
@@ -204,7 +278,10 @@ internal class OnlinePcmOutput(
         if (pending.size == 1) drain()
         if (!failed && SystemClock.elapsedRealtime() - lastReport >= 500) {
             message = when {
-                !signal && blocks * OnlinePcmFormat.FRAMES > rate * 3 -> "仅收到静音，请检查跨域或媒体限制"
+                !active -> "已暂停"
+                !signal && (request.warning || request == AudioRequestState.RETRYING ||
+                    request == AudioRequestState.RESTORING) -> request.message
+                !signal && (blocks - startBlocks) * OnlinePcmFormat.FRAMES > rate * 3 -> "仅收到静音，请检查跨域或媒体限制"
                 !signal -> "等待音频信号"
                 output.isEmpty() -> "正在打开输出设备"
                 else -> "正在输出"
@@ -278,8 +355,27 @@ internal class OnlinePcmOutput(
         readEnd?.close()
         readEnd = null
         output = ""
+        dac.reset()
         usb.close()
     }
+
+    fun suspendOutput() {
+        suspended = true
+        synchronized(lock) {
+            epoch++
+            release()
+            active = false
+            failed = false
+            signal = false
+            request = AudioRequestState.NORMAL
+            rate = 0
+            blocks = 0
+            dropped = 0
+            stalledSince = 0
+        }
+    }
+
+    fun resumeOutput() { suspended = false }
 
     override fun close() {
         closed = true
