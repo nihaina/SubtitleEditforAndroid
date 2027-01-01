@@ -290,6 +290,7 @@ class AsrSettingsPresentationTest {
                         onNavigateBack = {},
                         onOpenVadSettings = {},
                         modelType = model,
+                        funAsrNpu = false,
                     )
                 }
             }
@@ -378,6 +379,7 @@ class AsrSettingsPresentationTest {
                         onNavigateBack = {},
                         onOpenVadSettings = {},
                         modelType = model,
+                        funAsrNpu = false,
                     )
                 }
             }

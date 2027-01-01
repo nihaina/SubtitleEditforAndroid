@@ -27,6 +27,12 @@ import com.subtitleedit.util.AsrModelDownloadInstaller
 import com.subtitleedit.util.ModelDirectoryManager
 import com.subtitleedit.util.ModelDownloader
 import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.asr.AsrReleases
+import com.subtitleedit.util.SettingsBackupManager
+import com.subtitleedit.util.settings.AsrModelSettings
+import org.json.JSONObject
+import org.junit.Assert.assertFalse
+import java.io.RandomAccessFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -78,8 +84,16 @@ class SpeechModelChoiceTest {
     @Test fun pickerUpdatesLanguageWarningAndSettingsWithoutLosingFiles() = isolated {
         AsrModelChoice.SENSEVOICE.select(settings)
         settings.clearSenseVoiceModelPaths(SettingsManager.SENSEVOICE_PROVIDER_CPU)
-        settings.setParakeetCtcModelPath(Uri.fromFile(file("ctc.onnx")).toString())
-        settings.setParakeetCtcTokensPath(Uri.fromFile(file("tokens.txt")).toString())
+        val bundle = AsrReleases.ja
+        val directory = folder.newFolder(bundle.name)
+        // Sparse placeholders exercise readiness without copying the full model into an APK.
+        bundle.files.forEach { spec ->
+            val f = directory.resolve(spec.path)
+            f.parentFile?.mkdirs()
+            RandomAccessFile(f, "rw").use { it.setLength(spec.bytes) }
+        }
+        settings.setParakeetCtcModelPath(Uri.fromFile(directory.resolve("encoder.int8.onnx")).toString())
+        settings.setParakeetCtcTokensPath(Uri.fromFile(directory.resolve("tokens.txt")).toString())
         val warning = app.getString(R.string.speech_to_subtitle_asr_model_required)
         val picker = app.getString(R.string.speech_to_subtitle_recognition_model)
         val language = app.getString(R.string.activity_speech_to_subtitle_text_03)
@@ -198,5 +212,49 @@ class SpeechModelChoiceTest {
             choice.select(settings)
             assertEquals(choice, AsrModelChoice.current(settings))
         }
+    }
+    @Test fun firstUpgradeRetiresOldPathsOnlyOnceAndKeepsUnchangedFunAsrBase() = isolated {
+        val name = "test-asr-upgrade-" + System.nanoTime()
+        val prefs = app.getSharedPreferences(name, Context.MODE_PRIVATE)
+        try {
+            val state = AsrModelSettings(prefs)
+            val old = file("old.onnx")
+            val baseKey = "funasr_nano_model_path"
+            val keys = state.modelPathGroups().flatten() +
+                listOf("whisper_encoder_path", "whisper_decoder_path", "whisper_tokens_path")
+            val editor = prefs.edit()
+                .putString("asr_model_type", "whisper")
+                .putInt("stt_whisper_threads", 6)
+                .putBoolean("funasr_nano_npu_enabled", true)
+            keys.forEach { editor.putString(it, old.path) }
+            editor.apply()
+            state.migrateAsrPaths()
+            assertTrue(keys.filterNot { it == baseKey }.none(prefs::contains))
+            assertEquals(old.path, state.getFunAsrNanoModelPath())
+            assertEquals(SettingsManager.ASR_MODEL_SENSEVOICE, state.getAsrModelType())
+            assertEquals(6, state.getSpeechAsrThreads())
+            assertFalse(state.isFunAsrNpuEnabled())
+            assertEquals("test", old.readText())
+            state.setHaasEncoderPath("new")
+            state.migrateAsrPaths()
+            assertEquals("new", state.getHaasEncoderPath())
+        } finally {
+            app.deleteSharedPreferences(name)
+        }
+    }
+
+    @Test fun backupCannotReactivateReadableOldWeights() = isolated {
+        fun reference(name: String) = JSONObject().put("type", "string")
+            .put("value", Uri.fromFile(file(name)).toString())
+        val saved = AsrModelChoice.SENSEVOICE.paths(settings)
+        val fields = JSONObject()
+            .put("sensevoice_model_path", reference("model.int8.onnx"))
+            .put("sensevoice_tokens_path", reference("tokens.txt"))
+        val result = SettingsBackupManager.restore(
+            app, JSONObject().put("schemaVersion", 1).put("settings", fields).toString()
+        )
+        assertEquals(2, result.skippedPaths)
+        assertEquals(saved, AsrModelChoice.SENSEVOICE.paths(settings))
+        assertEquals("test", folder.root.resolve("model.int8.onnx").readText())
     }
 }
