@@ -16,7 +16,8 @@ internal object TokenTimestampSegmenter {
         timestamps: FloatArray,
         durations: FloatArray,
         audioStartTimeMs: Long,
-        audioEndTimeMs: Long
+        audioEndTimeMs: Long,
+        preserveWordBoundaries: Boolean = false,
     ): List<Segment> {
         if (
             tokens.isEmpty() ||
@@ -73,6 +74,10 @@ internal object TokenTimestampSegmenter {
                 endTimeMs = audioStartTimeMs + token.endTimeMs,
                 alignedStartTimeMs = audioStartTimeMs + token.startTimeMs,
                 alignedEndTimeMs = audioStartTimeMs + token.endTimeMs,
+                // Trimming a standalone word marker must not lose the space before the next token.
+                spaceBefore = if (preserveWordBoundaries && index > 0) {
+                    token.text.first().isWhitespace() || normalizedTokens[index - 1].text.last().isWhitespace()
+                } else null,
             )
             val next = normalizedTokens.getOrNull(index + 1)
             val blankGapMs = next?.let { it.startTimeMs - token.endTimeMs }
@@ -117,7 +122,7 @@ internal object TokenTimestampSegmenter {
         end = { it.endTimeMs },
         text = { it.text },
         combine = { current, next ->
-            val mergedText = joinText(current.text, next.text)
+            val mergedText = joinText(current.text, next.text, next.parts.firstOrNull()?.spaceBefore)
             current.copy(
                 endTimeMs = maxOf(current.endTimeMs, next.endTimeMs),
                 text = mergedText,
@@ -164,11 +169,11 @@ internal object TokenTimestampSegmenter {
         )
     }
 
-    private fun joinText(left: String, right: String): String {
+    private fun joinText(left: String, right: String, spaceBefore: Boolean?): String {
         if (left.isEmpty()) return right
         if (right.isEmpty()) return left
-        val needsSpace = left.last().isLetterOrDigit() && right.first().isLetterOrDigit() &&
-            left.last().code < 128 && right.first().code < 128
+        val needsSpace = spaceBefore ?: (left.last().isLetterOrDigit() && right.first().isLetterOrDigit() &&
+            left.last().code < 128 && right.first().code < 128)
         return if (needsSpace) "$left $right" else left + right
     }
 

@@ -164,7 +164,8 @@ internal abstract class OrtTokenBackend(
             return listOf(SubtitleSegment(input.bounds.startTimeMs, input.bounds.endTimeMs, text))
         }
         return TokenTimestampSegmenter.fromTokens(
-            result.tokens, result.timestamps, result.durations, input.startTimeMs, input.audioEndTimeMs
+            result.tokens, result.timestamps, result.durations, input.startTimeMs, input.audioEndTimeMs,
+            preserveWordBoundaries = true,
         ).map { SubtitleSegment(it.startTimeMs, it.endTimeMs, it.text, it.parts) }
     }
 }

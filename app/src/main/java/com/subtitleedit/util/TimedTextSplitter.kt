@@ -7,6 +7,8 @@ data class TimedTextPart(
     val endTimeMs: Long,
     val alignedStartTimeMs: Long = startTimeMs,
     val alignedEndTimeMs: Long = endTimeMs,
+    // Null when the source supplied no word boundary (e.g. separate audio windows).
+    val spaceBefore: Boolean? = null,
 )
 
 internal object TimedTextSplitter {

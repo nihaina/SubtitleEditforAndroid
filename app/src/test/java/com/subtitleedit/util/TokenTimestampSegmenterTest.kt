@@ -282,4 +282,22 @@ class TokenTimestampSegmenterTest {
 
         assertEquals(segments, merged)
     }
+    @Test
+    fun modelWordBoundariesSurviveTokenTrimmingAndSmartMerge() {
+        val tokens = arrayOf("▁Com", "mun", "ication", ",", "▁", "in", "▁2", "0", "1", "1", "年", "。")
+        val source = TokenTimestampSegmenter.fromTokens(
+            tokens, FloatArray(tokens.size) { it * 0.12f }, FloatArray(tokens.size) { 0.06f },
+            0L, 2000L, preserveWordBoundaries = true,
+        )
+        assertEquals(tokens.size - 1, source.size)
+        for (smart in listOf(false, true)) {
+            val merged = TokenTimestampSegmenter.mergeSegments(
+                source, maxGapMs = 500, smart = smart, splitOnPunctuation = false,
+            ).single()
+            assertEquals("Communication, in 2011年。", merged.text)
+            assertEquals(merged.text, merged.parts.joinToString("") { it.text })
+            assertEquals(source.first().startTimeMs, merged.startTimeMs)
+            assertEquals(source.last().endTimeMs, merged.endTimeMs)
+        }
+    }
 }
