@@ -335,17 +335,13 @@ class TokenTimestampGenerator(context: Context) {
             model: AsrModelChoice = AsrModelChoice.current(SettingsManager.getInstance(context)),
         ): Boolean {
             val settings = SettingsManager.getInstance(context.applicationContext)
-            if (model.type == SettingsManager.ASR_MODEL_QWEN3_ASR) {
-                return isQwen3AsrConfigured(context, settings, requireNotNull(model.variant))
-            }
-            return isConfigured(context, currentModelConfig(settings, model))
+            return model.isImported(context, model.paths(settings)) &&
+                (model.variant == null || isQwen3ForcedAlignerConfigured(context, settings))
         }
 
         internal fun isSenseVoiceConfigured(context: Context): Boolean {
             val settings = SettingsManager.getInstance(context.applicationContext)
-            val provider = settings.getSenseVoiceProvider()
-            return canReadPath(context, settings.getSenseVoiceModelPath(provider)) &&
-                canReadPath(context, settings.getSenseVoiceTokensPath(provider))
+            return isConfigured(context, AsrModelChoice.current(settings, SettingsManager.ASR_MODEL_SENSEVOICE))
         }
 
         fun modelPath(settingsManager: SettingsManager): String =
@@ -387,38 +383,6 @@ class TokenTimestampGenerator(context: Context) {
             return Qwen3ForcedAlignerModelFiles.isConfigured(file, context.filesDir)
         }
 
-        private fun isQwen3AsrConfigured(
-            context: Context,
-            settings: SettingsManager,
-            variant: String,
-        ): Boolean {
-            if (!isQwen3ForcedAlignerConfigured(context, settings)) return false
-            val modelFiles = listOf(
-                settings.getQwen3AsrEncoderPath(variant),
-                settings.getQwen3AsrDecoderPath(variant),
-                settings.getQwen3AsrConvFrontendPath(variant),
-            )
-            if (!modelFiles.all { canReadPath(context, it) }) return false
-            val tokenizerPath = settings.getQwen3AsrTokenizerPath(variant)
-            if (tokenizerPath.isBlank()) return false
-            val uri = Uri.parse(tokenizerPath)
-            if (uri.scheme.isNullOrEmpty() || uri.scheme == "file") {
-                val directory = File(uri.path ?: tokenizerPath)
-                return directory.isDirectory &&
-                    QWEN_REQUIRED_TOKENIZER_FILES.all { File(directory, it).isFile }
-            }
-            return false
-        }
-
-        private val QWEN_REQUIRED_TOKENIZER_FILES = listOf(
-            "chat_template.json",
-            "config.json",
-            "merges.txt",
-            "preprocessor_config.json",
-            "tokenizer_config.json",
-            "vocab.json",
-        )
-
         private fun currentModelConfig(
             settings: SettingsManager,
             model: AsrModelChoice = AsrModelChoice.current(settings),
@@ -426,6 +390,8 @@ class TokenTimestampGenerator(context: Context) {
             val paths = model.paths(settings)
             return ModelConfig(
                 modelType = model.type,
+                senseVoiceProvider = model.provider,
+                senseVoiceNpuDurationSeconds = settings.getSenseVoiceNpuDurationSeconds(),
                 encoderPath = paths.encoder,
                 decoderPath = paths.decoder,
                 joinerPath = paths.joiner,
@@ -440,37 +406,19 @@ class TokenTimestampGenerator(context: Context) {
         }
 
         private fun isConfigured(context: Context, config: ModelConfig): Boolean {
-            if (config.modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
-                val directory = PickedUriAccess.file(Uri.parse(config.encoderPath))
-                return directory != null && FunAsrNanoModel.isComplete(directory)
-            }
-            if (config.modelType !in SettingsManager.ASR_MODEL_TYPES ||
-                config.modelType == SettingsManager.ASR_MODEL_QWEN3_ASR
-            ) return false
-            val requiredPaths = buildList {
-                add(config.encoderPath)
-                add(config.tokensPath)
-                if (config.modelType == SettingsManager.ASR_MODEL_HAAS ||
-                    config.modelType == SettingsManager.ASR_MODEL_PARAKEET_TDT
-                ) {
-                    add(config.decoderPath)
-                    add(config.joinerPath)
+            val settings = SettingsManager.getInstance(context)
+            val model = when (config.modelType) {
+                SettingsManager.ASR_MODEL_SENSEVOICE -> {
+                    val provider = config.senseVoiceProvider ?: settings.getSenseVoiceProvider()
+                    if (provider == SettingsManager.SENSEVOICE_PROVIDER_NPU) AsrModelChoice.SENSEVOICE_NPU
+                    else AsrModelChoice.SENSEVOICE
                 }
+                // The full CPU package is also the basis for the NPU backend and its fallback.
+                SettingsManager.ASR_MODEL_FUNASR_NANO -> AsrModelChoice.FUNASR
+                else -> AsrModelChoice.entries.singleOrNull { it.type == config.modelType } ?: return false
             }
-            return requiredPaths.all { canReadPath(context, it) }
-        }
-
-        private fun canReadPath(context: Context, path: String): Boolean {
-            if (path.isBlank()) return false
-            val uri = Uri.parse(path)
-            if (uri.scheme.isNullOrEmpty() || uri.scheme == "file") {
-                return File(uri.path ?: path).let { it.isFile && it.length() > 0L }
-            }
-            return runCatching {
-                context.contentResolver.openFileDescriptor(uri, "r")?.use {
-                    it.statSize != 0L
-                } == true
-            }.getOrDefault(false)
+            val paths = AsrModelPaths(config.encoderPath, config.decoderPath, config.joinerPath, config.tokensPath)
+            return model.isImported(context, paths, config.senseVoiceNpuDurationSeconds)
         }
     }
 }

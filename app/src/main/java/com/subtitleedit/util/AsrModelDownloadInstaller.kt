@@ -68,7 +68,9 @@ internal class AsrModelDownloadInstaller(
         val duration = requireNotNull(option.durationSeconds) { "SenseVoice NPU 模型缺少时长信息" }
         val importer = npuImporter
         onProgress(ModelDownloader.Progress("正在检查已生成的 SenseVoice NPU BIN 模型"))
-        importer.findInstalledModel(duration)?.let { installed ->
+        val installed = importer.findInstalledModel(duration)?.takeIf { importer.verified(it) }
+            ?: importer.findExportedModel(repository.modelsDirectory(), duration)?.takeIf { importer.verified(it) }
+        if (installed != null) {
             return DownloadedAsrModel.SenseVoice(
                 option, ModelDownloader.SenseVoiceFiles(installed.contextBinary, installed.tokens)
             )

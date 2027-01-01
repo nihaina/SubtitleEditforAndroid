@@ -109,8 +109,13 @@ internal object InternalModelExport {
                 if (binary.length() != total || FunAsrNanoModel.sha256(binary) != cache.digest(files.single())) {
                     throw IOException("Fun-ASR-Nano BIN 文件校验失败")
                 }
-            } else if (senseVoiceFiles(staging).sumOf { it.length() } != total) {
-                throw IOException("导出模型校验失败")
+            } else {
+                val staged = senseVoiceFiles(staging)
+                val binary = staged.first()
+                val digest = SenseVoiceNpuModelImporter.digest(binary, kind.durationSeconds)
+                if (staged.sumOf { it.length() } != total || digest == null || FunAsrNanoModel.sha256(binary) != digest) {
+                    throw IOException("SenseVoice NPU BIN 文件校验失败")
+                }
             }
             currentCoroutineContext().ensureActive()
             withContext(NonCancellable) {

@@ -127,7 +127,9 @@ internal class AppDependencies(application: Application) {
                 selectedFunAsr = if (kind == DownloadAsrModelUseCase.KIND_FUNASR_NANO) selectedFunAsrDirectory() else null,
                 hasLocalFunAsrNpu = { FunAsrNpuImporter(appContext).canImportLocally() },
             ) { duration ->
-                SenseVoiceNpuModelImporter(appContext, appContext.contentResolver).findInstalledModel(duration) != null
+                val importer = SenseVoiceNpuModelImporter(appContext, appContext.contentResolver)
+                importer.findInstalledModel(duration) != null ||
+                    importer.findExportedModel(modelRepository.modelsDirectory(), duration) != null
             }
         }
     }

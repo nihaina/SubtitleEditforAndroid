@@ -40,7 +40,8 @@ class InternalModelExportTest {
         source.resolve("model.bin").writeText("binary")
         source.resolve("tokens.txt").writeBytes(ByteArray(315894))
         source.resolve("frontend.bin").writeBytes(ByteArray(40320))
-        source.resolve("context.txt").writeText("a".repeat(64) + "\n6\n" + "b".repeat(64))
+        val digest = FunAsrNanoModel.sha256(source.resolve("model.bin"))
+        source.resolve("context.txt").writeText(SenseVoiceNpuModelImporter.deviceKey(5) + "\n6\n" + digest)
         val downloads = temporary.newFolder("downloads")
 
         val exported = InternalModelExport.export(
@@ -52,6 +53,12 @@ class InternalModelExportTest {
         assertEquals(315894L, pair.second.length())
         assertEquals(40320L, exported.resolve("frontend.bin").length())
         assertEquals(source.resolve("context.txt").readText(), exported.resolve("context.txt").readText())
+        source.resolve("model.bin").writeText("broken")
+        val corrupt = runCatching {
+            InternalModelExport.export(source, downloads, InternalModelExport.Kind.SENSEVOICE_NPU_5) { _, _ -> }
+        }
+        assertTrue(corrupt.exceptionOrNull() is IOException)
+        assertEquals("binary", pair.first.readText())
         pair.second.delete()
         assertFalse(InternalModelExport.completeSenseVoiceFiles(exported) != null)
     }

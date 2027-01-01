@@ -32,10 +32,27 @@ class SenseVoiceNpuModelImporter(
 
     fun findInstalledModel(durationSeconds: Int): InstalledModel? {
         if (durationSeconds !in ModelDownloader.SENSEVOICE_NPU_DURATIONS) return null
-        val pair = InternalModelExport.completeSenseVoiceFiles(File(managedModelsRoot(context), directoryName(durationSeconds)))
-            ?: return null
-        if (!matchesDevice(pair.first, durationSeconds)) return null
-        return InstalledModel(durationSeconds, pair.first, pair.second)
+        return readModel(File(managedModelsRoot(context), directoryName(durationSeconds)), durationSeconds)
+    }
+
+    internal fun findExportedModel(root: File, seconds: Int): InstalledModel? {
+        val kind = InternalModelExport.senseVoiceKinds.singleOrNull { it.durationSeconds == seconds } ?: return null
+        return readModel(InternalModelExport.directory(root, kind), seconds)
+    }
+
+    private fun readModel(folder: File, seconds: Int): InstalledModel? {
+        val (model, tokens) = InternalModelExport.completeSenseVoiceFiles(folder) ?: return null
+        if (!matchesDevice(model, seconds)) return null
+        return InstalledModel(seconds, model, tokens)
+    }
+
+    /** Expensive checks are reserved for installation and reuse, never the model list. */
+    internal suspend fun verified(model: InstalledModel): Boolean {
+        val expected = digest(model.contextBinary, model.durationSeconds) ?: return false
+        val files = AsrReleases.npu(model.durationSeconds).files
+        return listOf(model.tokens, File(model.tokens.parentFile, "frontend.bin")).all { file ->
+            AsrBundle.sha256(file) == files.single { it.path == file.name }.sha256
+        } && AsrBundle.sha256(model.contextBinary) == expected
     }
 
     fun obsoleteCacheDirectories(): List<File> {
@@ -52,8 +69,10 @@ class SenseVoiceNpuModelImporter(
         val bundle = AsrReleases.npu(durationSeconds)
         val root = managedModelsRoot(context)
         check(root.isDirectory || root.mkdirs()) { "无法创建本机 NPU 模型目录" }
-        findInstalledModel(durationSeconds)?.let { return@withLock it }
         val target = File(root, directoryName(durationSeconds))
+        val backup = File(root, ".${target.name}.previous")
+        if (!target.exists() && backup.isDirectory) check(backup.renameTo(target)) { "无法恢复 NPU 模型" }
+        findInstalledModel(durationSeconds)?.let { if (verified(it)) return@withLock it }
         val pending = File(root, ".compile-${UUID.randomUUID()}")
         check(pending.mkdir()) { "无法创建编译临时目录" }
         try {
@@ -85,7 +104,6 @@ class SenseVoiceNpuModelImporter(
                 listOf(deviceKey(durationSeconds), binary.length(), AsrBundle.sha256(binary)).joinToString("\n")
             )
             currentCoroutineContext().ensureActive()
-            val backup = File(root, ".${target.name}.previous")
             if (backup.exists()) check(backup.deleteRecursively())
             if (target.exists()) check(target.renameTo(backup))
             if (!pending.renameTo(target)) {

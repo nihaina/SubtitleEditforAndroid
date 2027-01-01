@@ -9,7 +9,6 @@ import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.core.content.ContextCompat
-import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.SavedStateHandle
 import com.subtitleedit.feature.ui.AsrModelImportAction
 import com.subtitleedit.feature.ui.AsrModelImportUiState
@@ -17,7 +16,6 @@ import com.subtitleedit.feature.ui.ForcedAlignerImportStatus
 import com.subtitleedit.repository.ModelRepository
 import com.subtitleedit.task.TaskStatus
 import com.subtitleedit.usecase.DownloadAsrModelUseCase
-import com.subtitleedit.util.InternalModelExport
 import com.subtitleedit.util.FunAsrNanoModel
 import com.subtitleedit.util.FunAsrNpu
 import com.subtitleedit.util.FunAsrNpuImporter
@@ -27,7 +25,6 @@ import com.subtitleedit.util.QnnRuntimeAvailability
 import com.subtitleedit.util.Qwen3ForcedAlignerModelFiles
 import com.subtitleedit.util.Qwen3ForcedAlignerPathResolver
 import com.subtitleedit.util.Qwen3ForcedAlignerReleaseDownloader
-import com.subtitleedit.util.SenseVoiceNpuModelImporter
 import com.subtitleedit.util.AsrModelDownloadInstaller
 import com.subtitleedit.util.asr.AsrReleases
 import com.subtitleedit.util.AsrModelChoice
@@ -73,9 +70,9 @@ internal class AsrModelImportController(
         get() = (host.app as SubtitleEditApplication).dependencies.modelRepository
 
     private var encoderPath: String = ""
-    private var decoderPath: String = ""
-    private var joinerPath: String = ""
-    private var tokensPath: String = ""
+    private var selectionCheck: Job? = null
+    private var hasSelectedModel = false
+    private var selectedNpu: FunAsrNpu? = null
     private var vadModelPath: String = ""
     // Keep the import target across pickers and recreation without changing recognition preferences.
     private var importModel = savedState.get<AsrModelChoice>(KEY_IMPORT_MODEL)
@@ -210,6 +207,7 @@ internal class AsrModelImportController(
     private fun launchPicker(target: ModelPickTarget) = host.sendEvent(ModelManagementEvent.PickDocument(target))
 
     fun onAction(action: AsrModelImportAction) {
+        if (modelDownloadJob?.isActive == true) return
         when (action) {
             AsrModelImportAction.SelectModelType -> showAsrModelPicker()
             AsrModelImportAction.SelectFunAsrBase -> runWithModelStorageAccess {
@@ -225,12 +223,6 @@ internal class AsrModelImportController(
                     return
                 }
                 if (isSenseVoiceNpu() && !ensureQnnRuntimeAvailable()) return
-                if (isSenseVoiceNpu() && restoreAvailableModelPathsIfMissing(includeQwen = false)) {
-                    loadModelPaths()
-                    updateAsrModelUi()
-                    host.showToast(R.string.model_mgmt_asr_npu_found)
-                    return
-                }
                 runWithModelStorageAccess { launchPicker(ModelPickTarget.ASR_ARCHIVE) }
             }
             AsrModelImportAction.DownloadModel -> showAsrDownloadOptions()
@@ -578,6 +570,7 @@ internal class AsrModelImportController(
     }
 
     private fun resetCurrentAsrModel() {
+        if (modelDownloadJob?.isActive == true) return
         when (modelType) {
             SettingsManager.ASR_MODEL_SENSEVOICE -> settingsManager.clearSenseVoiceModelPaths(importModel.provider)
             SettingsManager.ASR_MODEL_HAAS -> settingsManager.clearHaasModelPaths()
@@ -621,7 +614,7 @@ internal class AsrModelImportController(
 
     private fun loadSavedSettings() {
         // 加载模型路径
-        restoreAvailableModelPathsIfMissing()
+        refreshForcedAlignerStatus()
         loadModelPaths()
         updateAsrModelUi()
         vadModelPath = settingsManager.getVadModelPath()
@@ -823,7 +816,7 @@ internal class AsrModelImportController(
     private fun selectImportModel(choice: AsrModelChoice) {
         if (choice == importModel) return
         importModel = choice
-        restoreAvailableModelPathsIfMissing()
+        refreshForcedAlignerStatus()
         loadModelPaths()
         updateAsrModelUi()
     }
@@ -848,61 +841,33 @@ internal class AsrModelImportController(
     }
 
     private fun loadModelPaths() {
-        val paths = importModel.paths(settingsManager)
+        selectionCheck?.cancel()
+        val choice = importModel
+        val paths = choice.paths(settingsManager)
+        // Reset is a user choice. Cached bundles may be reused on explicit import only.
         encoderPath = paths.encoder
-        decoderPath = paths.decoder
-        joinerPath = paths.joiner
-        tokensPath = paths.tokens
-        discardInaccessibleAsrModels()
-    }
-
-    private fun discardInaccessibleAsrModels() {
-        var discarded = false
-        if (encoderPath.isNotBlank() && !canReadSavedUri(encoderPath)) {
-            encoderPath = ""
-            when (modelType) {
-                SettingsManager.ASR_MODEL_SENSEVOICE -> settingsManager.setSenseVoiceModelPath("", importModel.provider)
-                SettingsManager.ASR_MODEL_HAAS -> settingsManager.setHaasEncoderPath("")
-                SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.setParakeetTdtEncoderPath("")
-                SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> settingsManager.setParakeetCtcModelPath("")
-                SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrEncoderPath("", qwenVariant)
-                SettingsManager.ASR_MODEL_FUNASR_NANO -> settingsManager.clearFunAsrNanoModelPath()
-                else -> error("不支持的语音识别模型：$modelType")
+        hasSelectedModel = paths.encoder.isNotBlank() &&
+            (choice != AsrModelChoice.FUNASR_NPU || settingsManager.getFunAsrNpuPath().isNotBlank())
+        selectedNpu = null
+        if (paths.encoder.isBlank()) return
+        selectionCheck = host.scope.launch {
+            val (complete, npu) = withContext(Dispatchers.IO) {
+                val base = if (choice == AsrModelChoice.FUNASR_NPU) AsrModelChoice.FUNASR else choice
+                val binary = if (choice == AsrModelChoice.FUNASR_NPU) {
+                    localFile(settingsManager.getFunAsrNpuPath())?.let { FunAsrNpu.fromFile(context, it) }
+                } else null
+                base.isImported(context, paths) to binary
             }
-            discarded = true
-        }
-        if (decoderPath.isNotBlank() && !canReadSavedUri(decoderPath)) {
-            decoderPath = ""
-            when (modelType) {
-                SettingsManager.ASR_MODEL_HAAS -> settingsManager.setHaasDecoderPath("")
-                SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.setParakeetTdtDecoderPath("")
-                SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrDecoderPath("", qwenVariant)
-                else -> error("不支持的语音识别模型：$modelType")
+            if (choice != importModel || paths != choice.paths(settingsManager)) return@launch
+            selectedNpu = npu
+            hasSelectedModel = complete && (!isFunAsrNpu() || npu != null)
+            if (!complete) {
+                // A missing external data shard invalidates the whole bundle. Leave its files alone.
+                encoderPath = ""
+                showAccessExpiredMessage()
             }
-            discarded = true
+            updateAsrModelUi()
         }
-        if (joinerPath.isNotBlank() && !canReadSavedUri(joinerPath)) {
-            joinerPath = ""
-            when (modelType) {
-                SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrConvFrontendPath("", qwenVariant)
-                SettingsManager.ASR_MODEL_HAAS -> settingsManager.setHaasJoinerPath("")
-                else -> settingsManager.setParakeetTdtJoinerPath("")
-            }
-            discarded = true
-        }
-        if (tokensPath.isNotBlank() && !canReadSavedUri(tokensPath)) {
-            tokensPath = ""
-            when (modelType) {
-                SettingsManager.ASR_MODEL_SENSEVOICE -> settingsManager.setSenseVoiceTokensPath("", importModel.provider)
-                SettingsManager.ASR_MODEL_HAAS -> settingsManager.setHaasTokensPath("")
-                SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.setParakeetTdtTokensPath("")
-                SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> settingsManager.setParakeetCtcTokensPath("")
-                SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrTokenizerPath("", qwenVariant)
-                else -> error("不支持的语音识别模型：$modelType")
-            }
-            discarded = true
-        }
-        if (discarded) showAccessExpiredMessage()
     }
 
     private fun discardInaccessibleVadModel() {
@@ -915,34 +880,8 @@ internal class AsrModelImportController(
 
     private fun canReadSavedUri(uriString: String): Boolean = runCatching {
         val uri = Uri.parse(uriString)
-        when (uri.scheme?.lowercase(Locale.ROOT)) {
-            null, "" -> {
-                val file = File(uriString)
-                file.isFile || (isQwen3Asr() && uriString == tokensPath && file.isDirectory) ||
-                    (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO && uriString == encoderPath && FunAsrNanoModel.isComplete(file))
-            }
-            "file" -> {
-                val file = uri.path?.let(::File) ?: return false
-                file.isFile || (isQwen3Asr() && uriString == tokensPath && file.isDirectory) ||
-                    (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO && uriString == encoderPath && FunAsrNanoModel.isComplete(file))
-            }
-            "content" -> {
-                val isQwenTokenizer = isQwen3Asr() && uriString == tokensPath
-                val document = if (isQwenTokenizer) {
-                    DocumentFile.fromTreeUri(context, uri)
-                        ?: DocumentFile.fromSingleUri(context, uri)
-                } else {
-                    DocumentFile.fromSingleUri(context, uri)
-                }
-                (isQwenTokenizer && document?.isDirectory == true) ||
-                    document?.isFile == true ||
-                    context.contentResolver.openFileDescriptor(uri, "r")
-                        ?.use { true }
-                        ?: context.contentResolver.openInputStream(uri)?.use { true }
-                        ?: false
-            }
-            else -> false
-        }
+        PickedUriAccess.file(uri)?.let { return@runCatching it.isFile && it.canRead() }
+        uri.scheme == "content" && context.contentResolver.openInputStream(uri)?.use { true } == true
     }.getOrDefault(false)
 
     private fun showAccessExpiredMessage() {
@@ -962,13 +901,6 @@ internal class AsrModelImportController(
         val qwen3Asr = isQwen3Asr()
         val funAsrNano = modelType == SettingsManager.ASR_MODEL_FUNASR_NANO
         val funAsrNpu = isFunAsrNpu()
-        val selectedNpu = if (funAsrNpu) localFile(settingsManager.getFunAsrNpuPath())?.let {
-            FunAsrNpu.fromFile(context, it)
-        } else null
-        val hasSelectedTokenizer = tokensPath.isNotBlank() &&
-            (!qwen3Asr || tokensPath == settingsManager.getSelectedQwen3AsrTokenizerPath(qwenVariant))
-        val hasSelectedModel = if (funAsrNpu) selectedNpu != null && encoderPath.isNotBlank()
-            else encoderPath.isNotBlank() || decoderPath.isNotBlank() || joinerPath.isNotBlank() || hasSelectedTokenizer
         val alignerUi = if (qwen3Asr) {
             val alignerPath = settingsManager.getQwen3ForcedAlignerPath()
             val alignerFile = localFile(alignerPath)
@@ -1065,53 +997,6 @@ internal class AsrModelImportController(
         }
     }
 
-    private fun restoreAvailableModelPathsIfMissing(
-        includeQwen: Boolean = true,
-        includeNpu: Boolean = true
-    ): Boolean {
-        val modelsRoot = modelRepository.modelsDirectory()
-        var restored = false
-        if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
-            val selected = localFile(settingsManager.getFunAsrNanoModelPath())
-            val managed = File(modelsRoot, FunAsrNanoModel.DIRECTORY_NAME)
-            if (selected != null && !FunAsrNanoModel.isComplete(selected) && FunAsrNanoModel.isComplete(managed)) {
-                settingsManager.setFunAsrNanoModelPath(Uri.fromFile(managed).toString())
-                restored = true
-            }
-        }
-        if (includeQwen) {
-            refreshForcedAlignerStatus()
-        }
-        if (includeNpu && modelType == SettingsManager.ASR_MODEL_SENSEVOICE &&
-            importModel.provider == SettingsManager.SENSEVOICE_PROVIDER_NPU
-        ) {
-            val currentBinary = localFile(settingsManager.getSenseVoiceModelPath(importModel.provider))
-            val currentTokens = localFile(settingsManager.getSenseVoiceTokensPath(importModel.provider))
-            if (currentBinary?.isFile != true || currentBinary.length() == 0L ||
-                currentTokens?.isFile != true || currentTokens.length() == 0L
-            ) {
-                val selectedDuration = settingsManager.getSenseVoiceNpuDurationSeconds()
-                val kinds = InternalModelExport.senseVoiceKinds.sortedBy { it.durationSeconds != selectedDuration }
-                val importer = SenseVoiceNpuModelImporter(context, context.contentResolver)
-                val internalModel = kinds.firstNotNullOfOrNull { kind ->
-                    importer.findInstalledModel(kind.durationSeconds)?.let { it.durationSeconds to (it.contextBinary to it.tokens) }
-                }
-                val exportedModel = if (internalModel == null) kinds.firstNotNullOfOrNull { kind ->
-                    InternalModelExport.completeSenseVoiceFiles(InternalModelExport.directory(modelsRoot, kind))
-                        ?.takeIf { SenseVoiceNpuModelImporter.matchesDevice(it.first, kind.durationSeconds) }
-                        ?.let { kind.durationSeconds to it }
-                } else null
-                (internalModel ?: exportedModel)?.let { (seconds, files) ->
-                    settingsManager.setSenseVoiceNpuDurationSeconds(seconds)
-                    settingsManager.setSenseVoiceModelPath(Uri.fromFile(files.first).toString(), importModel.provider)
-                    settingsManager.setSenseVoiceTokensPath(Uri.fromFile(files.second).toString(), importModel.provider)
-                    restored = true
-                }
-            }
-        }
-        return restored
-    }
-
     private fun adoptAvailableQwenForcedAligner(): Boolean {
         val graph = (if (hasModelStorageAccess()) {
             Qwen3ForcedAlignerModelFiles.findCompleteGraph(qwen3ForcedAlignerDirectory())
@@ -1187,6 +1072,7 @@ internal class AsrModelImportController(
 
     /** Called from ViewModel.onCleared(): the page is finishing for real. */
     fun dispose() {
+        selectionCheck?.cancel()
         modelDownloadJob?.cancel()
         setDialog(null)
         pendingStorageAction = null

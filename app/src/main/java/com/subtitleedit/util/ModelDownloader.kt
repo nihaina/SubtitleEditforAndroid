@@ -224,7 +224,7 @@ object ModelDownloader {
         onProgress: (Progress) -> Unit,
         input: (() -> InputStream)? = null,
     ) = withContext(kotlinx.coroutines.Dispatchers.IO) {
-        AsrReleases.byName(name).install(requireModelsDirectory(), fileDownloader, onProgress, input)
+        AsrReleases.byName(name).install(modelsDirectory(), fileDownloader, onProgress, input)
     }
 
     internal fun senseFiles(dir: File, option: SenseVoiceModelOption): SenseVoiceFiles {

@@ -45,7 +45,7 @@ enum class AsrModelChoice(
                 val size = requireNotNull(variant)
                 AsrModelPaths(
                     getQwen3AsrEncoderPath(size), getQwen3AsrDecoderPath(size),
-                    getQwen3AsrConvFrontendPath(size), getQwen3AsrTokenizerPath(size)
+                    getQwen3AsrConvFrontendPath(size), getSelectedQwen3AsrTokenizerPath(size)
                 )
             }
             HAAS -> AsrModelPaths(getHaasEncoderPath(), getHaasDecoderPath(), getHaasJoinerPath(), getHaasTokensPath())
@@ -56,7 +56,11 @@ enum class AsrModelChoice(
         }
     }
 
-    internal fun isImported(context: Context, paths: AsrModelPaths): Boolean {
+    internal fun isImported(
+        context: Context,
+        paths: AsrModelPaths,
+        senseVoiceSeconds: Int? = null,
+    ): Boolean {
         if (paths.encoder.isBlank()) return false
         return when (this) {
             FUNASR, FUNASR_NPU -> {
@@ -69,7 +73,7 @@ enum class AsrModelChoice(
                 } != null
             }
             SENSEVOICE_NPU -> {
-                val seconds = SettingsManager.getInstance(context).getSenseVoiceNpuDurationSeconds()
+                val seconds = senseVoiceSeconds ?: SettingsManager.getInstance(context).getSenseVoiceNpuDurationSeconds()
                 val model = PickedUriAccess.file(Uri.parse(paths.encoder)) ?: return false
                 val tokens = PickedUriAccess.file(Uri.parse(paths.tokens)) ?: return false
                 val pair = InternalModelExport.completeSenseVoiceFiles(model.parentFile ?: return false)

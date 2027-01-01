@@ -51,7 +51,10 @@ internal class AsrBundle(
         input: (() -> InputStream)? = null,
     ): File = withContext(Dispatchers.IO) {
         lock.withLock {
-            require(root.isDirectory || root.mkdirs()) { "模型目录不可写" }
+            // App-specific storage is writable without broad access to shared files.
+            check((root.isDirectory || root.mkdirs()) && root.canWrite()) {
+                "模型目录不可写，请检查保存位置和文件访问权限：$root"
+            }
             val target = File(root, name)
             val previous = backup(root)
             val staging = File(root, ".$name.extracting")
