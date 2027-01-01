@@ -8,7 +8,11 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.NetworkType
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import com.subtitleedit.usecase.DownloadAsrModelUseCase
+import com.subtitleedit.work.ModelDownloadWorker
 import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.AsrModelDownloadInstaller
 import com.subtitleedit.util.FunAsrNanoModel
@@ -26,17 +30,22 @@ import com.subtitleedit.util.TranscriptForcedAligner
 import com.subtitleedit.util.asr.AsrReleases
 import com.subtitleedit.util.realtime.RealtimeAsrRecognizer
 import com.subtitleedit.util.realtime.RealtimeSpeechSegment
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.UUID
 
 /**
  * Opt-in integration checks for a disposable .ci install. Use -e asrRelease <choice name>
  * and place the original ZIP and zh/ja/en/long.wav (16 kHz mono PCM16) in cache/asr-release.
  * The standalone aligner and Fun-ASR tests accept preseeded download caches.
+ * After preparing all packages, -e asrOfflineMatrix true checks the actual one-click workers.
  */
 @RunWith(AndroidJUnit4::class)
 class AsrReleaseDeviceTest {
@@ -45,6 +54,66 @@ class AsrReleaseDeviceTest {
     private val args = InstrumentationRegistry.getArguments()
     private val fixtures get() = File(app.cacheDir, "asr-release")
     private fun log(message: String) = Log.i("AsrReleaseTest", message)
+
+    @Test fun oneClickReusesInstalledModelsWithoutNetwork() {
+        assumeTrue(app.packageName.endsWith(".ci") && args.getString("asrOfflineMatrix") == "true")
+        val root = File(requireNotNull(app.getExternalFilesDir(null)), "asr-release")
+        settings.setSoftwareDirectory(root.absolutePath)
+        val models = app.dependencies.modelRepository.modelsDirectory()
+        val scheduler = app.dependencies.taskWorkScheduler
+        val manager = WorkManager.getInstance(app)
+        val original = AsrModelChoice.current(settings)
+        val qnn = AsrModelChoice.SENSEVOICE_NPU in AsrModelChoice.supported(app)
+        val local = SenseVoiceNpuModelImporter(app, app.contentResolver)
+        val durations = ModelDownloader.SENSEVOICE_NPU_DURATIONS
+        val cpu = AsrReleases.all.filterNot { bundle -> bundle.files.any { it.path.endsWith(".so") } }
+        require(cpu.all { it.complete(File(models, it.name)) })
+        require(FunAsrNanoModel.isComplete(File(models, FunAsrNanoModel.DIRECTORY_NAME)))
+        require(Qwen3ForcedAlignerModelFiles.hasSharedTokenizer(models))
+        require(Qwen3ForcedAlignerModelFiles.findCompleteGraph(
+            File(models, Qwen3ForcedAlignerModelFiles.DIRECTORY_NAME)
+        ) != null)
+        if (qnn) {
+            require(durations.all { local.findInstalledModel(it) != null })
+            require(FunAsrNpuImporter(app).canImportLocally())
+        }
+
+        suspend fun verify(id: UUID) {
+            val completed = withTimeout(90_000L) {
+                manager.getWorkInfoByIdFlow(id).filterNotNull().first { it.state.isFinished }
+            }
+            assertEquals(NetworkType.NOT_REQUIRED, completed.constraints.requiredNetworkType)
+            val output = completed.outputData
+            assertEquals(output.getString(ModelDownloadWorker.KEY_ERROR), WorkInfo.State.SUCCEEDED, completed.state)
+            assertEquals("本地模型已导入", output.getString(ModelDownloadWorker.KEY_MESSAGE))
+            val file = File(requireNotNull(output.getString(ModelDownloadWorker.KEY_MODEL_FILE)))
+            assertTrue(file.isFile && file.length() > 0)
+            assertEquals(original, AsrModelChoice.current(settings))
+            log("Offline worker completed " + file.parentFile?.name + "/" + file.name)
+        }
+        ActivityScenario.launch(AsrRuntimeSettingsActivity::class.java).use { screen ->
+            screen.onActivity { it.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+            runBlocking {
+                suspend fun checkModel(kind: String, id: String) = verify(scheduler.enqueueAsrModelDownload(kind, id))
+                checkModel(DownloadAsrModelUseCase.KIND_SENSEVOICE, ModelDownloader.SENSEVOICE_CPU_MODEL.id)
+                for (option in ModelDownloader.PARAKEET_MODELS) {
+                    checkModel(DownloadAsrModelUseCase.KIND_PARAKEET, option.modelType)
+                }
+                checkModel(DownloadAsrModelUseCase.KIND_HAAS, ModelDownloader.HAAS_MODEL.modelType)
+                for (option in ModelDownloader.QWEN3_ASR_MODELS) {
+                    checkModel(DownloadAsrModelUseCase.KIND_QWEN3_ASR, option.id)
+                }
+                verify(scheduler.enqueueQwen3ForcedAlignerDownload())
+                checkModel(DownloadAsrModelUseCase.KIND_FUNASR_NANO, FunAsrNanoModel.OPTION_ID)
+                if (qnn) {
+                    checkModel(DownloadAsrModelUseCase.KIND_FUNASR_NANO, FunAsrNpu.INT8.id)
+                    for (option in ModelDownloader.SENSEVOICE_NPU_MODELS) {
+                        checkModel(DownloadAsrModelUseCase.KIND_SENSEVOICE, option.id)
+                    }
+                }
+            }
+        }
+    }
 
     @Test fun importAndTranscribe() {
         val key = args.getString("asrRelease")
