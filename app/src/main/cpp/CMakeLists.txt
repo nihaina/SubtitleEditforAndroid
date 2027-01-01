@@ -32,6 +32,25 @@ if (SEVENZIP_LLD AND EXISTS "${SEVENZIP_LLD}")
     target_link_options(subtitleedit_funasr PRIVATE "-fuse-ld=${SEVENZIP_LLD}")
 endif()
 
+# Direct CPU ASR runtime. Kaldi Native Fbank provides the SenseVoice frontend and
+# the real FFT used by the Qwen log-mel extractor.
+set(ASR_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/asr")
+set(KNF "${ASR_DEPS}/kaldi-native-fbank/csrc")
+add_library(subtitleedit_speech SHARED
+    speech_ort.cpp sensevoice_ort.cpp qwen_asr_ort.cpp nemo_ort.cpp
+    "${KNF}/feature-fbank.cc" "${KNF}/feature-functions.cc" "${KNF}/feature-window.cc"
+    "${KNF}/kaldi-math.cc" "${KNF}/mel-computations.cc" "${KNF}/rfft.cc"
+    "${ASR_DEPS}/kissfft/kiss_fft.c" "${ASR_DEPS}/kissfft/kiss_fftr.c")
+target_include_directories(subtitleedit_speech SYSTEM PRIVATE third_party/onnxruntime "${ASR_DEPS}" "${ASR_DEPS}/kissfft")
+target_compile_features(subtitleedit_speech PRIVATE cxx_std_17)
+target_compile_options(subtitleedit_speech PRIVATE -fvisibility=hidden -ffp-contract=off)
+target_link_libraries(subtitleedit_speech PRIVATE dl log)
+target_link_options(subtitleedit_speech PRIVATE "-Wl,-z,max-page-size=16384")
+if (SEVENZIP_LLD AND EXISTS "${SEVENZIP_LLD}")
+    target_link_options(subtitleedit_speech PRIVATE "-fuse-ld=${SEVENZIP_LLD}")
+endif()
+
+
 # A separate headless handle reads subtitle tracks through the packaged libmpv
 # client API without changing the editor's global playback instance.
 add_library(subtitleedit_mpv_probe SHARED mpv_subtitle_probe.cpp)

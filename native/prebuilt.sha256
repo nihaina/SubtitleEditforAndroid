@@ -19,4 +19,4 @@ a1df2dde9031b00dd5c7e21b100d3ec5e6eae3a4333f5ee2000066acdd41ab96 *app/src/main/j
 643f67380545d7f4b28b1eb524f69965eea943b508cff5ec19c386d4e387d215 *app/src/main/jniLibs/x86_64/libonnxruntime4j_jni.so
 210ad7b16978d5c8cf9ae12a50a9609e82f92c006638ad1500237d4d98556e77 *app/src/main/jniLibs/x86_64/libqwen_tokenizer.so
 e99a029c27c34dc2f5f69f05b383a433aad215c1596fb658fa8f415e08d31afd *app/src/main/jniLibs/x86_64/libsherpa-onnx-jni.so
-3be3e6fc9d6ed66268cd48cb6b4de94531080edca8fc12b95727ae2f065b1420 *app/src/qnn/jniLibs/arm64-v8a/libsubtitleedit_funasr_qnn.so
+bd1d6797595e8b577213eab25370f976a324195371c31adc42e1270f1a6e77e1 *app/src/qnn/jniLibs/arm64-v8a/libsubtitleedit_funasr_qnn.so

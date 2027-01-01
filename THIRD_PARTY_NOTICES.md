@@ -4,9 +4,17 @@ SubtitleEdit for Android includes the following third-party components.
 Their licenses apply to those components independently of the project's
 GPL-3.0 license.
 
+## Speech features
+
+SenseVoice uses an [Apache-2.0 licensed](app/src/main/cpp/third_party/asr/kaldi-native-fbank/LICENSE)
+subset of [kaldi-native-fbank 1.23.1](https://github.com/csukuangfj/kaldi-native-fbank).
+Its real FFT and Qwen audio features use [Kiss FFT](https://github.com/mborgerding/kissfft/tree/febd4caeed32e33ad8b2e0bb5ea77542c40f18ec),
+Copyright 2003–2010 Mark Borgerding, under the [BSD 3-clause license](app/src/main/cpp/third_party/asr/kissfft/LICENSES/BSD-3-Clause).
+The notices ship in the APK license assets.
+
 ## ONNX Runtime
 
-The Fun-ASR-Nano JNI module uses [ONNX Runtime](https://github.com/microsoft/onnxruntime)
+The native speech recognition modules use [ONNX Runtime](https://github.com/microsoft/onnxruntime)
 with the [MIT-licensed C and C++ headers](app/src/main/cpp/third_party/onnxruntime/LICENSE)
 from Microsoft. The APK includes the license in `assets/licenses/onnxruntime-LICENSE.txt`.
 

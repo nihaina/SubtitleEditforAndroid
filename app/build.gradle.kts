@@ -142,6 +142,14 @@ val generateArchiveLicenseAssets by tasks.registering(Sync::class) {
         into("licenses")
         rename { "utfcpp-LICENSE.txt" }
     }
+    from("src/main/cpp/third_party/asr/kaldi-native-fbank/LICENSE") {
+        into("licenses")
+        rename { "kaldi-native-fbank-LICENSE.txt" }
+    }
+    from("src/main/cpp/third_party/asr/kissfft") {
+        include("COPYING", "LICENSES/**")
+        into("licenses/kissfft")
+    }
     into(archiveLicenseAssetsDir)
 }
 
@@ -169,7 +177,7 @@ android {
 
         externalNativeBuild {
             cmake {
-                targets("subtitleedit_7zip", "subtitleedit_mpv_probe", "subtitleedit_tags", "subtitleedit_funasr")
+                targets("subtitleedit_7zip", "subtitleedit_mpv_probe", "subtitleedit_tags", "subtitleedit_funasr", "subtitleedit_speech")
                 // Keep native inference optimized for both debug and release.
                 arguments(
                     "-DANDROID_STL=c++_static",
