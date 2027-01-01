@@ -54,7 +54,7 @@
     <string name="speech_to_subtitle_sensevoice_retained">%1$s 有 %2$d 段未识别出文本，已保留对应的 SenseVoice 文本</string>
     <string name="speech_to_subtitle_timeline_experiment">实验打轴</string>
     <string name="speech_to_subtitle_forced_alignment">强制对齐</string>
-    <string name="speech_to_subtitle_model_parakeet_ctc_ja">Parakeet CTC 0.6B 日语</string>
+    <string name="speech_to_subtitle_model_parakeet_ctc_ja">Parakeet TDT-CTC 0.6B 日语</string>
     <string name="speech_to_subtitle_path_not_set">未设置</string>
     <string name="speech_to_subtitle_enabled">启用</string>
     <string name="speech_to_subtitle_disabled">关闭</string>

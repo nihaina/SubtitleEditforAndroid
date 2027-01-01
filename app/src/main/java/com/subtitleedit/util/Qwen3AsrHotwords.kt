@@ -1,6 +1,5 @@
 package com.subtitleedit.util
 
-import com.k2fsa.sherpa.onnx.Qwen3HotwordTokenizer
 import java.io.File
 
 /** The prepared CSV and the budget are one snapshot for all streams of a recognizer. */
@@ -12,7 +11,7 @@ internal class Qwen3AsrHotwords private constructor(
     companion object {
         fun prepare(text: String, base: Qwen3AsrBudget, directory: File): Qwen3AsrHotwords {
             return prepare(AsrHotwords.parse(text), base) { csv, limit ->
-                Qwen3HotwordTokenizer.measure(directory.absolutePath, csv, limit)
+                QwenBpeTokenizer(directory).measure(csv, limit)
             }
         }
 

@@ -12,10 +12,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.Modality
 import com.google.ai.edge.litertlm.ModelInfo
-import com.k2fsa.sherpa.onnx.FeatureConfig
-import com.k2fsa.sherpa.onnx.OfflineRecognizer
-import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
-import com.k2fsa.sherpa.onnx.WaveReader
 import com.subtitleedit.localllm.GemmaNpuModels
 import com.subtitleedit.util.FunAsrNanoModel
 import com.subtitleedit.util.FunAsrNanoRecognizer
@@ -23,7 +19,11 @@ import com.subtitleedit.util.FunAsrNpu
 import com.subtitleedit.util.FunAsrNpuImporter
 import com.subtitleedit.util.QnnRuntimeAvailability
 import com.subtitleedit.util.SenseVoiceNpuModelImporter
-import com.subtitleedit.util.asr.senseVoiceConfig
+import com.subtitleedit.util.Pcm16WavReader
+import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.asr.AsrModelFiles
+import com.subtitleedit.util.asr.AsrReleases
+import com.subtitleedit.util.asr.SenseVoiceBackend
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -54,7 +54,7 @@ class QnnRuntimeDeviceTest {
         }
     }
 
-    /** -e funAsrQnn true with the INT8 package, FP16 library and a Chinese WAV in cache/. */
+    /** -e funAsrQnn true with the INT8 package, INT8 library and a Chinese WAV in cache/. */
     @Test fun compileAndDecodeFunAsr() {
         assumeTrue(app.packageName.endsWith(".ci") && args.getString("funAsrQnn") == "true")
         val root = File(app.cacheDir, "funasr-test-${System.nanoTime()}")
@@ -68,11 +68,10 @@ class QnnRuntimeDeviceTest {
         ActivityScenario.launch(LlmSettingsActivity::class.java).use { screen ->
             screen.onActivity { it.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
             try {
-                val binary = runBlocking { FunAsrNpuImporter(context).importFile(source, root) {} }
+                val binary = runBlocking { FunAsrNpuImporter(context).importFile(source) {} }
                 val npu = FunAsrNpu.open(context, binary)
                 FunAsrNanoRecognizer(model, 4, "zh", npu = npu).use { asr ->
-                    val audio = WaveReader.readWave(File(app.cacheDir, "zh.wav").path)
-                    val result = asr.recognize(audio.samples)
+                    val result = asr.recognize(sample(8))
                     Log.i("GemmaNpuTest", "FunASR ${result.tokens.size} tokens, ${result.text}")
                     assertTrue(result.text.isNotBlank())
                     assertTrue(result.tokens.isNotEmpty())
@@ -83,7 +82,12 @@ class QnnRuntimeDeviceTest {
         }
     }
 
-    /** Extract the upstream 8-second Android QNN archive's libmodel.so, tokens.txt and zh.wav. */
+    private fun sample(seconds: Int) = Pcm16WavReader(File(app.cacheDir, "zh.wav")).use {
+        require(it.sampleRate == 16000)
+        it.readRange(0, minOf(it.totalSamples, seconds * 16000L).toInt())
+    }
+
+    /** Extract the selected INT8 archive(s) to cache/<release name> alongside cache/zh.wav. */
     @Test fun compileAndDecodeSenseVoice() {
         assumeTrue(app.packageName.endsWith(".ci") && args.getString("senseVoiceQnn") == "true")
         val root = File(app.cacheDir, "sensevoice-test-${System.nanoTime()}")
@@ -93,28 +97,22 @@ class QnnRuntimeDeviceTest {
         }
         try {
             val importer = SenseVoiceNpuModelImporter(context, app.contentResolver)
-            val result = importer.importFromFiles(File(app.cacheDir, "libmodel.so"), File(app.cacheDir, "tokens.txt"), 8)
-            val dir = QnnRuntimeAvailability.prepareAdspLibraryDir(context)
-            OfflineRecognizer.prependAdspLibraryPath(dir.path)
-            QnnRuntimeAvailability.keepHtpRuntimeLoaded()
-            val recognizer = OfflineRecognizer(null, OfflineRecognizerConfig(
-                featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
-                modelConfig = senseVoiceConfig("", result.tokens.path, "zh", result.contextBinary.path)
-            ))
-            try {
-                val audio = WaveReader.readWave(File(app.cacheDir, "zh.wav").path)
-                val stream = recognizer.createStream()
-                try {
-                    stream.acceptWaveform(audio.samples.copyOf(8 * 16000), 16000)
-                    recognizer.decode(stream)
-                    val text = recognizer.getResult(stream).text
-                    Log.i("GemmaNpuTest", "SenseVoice ${result.contextBinary.length()} bytes, $text")
-                    assertTrue(text.isNotBlank())
-                } finally {
-                    stream.release()
+            for (seconds in args.getString("durations", "8").split(',').map(String::toInt)) {
+                val bundle = AsrReleases.npu(seconds)
+                val folder = File(app.cacheDir, bundle.name)
+                val result = runBlocking {
+                    importer.importFromFiles(File(folder, bundle.library.path), File(folder, "tokens.txt"), seconds)
                 }
-            } finally {
-                recognizer.release()
+                assertEquals(result, importer.findInstalledModel(seconds))
+                AsrModelFiles(context, app.contentResolver, result.contextBinary.path, "", "", result.tokens.path).use { files ->
+                    SenseVoiceBackend("中文", true, SettingsManager.SENSEVOICE_PROVIDER_NPU, seconds).use { backend ->
+                        backend.open(files, null) { }
+                        val decoded = backend.decodeLiveTokens(sample(seconds)) { false }
+                        Log.i("AsrTest", "SenseVoice HTP $seconds s, ${decoded.text}")
+                        assertTrue(decoded.text.isNotBlank())
+                        assertTrue(decoded.timestamps.all { it in 0f..seconds.toFloat() })
+                    }
+                }
             }
         } finally {
             root.deleteRecursively()

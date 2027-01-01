@@ -37,7 +37,7 @@ class Qwen3AsrModelBudgetTest {
     }
 
     @Test
-    fun failsOnMissingMetadataOrTruncatedModelInsteadOfAssuming512() {
+    fun failsOnMissingMetadataOrTruncatedModelInsteadOfAssumingDynamic() {
         val valid = message(7, graphInputs(512))
         for (data in listOf(byteArrayOf(), message(7, byteArrayOf()), valid.copyOf(valid.size - 1),
             byteArrayOf(58, 127, 1), byteArrayOf(58, -1, -1, -1))) {

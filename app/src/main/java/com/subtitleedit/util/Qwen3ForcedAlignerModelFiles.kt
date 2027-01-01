@@ -1,12 +1,17 @@
 package com.subtitleedit.util
 
+import com.subtitleedit.util.Qwen3ForcedAlignerReleaseDownloader.DATA_SIZE
+import com.subtitleedit.util.Qwen3ForcedAlignerReleaseDownloader.GRAPH_NAME
+import com.subtitleedit.util.Qwen3ForcedAlignerReleaseDownloader.GRAPH_SIZE
 import java.io.File
+import java.nio.file.Files
 
 /** This export stores external tensors in <graph filename>.data, alongside the graph. */
 internal object Qwen3ForcedAlignerModelFiles {
-    const val DIRECTORY_NAME = "qwen3-forced-aligner"
+    const val DIRECTORY_NAME = "qwen3-forced-aligner-int8-v1.2.0"
+    const val TOKENIZER_NAME = "qwen3-forced-aligner-tokenizer-v1.2.0"
 
-    fun sharedTokenizerDirectory(modelsRoot: File): File = File(modelsRoot, "qwen3-asr-tokenizer")
+    fun sharedTokenizerDirectory(modelsRoot: File): File = File(modelsRoot, TOKENIZER_NAME)
 
     fun hasSharedTokenizer(modelsRoot: File): Boolean =
         QwenHuggingFaceTokenizer.hasRequiredFiles(sharedTokenizerDirectory(modelsRoot))
@@ -39,6 +44,8 @@ internal object Qwen3ForcedAlignerModelFiles {
     fun dataFile(graph: File): File = File(graph.parentFile, "${graph.name}.data")
 
     fun isComplete(graph: File?): Boolean = graph != null &&
-        graph.isFile && graph.canRead() && graph.length() > 0L &&
-        dataFile(graph).let { it.isFile && it.canRead() && it.length() > 0L }
+        graph.name == GRAPH_NAME && graph.isFile && graph.canRead() && graph.length() == GRAPH_SIZE &&
+        !Files.isSymbolicLink(graph.toPath()) && dataFile(graph).let {
+            it.isFile && it.canRead() && it.length() == DATA_SIZE && !Files.isSymbolicLink(it.toPath())
+        }
 }

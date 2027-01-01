@@ -34,9 +34,9 @@ class FunAsrNpuImportTest {
             runBlocking {
                 val importer = FunAsrNpuImporter(context)
                 assertFalse(importer.canImportLocally())
-                val binary = importer.importFile(Uri.fromFile(source), root) { }
+                val binary = importer.importFile(Uri.fromFile(source)) { }
                 assertTrue(importer.canImportLocally())
-                assertEquals(FunAsrNpu.FP16, FunAsrNpu.fromFile(context, binary))
+                assertEquals(FunAsrNpu.INT8, FunAsrNpu.fromFile(context, binary))
                 assertEquals(binary.length(), FunAsrNpu.open(context, binary).bytes.capacity().toLong())
                 val time = binary.lastModified()
                 val reused = kotlinx.coroutines.withContext(LocalModelImportOnly) { importer.install { } }
@@ -60,7 +60,7 @@ class FunAsrNpuImportTest {
                 assertTrue(runCatching { FunAsrNpu.open(context, binary) }.isFailure)
                 assertTrue(binary.delete())
                 assertFalse(importer.canImportLocally())
-                val restored = importer.importFile(Uri.fromFile(copy), root) { }
+                val restored = importer.importFile(Uri.fromFile(copy)) { }
                 assertEquals(binary, restored)
                 assertEquals(copy.length(), FunAsrNpu.open(context, restored).bytes.capacity().toLong())
                 assertEquals(restored, kotlinx.coroutines.withContext(LocalModelImportOnly) { importer.install { } })
@@ -69,7 +69,7 @@ class FunAsrNpuImportTest {
                     it.seek(0L)
                     it.write(first xor 1)
                 }
-                assertTrue(runCatching { importer.importFile(Uri.fromFile(copy), root) { } }.isFailure)
+                assertTrue(runCatching { importer.importFile(Uri.fromFile(copy)) { } }.isFailure)
                 assertEquals(cache.digest(restored), FunAsrNanoModel.sha256(restored))
                 assertFalse(context.codeCacheDir.walk().any { it.name == "manual.bin" })
             }

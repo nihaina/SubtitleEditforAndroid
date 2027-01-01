@@ -16,15 +16,15 @@ import okhttp3.OkHttpClient
 /** Installs the pinned ONNX pair and the shared Qwen3 tokenizer from the Release. */
 internal object Qwen3ForcedAlignerReleaseDownloader {
     const val PROJECT_URL = "https://github.com/nihaina/Qwen3-ForcedAligner-0.6B-onnx"
-    private const val RELEASE_TAG = "v1.1.0"
+    private const val RELEASE_TAG = "v1.2.0"
     private const val RELEASE_URL = "$PROJECT_URL/releases/download/$RELEASE_TAG"
-    private const val ARCHIVE = "forced_aligner-onnx-fp32.7z"
-    private const val GRAPH_NAME = "forced_aligner.onnx"
+    private const val ARCHIVE = "forced_aligner-onnx-int8.7z"
+    const val GRAPH_NAME = "forced_aligner.int8.onnx"
     private const val DATA_NAME = "$GRAPH_NAME.data"
-    private const val GRAPH_SIZE = 7_725_577L
-    private const val DATA_SIZE = 3_670_915_584L
-    private const val GRAPH_SHA256 = "414d5221807ba2ebedac0553a3d486d4b19bc9e806328975d1e2ecb58f13f80d"
-    private const val DATA_SHA256 = "b3ff3947b0a61189772509bdb088f5007a112c34540be944c4d74503486e7471"
+    const val GRAPH_SIZE = 10_857_737L
+    const val DATA_SIZE = 931_207_616L
+    private const val GRAPH_SHA256 = "663bd52537505a51985782192b0afc4b823ac8f9d6437cf02ba9d8fd48f038bd"
+    private const val DATA_SHA256 = "cd841eccaa1dbe184424c54d68d51388fce22b257acf37c4a73a682b0db20ef9"
     private const val BUFFER_SIZE = 1024 * 1024
     private val tokenizerFiles = listOf(
         ReleaseAsset("chat_template.json", 1_161L, "75a8cfca24f00de72d796fbfed6858fc9614ef3dabd8696684cc3bc03a9c58ff"),
@@ -35,8 +35,8 @@ internal object Qwen3ForcedAlignerReleaseDownloader {
         ReleaseAsset("vocab.json", 2_776_833L, "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"),
     )
     private val volumes = listOf(
-        ReleaseAsset("$ARCHIVE.001", 1_048_576_000L, "97e1a6050d5e2f865316997b2326f25c2f4a5785d9e5751c9b6b513c16e568e1"),
-        ReleaseAsset("$ARCHIVE.002", 334_569_827L, "596c79fe224e4f2d0a27dbdfbadf2640bcf387598a4bbd01524c1da48d61a34a"),
+        ReleaseAsset("$ARCHIVE.001", 536_870_912L, "a360654af189fac68643e4e96a744d0403fddef2c6ab8ca693bc8f688ec10a31"),
+        ReleaseAsset("$ARCHIVE.002", 309_001_668L, "cd4a98a476a3231f01940aacde4cf541f6d10216df646bb42b8606a5254decf9"),
     )
     private val mutex = Mutex()
     private val downloader = ResumableModelDownload(
@@ -50,6 +50,9 @@ internal object Qwen3ForcedAlignerReleaseDownloader {
 
     private data class ReleaseAsset(val name: String, val size: Long, val sha256: String)
 
+    suspend fun verified(graph: File): Boolean = Qwen3ForcedAlignerModelFiles.isComplete(graph) &&
+        sha256(graph) == GRAPH_SHA256 && sha256(Qwen3ForcedAlignerModelFiles.dataFile(graph)) == DATA_SHA256
+
     suspend fun downloadAndInstall(
         modelDirectory: File,
         validate: (File) -> Unit,
@@ -60,10 +63,13 @@ internal object Qwen3ForcedAlignerReleaseDownloader {
         mutex.withLock {
             val parent = requireNotNull(modelDirectory.parentFile)
             val cache = File(parent, ".forced-aligner-$RELEASE_TAG-download")
-            val localGraph = selectedGraph?.takeIf(Qwen3ForcedAlignerModelFiles::isComplete)
-                ?: Qwen3ForcedAlignerModelFiles.findCompleteGraph(modelDirectory)
+            val localGraph = selectedGraph?.takeIf { verified(it) }
+                ?: Qwen3ForcedAlignerModelFiles.findCompleteGraph(modelDirectory)?.takeIf { verified(it) }
             val tokenizerDirectory = Qwen3ForcedAlignerModelFiles.sharedTokenizerDirectory(parent)
-            val needsTokenizer = !QwenHuggingFaceTokenizer.hasRequiredFiles(tokenizerDirectory)
+            val needsTokenizer = tokenizerFiles.any { asset ->
+                val file = File(tokenizerDirectory, asset.name)
+                file.length() != asset.size || sha256(file) != asset.sha256
+            }
             val volumeBytes = if (localGraph == null) volumes.sumOf { it.size } else 0L
             val tokenizerBytes = if (needsTokenizer) tokenizerFiles.sumOf { it.size } else 0L
             val totalDownload = volumeBytes + tokenizerBytes
@@ -95,7 +101,7 @@ internal object Qwen3ForcedAlignerReleaseDownloader {
             // Account for both the temporary archive and the extracted payload.
             val requiredSpace = volumeBytes + GRAPH_SIZE + DATA_SIZE + 128L * 1024 * 1024
             check(parent.usableSpace >= requiredSpace) {
-                "空间不足，解压还需约 5.2 GB 可用空间（旧模型在成功安装前会保留）"
+                "空间不足，解压还需约 2 GB 可用空间（旧模型在成功安装前会保留）"
             }
             check(staging.mkdir()) { "无法创建 ForcedAligner 解压目录" }
             try {

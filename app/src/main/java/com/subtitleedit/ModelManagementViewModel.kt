@@ -13,7 +13,6 @@ import com.subtitleedit.util.InternalModelExport
 import com.subtitleedit.util.ModelDownloader
 import com.subtitleedit.util.Qwen3ForcedAlignerModelFiles
 import com.subtitleedit.util.SenseVoiceNpuModelImporter
-import com.subtitleedit.util.FunAsrNpu
 import com.subtitleedit.util.FunAsrNpuCache
 import com.subtitleedit.localllm.GemmaModelSelection
 import com.subtitleedit.util.SettingsManager
@@ -181,7 +180,6 @@ internal class ModelManagementViewModel(
         demucsImport.onDocumentPicked(target, uri)
     }
 
-    fun onTokenizerFolderPicked(uri: Uri) = asrImport.onTokenizerFolderPicked(uri)
 
     fun onFunAsrNanoFolderPicked(uri: Uri) = asrImport.onFunAsrNanoFolderPicked(uri)
 
@@ -282,11 +280,10 @@ internal class ModelManagementViewModel(
                 .forEach { file ->
                     val exportedNpu = InternalModelExport.Kind.entries.firstOrNull { it.directoryName == file.name }
                     when {
-                        file.isDirectory && file.name.startsWith("sherpa-onnx-sense-voice-") -> {
-                            items += ModelItem(senseVoice, "SenseVoice", file, calculateSize(file))
+                        file.isDirectory && file.name == modelRepository.senseVoiceCpuModel.directoryName -> {
+                            items += ModelItem(senseVoice, "SenseVoice CPU INT8", file, calculateSize(file))
                         }
-                        file.isDirectory && file.name.startsWith("sherpa-onnx-qnn-") &&
-                            file.name.contains("sense-voice") -> {
+                        file.isDirectory && modelRepository.senseVoiceNpuModels.any { it.directoryName == file.name } -> {
                             val option = modelRepository.senseVoiceNpuModels
                                 .firstOrNull { it.directoryName == file.name }
                             items += ModelItem(
@@ -329,12 +326,11 @@ internal class ModelManagementViewModel(
                                 calculateSize(file)
                             )
                         }
-                        file.isDirectory && FunAsrNpu.entries.any { it.directoryName == file.name } -> {
-                            val option = FunAsrNpu.entries.first { it.directoryName == file.name }
-                            items += ModelItem(funAsrNano, "Fun-ASR-Nano NPU ${option.displayName}", file, calculateSize(file))
-                        }
                         file.isDirectory && file.name == com.subtitleedit.util.FunAsrNanoModel.DIRECTORY_NAME -> {
                             items += ModelItem(funAsrNano, "Fun-ASR-Nano 完整 INT8", file, calculateSize(file))
+                        }
+                        file.isDirectory && file.name == Qwen3ForcedAlignerModelFiles.TOKENIZER_NAME -> {
+                            items += ModelItem(qwen3Aligner, "Qwen3 ForcedAligner 分词器", file, calculateSize(file))
                         }
                         file.isDirectory && file.name == Qwen3ForcedAlignerModelFiles.DIRECTORY_NAME -> {
                             val complete = Qwen3ForcedAlignerModelFiles.findCompleteGraph(file) != null
@@ -395,7 +391,7 @@ internal class ModelManagementViewModel(
         funAsrCache.managedDirectories().forEach { directory ->
             val current = directory == funAsrCache.directory && funAsrCache.installed() != null
             items += ModelItem(
-                funAsrNano,
+                if (current) funAsrNano else other,
                 string(if (current) R.string.model_mgmt_funasr_npu_internal else R.string.model_mgmt_funasr_npu_invalid),
                 directory, calculateSize(directory),
                 exportKind = if (current) InternalModelExport.Kind.FUNASR_NPU_8 else null
@@ -404,7 +400,7 @@ internal class ModelManagementViewModel(
         val npuImporter = SenseVoiceNpuModelImporter(app, app.contentResolver)
         npuImporter.obsoleteCacheDirectories().forEach { directory ->
             items += ModelItem(
-                senseVoice, string(R.string.model_mgmt_sensevoice_npu_obsolete, directory.name),
+                other, string(R.string.model_mgmt_sensevoice_npu_obsolete, directory.name),
                 directory, calculateSize(directory)
             )
         }

@@ -57,7 +57,7 @@
     <string name="realtime_subtitle_listening_system">正在识别系统声音…</string>
     <string name="realtime_subtitle_listening_microphone">正在识别麦克风声音…</string>
     <string name="realtime_subtitle_paused">已暂停识别</string>
-    <string name="realtime_subtitle_model_required">请先导入 SenseVoice CPU 模型和 tokens.txt</string>
+    <string name="realtime_subtitle_model_required">请先导入 SenseVoice CPU INT8 模型包</string>
     <string name="realtime_subtitle_open_model_management">打开模型管理</string>
     <string name="realtime_subtitle_overlay_permission_required">需要悬浮窗权限</string>
     <string name="realtime_subtitle_microphone_permission_required">需要麦克风权限</string>

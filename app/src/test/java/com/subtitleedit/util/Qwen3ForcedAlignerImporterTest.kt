@@ -15,7 +15,14 @@ import org.junit.rules.TemporaryFolder
 
 class Qwen3ForcedAlignerImporterTest {
     @get:Rule val temporary = TemporaryFolder()
-    private val graphName = "forced_aligner.onnx"
+    private val graphName = Qwen3ForcedAlignerReleaseDownloader.GRAPH_NAME
+
+    private fun simulateModelSizes(graph: File) {
+        java.io.RandomAccessFile(graph, "rw").use { it.setLength(Qwen3ForcedAlignerReleaseDownloader.GRAPH_SIZE) }
+        java.io.RandomAccessFile(File(graph.path + ".data"), "rw").use {
+            it.setLength(Qwen3ForcedAlignerReleaseDownloader.DATA_SIZE)
+        }
+    }
 
     private fun source(name: String, content: String, size: Long? = content.toByteArray().size.toLong()) =
         Qwen3ForcedAlignerImporter.Source(name, size) { ByteArrayInputStream(content.toByteArray()) }
@@ -61,7 +68,7 @@ class Qwen3ForcedAlignerImporterTest {
         assertEquals(installed, published)
         assertEquals("new graph", installed.readText())
         assertEquals("new weights", Qwen3ForcedAlignerModelFiles.dataFile(installed).readText())
-        assertTrue(Qwen3ForcedAlignerModelFiles.isComplete(installed))
+        assertFalse(Qwen3ForcedAlignerModelFiles.isComplete(installed)) // tiny test contents are not a runnable graph
         assertEquals(20L, progress.last().copied)
         assertEquals(20L, progress.last().total)
         assertEquals(listOf("forced-aligner"), temporary.root.listFiles()!!.map { it.name })
@@ -207,6 +214,7 @@ class Qwen3ForcedAlignerImporterTest {
     @Test fun missingOrEmptyDataDisablesConfiguredStatus() {
         val directory = oldModel()
         val graph = directory.resolve(graphName)
+        simulateModelSizes(graph)
         assertTrue(Qwen3ForcedAlignerModelFiles.isComplete(graph))
         Qwen3ForcedAlignerModelFiles.dataFile(graph).writeText("")
         assertFalse(Qwen3ForcedAlignerModelFiles.isComplete(graph))
@@ -224,6 +232,7 @@ class Qwen3ForcedAlignerImporterTest {
         graph.writeText("graph")
         Qwen3ForcedAlignerModelFiles.dataFile(graph).writeText("weights")
 
+        simulateModelSizes(graph)
         assertEquals(graph, Qwen3ForcedAlignerModelFiles.findCompleteGraph(directory))
         assertTrue(Qwen3ForcedAlignerModelFiles.isConfigured(graph, privateFiles))
         assertEquals(null, Qwen3ForcedAlignerModelFiles.configuredGraph(null, privateFiles))
@@ -232,12 +241,14 @@ class Qwen3ForcedAlignerImporterTest {
         val otherGraph = otherDirectory.resolve(graphName)
         otherGraph.writeText("graph")
         Qwen3ForcedAlignerModelFiles.dataFile(otherGraph).writeText("weights")
+        simulateModelSizes(otherGraph)
         assertTrue(Qwen3ForcedAlignerModelFiles.isConfigured(otherGraph, privateFiles))
         val legacyDirectory = File(privateFiles, "models/qwen3-asr/forced-aligner")
         assertTrue(legacyDirectory.mkdirs())
         val legacy = legacyDirectory.resolve(graphName)
         legacy.writeText("graph")
         Qwen3ForcedAlignerModelFiles.dataFile(legacy).writeText("weights")
+        simulateModelSizes(legacy)
         assertFalse(Qwen3ForcedAlignerModelFiles.isConfigured(legacy, privateFiles))
         assertEquals(null, Qwen3ForcedAlignerModelFiles.configuredGraph(legacy, privateFiles))
         Qwen3ForcedAlignerModelFiles.dataFile(graph).delete()

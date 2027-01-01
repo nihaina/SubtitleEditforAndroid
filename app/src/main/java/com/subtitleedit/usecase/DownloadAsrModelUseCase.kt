@@ -15,7 +15,6 @@ internal sealed class DownloadedAsrModel {
     data class SenseVoice(
         val option: ModelDownloader.SenseVoiceModelOption,
         val files: ModelDownloader.SenseVoiceFiles,
-        val downloadedSource: File? = null
     ) : DownloadedAsrModel() {
         override val modelFile get() = files.model
         override val requiredFiles get() = listOf(files.model, files.tokens)
@@ -97,7 +96,7 @@ internal class DownloadAsrModelUseCase(
                 DownloadedAsrModel.Qwen3Asr(option, repository.downloadQwen3Asr(option, onProgress))
             }
             KIND_FUNASR_NANO -> {
-                val npu = optionId == FunAsrNpu.FP16.id
+                val npu = optionId == FunAsrNpu.INT8.id
                 require(npu || optionId == FunAsrNanoModel.OPTION_ID) { "不支持的 Fun-ASR-Nano 模型：$optionId" }
                 val selected = if (npu) selectedFunAsrDirectory() else null
                 val directory = selected?.takeIf { FunAsrNanoModel.validateDirectory(it) }

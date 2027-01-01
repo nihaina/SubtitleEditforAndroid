@@ -55,20 +55,10 @@ import androidx.compose.foundation.layout.RowScope
 
 data class AsrModelImportUiState(
     val modelTitleRes: Int = R.string.model_import_sensevoice_model,
-    val encoderLabelRes: Int = R.string.model_import_encoder_model,
+    val encoderLabelRes: Int = R.string.model_import_archive_label,
     val encoderValue: String = "",
     val encoderDurationSeconds: Int? = null,
-    val encoderButtonLabelRes: Int = R.string.activity_model_settings_text_06,
-    val decoderValue: String = "",
-    val joinerLabelRes: Int = R.string.model_import_joiner_model,
-    val joinerValue: String = "",
-    val joinerButtonLabelRes: Int = R.string.model_import_select_joiner,
-    val tokensLabelRes: Int = R.string.model_import_tokens_file,
-    val tokensIsDirectory: Boolean = false,
-    val tokensValue: String = "",
-    val showDecoder: Boolean = true,
-    val showTokens: Boolean = true,
-    val showJoiner: Boolean = false,
+    val encoderButtonLabelRes: Int = R.string.model_import_archive_select,
     val showForcedAligner: Boolean = false,
     val forcedAlignerComplete: Boolean = false,
     val forcedAlignerTokenizerReady: Boolean = false,
@@ -120,9 +110,6 @@ enum class AsrModelImportAction {
     ResetModel,
     ConfigureRuntime,
     ConfigureModel,
-    SelectDecoder,
-    SelectJoiner,
-    SelectTokens,
     SelectForcedAligner,
     DownloadForcedAligner,
     ResetForcedAligner,
@@ -315,38 +302,6 @@ private fun AsrModelImportCard(
                     modifier = Modifier.padding(top = 12.dp)
                 )
             }
-            if (state.showDecoder) {
-                ModelFileControl(
-                    label = stringResource(R.string.model_import_decoder_model),
-                    value = state.decoderValue,
-                    selectLabel = stringResource(R.string.model_import_select_decoder),
-                    onSelect = { onAction(AsrModelImportAction.SelectDecoder) },
-                    enabled = state.actionsEnabled,
-                    modifier = Modifier.padding(top = 12.dp)
-                )
-            }
-            if (state.showJoiner) {
-                ModelFileControl(
-                    label = stringResource(state.joinerLabelRes),
-                    value = state.joinerValue,
-                    selectLabel = stringResource(state.joinerButtonLabelRes),
-                    onSelect = { onAction(AsrModelImportAction.SelectJoiner) },
-                    enabled = state.actionsEnabled,
-                    modifier = Modifier.padding(top = 12.dp)
-                )
-            }
-            if (state.showTokens) ModelFileControl(
-                    label = stringResource(state.tokensLabelRes),
-                    value = state.tokensValue,
-                    selectLabel = stringResource(
-                        if (state.tokensIsDirectory) R.string.model_import_select_tokenizer_folder
-                        else R.string.model_import_select_tokens
-                    ),
-                onSelect = { onAction(AsrModelImportAction.SelectTokens) },
-                enabled = state.actionsEnabled,
-                modifier = Modifier.padding(top = 12.dp)
-            )
-
             if (state.showForcedAligner) {
                 Column(modifier = Modifier.padding(top = 16.dp)) {
                     Text(

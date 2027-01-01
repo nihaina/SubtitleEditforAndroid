@@ -3,13 +3,13 @@ package com.subtitleedit.util
 import java.io.File
 import java.io.RandomAccessFile
 
-/** Reads the same fifth decoder input / second dimension used by sherpa-onnx v1.13.8.
+/** Reads the decoder value_0 sequence length from [heads, sequence, head_dim].
  * Seek over graph nodes and weights: never create a second ORT session or load model bytes.
  * Schema: ONNX ModelProto.graph -> GraphProto.input -> ValueInfoProto.type -> tensor shape.
  */
 internal object Qwen3AsrModelBudget {
-    /** sherpa-onnx uses this runtime default when the exported KV dimension is symbolic. */
-    const val DEFAULT_DYNAMIC_CACHE_LENGTH = 512
+    /** Use a bounded KV budget on mobile for dynamic-cache exports. */
+    const val DEFAULT_DYNAMIC_CACHE_LENGTH = 1024
 
     fun readCacheLength(decoder: File): Int = RandomAccessFile(decoder, "r").use { file ->
         val reader = ProtoReader(file)
@@ -30,7 +30,7 @@ internal object Qwen3AsrModelBudget {
                 else -> reader.skip(tag, dimension)
             }
         }
-        // Dynamic/non-positive dimensions use the configured length, just as sherpa does.
+        // Dynamic/non-positive dimensions use the configured length.
         value?.takeIf { it > 0 }?.let {
             require(it <= Int.MAX_VALUE) { "Qwen decoder KV cache 长度超出支持范围" }
             it.toInt()

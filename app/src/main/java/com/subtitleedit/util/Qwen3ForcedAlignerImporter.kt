@@ -106,7 +106,7 @@ internal class Qwen3ForcedAlignerImporter(private val directory: File) {
         }
     }
 
-    /** Installs a downloaded pair already extracted beside the managed directory, without copying 3.7 GB again. */
+    /** Installs a downloaded pair already extracted beside the managed directory, without making another full copy. */
     suspend fun installPrepared(
         staging: File,
         validate: (File) -> Unit,

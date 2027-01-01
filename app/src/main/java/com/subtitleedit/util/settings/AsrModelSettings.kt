@@ -20,6 +20,7 @@ private const val KEY_ASR_MODEL_TYPE = "asr_model_type"
 private const val KEY_SENSEVOICE_MODEL_PATH = "sensevoice_model_path"
 private const val KEY_SENSEVOICE_TOKENS_PATH = "sensevoice_tokens_path"
 private const val KEY_SENSEVOICE_PROVIDER = "sensevoice_provider"
+private const val KEY_PARAKEET_JAPANESE_HYBRID = "parakeet_japanese_hybrid"
 private const val KEY_SENSEVOICE_PARALLEL_RECOGNITION = "sensevoice_parallel_recognition"
 private const val KEY_FUNASR_NANO_PARALLEL_RECOGNITION = "funasr_nano_parallel_recognition"
 private const val KEY_SENSEVOICE_NPU_MODEL_PATH = "sensevoice_npu_model_path"
@@ -49,13 +50,25 @@ private const val KEY_QWEN3_ASR_HOTWORDS_TEXT = "qwen3_asr_hotwords_text"
 private const val KEY_FUNASR_NANO_HOTWORDS_ENABLED = "funasr_nano_hotwords_enabled"
 private const val KEY_FUNASR_NANO_HOTWORDS_TEXT = "funasr_nano_hotwords_text"
 private const val KEY_QWEN3_FORCED_ALIGNER_PATH = "qwen3_forced_aligner_path"
-private const val KEY_STT_WHISPER_THREADS = "stt_whisper_threads"
+private const val KEY_STT_ASR_THREADS = "stt_whisper_threads"
 private const val KEY_STT_HOTWORDS_ENABLED = "stt_hotwords_enabled"
 private const val KEY_STT_HOTWORDS = "stt_hotwords"
 private const val KEY_STT_HOTWORDS_SCORE = "stt_hotwords_score"
 private const val KEY_QUICK_TRANSCRIBE_SOURCE_LANGUAGE = "quick_transcribe_source_language"
 
 internal class AsrModelSettings(private val prefs: SharedPreferences) {
+    /** Forget obsolete selections only. Existing files remain available under Other. */
+    fun migrateAsrPaths() {
+        val marker = "asr_ort_int8_paths_v1"
+        if (prefs.getBoolean(marker, false)) return
+        val edit = prefs.edit()
+        modelPathGroups().flatten().filterNot { it == KEY_FUNASR_NANO_MODEL_PATH }.forEach(edit::remove)
+        // The complete Fun-ASR-Nano CPU v1.1.0 package has not changed.
+        edit.remove("whisper_encoder_path").remove("whisper_decoder_path").remove("whisper_tokens_path")
+        edit.remove(KEY_FUNASR_NANO_NPU_ENABLED)
+        edit.putBoolean(marker, true).apply()
+    }
+
     fun getAsrModelType(): String = prefs.getString(KEY_ASR_MODEL_TYPE, ASR_MODEL_SENSEVOICE)
         ?.takeIf { it in ASR_MODEL_TYPES }
         ?: ASR_MODEL_SENSEVOICE
@@ -76,6 +89,12 @@ internal class AsrModelSettings(private val prefs: SharedPreferences) {
             SENSEVOICE_PROVIDER_CPU
         }
         prefs.edit().putString(KEY_SENSEVOICE_PROVIDER, normalized).apply()
+    }
+
+    fun isParakeetJapaneseHybridEnabled(): Boolean = prefs.getBoolean(KEY_PARAKEET_JAPANESE_HYBRID, true)
+
+    fun setParakeetJapaneseHybridEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_PARAKEET_JAPANESE_HYBRID, enabled).apply()
     }
 
     fun isSenseVoiceParallelRecognitionEnabled(): Boolean =
@@ -362,11 +381,11 @@ internal class AsrModelSettings(private val prefs: SharedPreferences) {
     }
 
     fun getSpeechAsrThreads(): Int {
-        return prefs.getInt(KEY_STT_WHISPER_THREADS, 4)
+        return prefs.getInt(KEY_STT_ASR_THREADS, 4)
     }
 
     fun setSpeechAsrThreads(threads: Int) {
-        prefs.edit().putInt(KEY_STT_WHISPER_THREADS, threads.coerceIn(1, 8)).apply()
+        prefs.edit().putInt(KEY_STT_ASR_THREADS, threads.coerceIn(1, 8)).apply()
     }
 
     fun isSpeechHotwordsEnabled(): Boolean {
@@ -438,6 +457,7 @@ internal class AsrModelSettings(private val prefs: SharedPreferences) {
     fun registerFields(fields: SettingsSnapshotFields) = with(fields) {
         field(KEY_ASR_MODEL_TYPE, ::getAsrModelType) { it in ASR_MODEL_TYPES }
         field(KEY_SENSEVOICE_PROVIDER, ::getSenseVoiceProvider) { it == SENSEVOICE_PROVIDER_CPU || it == SENSEVOICE_PROVIDER_NPU }
+        field(KEY_PARAKEET_JAPANESE_HYBRID, ::isParakeetJapaneseHybridEnabled)
         field(KEY_SENSEVOICE_PARALLEL_RECOGNITION, ::isSenseVoiceParallelRecognitionEnabled)
         field(KEY_FUNASR_NANO_NPU_ENABLED, ::isFunAsrNpuEnabled)
         field(KEY_FUNASR_NANO_PARALLEL_RECOGNITION, ::isFunAsrNanoParallelRecognitionEnabled)
@@ -454,7 +474,7 @@ internal class AsrModelSettings(private val prefs: SharedPreferences) {
         field(KEY_QUICK_TRANSCRIBE_SOURCE_LANGUAGE, ::getQuickTranscribeSourceLanguageId) {
             AsrLanguageCatalog.isKnownId(it) || AsrLanguageCatalog.isKnownLabel(it)
         }
-        field(KEY_STT_WHISPER_THREADS, ::getSpeechAsrThreads) { it in 1..8 }
+        field(KEY_STT_ASR_THREADS, ::getSpeechAsrThreads) { it in 1..8 }
         field(KEY_STT_HOTWORDS_ENABLED, ::isSpeechHotwordsEnabled)
         field(KEY_STT_HOTWORDS, ::getSpeechHotwords)
         field(KEY_STT_HOTWORDS_SCORE, ::getSpeechHotwordsScore) { it in 0.5f..5f }

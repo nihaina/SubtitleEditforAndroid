@@ -1,91 +1,91 @@
 package com.subtitleedit.util.asr
 
-import android.util.Log
-import com.k2fsa.sherpa.onnx.OfflineModelConfig
-import com.k2fsa.sherpa.onnx.OfflineQwen3AsrModelConfig
-import com.k2fsa.sherpa.onnx.OfflineRecognizerResult
-import com.k2fsa.sherpa.onnx.OfflineStream
+import com.subtitleedit.util.AsrHotwords
 import com.subtitleedit.util.Qwen3AsrBudget
 import com.subtitleedit.util.Qwen3AsrHotwords
 import com.subtitleedit.util.Qwen3AsrLanguageMapper
 import com.subtitleedit.util.Qwen3AsrModelBudget
 import com.subtitleedit.util.Qwen3AsrTextNormalizer
-import com.subtitleedit.util.TokenTimestampGenerator
+import com.subtitleedit.util.QwenBpeTokenizer
 import com.subtitleedit.util.SpeechRecognizer.QwenChunkResult
+import com.subtitleedit.util.SpeechRecognizer.SubtitleSegment
+import com.subtitleedit.util.TokenTimestampGenerator
 import java.io.File
 
 internal class Qwen3AsrBackend(
-    private val language: String,
+    language: String,
     private val experiment: Boolean,
     private val hotwords: String,
-) : SherpaBackend("Qwen3-ASR", tokenTimestamps = false, failOnDecodeError = true) {
-    private var prompt: Qwen3AsrHotwords? = null
+) : AsrBackend("Qwen3-ASR", tokenTimestamps = false) {
+    private val forcedLanguage = Qwen3AsrLanguageMapper.toModelLanguage(language)
+    private var tokenizer: QwenBpeTokenizer? = null
+    private lateinit var budget: Qwen3AsrBudget
+    private var session = 0L
+    private var align = false
     override val require16kHz = true
-    override val maxSamples get() = checkNotNull(prompt).budget.maxSamples
-    override val tokenTimestamps get() = experiment &&
-        TokenTimestampGenerator.isQwen3ForcedAlignerConfigured(files.context, files.settings)
+    override val maxSamples get() = minOf(30 * ASR_SAMPLE_RATE, budget.maxSamples)
+    override val tokenTimestamps get() = align
 
-    override fun modelConfig(files: AsrModelFiles, onHotwordsPrepared: HotwordsPrepared?): OfflineModelConfig {
-        val encoder = files.encoder()
-        val decoder = files.decoder()
-        val frontend = files.convFrontend()
-        val tokenizer = files.tokenizerDirectory()
-        val cacheLength = Qwen3AsrModelBudget.readCacheLength(File(decoder))
-        val prepared = Qwen3AsrHotwords.prepare(hotwords, Qwen3AsrBudget.fromCacheLength(cacheLength), File(tokenizer))
-        val budget = prepared.budget
-        require(budget.maxSamples >= Qwen3AsrBudget.MIN_SAMPLES) { "Qwen 模型音频输入上限过小" }
-        prompt = prepared
+    override fun open(files: AsrModelFiles, onHotwordsPrepared: HotwordsPrepared?, initializeVad: () -> Unit) {
+        check(session == 0L)
+        val root = files.bundleDirectory(AsrReleases.q06, AsrReleases.q17)
+        val cacheLength = Qwen3AsrModelBudget.readCacheLength(File(root, "decoder.int8.onnx"))
+        val encoder = QwenBpeTokenizer(File(root, "tokenizer"))
+        val prepared = Qwen3AsrHotwords.prepare(
+            AsrHotwords.parse(hotwords), Qwen3AsrBudget.fromCacheLength(cacheLength), encoder::measure
+        )
+        tokenizer = encoder
+        budget = prepared.budget
+        require(maxSamples >= Qwen3AsrBudget.MIN_SAMPLES) { "Qwen 模型音频输入上限过小" }
         onHotwordsPrepared?.invoke(prepared.usage, budget)
-        Log.i(ASR_TAG, "Qwen 上下文预算：总量=${budget.totalTokens}, 热词=${prepared.usage}, " +
-            "生成预留=${budget.outputTokens}, 音频=${budget.audioTokens}, " +
-            "单段上限=${budget.maxSamples * 1000L / ASR_SAMPLE_RATE}ms")
-        return OfflineModelConfig(
-            qwen3Asr = OfflineQwen3AsrModelConfig(
-                convFrontend = frontend,
-                encoder = encoder,
-                decoder = decoder,
-                tokenizer = tokenizer,
-                maxTotalLen = budget.totalTokens,
-                maxNewTokens = budget.outputTokens,
-            ),
-            tokens = "",
-            numThreads = files.settings.getSpeechAsrThreads(),
-            debug = true,
-            provider = "cpu",
+        align = experiment && TokenTimestampGenerator.isQwen3ForcedAlignerConfigured(files.context, files.settings)
+        initializeVad()
+
+        // The official ASR template puts the hotwords in the system message. The audio projection
+        // replaces the placeholders between audio_start and audio_end at inference time.
+        fun encode(text: String) = encoder.encode(text).map(Long::toInt).toIntArray()
+        val prefix = intArrayOf(151644, 8948, 198) + encode(prepared.csv.replace(',', ' ')) +
+            intArrayOf(151645, 198, 151644, 872, 198, 151669)
+        val suffix = intArrayOf(151670, 151645, 198, 151644, 77091, 198, 11528) +
+            (forcedLanguage?.let { encode(" $it") + ASR_TEXT } ?: intArrayOf())
+        require(prefix.size + suffix.size <= budget.promptTokens)
+        session = SpeechNative.qwen(
+            root.absolutePath.encodeToByteArray(), files.settings.getSpeechAsrThreads(),
+            prefix, suffix, budget.outputTokens, budget.totalTokens
         )
     }
 
-    override fun prepareAudio(stream: OfflineStream, audio: FloatArray): FloatArray {
-        Qwen3AsrLanguageMapper.toModelLanguage(language)?.let { stream.setOption("language", it) }
-        val prepared = checkNotNull(prompt)
-        if (prepared.csv.isNotEmpty()) stream.setOption("hotwords", prepared.csv)
-        // 仅为推理补齐短尾段，保留强制对齐使用的原始音频和范围。
-        return qwenInferenceAudio(audio, prepared.budget)
-    }
-
-    override fun normalizeText(result: OfflineRecognizerResult, audioSamples: Int): String {
-        val text = Qwen3AsrTextNormalizer.normalize(result.text)
-        if (text.isEmpty()) {
-            Log.w(ASR_TAG, "Qwen 当前预算内音频段返回空文本：samples=$audioSamples, tokens=${result.tokens.size}")
-        }
-        return text
+    override fun decode(
+        input: RecognitionInput,
+        isCancelled: () -> Boolean,
+        retry: ((LongRange) -> String)?,
+    ): List<SubtitleSegment> {
+        val bounds = input.bounds
+        val result = decodeChunk(input.audioData, bounds.startTimeMs, bounds.endTimeMs, isCancelled)
+        if (result.text.isBlank()) return emptyList()
+        return listOf(SubtitleSegment(bounds.startTimeMs, bounds.endTimeMs, result.text))
     }
 
     fun decodeChunk(audio: FloatArray, startTimeMs: Long, endTimeMs: Long, isCancelled: () -> Boolean): QwenChunkResult {
-        val rec = requireNotNull(recognizer) { "Qwen 识别器未初始化" }
-        val result = runStream(rec, audio, isCancelled)
-        return QwenChunkResult(
-            startTimeMs = startTimeMs,
-            endTimeMs = endTimeMs,
-            audio = audio,
-            text = Qwen3AsrTextNormalizer.normalize(result.text),
-            detectedLanguage = result.lang,
-        )
+        val encoder = checkNotNull(tokenizer) { "Qwen 识别器未初始化" }
+        val cancel = SpeechCancellation(isCancelled)
+        cancel.check()
+        if (audio.none { it != 0f }) return QwenChunkResult(startTimeMs, endTimeMs, audio, "", "")
+        val ids = SpeechNative.run(session, qwenInferenceAudio(audio, budget), cancel)
+        val boundary = ids.indexOf(ASR_TEXT)
+        val detected = forcedLanguage ?: if (boundary >= 0) encoder.decode(ids.take(boundary)).trim() else ""
+        val text = if (forcedLanguage == null && boundary < 0) "" else encoder.decode(ids.drop(boundary + 1))
+        return QwenChunkResult(startTimeMs, endTimeMs, audio, Qwen3AsrTextNormalizer.normalize(text), detected)
     }
 
     override fun close() {
-        prompt = null
-        super.close()
+        if (session != 0L) SpeechNative.close(session)
+        session = 0L
+        tokenizer = null
+    }
+
+    private companion object {
+        const val ASR_TEXT = 151704
     }
 }
 

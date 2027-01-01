@@ -24,6 +24,7 @@ data class AsrTimelineSettingsState(
     val mergeMaxCharacters: Int = 25,
     val mergeGapMs: Int = 500,
     val mergeGapText: String = "500",
+    val japaneseHybrid: Boolean = true,
     val parallelRecognitionEnabled: Boolean = false,
 )
 
@@ -47,6 +48,7 @@ fun AsrTimelineSettingsScreen(
     onMergeMaxCharactersChanged: (Float) -> Unit,
     onMergeGapChanged: (Float) -> Unit,
     onMergeGapTextChanged: (String) -> Unit,
+    onJapaneseHybridChanged: ((Boolean) -> Unit)? = null,
     onParallelRecognitionEnabledChanged: ((Boolean) -> Unit)? = null,
 ) {
     ModelSettingsScaffold(title = title, onBack = onBack) {
@@ -70,7 +72,7 @@ fun AsrTimelineSettingsScreen(
             }
         }
 
-        if (!state.useVadTimestamp || onParallelRecognitionEnabledChanged != null) {
+        if (!state.useVadTimestamp || onParallelRecognitionEnabledChanged != null || onJapaneseHybridChanged != null) {
             ModelSettingsGroup(
                 title = stringResource(R.string.activity_speech_to_subtitle_settings_text_41),
                 description = stringResource(R.string.activity_speech_to_subtitle_settings_text_55),
@@ -136,6 +138,14 @@ fun AsrTimelineSettingsScreen(
                     AsrFixedSegmentationSettings(
                         state.fixedVadSegmentation, state.fixedSegmentSeconds, state.fixedSegmentSecondsText,
                         onFixedVadSegmentationChanged, onFixedSegmentSecondsChanged, onFixedSegmentSecondsTextChanged,
+                    )
+                }
+                if (onJapaneseHybridChanged != null) {
+                    SettingsTileSwitchRow(
+                        title = stringResource(R.string.parakeet_japanese_hybrid_title),
+                        description = stringResource(R.string.parakeet_japanese_hybrid_hint),
+                        checked = state.japaneseHybrid,
+                        onCheckedChange = onJapaneseHybridChanged,
                     )
                 }
                 if (onParallelRecognitionEnabledChanged != null) {

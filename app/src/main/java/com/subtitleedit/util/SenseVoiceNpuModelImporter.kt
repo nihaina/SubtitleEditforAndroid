@@ -2,278 +2,126 @@ package com.subtitleedit.util
 
 import android.content.ContentResolver
 import android.content.Context
-import android.net.Uri
 import android.os.Build
-import com.k2fsa.sherpa.onnx.FeatureConfig
-import com.k2fsa.sherpa.onnx.OfflineModelConfig
-import com.k2fsa.sherpa.onnx.OfflineRecognizer
-import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
-import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
-import com.k2fsa.sherpa.onnx.QnnConfig
+import android.os.ParcelFileDescriptor
+import androidx.annotation.Keep
+import com.subtitleedit.util.asr.AsrBundle
+import com.subtitleedit.util.asr.AsrReleases
 import java.io.File
 import java.io.IOException
-import java.io.InputStream
+import java.nio.file.Files
 import java.security.MessageDigest
+import java.util.UUID
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
+@Keep
+private object SenseVoiceQnn {
+    init { System.loadLibrary("subtitleedit_funasr_qnn") }
+    external fun compile(path: String, outputFd: Int, seconds: Int)
+}
+
+/** Native model code is loaded only from a hash-verified, read-only private copy. */
 class SenseVoiceNpuModelImporter(
     private val context: Context,
-    private val contentResolver: ContentResolver
+    @Suppress("UNUSED_PARAMETER") contentResolver: ContentResolver,
 ) {
-
-    data class InstalledModel(
-        val durationSeconds: Int,
-        val contextBinary: File,
-        val tokens: File
-    )
-
-    data class ImportResult(
-        val contextBinary: File,
-        val tokens: File,
-        val reusedExistingBinary: Boolean
-    )
+    data class InstalledModel(val durationSeconds: Int, val contextBinary: File, val tokens: File)
 
     fun findInstalledModel(durationSeconds: Int): InstalledModel? {
-        val (contextBinary, tokens) = SenseVoiceNpuModelPathPolicy.findLatestCompleteModel(
-            managedModelsRoot(),
-            durationSeconds
-        ) ?: return null
-        return InstalledModel(durationSeconds, contextBinary, tokens)
+        if (durationSeconds !in ModelDownloader.SENSEVOICE_NPU_DURATIONS) return null
+        val pair = InternalModelExport.completeSenseVoiceFiles(File(managedModelsRoot(context), directoryName(durationSeconds)))
+            ?: return null
+        if (!matchesDevice(pair.first, durationSeconds)) return null
+        return InstalledModel(durationSeconds, pair.first, pair.second)
     }
 
-    /** Leave old contexts on disk so the user can remove them in model management. */
     fun obsoleteCacheDirectories(): List<File> {
-        val current = managedModelsRoot()
-        return current.parentFile?.listFiles().orEmpty().filter { directory ->
-            directory != current && directory.name.matches(Regex("""\d+([.]\d+){3}""")) &&
-                directory.isDirectory && !java.nio.file.Files.isSymbolicLink(directory.toPath())
+        val current = managedModelsRoot(context)
+        return current.parentFile?.listFiles().orEmpty().filter {
+            it != current && it.isDirectory && !Files.isSymbolicLink(it.toPath()) &&
+                it.name.matches(Regex("""(?:int8-)?\d+(?:[.]\d+){3}"""))
         }
     }
 
-    fun importFromUris(
-        modelUri: Uri,
-        tokensUri: Uri,
-        durationSeconds: Int,
-        onStatus: (String) -> Unit = {}
-    ): ImportResult = importModel(
-        openModel = {
-            contentResolver.openInputStream(modelUri)
-                ?: throw IOException("无法读取 SenseVoice NPU libmodel.so")
-        },
-        openTokens = {
-            contentResolver.openInputStream(tokensUri)
-                ?: throw IOException("无法读取 SenseVoice tokens.txt")
-        },
-        durationSeconds = durationSeconds,
-        onStatus = onStatus
-    )
-
-    fun importFromFiles(
-        modelFile: File,
-        tokensFile: File,
-        durationSeconds: Int,
-        onStatus: (String) -> Unit = {}
-    ): ImportResult = importModel(
-        openModel = { modelFile.inputStream() },
-        openTokens = { tokensFile.inputStream() },
-        durationSeconds = durationSeconds,
-        onStatus = onStatus
-    )
-
-    fun deleteManagedContextBinary(uriString: String, except: File? = null) {
-        val selectedFile = fileFromUri(uriString) ?: return
-        val managedRoot = managedModelsRoot().canonicalFile
-        val candidate = runCatching { selectedFile.canonicalFile }.getOrNull() ?: return
-        val keep = except?.let { runCatching { it.canonicalFile }.getOrNull() }
-        if (candidate == keep || !SenseVoiceNpuModelPathPolicy.isInside(managedRoot, candidate)) return
-        candidate.parentFile?.deleteRecursively()
-    }
-
-    private fun importModel(
-        openModel: () -> InputStream,
-        openTokens: () -> InputStream,
-        durationSeconds: Int,
-        onStatus: (String) -> Unit
-    ): ImportResult {
-        if ("arm64-v8a" !in Build.SUPPORTED_ABIS) {
-            throw IllegalStateException("SenseVoice NPU 仅支持 arm64-v8a 骁龙设备")
-        }
-        if (!QnnRuntimeAvailability.isAvailable(context)) {
-            throw IllegalStateException("当前安装包不包含 QNN 运行库，请安装 arm64 QNN 版")
-        }
-        require(durationSeconds in ModelDownloader.SENSEVOICE_NPU_DURATIONS) {
-            "SenseVoice NPU 模型时长必须为 5 秒、8 秒或 10 秒"
-        }
-
-        val importRoot = File(context.codeCacheDir, IMPORT_DIRECTORY)
-        if (!importRoot.exists() && !importRoot.mkdirs()) {
-            throw IOException("无法创建 SenseVoice NPU 导入缓存目录")
-        }
-        val sessionDir = File(
-            importRoot,
-            "${System.nanoTime()}-${Thread.currentThread().id}"
-        )
-        if (!sessionDir.mkdirs()) {
-            throw IOException("无法创建 SenseVoice NPU 临时导入目录")
-        }
-
+    suspend fun importFromFiles(
+        modelFile: File, tokensFile: File, durationSeconds: Int, onStatus: (String) -> Unit = {}
+    ): InstalledModel = mutex.withLock {
+        val bundle = AsrReleases.npu(durationSeconds)
+        val root = managedModelsRoot(context)
+        check(root.isDirectory || root.mkdirs()) { "无法创建本机 NPU 模型目录" }
+        findInstalledModel(durationSeconds)?.let { return@withLock it }
+        val target = File(root, directoryName(durationSeconds))
+        val pending = File(root, ".compile-${UUID.randomUUID()}")
+        check(pending.mkdir()) { "无法创建编译临时目录" }
         try {
-            onStatus("正在复制 SenseVoice NPU 模型")
-            val runtimeModel = File(sessionDir, MODEL_LIBRARY_NAME)
-            val modelDigest = copyModelAndCalculateDigest(openModel, runtimeModel)
-            if (runtimeModel.length() < MIN_MODEL_SIZE_BYTES) {
-                throw IOException("SenseVoice NPU libmodel.so 文件无效")
-            }
-
-            val installedBinary = installedBinary(durationSeconds, modelDigest)
-            val runtimeTokens = File(sessionDir, TOKENS_FILE_NAME)
-            openTokens().buffered().use { input ->
-                runtimeTokens.outputStream().buffered().use(input::copyTo)
-            }
-            if (runtimeTokens.length() <= 0L) {
-                throw IOException("SenseVoice tokens.txt 文件无效")
-            }
-            val installedTokens = File(installedBinary.parentFile, TOKENS_FILE_NAME)
-            if (installedBinary.isFile && installedBinary.length() > 0L) {
-                installFile(runtimeTokens, installedTokens, "SenseVoice tokens.txt")
-                onStatus("检测到已生成的 SenseVoice NPU BIN 模型")
-                return ImportResult(
-                    contextBinary = installedBinary,
-                    tokens = installedTokens,
-                    reusedExistingBinary = true
-                )
-            }
-
-            onStatus("正在初始化 NPU 并生成 BIN 模型，首次处理可能需要较长时间")
-            val generatedBinary = File(sessionDir, CONTEXT_BINARY_NAME)
-            val adspLibraryDir = QnnRuntimeAvailability.prepareAdspLibraryDir(context)
-            OfflineRecognizer.prependAdspLibraryPath(adspLibraryDir.absolutePath)
-            var recognizer: OfflineRecognizer? = null
-            try {
-                recognizer = OfflineRecognizer(
-                    assetManager = null,
-                    config = OfflineRecognizerConfig(
-                        featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = FEATURE_DIM),
-                        modelConfig = OfflineModelConfig(
-                            senseVoice = OfflineSenseVoiceModelConfig(
-                                model = runtimeModel.absolutePath,
-                                qnnConfig = QnnConfig(
-                                    backendLib = QNN_BACKEND_LIBRARY,
-                                    systemLib = QNN_SYSTEM_LIBRARY,
-                                    contextBinary = generatedBinary.absolutePath
-                                )
-                            ),
-                            tokens = runtimeTokens.absolutePath,
-                            numThreads = 1,
-                            debug = true,
-                            provider = "qnn"
-                        )
-                    )
-                )
-            } finally {
-                recognizer?.release()
-                QnnRuntimeAvailability.deletePreparedAdspLibraryDir(context)
-            }
-
-            if (!generatedBinary.isFile || generatedBinary.length() <= 0L) {
-                throw IOException("QNN 初始化完成，但未生成有效的 model.bin")
-            }
-
-            onStatus("正在保存 SenseVoice NPU BIN 模型")
-            installFile(generatedBinary, installedBinary, "SenseVoice NPU BIN 模型")
-            installFile(runtimeTokens, installedTokens, "SenseVoice tokens.txt")
-            return ImportResult(
-                contextBinary = installedBinary,
-                tokens = installedTokens,
-                reusedExistingBinary = false
-            )
-        } catch (error: Exception) {
-            throw IOException("生成 SenseVoice NPU BIN 模型失败：${error.message}", error)
-        } finally {
-            sessionDir.deleteRecursively()
-        }
-    }
-
-    private fun copyModelAndCalculateDigest(
-        openModel: () -> InputStream,
-        destination: File
-    ): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        openModel().buffered().use { input ->
-            destination.outputStream().buffered().use { output ->
-                val buffer = ByteArray(COPY_BUFFER_SIZE)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    if (count == 0) continue
-                    output.write(buffer, 0, count)
-                    digest.update(buffer, 0, count)
+            val lib = File(pending, bundle.library.path)
+            val resources = listOf(modelFile to lib, tokensFile to File(pending,"tokens.txt"),
+                File(tokensFile.parentFile,"frontend.bin") to File(pending,"frontend.bin"))
+            for ((source, destination) in resources) {
+                currentCoroutineContext().ensureActive()
+                val spec = bundle.files.single { it.path == destination.name }
+                check(source.isFile && source.length() == spec.bytes) { "模型组件不完整：${spec.path}" }
+                source.inputStream().use { input ->
+                    destination.outputStream().use { output ->
+                        check(destination.setReadOnly()) { "无法保护本机 NPU 文件" }
+                        input.copyTo(output, 1024 * 1024)
+                    }
                 }
+                check(AsrBundle.sha256(destination) == spec.sha256) { "校验失败：${spec.path}" }
             }
-        }
-        return digest.digest().joinToString("") { byte -> "%02x".format(byte) }
-    }
-
-    private fun installedBinary(durationSeconds: Int, modelDigest: String): File {
-        val modelDir = File(
-            managedModelsRoot(),
-            "${durationSeconds}s-${modelDigest.take(MODEL_KEY_LENGTH)}"
-        )
-        return File(modelDir, CONTEXT_BINARY_NAME)
-    }
-
-    private fun installFile(source: File, destination: File, displayName: String) {
-        val destinationDir = destination.parentFile
-            ?: throw IOException("$displayName 目录无效")
-        if (!destinationDir.exists() && !destinationDir.mkdirs()) {
-            throw IOException("无法创建 $displayName 目录")
-        }
-        val temporary = File(destinationDir, "${destination.name}.part")
-        temporary.delete()
-        try {
-            source.copyTo(temporary, overwrite = true)
-            if (temporary.length() != source.length()) {
-                throw IOException("$displayName 复制不完整")
+            FunAsrNpu.prepareRuntime(context)
+            currentCoroutineContext().ensureActive()
+            onStatus("正在为本机编译并验证 SenseVoice INT8 权重，首次导入可能需要几分钟")
+            val binary = File(pending, "model.bin")
+            ParcelFileDescriptor.open(binary, ParcelFileDescriptor.MODE_CREATE or
+                ParcelFileDescriptor.MODE_TRUNCATE or ParcelFileDescriptor.MODE_READ_WRITE).use {
+                SenseVoiceQnn.compile(lib.absolutePath, it.fd, durationSeconds)
             }
-            if (destination.exists() && !destination.delete()) {
-                throw IOException("无法替换旧的 $displayName")
+            check(lib.delete() && binary.length() in 1L..Int.MAX_VALUE.toLong()) { "生成 SenseVoice NPU 模型失败" }
+            File(pending, "context.txt").writeText(
+                listOf(deviceKey(durationSeconds), binary.length(), AsrBundle.sha256(binary)).joinToString("\n")
+            )
+            currentCoroutineContext().ensureActive()
+            val backup = File(root, ".${target.name}.previous")
+            if (backup.exists()) check(backup.deleteRecursively())
+            if (target.exists()) check(target.renameTo(backup))
+            if (!pending.renameTo(target)) {
+                if (backup.exists()) backup.renameTo(target)
+                throw IOException("无法发布本机 NPU 模型")
             }
-            if (!temporary.renameTo(destination)) {
-                temporary.copyTo(destination, overwrite = true)
-                temporary.delete()
-            }
+            if (backup.exists()) backup.deleteRecursively()
+            checkNotNull(findInstalledModel(durationSeconds)) { "生成的 NPU 文件不完整" }
         } finally {
-            temporary.delete()
-        }
-    }
-
-    private fun managedModelsRoot(): File = managedModelsRoot(context)
-
-    private fun fileFromUri(uriString: String): File? {
-        if (uriString.isBlank()) return null
-        val uri = Uri.parse(uriString)
-        return when {
-            uri.scheme == "file" -> uri.path?.let(::File)
-            uri.scheme.isNullOrEmpty() -> File(uriString)
-            else -> null
+            pending.deleteRecursively()
         }
     }
 
     companion object {
-        internal fun managedModelsRoot(context: Context): File =
-            File(context.filesDir, "$MANAGED_MODELS_DIRECTORY/$QNN_RUNTIME_VERSION")
-
-        private const val SAMPLE_RATE = 16000
-        private const val FEATURE_DIM = 80
-        private const val COPY_BUFFER_SIZE = 1024 * 1024
-        private const val MIN_MODEL_SIZE_BYTES = 1024L * 1024L
-        private const val MODEL_KEY_LENGTH = 16
-        private const val IMPORT_DIRECTORY = "sensevoice-qnn-import"
-        private const val MANAGED_MODELS_DIRECTORY = "models/sensevoice-qnn"
+        private val mutex = Mutex()
         internal const val QNN_RUNTIME_VERSION = QnnRuntimeAvailability.VERSION
-        private const val MODEL_LIBRARY_NAME = "libmodel.so"
-        private const val TOKENS_FILE_NAME = "tokens.txt"
-        private const val CONTEXT_BINARY_NAME = "model.bin"
-        private const val QNN_BACKEND_LIBRARY = "libQnnHtp.so"
-        private const val QNN_SYSTEM_LIBRARY = "libQnnSystem.so"
+        internal fun managedModelsRoot(context: Context) =
+            File(context.filesDir, "models/sensevoice-qnn/int8-$QNN_RUNTIME_VERSION")
+        internal fun directoryName(seconds: Int) =
+            "${seconds}s-${AsrReleases.npu(seconds).library.sha256.take(16)}"
+
+        internal fun deviceKey(seconds: Int): String {
+            val soc = if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else Build.BOARD
+            val data = "$soc/${Build.HARDWARE}/${Build.DEVICE}/$QNN_RUNTIME_VERSION/${directoryName(seconds)}"
+            return AsrBundle.hex(MessageDigest.getInstance("SHA-256").digest(data.encodeToByteArray()))
+        }
+
+        internal fun digest(file: File, seconds: Int): String? {
+            if (seconds !in ModelDownloader.SENSEVOICE_NPU_DURATIONS || file.name != "model.bin") return null
+            val meta = File(file.parentFile, "context.txt")
+            if (meta.length() !in 130..180 || !file.isFile || file.length() !in 1..Int.MAX_VALUE.toLong()) return null
+            val rows = runCatching { meta.readLines() }.getOrNull() ?: return null
+            if (rows.size != 3 || rows[0] != deviceKey(seconds) || rows[1].toLongOrNull() != file.length()) return null
+            return rows[2].takeIf { it.matches(Regex("[a-f0-9]{64}")) }
+        }
+
+        internal fun matchesDevice(file: File, seconds: Int) = digest(file, seconds) != null
     }
 }

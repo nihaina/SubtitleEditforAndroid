@@ -70,24 +70,12 @@ object ModelDirectoryMigration {
             return entry.name.equals("htdemucs_fp16weights.onnx", ignoreCase = true) &&
                 entry.length() >= 1024L * 1024L
         }
-        val senseVoice = ModelDownloader.SENSEVOICE_CPU_MODEL
-        if (entry.name == senseVoice.directoryName &&
-            ModelDownloader.hasSenseVoiceModel(entry, ModelDownloader.SenseVoiceArchitecture.ONNX)
-        ) return true
-        if (ModelDownloader.SENSEVOICE_NPU_MODELS.any { it.directoryName == entry.name } &&
-            ModelDownloader.SENSEVOICE_NPU_MODELS.any {
-                it.directoryName == entry.name &&
-                    ModelDownloader.hasSenseVoiceModel(entry, ModelDownloader.SenseVoiceArchitecture.QNN)
-            }
-        ) return true
-        if (ModelDownloader.PARAKEET_MODELS.any { it.directoryName == entry.name &&
-                ModelDownloader.hasParakeetModel(entry, it.architecture) }) return true
-        val haas = ModelDownloader.HAAS_MODEL
-        if (entry.name == haas.directoryName && ModelDownloader.hasParakeetModel(entry, haas.architecture)) return true
-        if (ModelDownloader.QWEN3_ASR_MODELS.any { it.directoryName == entry.name &&
-                ModelDownloader.hasQwen3AsrModel(entry) }) return true
-        if (FunAsrNpu.entries.any { it.directoryName == entry.name && it.present(File(entry, it.filename)) }) return true
+        if (com.subtitleedit.util.asr.AsrReleases.all.any { it.name == entry.name && it.complete(entry) }) {
+            return true
+        }
         if (entry.name == FunAsrNanoModel.DIRECTORY_NAME && FunAsrNanoModel.isComplete(entry)) return true
+        if (entry.name == Qwen3ForcedAlignerModelFiles.TOKENIZER_NAME &&
+            QwenHuggingFaceTokenizer.hasRequiredFiles(entry)) return true
         if (entry.name == Qwen3ForcedAlignerModelFiles.DIRECTORY_NAME &&
             Qwen3ForcedAlignerModelFiles.findCompleteGraph(entry) != null) return true
         if (entry.name == InternalModelExport.Kind.FUNASR_NPU_8.directoryName) {

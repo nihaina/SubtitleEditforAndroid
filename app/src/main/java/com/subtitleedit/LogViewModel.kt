@@ -218,7 +218,7 @@ internal class LogViewModel(
     private fun isSpeechRecognitionLine(line: String): Boolean =
         line.contains("ffmpeg-kit") ||
             line.contains("SpeechRecognizer") ||
-            line.contains("sherpa-onnx") ||
+            line.contains("subtitleedit_speech") ||
             line.contains("Pcm16Wav")
 
     private fun activitySectionTitle(activity: String): String = when (activity) {

@@ -1,5 +1,7 @@
 package com.subtitleedit.util
 
+import com.subtitleedit.util.asr.AsrReleases
+import java.nio.file.Files
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -14,11 +16,11 @@ import kotlinx.coroutines.withContext
 internal object InternalModelExport {
     private val exportMutex = Mutex()
 
-    enum class Kind(val durationSeconds: Int, private val prefix: String = "sensevoice-npu") {
+    enum class Kind(val durationSeconds: Int, private val prefix: String = "sensevoice-npu-int8") {
         SENSEVOICE_NPU_5(5),
         SENSEVOICE_NPU_8(8),
         SENSEVOICE_NPU_10(10),
-        FUNASR_NPU_8(FunAsrNpu.SECONDS, "funasr-nano-npu-fp16");
+        FUNASR_NPU_8(FunAsrNpu.SECONDS, "funasr-nano-npu-int8");
 
         val directoryName = "$prefix-${durationSeconds}s-bin-${QnnRuntimeAvailability.VERSION}"
     }
@@ -30,15 +32,20 @@ internal object InternalModelExport {
     fun completeSenseVoiceFiles(directory: File): Pair<File, File>? {
         val binary = File(directory, "model.bin")
         val tokens = File(directory, "tokens.txt")
-        return if (binary.isFile && binary.length() > 0L && tokens.isFile && tokens.length() > 0L) {
-            binary to tokens
-        } else null
+        if (Files.isSymbolicLink(directory.toPath())) return null
+        val localFiles = listOf(binary, tokens, File(directory, "frontend.bin"), File(directory, "context.txt"))
+        if (localFiles.any { !it.isFile || !it.canRead() || Files.isSymbolicLink(it.toPath()) }) return null
+        if (binary.length() !in 1..Int.MAX_VALUE.toLong() || localFiles.last().length() !in 130..180) return null
+        // All three durations use the same vocabulary and frontend.
+        val specs = AsrReleases.sv8.files
+        if (localFiles.slice(1..2).any { f -> f.length() != specs.single { it.path == f.name }.bytes }) return null
+        return binary to tokens
     }
 
     private fun senseVoiceFiles(directory: File): List<File> {
         val (binary, tokens) = completeSenseVoiceFiles(directory)
             ?: error("SenseVoice NPU BIN 模型或 tokens 文件不完整")
-        return listOf(binary, tokens)
+        return listOf(binary, tokens, File(directory, "frontend.bin"), File(directory, "context.txt"))
     }
 
     suspend fun export(

@@ -50,8 +50,7 @@ import com.subtitleedit.util.AsrHotwords
 import com.subtitleedit.util.Qwen3AsrBudget
 import com.subtitleedit.util.Qwen3AsrModelBudget
 import com.subtitleedit.util.Qwen3AsrHotwords
-import com.k2fsa.sherpa.onnx.Qwen3HotwordTokenizer
-import com.subtitleedit.util.FunAsrNanoQwenTokenizer
+import com.subtitleedit.util.QwenBpeTokenizer
 import com.subtitleedit.util.PickedUriAccess
 import com.subtitleedit.util.SettingsManager
 import java.io.File
@@ -98,17 +97,16 @@ internal fun AsrHotwordsSettings(
             val root = PickedUriAccess.file(Uri.parse(modelPath)) ?: return@async null
             try {
                 if (isFunAsrNano) {
-                    val encoder = FunAsrNanoQwenTokenizer(File(root, "assets/qwen3-tokenizer"))
+                    val encoder = QwenBpeTokenizer(File(root, "assets/qwen3-tokenizer"))
                     WordCounter(defaultLimit) { list ->
                         AsrHotwords.measure(list, defaultLimit) { encoder.encode(it.joinToString(", ")).size }
                     }
                 } else {
                     val decoder = PickedUriAccess.file(Uri.parse(decoderPath))?.takeIf { it.isFile }
                     val budget = Qwen3AsrBudget.fromCacheLength(decoder?.let(Qwen3AsrModelBudget::readCacheLength))
+                    val encoder = QwenBpeTokenizer(root)
                     WordCounter(budget.hotwordLimit) { list ->
-                        Qwen3AsrHotwords.prepare(list, budget) { csv, limit ->
-                            Qwen3HotwordTokenizer.measure(root.absolutePath, csv, limit)
-                        }.usage
+                        Qwen3AsrHotwords.prepare(list, budget, encoder::measure).usage
                     }
                 }
             } catch (_: Exception) {

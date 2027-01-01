@@ -3,7 +3,6 @@ package com.subtitleedit.util
 import android.os.Build
 import android.os.Environment
 import com.subtitleedit.localllm.GemmaNpuModels
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -12,26 +11,20 @@ import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.LinkOption
-import java.nio.file.Path
+import com.subtitleedit.util.asr.AsrBundle
+import com.subtitleedit.util.asr.AsrReleases
+import java.io.InputStream
 import java.util.concurrent.TimeUnit
 
 object ModelDownloader {
-    const val QWEN3_ASR_MODELSCOPE_URL = "https://modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx"
-    const val SENSEVOICE_MODEL_URL =
-        "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2"
+    val SENSEVOICE_DIRECTORY_NAME get() = AsrReleases.sv.name
     const val DEMIX_GENERAL_MODEL_URL =
         "https://huggingface.co/StemSplitio/htdemucs-onnx/resolve/main/htdemucs_fp16weights.onnx"
 
-    const val SENSEVOICE_DIRECTORY_NAME =
-        "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
     const val SEPARATION_DIRECTORY_NAME = "separation"
     const val LLM_DIRECTORY_NAME = "llm"
     private const val DEMIX_MODEL_NAME = "htdemucs_fp16weights.onnx"
     private const val MIN_ONNX_SIZE = 1024L * 1024L
-    private const val MAX_ARCHIVE_ENTRIES = 10_000
-    private const val MAX_EXTRACTED_BYTES = 8L * 1024L * 1024L * 1024L
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -41,9 +34,6 @@ object ModelDownloader {
         .followSslRedirects(true)
         .build()
     private val fileDownloader = ResumableModelDownload(client)
-    private val senseVoiceMutex = Mutex()
-    private val parakeetMutex = Mutex()
-    private val qwen3AsrMutex = Mutex()
     private val demixMutex = Mutex()
     private val llmMutex = Mutex()
 
@@ -135,55 +125,24 @@ object ModelDownloader {
         val id: String,
         val displayName: String,
         val directoryName: String,
-        val remoteModelDirectory: String,
+        val url: String,
         val sizeLabel: String
     )
 
-    val SENSEVOICE_CPU_MODEL = SenseVoiceModelOption(
-        id = "cpu",
-        displayName = "CPU",
-        architecture = SenseVoiceArchitecture.ONNX,
-        directoryName = SENSEVOICE_DIRECTORY_NAME,
-        url = SENSEVOICE_MODEL_URL,
-        sizeLabel = "约 1.09 GB"
+    private fun sense(bundle: AsrBundle, duration: Int? = null) = SenseVoiceModelOption(
+        id = duration?.let { "npu-${it}s" } ?: "cpu",
+        displayName = duration?.let { "SenseVoice INT8 $it 秒" + if (it == 8) "（推荐）" else "" } ?: "CPU INT8",
+        architecture = if (duration == null) SenseVoiceArchitecture.ONNX else SenseVoiceArchitecture.QNN,
+        directoryName = bundle.name,
+        url = bundle.url,
+        sizeLabel = "约 ${bundle.bytes / 1_000_000} MB",
+        durationSeconds = duration,
     )
 
-    val SENSEVOICE_NPU_5S_MODEL = SenseVoiceModelOption(
-        id = "npu-5s",
-        displayName = "sense-voice-2024-07-17-int8 5 秒",
-        architecture = SenseVoiceArchitecture.QNN,
-        directoryName =
-            "sherpa-onnx-qnn-5-seconds-sense-voice-zh-en-ja-ko-yue-2024-07-17-int8-android-aarch64",
-        url =
-            "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models-qnn/sherpa-onnx-qnn-5-seconds-sense-voice-zh-en-ja-ko-yue-2024-07-17-int8-android-aarch64.tar.bz2",
-        sizeLabel = "约 228 MB",
-        durationSeconds = 5
-    )
-
-    val SENSEVOICE_NPU_8S_MODEL = SenseVoiceModelOption(
-        id = "npu-8s",
-        displayName = "sense-voice-2024-07-17-int8 8 秒（推荐）",
-        architecture = SenseVoiceArchitecture.QNN,
-        directoryName =
-            "sherpa-onnx-qnn-8-seconds-sense-voice-zh-en-ja-ko-yue-2024-07-17-int8-android-aarch64",
-        url =
-            "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models-qnn/sherpa-onnx-qnn-8-seconds-sense-voice-zh-en-ja-ko-yue-2024-07-17-int8-android-aarch64.tar.bz2",
-        sizeLabel = "约 228 MB",
-        durationSeconds = 8
-    )
-
-    val SENSEVOICE_NPU_10S_MODEL = SenseVoiceModelOption(
-        id = "npu-10s",
-        displayName = "sense-voice-2024-07-17-int8 10 秒",
-        architecture = SenseVoiceArchitecture.QNN,
-        directoryName =
-            "sherpa-onnx-qnn-10-seconds-sense-voice-zh-en-ja-ko-yue-2024-07-17-int8-android-aarch64",
-        url =
-            "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models-qnn/sherpa-onnx-qnn-10-seconds-sense-voice-zh-en-ja-ko-yue-2024-07-17-int8-android-aarch64.tar.bz2",
-        sizeLabel = "约 228 MB",
-        durationSeconds = 10
-    )
-
+    val SENSEVOICE_CPU_MODEL = sense(AsrReleases.sv)
+    val SENSEVOICE_NPU_5S_MODEL = sense(AsrReleases.sv5, 5)
+    val SENSEVOICE_NPU_8S_MODEL = sense(AsrReleases.sv8, 8)
+    val SENSEVOICE_NPU_10S_MODEL = sense(AsrReleases.sv10, 10)
     val SENSEVOICE_NPU_MODELS = listOf(SENSEVOICE_NPU_5S_MODEL, SENSEVOICE_NPU_8S_MODEL, SENSEVOICE_NPU_10S_MODEL)
     internal val SENSEVOICE_NPU_DURATIONS = SENSEVOICE_NPU_MODELS.map { requireNotNull(it.durationSeconds) }
 
@@ -192,19 +151,19 @@ object ModelDownloader {
         displayName = "Parakeet TDT 0.6B v3",
         description = "支持 25 种欧洲语言，自动识别语言，包含标点、大小写和时间信息。",
         architecture = ParakeetArchitecture.TDT,
-        directoryName = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
-        url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
-        sizeLabel = "约 640 MB"
+        directoryName = AsrReleases.v3.name,
+        url = AsrReleases.v3.url,
+        sizeLabel = "约 585 MB"
     )
 
     val PARAKEET_CTC_JA_MODEL = ParakeetModelOption(
         modelType = SettingsManager.ASR_MODEL_PARAKEET_CTC_JA,
-        displayName = "Parakeet CTC 0.6B 日语",
-        description = "面向日语语音转写，采用 CTC 解码，适合日语字幕生成。",
+        displayName = "Parakeet TDT-CTC 0.6B 日语",
+        description = "日语双头模型，支持 TDT、CTC 和 TDT 转写后使用 CTC 对齐。",
         architecture = ParakeetArchitecture.CTC,
-        directoryName = "sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8",
-        url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8.tar.bz2",
-        sizeLabel = "约 628 MB"
+        directoryName = AsrReleases.ja.name,
+        url = AsrReleases.ja.url,
+        sizeLabel = "约 585 MB"
     )
 
     val PARAKEET_MODELS = listOf(PARAKEET_TDT_MODEL, PARAKEET_CTC_JA_MODEL)
@@ -214,66 +173,37 @@ object ModelDownloader {
         displayName = "Haas-ja-v1.0 INT8",
         description = "面向日语语音转写，支持 token 时间戳。",
         architecture = ParakeetArchitecture.TDT,
-        directoryName = "sherpa-onnx-nemo-haas-ja-v1.0-int8",
-        url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-haas-ja-v1.0-int8.tar.bz2",
-        sizeLabel = "约 541 MB"
+        directoryName = AsrReleases.haas.name,
+        url = AsrReleases.haas.url,
+        sizeLabel = "约 565 MB"
     )
 
     val QWEN3_ASR_0_6B_MODEL = Qwen3AsrModelOption(
         id = "0.6b",
         displayName = "0.6B INT8",
-        directoryName = "sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25",
-        remoteModelDirectory = "model_0.6B",
-        sizeLabel = "约 953 MB"
+        directoryName = AsrReleases.q06.name,
+        url = AsrReleases.q06.url,
+        sizeLabel = "约 717 MB"
     )
     val QWEN3_ASR_1_7B_MODEL = Qwen3AsrModelOption(
         id = "1.7b",
         displayName = "1.7B INT8",
-        directoryName = "qwen3-asr-onnx-1.7B-int8",
-        remoteModelDirectory = "model_1.7B",
-        sizeLabel = "约 2.5 GB"
+        directoryName = AsrReleases.q17.name,
+        url = AsrReleases.q17.url,
+        sizeLabel = "约 1.84 GB"
     )
     val QWEN3_ASR_MODELS = listOf(QWEN3_ASR_0_6B_MODEL, QWEN3_ASR_1_7B_MODEL)
-    private val qwen3TokenizerFiles = setOf(
-        "chat_template.json",
-        "config.json",
-        "merges.txt",
-        "preprocessor_config.json",
-        "tokenizer_config.json",
-        "vocab.json"
-    )
 
-    @Suppress("DEPRECATION")
     fun modelsDirectory(): File = ModelDirectoryManager.modelsDirectory()
 
-    /** Validation entry points shared by model management and legacy-directory migration. */
-    internal fun hasSenseVoiceModel(root: File, architecture: SenseVoiceArchitecture): Boolean =
-        findSenseVoiceFiles(root, architecture) != null
+    internal fun canImportSenseVoiceLocally(root: File, option: SenseVoiceModelOption) =
+        AsrReleases.byName(option.directoryName).available(root)
 
-    internal fun hasParakeetModel(root: File, architecture: ParakeetArchitecture): Boolean =
-        findParakeetFiles(root, architecture) != null
+    internal fun canImportParakeetLocally(root: File, option: ParakeetModelOption) =
+        AsrReleases.byName(option.directoryName).available(root)
 
-    internal fun hasQwen3AsrModel(root: File): Boolean = findQwen3AsrFiles(root) != null
-
-    internal fun canImportSenseVoiceLocally(root: File, option: SenseVoiceModelOption): Boolean =
-        canImportArchiveLocally(root, option.directoryName, ".sensevoice_${option.id}_backup") {
-            hasSenseVoiceModel(it, option.architecture)
-        }
-
-    internal fun canImportParakeetLocally(root: File, option: ParakeetModelOption): Boolean =
-        canImportArchiveLocally(root, option.directoryName, ".parakeet_${option.modelType}_backup") {
-            hasParakeetModel(it, option.architecture)
-        }
-
-    private fun canImportArchiveLocally(
-        root: File, directoryName: String, backupName: String, isComplete: (File) -> Boolean,
-    ): Boolean = isComplete(File(root, directoryName)) || isComplete(File(root, backupName)) ||
-        modelArchive(root, directoryName).isReadableModel()
-
-    internal fun canImportQwen3AsrLocally(root: File, option: Qwen3AsrModelOption): Boolean =
-        hasQwen3AsrModel(File(root, option.directoryName)) ||
-            hasQwen3AsrModel(File(root, ".qwen3_${option.id}_backup")) ||
-            hasQwen3AsrModel(qwen3DownloadStaging(root, option))
+    internal fun canImportQwen3AsrLocally(root: File, option: Qwen3AsrModelOption) =
+        AsrReleases.byName(option.directoryName).available(root)
 
     internal fun canImportDemixLocally(root: File): Boolean =
         File(File(root, SEPARATION_DIRECTORY_NAME), DEMIX_MODEL_NAME).isReadableModel(MIN_ONNX_SIZE) ||
@@ -286,219 +216,43 @@ object ModelDownloader {
         return file.isReadableModel(option.minimumSizeBytes) && (npu == null || file.length() == option.minimumSizeBytes)
     }
 
-    private fun modelArchive(root: File, directoryName: String): File = File(root, "$directoryName.tar.bz2")
-
-    private fun qwen3DownloadStaging(root: File, option: Qwen3AsrModelOption): File =
-        File(root, ".qwen3_${option.id}_modelscope_downloading")
-
     private fun File.isReadableModel(minimumSize: Long = 1L): Boolean =
         isFile && canRead() && length() >= minimumSize
 
-    suspend fun downloadSenseVoice(
-        option: SenseVoiceModelOption = SENSEVOICE_CPU_MODEL,
-        onProgress: (Progress) -> Unit
-    ): SenseVoiceFiles = senseVoiceMutex.withLock {
-        withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val modelsDir = requireModelsDirectory()
-            val targetDir = File(modelsDir, option.directoryName)
-            recoverSenseVoiceBackup(targetDir, option)
-            findSenseVoiceFiles(targetDir, option.architecture)?.let {
-                onProgress(Progress("检测到本地 SenseVoice ${option.displayName} 模型，跳过下载并直接导入"))
-                return@withContext it
-            }
-
-            val archive = modelArchive(modelsDir, option.directoryName)
-            if (!archive.isReadableModel()) {
-                downloadFile(
-                    option.url,
-                    archive,
-                    "正在下载 SenseVoice ${option.displayName} 模型",
-                    onProgress
-                )
-            }
-
-            val stagingDir = File(modelsDir, ".sensevoice_${option.id}_extracting")
-            if (stagingDir.exists()) stagingDir.deleteRecursively()
-            if (!stagingDir.mkdirs()) throw IOException("无法创建 SenseVoice 解压临时目录")
-
-            try {
-                onProgress(Progress("正在解压 SenseVoice 模型", 0L, archive.length()))
-                extractTarBz2(
-                    archive = archive,
-                    outputDir = stagingDir,
-                    progressMessage = "正在解压 SenseVoice 模型",
-                    shouldWrite = { isSenseVoiceRequiredFile(it, option.architecture) },
-                    onProgress = onProgress
-                )
-                val stagedFiles = findSenseVoiceFiles(stagingDir, option.architecture)
-                    ?: throw IOException(
-                        if (option.architecture == SenseVoiceArchitecture.QNN) {
-                            "压缩包中未找到可用的 SenseVoice QNN libmodel.so 和 tokens.txt"
-                        } else {
-                            "压缩包中未找到可用的 SenseVoice ONNX 模型和 tokens.txt"
-                        }
-                    )
-
-                val modelRoot = directChildContaining(stagingDir, stagedFiles.model)
-                val tokensRoot = directChildContaining(stagingDir, stagedFiles.tokens)
-                val sourceRoot = if (modelRoot == tokensRoot) modelRoot else stagingDir
-                installSenseVoiceDirectory(sourceRoot, targetDir, option)
-                if (stagingDir.exists()) stagingDir.deleteRecursively()
-
-                val installedFiles = findSenseVoiceFiles(targetDir, option.architecture)
-                    ?: throw IOException("SenseVoice 模型解压完成，但模型文件校验失败")
-                archive.delete()
-                onProgress(Progress("SenseVoice 模型已下载并解压"))
-                installedFiles
-            } catch (e: CancellationException) {
-                stagingDir.deleteRecursively()
-                throw e
-            } catch (e: Exception) {
-                stagingDir.deleteRecursively()
-                archive.delete()
-                throw e
-            }
-        }
-    }
-
-    suspend fun downloadParakeet(
-        option: ParakeetModelOption,
-        onProgress: (Progress) -> Unit
-    ): ParakeetFiles = parakeetMutex.withLock {
-        withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val modelsDir = requireModelsDirectory()
-            val targetDir = File(modelsDir, option.directoryName)
-            recoverParakeetBackup(targetDir, option)
-            findParakeetFiles(targetDir, option.architecture)?.let {
-                onProgress(Progress("检测到本地 ${option.displayName} 模型，跳过下载并直接导入"))
-                return@withContext it
-            }
-
-            val archive = modelArchive(modelsDir, option.directoryName)
-            if (!archive.isReadableModel()) {
-                downloadFile(option.url, archive, "正在下载 ${option.displayName} 模型", onProgress)
-            }
-
-            val stagingDir = File(modelsDir, ".parakeet_${option.modelType}_extracting")
-            if (stagingDir.exists()) stagingDir.deleteRecursively()
-            if (!stagingDir.mkdirs()) throw IOException("无法创建 ${option.displayName} 解压临时目录")
-
-            try {
-                val progressMessage = "正在解压 ${option.displayName} 模型"
-                onProgress(Progress(progressMessage, 0L, archive.length()))
-                extractTarBz2(
-                    archive = archive,
-                    outputDir = stagingDir,
-                    progressMessage = progressMessage,
-                    shouldWrite = { isParakeetRequiredFile(it, option.architecture) },
-                    onProgress = onProgress
-                )
-                val stagedFiles = findParakeetFiles(stagingDir, option.architecture)
-                    ?: throw IOException("压缩包中未找到完整的 ${option.displayName} 模型文件")
-
-                val roots = listOfNotNull(
-                    stagedFiles.model,
-                    stagedFiles.encoder,
-                    stagedFiles.decoder,
-                    stagedFiles.joiner,
-                    stagedFiles.tokens
-                ).map { directChildContaining(stagingDir, it) }.distinct()
-                val sourceRoot = roots.singleOrNull() ?: stagingDir
-                installParakeetDirectory(sourceRoot, targetDir, option)
-                if (stagingDir.exists()) stagingDir.deleteRecursively()
-
-                val installedFiles = findParakeetFiles(targetDir, option.architecture)
-                    ?: throw IOException("${option.displayName} 模型解压完成，但模型文件校验失败")
-                archive.delete()
-                onProgress(Progress("${option.displayName} 模型已下载并解压"))
-                installedFiles
-            } catch (e: CancellationException) {
-                stagingDir.deleteRecursively()
-                throw e
-            } catch (e: Exception) {
-                stagingDir.deleteRecursively()
-                archive.delete()
-                throw e
-            }
-        }
-    }
-
-    suspend fun downloadQwen3Asr(
-        option: Qwen3AsrModelOption,
-        onProgress: (Progress) -> Unit
-    ): Qwen3AsrFiles = qwen3AsrMutex.withLock {
-        withContext(kotlinx.coroutines.Dispatchers.IO) {
-            require(option in QWEN3_ASR_MODELS) { "不支持的 Qwen3-ASR 模型规格" }
-            val modelsDir = requireModelsDirectory()
-            val targetDir = File(modelsDir, option.directoryName)
-            val stagingDir = qwen3DownloadStaging(modelsDir, option)
-            val legacyStagingDir = File(modelsDir, ".qwen3_${option.id}_downloading")
-            val legacyArchive = File(modelsDir, "${option.directoryName}.tar.bz2")
-            recoverQwen3AsrBackup(targetDir, option)
-            findQwen3AsrFiles(targetDir)?.let {
-                onProgress(Progress("检测到本地 Qwen3-ASR ${option.displayName} 模型，跳过下载并直接导入"))
-                return@withContext it
-            }
-            if (!stagingDir.exists() && !stagingDir.mkdirs()) {
-                throw IOException("无法创建 Qwen3-ASR 模型下载目录")
-            }
-
-            try {
-                if (!hasQwen3AsrModel(stagingDir)) {
-                    downloadMissingQwen3AsrFiles(stagingDir, option, onProgress)
-                }
-
-                installQwen3AsrDirectory(stagingDir, targetDir, option)
-                val installedFiles = findQwen3AsrFiles(targetDir)
-                    ?: throw IOException("Qwen3-ASR 模型安装后校验失败")
-                legacyStagingDir.deleteRecursively()
-                legacyArchive.delete()
-                onProgress(Progress("Qwen3-ASR ${option.displayName} 模型已准备好并导入"))
-                installedFiles
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (stagingDir.exists() && findQwen3AsrFiles(stagingDir) == null) {
-                    onProgress(Progress("Qwen3-ASR 下载未完成，可重试继续下载"))
-                }
-                throw e
-            }
-        }
-    }
-
-    private suspend fun downloadMissingQwen3AsrFiles(
-        stagingDir: File,
-        option: Qwen3AsrModelOption,
+    internal suspend fun installAsr(
+        name: String,
         onProgress: (Progress) -> Unit,
-    ) {
-        val baseUrl = "$QWEN3_ASR_MODELSCOPE_URL/resolve/master"
-        val modelPath = option.remoteModelDirectory
-        val modelDir = File(stagingDir, modelPath)
-        val tokenizerDir = File(stagingDir, "tokenizer")
-        if ((!modelDir.exists() && !modelDir.mkdirs()) ||
-            (!tokenizerDir.exists() && !tokenizerDir.mkdirs())
-        ) {
-            throw IOException("无法创建 Qwen3-ASR 文件目录")
-        }
-        val files = listOf(
-            Triple("$modelPath/conv_frontend.onnx", modelDir, "conv_frontend.onnx"),
-            Triple("$modelPath/encoder.int8.onnx", modelDir, "encoder.int8.onnx"),
-            Triple("$modelPath/decoder.int8.onnx", modelDir, "decoder.int8.onnx")
-        ) + qwen3TokenizerFiles.map { name -> Triple("tokenizer/$name", tokenizerDir, name) }
-        files.forEach { (path, parent, name) ->
-            val destination = File(parent, name)
-            if (!destination.isReadableModel()) {
-                downloadFile(
-                    "$baseUrl/$path",
-                    destination,
-                    "正在下载 Qwen3-ASR ${option.displayName}：$name",
-                    onProgress
-                )
-            }
-        }
-
-        if (!hasQwen3AsrModel(stagingDir)) throw IOException("Qwen3-ASR 模型文件不完整或损坏")
+        input: (() -> InputStream)? = null,
+    ) = withContext(kotlinx.coroutines.Dispatchers.IO) {
+        AsrReleases.byName(name).install(requireModelsDirectory(), fileDownloader, onProgress, input)
     }
+
+    internal fun senseFiles(dir: File, option: SenseVoiceModelOption): SenseVoiceFiles {
+        val model = option.durationSeconds?.let { AsrReleases.npu(it).library.path } ?: "model.int8.onnx"
+        return SenseVoiceFiles(File(dir, model), File(dir, "tokens.txt"))
+    }
+
+    internal fun nemoFiles(dir: File) = ParakeetFiles(
+        model = File(dir, "encoder.int8.onnx"),
+        encoder = File(dir, "encoder.int8.onnx"),
+        decoder = File(dir, "decoder.int8.onnx"),
+        joiner = File(dir, "joiner.int8.onnx"),
+        tokens = File(dir, "tokens.txt"),
+    )
+
+    internal fun qwenFiles(dir: File) = Qwen3AsrFiles(
+        File(dir, "conv_frontend.onnx"), File(dir, "encoder.int8.onnx"),
+        File(dir, "decoder.int8.onnx"), File(dir, "tokenizer"),
+    )
+
+    suspend fun downloadSenseVoice(option: SenseVoiceModelOption, onProgress: (Progress) -> Unit) =
+        senseFiles(installAsr(option.directoryName, onProgress), option)
+
+    suspend fun downloadParakeet(option: ParakeetModelOption, onProgress: (Progress) -> Unit) =
+        nemoFiles(installAsr(option.directoryName, onProgress))
+
+    suspend fun downloadQwen3Asr(option: Qwen3AsrModelOption, onProgress: (Progress) -> Unit) =
+        qwenFiles(installAsr(option.directoryName, onProgress))
 
     suspend fun downloadDemixGeneralModel(
         onProgress: (Progress) -> Unit
@@ -619,385 +373,4 @@ object ModelDownloader {
         onProgress: (Progress) -> Unit,
         minimumSize: Long = 1L
     ) = fileDownloader.download(url, destination, message, onProgress, minimumSize)
-
-    private suspend fun extractTarBz2(
-        archive: File,
-        outputDir: File,
-        progressMessage: String,
-        shouldWrite: (String) -> Boolean,
-        onProgress: (Progress) -> Unit
-    ) {
-        val callerJob = currentCoroutineContext()[kotlinx.coroutines.Job]
-        val parent = outputDir.parentFile
-            ?: throw IOException("模型解压临时目录没有父目录")
-        val payloadStaging = try {
-            Files.createTempDirectory(parent.toPath(), ".subtitleedit-model-tar-").toFile()
-        } catch (error: Exception) {
-            throw IOException("无法创建模型 TAR 暂存目录", error)
-        }
-        try {
-            val entries = OfficialSevenZipArchive.withCompressedTarStream(
-                file = archive,
-                password = null
-            ) { input, expectedTarBytes ->
-                StreamingTarExtractor.extract(
-                    input = input,
-                    staging = payloadStaging,
-                    expectedTarBytes = expectedTarBytes,
-                    maxEntries = MAX_ARCHIVE_ENTRIES,
-                    maxBytes = MAX_EXTRACTED_BYTES,
-                    validateExpectedSize = true,
-                    shouldExtract = { entry ->
-                        !entry.isDirectory && shouldWrite(entry.name.substringAfterLast('/'))
-                    },
-                    checkCancelled = { callerJob?.ensureActive() },
-                    onProgress = { tarBytes, tarTotal ->
-                        callerJob?.ensureActive()
-                        // BZip2 has no uncompressed-size footer.  Keep reporting TAR progress,
-                        // but mark the total as unknown instead of presenting TAR bytes as archive bytes.
-                        val total = tarTotal.takeIf { it > 0L } ?: -1L
-                        val consumed = if (total > 0L) tarBytes.coerceIn(0L, total)
-                        else tarBytes.coerceAtLeast(0L)
-                        onProgress(Progress(progressMessage, consumed, total))
-                    }
-                )
-            }
-            callerJob?.ensureActive()
-            installSelectedTarEntries(entries, payloadStaging, outputDir)
-        } finally {
-            payloadStaging.deleteRecursively()
-        }
-    }
-
-    /** Moves the selected flat TAR payloads into their validated archive-relative paths. */
-    private fun installSelectedTarEntries(
-        entries: List<StreamingTarExtractor.Entry>,
-        payloadStaging: File,
-        outputDir: File
-    ) {
-        val outputRoot = outputDir.toPath().toAbsolutePath().normalize()
-        val payloadRoot = payloadStaging.toPath().toAbsolutePath().normalize()
-        if (Files.isSymbolicLink(outputRoot) ||
-            !Files.isDirectory(outputRoot, LinkOption.NOFOLLOW_LINKS)
-        ) {
-            throw IOException("模型解压目标目录不可用")
-        }
-
-        entries.asSequence()
-            .filter { !it.isDirectory && it.stagedFile != null }
-            .forEach { entry ->
-                val source = entry.stagedFile!!.toPath().toAbsolutePath().normalize()
-                if (!source.startsWith(payloadRoot) ||
-                    Files.isSymbolicLink(source) ||
-                    !Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS) ||
-                    Files.size(source) != entry.size
-                ) {
-                    throw IOException("TAR 条目未正确暂存：${entry.name}")
-                }
-
-                val target = outputRoot.resolve(entry.name).normalize()
-                if (!target.startsWith(outputRoot) || target == outputRoot) {
-                    throw IOException("TAR 条目包含不安全路径：${entry.name}")
-                }
-                ensureModelParentDirectories(outputRoot, target.parent)
-                if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-                    throw IOException("模型 TAR 包含重复文件：${entry.name}")
-                }
-                try {
-                    Files.move(source, target)
-                } catch (error: Exception) {
-                    throw IOException("无法安装模型 TAR 条目：${entry.name}", error)
-                }
-            }
-    }
-
-    private fun ensureModelParentDirectories(root: Path, directory: Path?) {
-        if (directory == null || !directory.startsWith(root)) {
-            throw IOException("模型 TAR 条目父目录不安全")
-        }
-        var current = root
-        for (component in root.relativize(directory)) {
-            current = current.resolve(component.toString())
-            if (Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
-                if (Files.isSymbolicLink(current) ||
-                    !Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)
-                ) {
-                    throw IOException("模型 TAR 条目父路径不是安全目录")
-                }
-            } else {
-                try {
-                    Files.createDirectory(current)
-                } catch (error: Exception) {
-                    if (!Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS) ||
-                        Files.isSymbolicLink(current)
-                    ) {
-                        throw IOException("无法创建模型 TAR 条目目录", error)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun isSenseVoiceRequiredFile(
-        fileName: String,
-        architecture: SenseVoiceArchitecture
-    ): Boolean = when (architecture) {
-        SenseVoiceArchitecture.ONNX ->
-            fileName.equals("model.int8.onnx", ignoreCase = true) ||
-                fileName.equals("model.onnx", ignoreCase = true) ||
-                fileName.equals("tokens.txt", ignoreCase = true)
-        SenseVoiceArchitecture.QNN ->
-            fileName.equals("libmodel.so", ignoreCase = true) ||
-                fileName.equals("tokens.txt", ignoreCase = true)
-    }
-
-    private fun isParakeetRequiredFile(
-        fileName: String,
-        architecture: ParakeetArchitecture
-    ): Boolean = fileName.lowercase() in parakeetRequiredFileNames(architecture)
-
-    internal fun parakeetRequiredFileNames(architecture: ParakeetArchitecture): Set<String> =
-        when (architecture) {
-            ParakeetArchitecture.TDT -> setOf(
-                "encoder.int8.onnx",
-                "decoder.int8.onnx",
-                "joiner.int8.onnx",
-                "tokens.txt"
-            )
-            ParakeetArchitecture.CTC -> setOf("model.int8.onnx", "tokens.txt")
-        }
-
-    private fun findSenseVoiceFiles(
-        root: File,
-        architecture: SenseVoiceArchitecture
-    ): SenseVoiceFiles? {
-        if (!root.isDirectory) return null
-        val files = runCatching { root.walkTopDown().filter { it.isFile && it.canRead() }.toList() }.getOrNull()
-            ?: return null
-        val model = files
-            .filter {
-                val validName = when (architecture) {
-                    SenseVoiceArchitecture.ONNX ->
-                        it.name.equals("model.int8.onnx", ignoreCase = true) ||
-                            it.name.equals("model.onnx", ignoreCase = true)
-                    SenseVoiceArchitecture.QNN ->
-                        it.name.equals("libmodel.so", ignoreCase = true)
-                }
-                validName && it.length() >= MIN_ONNX_SIZE
-            }
-            .minWithOrNull(
-                compareBy<File> {
-                    if (architecture == SenseVoiceArchitecture.ONNX) {
-                        senseVoiceModelPriority(it.name)
-                    } else {
-                        0
-                    }
-                }
-                    .thenBy { it.absolutePath.length }
-            ) ?: return null
-        val tokens = files
-            .filter { it.name.equals("tokens.txt", ignoreCase = true) && it.length() > 0L }
-            .minByOrNull { tokenDistance(model, it) }
-            ?: return null
-        return SenseVoiceFiles(model, tokens)
-    }
-
-    internal fun findQwen3AsrFiles(root: File): Qwen3AsrFiles? {
-        if (!root.isDirectory) return null
-        val files = runCatching { root.walkTopDown().filter { it.isFile && it.canRead() }.toList() }.getOrNull()
-            ?: return null
-        fun modelFile(name: String): File? = files.firstOrNull {
-            it.name.equals(name, ignoreCase = true) && it.length() >= MIN_ONNX_SIZE
-        }
-        val convFrontend = modelFile("conv_frontend.onnx") ?: return null
-        val encoder = modelFile("encoder.int8.onnx") ?: return null
-        val decoder = modelFile("decoder.int8.onnx") ?: return null
-        if (setOf(convFrontend.parentFile, encoder.parentFile, decoder.parentFile).size != 1) return null
-        val tokenizer = files.asSequence()
-            .filter { it.name.lowercase() in qwen3TokenizerFiles && it.length() > 0L }
-            .groupBy { it.parentFile }
-            .entries
-            .firstOrNull { (_, children) -> children.map { it.name.lowercase() }.toSet().containsAll(qwen3TokenizerFiles) }
-            ?.key ?: return null
-        return Qwen3AsrFiles(convFrontend, encoder, decoder, tokenizer)
-    }
-
-    private fun installQwen3AsrDirectory(
-        source: File,
-        destination: File,
-        option: Qwen3AsrModelOption
-    ) {
-        val backup = File(destination.parentFile, ".qwen3_${option.id}_backup")
-        backup.deleteRecursively()
-        if (destination.exists() && !destination.renameTo(backup)) {
-            throw IOException("无法备份旧的 Qwen3-ASR 模型目录")
-        }
-        try {
-            moveDirectory(source, destination)
-            if (findQwen3AsrFiles(destination) == null) throw IOException("安装后的 Qwen3-ASR 文件校验失败")
-            backup.deleteRecursively()
-        } catch (e: Exception) {
-            destination.deleteRecursively()
-            if (backup.exists()) backup.renameTo(destination)
-            throw e
-        }
-    }
-
-    private fun recoverQwen3AsrBackup(destination: File, option: Qwen3AsrModelOption) {
-        val backup = File(destination.parentFile, ".qwen3_${option.id}_backup")
-        if (!backup.exists()) return
-        if (findQwen3AsrFiles(destination) != null) {
-            backup.deleteRecursively()
-            return
-        }
-        if (findQwen3AsrFiles(backup) != null) {
-            destination.deleteRecursively()
-            if (!backup.renameTo(destination)) moveDirectory(backup, destination)
-        } else {
-            backup.deleteRecursively()
-        }
-    }
-
-    private fun senseVoiceModelPriority(fileName: String): Int = when {
-        fileName.equals("model.int8.onnx", ignoreCase = true) -> 0
-        fileName.equals("model.onnx", ignoreCase = true) -> 1
-        else -> 2
-    }
-
-    private fun findParakeetFiles(
-        root: File,
-        architecture: ParakeetArchitecture
-    ): ParakeetFiles? {
-        if (!root.isDirectory) return null
-        val files = runCatching { root.walkTopDown().filter { it.isFile && it.canRead() }.toList() }.getOrNull()
-            ?: return null
-
-        fun requiredOnnx(name: String): File? = files.firstOrNull {
-            it.name.equals(name, ignoreCase = true) && it.length() >= MIN_ONNX_SIZE
-        }
-
-        val tokens = files.firstOrNull {
-            it.name.equals("tokens.txt", ignoreCase = true) && it.length() > 0L
-        } ?: return null
-
-        return when (architecture) {
-            ParakeetArchitecture.TDT -> {
-                val encoder = requiredOnnx("encoder.int8.onnx") ?: return null
-                val decoder = requiredOnnx("decoder.int8.onnx") ?: return null
-                val joiner = requiredOnnx("joiner.int8.onnx") ?: return null
-                if (setOf(encoder.parentFile, decoder.parentFile, joiner.parentFile, tokens.parentFile).size != 1) {
-                    return null
-                }
-                ParakeetFiles(encoder = encoder, decoder = decoder, joiner = joiner, tokens = tokens)
-            }
-            ParakeetArchitecture.CTC -> {
-                val model = requiredOnnx("model.int8.onnx") ?: return null
-                if (model.parentFile != tokens.parentFile) return null
-                ParakeetFiles(model = model, tokens = tokens)
-            }
-        }
-    }
-
-    private fun tokenDistance(model: File, tokens: File): Int {
-        if (model.parentFile == tokens.parentFile) return 0
-        return kotlin.math.abs(model.absolutePath.length - tokens.absolutePath.length) + 1
-    }
-
-    private fun directChildContaining(root: File, file: File): File {
-        var current = file.parentFile ?: return root
-        if (current == root) return root
-        while (true) {
-            val parent = current.parentFile ?: break
-            if (parent == root) break
-            current = parent
-        }
-        return if (current.parentFile == root) current else root
-    }
-
-    private fun installSenseVoiceDirectory(
-        source: File,
-        destination: File,
-        option: SenseVoiceModelOption
-    ) {
-        val backup = File(destination.parentFile, ".sensevoice_${option.id}_backup")
-        backup.deleteRecursively()
-        if (destination.exists() && !destination.renameTo(backup)) {
-            throw IOException("无法备份旧的 SenseVoice 模型目录")
-        }
-        try {
-            moveDirectory(source, destination)
-            if (findSenseVoiceFiles(destination, option.architecture) == null) {
-                throw IOException("安装后的 SenseVoice 模型校验失败")
-            }
-            backup.deleteRecursively()
-        } catch (e: Exception) {
-            destination.deleteRecursively()
-            if (backup.exists()) backup.renameTo(destination)
-            throw e
-        }
-    }
-
-    private fun recoverSenseVoiceBackup(destination: File, option: SenseVoiceModelOption) {
-        val backup = File(destination.parentFile, ".sensevoice_${option.id}_backup")
-        if (!backup.exists()) return
-        if (findSenseVoiceFiles(destination, option.architecture) != null) {
-            backup.deleteRecursively()
-            return
-        }
-        if (findSenseVoiceFiles(backup, option.architecture) != null) {
-            destination.deleteRecursively()
-            if (!backup.renameTo(destination)) {
-                moveDirectory(backup, destination)
-            }
-        } else {
-            backup.deleteRecursively()
-        }
-    }
-
-    private fun installParakeetDirectory(
-        source: File,
-        destination: File,
-        option: ParakeetModelOption
-    ) {
-        val backup = File(destination.parentFile, ".parakeet_${option.modelType}_backup")
-        backup.deleteRecursively()
-        if (destination.exists() && !destination.renameTo(backup)) {
-            throw IOException("无法备份旧的 ${option.displayName} 模型目录")
-        }
-        try {
-            moveDirectory(source, destination)
-            if (findParakeetFiles(destination, option.architecture) == null) {
-                throw IOException("安装后的 ${option.displayName} 模型校验失败")
-            }
-            backup.deleteRecursively()
-        } catch (e: Exception) {
-            destination.deleteRecursively()
-            if (backup.exists()) backup.renameTo(destination)
-            throw e
-        }
-    }
-
-    private fun recoverParakeetBackup(destination: File, option: ParakeetModelOption) {
-        val backup = File(destination.parentFile, ".parakeet_${option.modelType}_backup")
-        if (!backup.exists()) return
-        if (findParakeetFiles(destination, option.architecture) != null) {
-            backup.deleteRecursively()
-            return
-        }
-        if (findParakeetFiles(backup, option.architecture) != null) {
-            destination.deleteRecursively()
-            if (!backup.renameTo(destination)) moveDirectory(backup, destination)
-        } else {
-            backup.deleteRecursively()
-        }
-    }
-
-    private fun moveDirectory(source: File, destination: File) {
-        if (source.renameTo(destination)) return
-        if (!source.copyRecursively(destination, overwrite = true)) {
-            destination.deleteRecursively()
-            throw IOException("无法安装解压后的模型")
-        }
-        source.deleteRecursively()
-    }
 }

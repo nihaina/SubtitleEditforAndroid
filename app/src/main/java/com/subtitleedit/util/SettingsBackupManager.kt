@@ -1,5 +1,6 @@
 package com.subtitleedit.util
 
+import com.subtitleedit.util.asr.AsrReleases
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
@@ -177,6 +178,14 @@ object SettingsBackupManager {
                         else -> RestoreSkipReason.FILE
                     }
                 } else restored[key] = reference
+            }
+            if (complete && npuModelKey in group) {
+                // Even readable BINs from an earlier runtime or another phone have to be rebased
+                // and checked as a pair below, together with their frontend and device metadata.
+                failures[npuModelKey] = RestoreSkipReason.NPU
+            }
+            if (complete && failures.isEmpty() && !currentAsrBundle(group.map { restored[it] as String }, group.first())) {
+                failures[group.first()] = RestoreSkipReason.COMPONENTS
             }
             if (!complete && !cleared) {
                 for (key in group) if (settingsJson.has(key)) failures.putIfAbsent(key, RestoreSkipReason.GROUP)
@@ -428,6 +437,21 @@ object SettingsBackupManager {
         if (file != null) file.isDirectory && file.canRead() && file.canWrite()
         else DocumentFile.fromTreeUri(context, Uri.parse(value))?.run { isDirectory && canRead() && canWrite() } == true
     }.getOrDefault(false)
+
+    private fun currentAsrBundle(paths: List<String>, key: String): Boolean {
+        val bundle = when (key) {
+            "sensevoice_model_path" -> AsrReleases.sv
+            "haas_encoder_path" -> AsrReleases.haas
+            "parakeet_ctc_model_path" -> AsrReleases.ja
+            "parakeet_tdt_encoder_path" -> AsrReleases.v3
+            "qwen3_asr_encoder_path.0.6b" -> AsrReleases.q06
+            "qwen3_asr_encoder_path.1.7b" -> AsrReleases.q17
+            else -> return true
+        }
+        val selection = if (paths.size == 2) AsrModelPaths(paths[0], tokens = paths[1])
+            else AsrModelPaths(paths[0], paths[1], paths[2], paths[3])
+        return selection.directoryFor(bundle) != null
+    }
 
     private fun modelReference(context: Context, key: String, value: String): String? = runCatching {
         if (key.startsWith("sensevoice_npu_") && SenseVoiceNpuModelPathPolicy.isObsoleteCache(value)) return null

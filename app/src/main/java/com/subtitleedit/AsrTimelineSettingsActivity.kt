@@ -57,6 +57,9 @@ abstract class AsrTimelineSettingsActivity : AppComposeActivity() {
                     onMergeMaxCharactersChanged = viewModel::setMergeMaxCharacters,
                     onMergeGapChanged = viewModel::setMergeGap,
                     onMergeGapTextChanged = viewModel::setMergeGapText,
+                    onJapaneseHybridChanged = if (model == AsrModelChoice.PARAKEET_CTC) {
+                        viewModel::setJapaneseHybrid
+                    } else null,
                     onParallelRecognitionEnabledChanged = if (model.type == SettingsManager.ASR_MODEL_SENSEVOICE) {
                         viewModel::setParallelRecognitionEnabled
                     } else {

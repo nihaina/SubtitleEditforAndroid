@@ -12,7 +12,7 @@ import java.util.concurrent.CancellationException
 private const val UNICODE_WHITESPACE = "\\p{Z}\\u0009-\\u000D\\u0085"
 
 /** Byte-level BPE vocabulary used by the exported Qwen3 decoder. */
-internal class FunAsrNanoQwenTokenizer(directory: File) {
+internal class QwenBpeTokenizer(directory: File) {
     private val ids = HashMap<String, Int>()
     private val tokens = HashMap<Int, String>()
     private val ranks = HashMap<Pair<String, String>, Int>()
@@ -40,12 +40,17 @@ internal class FunAsrNanoQwenTokenizer(directory: File) {
             tokens[id] = token
         }
         File(directory, "merges.txt").useLines { lines ->
-            lines.filter { it.isNotBlank() && !it.startsWith("#") }.forEachIndexed { rank, line ->
+            lines.filter { it.isNotBlank() && !it.startsWith("#version:") }.forEachIndexed { rank, line ->
                 val pair = line.split(' ', limit = 2)
                 require(pair.size == 2) { "Qwen tokenizer 合并规则无效" }
                 ranks[pair[0] to pair[1]] = rank
             }
         }
+    }
+
+    fun measure(csv: String, limit: Int): Pair<Int, Int> {
+        val usage = AsrHotwords.measure(csv.split(','), limit) { encode(it.joinToString(" ")).size }
+        return usage.used to usage.tokens
     }
 
     fun encode(text: String): LongArray {

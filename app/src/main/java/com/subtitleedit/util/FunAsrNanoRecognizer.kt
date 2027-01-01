@@ -25,7 +25,7 @@ internal class FunAsrNanoRecognizer @JvmOverloads constructor(
     private val models = File(modelDirectory, "models")
     private val sessions = FunAsrNanoSessions(::openSession)
     private val assets = File(modelDirectory, "assets")
-    private val tokenizer = FunAsrNanoQwenTokenizer(File(assets, "qwen3-tokenizer"))
+    private val tokenizer = QwenBpeTokenizer(File(assets, "qwen3-tokenizer"))
     private val prompt = FunAsrNanoPrompt(language, hotwords, encode = tokenizer::encode)
     private val numberPrompt by lazy {
         FunAsrNanoPrompt(language, hotwords, inverseTextNormalization = false, encode = tokenizer::encode)

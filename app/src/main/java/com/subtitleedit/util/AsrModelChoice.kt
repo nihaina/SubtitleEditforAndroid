@@ -2,6 +2,9 @@ package com.subtitleedit.util
 
 import android.content.Context
 import android.net.Uri
+import com.subtitleedit.util.asr.AsrBundle
+import com.subtitleedit.util.asr.AsrReleases
+import java.io.File
 
 /** Each entry corresponds to a separately importable set of recognition files. */
 enum class AsrModelChoice(
@@ -65,8 +68,19 @@ enum class AsrModelChoice(
                     FunAsrNpu.fromFile(context, it)
                 } != null
             }
-            SENSEVOICE, SENSEVOICE_NPU, PARAKEET_CTC -> paths.tokens.isNotBlank()
-            else -> paths.tokens.isNotBlank() && paths.decoder.isNotBlank() && paths.joiner.isNotBlank()
+            SENSEVOICE_NPU -> {
+                val seconds = SettingsManager.getInstance(context).getSenseVoiceNpuDurationSeconds()
+                val model = PickedUriAccess.file(Uri.parse(paths.encoder)) ?: return false
+                val tokens = PickedUriAccess.file(Uri.parse(paths.tokens)) ?: return false
+                val pair = InternalModelExport.completeSenseVoiceFiles(model.parentFile ?: return false)
+                pair == (model to tokens) && SenseVoiceNpuModelImporter.matchesDevice(model, seconds)
+            }
+            SENSEVOICE -> paths.directoryFor(AsrReleases.sv) != null
+            PARAKEET_CTC -> paths.directoryFor(AsrReleases.ja) != null
+            PARAKEET_TDT -> paths.directoryFor(AsrReleases.v3) != null
+            HAAS -> paths.directoryFor(AsrReleases.haas) != null
+            QWEN_SMALL -> paths.directoryFor(AsrReleases.q06) != null
+            QWEN_LARGE -> paths.directoryFor(AsrReleases.q17) != null
         }
     }
 
@@ -92,4 +106,18 @@ internal data class AsrModelPaths(
     val decoder: String = "",
     val joiner: String = "",
     val tokens: String = "",
-)
+) {
+    fun directoryFor(bundle: AsrBundle): File? {
+        val model = PickedUriAccess.file(Uri.parse(encoder)) ?: return null
+        val root = model.parentFile ?: return null
+        if (root.name != bundle.name) return null
+        fun matches(path: String, name: String) = PickedUriAccess.file(Uri.parse(path)) == File(root, name)
+        val qwen = bundle == AsrReleases.q06 || bundle == AsrReleases.q17
+        if (model.name != (if (bundle == AsrReleases.sv) "model.int8.onnx" else "encoder.int8.onnx") ||
+            !matches(tokens, if (qwen) "tokenizer" else "tokens.txt")) return null
+        if (bundle != AsrReleases.sv && bundle != AsrReleases.ja &&
+            (!matches(decoder, "decoder.int8.onnx") || !matches(joiner, if (qwen) "conv_frontend.onnx" else "joiner.int8.onnx"))
+        ) return null
+        return root.takeIf(bundle::complete)
+    }
+}

@@ -24,9 +24,10 @@ class SettingsBackupManagerTest {
         val durationKey = "sensevoice_npu_duration_seconds"
         val prefs = app.getSharedPreferences("subtitle_edit_settings", Context.MODE_PRIVATE)
         val original = listOf(modelKey, tokensKey, durationKey).associateWith(prefs.all::get)
-        val name = "8s-" + java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+        val name = SenseVoiceNpuModelImporter.directoryName(8)
         val local = File(SenseVoiceNpuModelImporter.managedModelsRoot(app), name)
-        check(!local.exists() && local.mkdirs())
+        org.junit.Assume.assumeFalse(local.exists())
+        check(local.mkdirs())
         val model = File(local, "model.bin")
         val tokens = File(local, "tokens.txt")
         fun typed(type: String, value: Any) = JSONObject().put("type", type).put("value", value)
@@ -40,9 +41,14 @@ class SettingsBackupManagerTest {
                 JSONObject().put("schemaVersion", 1).put("settings", fields).toString())
         }
         try {
-            val old = File(app.cacheDir, "absent-install/files/models/sensevoice-qnn/old-runtime/$name")
+            val old = File(app.cacheDir, "absent-install/files/models/sensevoice-qnn/${local.parentFile!!.name}/$name")
+            assertEquals(2, restore(File(app.cacheDir, "files/models/sensevoice-qnn/old-runtime/$name"), 8).skippedPaths)
             model.writeText("synthetic model")
-            tokens.writeText("synthetic tokens")
+            tokens.writeBytes(ByteArray(315894))
+            File(local, "frontend.bin").writeBytes(ByteArray(40320))
+            File(local, "context.txt").writeText(
+                listOf(SenseVoiceNpuModelImporter.deviceKey(8), model.length(), "0".repeat(64)).joinToString("\n")
+            )
             settings.setSenseVoiceNpuDurationSeconds(5)
             val restored = restore(old, null)
             assertEquals(0, restored.skippedCount)
@@ -61,6 +67,8 @@ class SettingsBackupManagerTest {
             settings.restoreSettingsSnapshot(original)
             model.delete()
             tokens.delete()
+            File(local, "frontend.bin").delete()
+            File(local, "context.txt").delete()
             local.delete()
         }
     }

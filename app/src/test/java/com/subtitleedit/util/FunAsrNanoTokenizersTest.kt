@@ -29,7 +29,7 @@ class FunAsrNanoTokenizersTest {
         File(directory, "vocab.json").writeText(vocab.toString())
         File(directory, "merges.txt").writeText("#version: 0.2\n$first $second\n$first$second $third\n")
 
-        val tokenizer = FunAsrNanoQwenTokenizer(directory)
+        val tokenizer = QwenBpeTokenizer(directory)
         val text = "你　Hi\u00a0x\n"
         val expected = longArrayOf(257, 0xe3, 0x80, 0x80, 72, 105, 0xc2, 0xa0, 120, 10)
         val ids = tokenizer.encode(text)

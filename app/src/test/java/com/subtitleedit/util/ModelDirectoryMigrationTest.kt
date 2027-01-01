@@ -18,8 +18,11 @@ class ModelDirectoryMigrationTest {
         val destination = File(root, "TsumugiSub/models")
 
         val senseVoice = File(legacy, ModelDownloader.SENSEVOICE_DIRECTORY_NAME).apply { mkdirs() }
-        File(senseVoice, "model.int8.onnx").writeBytes(ByteArray(1024 * 1024))
-        File(senseVoice, "tokens.txt").writeText("tokens")
+        com.subtitleedit.util.asr.AsrReleases.sv.files.forEach {
+            java.io.RandomAccessFile(File(senseVoice, it.path), "rw").use { file -> file.setLength(it.bytes) }
+        }
+        val retired = File(legacy, "whisper").apply { mkdir() }
+        File(retired, "encoder.int8.onnx").writeText("keep")
         val archive = File(legacy, "${ModelDownloader.SENSEVOICE_DIRECTORY_NAME}.tar.bz2")
             .apply { writeText("archive") }
         val partial = File(legacy, ".sensevoice_cpu_extracting").apply { mkdirs() }
@@ -33,6 +36,7 @@ class ModelDirectoryMigrationTest {
         assertEquals(listOf("${ModelDownloader.SENSEVOICE_DIRECTORY_NAME}"), result.migrated.map { it.name })
         assertTrue(File(destination, "${ModelDownloader.SENSEVOICE_DIRECTORY_NAME}/model.int8.onnx").isFile)
         assertFalse(senseVoice.exists())
+        assertTrue(retired.resolve("encoder.int8.onnx").isFile)
         assertTrue(archive.isFile)
         assertTrue(partial.isDirectory)
         assertTrue(unrelated.isFile)

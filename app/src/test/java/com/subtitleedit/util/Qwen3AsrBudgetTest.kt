@@ -62,7 +62,7 @@ class Qwen3AsrBudgetTest {
         for (cache in listOf(-1, 0, 64, 127)) {
             assertThrows(IllegalArgumentException::class.java) { Qwen3AsrBudget.fromCacheLength(cache) }
         }
-        assertEquals(512, Qwen3AsrBudget.fromCacheLength(null).totalTokens)
+        assertEquals(1024, Qwen3AsrBudget.fromCacheLength(null).totalTokens)
         val budget = Qwen3AsrBudget.fromCacheLength(4096)
         assertTrue(budget.maxSamples > 120 * Qwen3AsrBudget.SAMPLE_RATE)
     }

@@ -3,6 +3,8 @@ package com.subtitleedit.work
 import com.subtitleedit.usecase.DownloadAsrModelUseCase
 import com.subtitleedit.usecase.DownloadedAsrModel
 import com.subtitleedit.util.ModelDownloader
+import com.subtitleedit.util.asr.AsrBundle
+import com.subtitleedit.util.asr.AsrReleases
 import com.subtitleedit.util.FunAsrNanoModel
 import com.subtitleedit.util.Qwen3ForcedAlignerModelFiles
 import com.subtitleedit.util.Qwen3ForcedAlignerReleaseDownloader
@@ -20,12 +22,16 @@ class LocalModelImportTest {
     @get:Rule val folder = TemporaryFolder()
     private val root get() = folder.root
 
+    private fun bundle(release: AsrBundle, omit: String = "") {
+        release.files.filterNot { it.path == omit }.forEach { sizedFile("${release.name}/${it.path}", it.bytes) }
+    }
+
     @Test fun completeSenseVoiceBundleOrReadableArchiveCanBeImportedOffline() {
         val option = ModelDownloader.SENSEVOICE_CPU_MODEL
         val kind = DownloadAsrModelUseCase.KIND_SENSEVOICE
         sizedFile("${option.directoryName}/model.int8.onnx")
         assertFalse(canImportModelLocally(root, kind, option.id))
-        File(root, "${option.directoryName}/tokens.txt").writeText("word 0")
+        bundle(AsrReleases.sv)
         assertTrue(canImportModelLocally(root, kind, option.id))
         assertFalse(canImportModelLocally(root, kind, "unknown"))
     }
@@ -40,9 +46,11 @@ class LocalModelImportTest {
             assertTrue(canImportModelLocally(root, kind, option.id) { it == duration })
         }
         val eight = options.single { it.id == "npu-8s" }
-        assertEquals("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models-qnn/sherpa-onnx-qnn-8-seconds-sense-voice-zh-en-ja-ko-yue-2024-07-17-int8-android-aarch64.tar.bz2", eight.url)
-        assertTrue(eight.url.endsWith("/${eight.directoryName}.tar.bz2"))
-        File(root, "${eight.directoryName}.tar.bz2").writeText("cached archive")
+        assertEquals(AsrReleases.sv8.url, eight.url)
+        assertTrue(eight.url.endsWith("/${eight.directoryName}.zip"))
+        sizedFile(AsrReleases.sv8.archiveName, AsrReleases.sv8.bytes - 1)
+        assertFalse(canImportModelLocally(root, kind, eight.id))
+        sizedFile(AsrReleases.sv8.archiveName, AsrReleases.sv8.bytes)
         assertTrue(canImportModelLocally(root, kind, eight.id))
         assertFalse(canImportModelLocally(root, kind, "npu-10s"))
     }
@@ -51,29 +59,24 @@ class LocalModelImportTest {
         val haas = ModelDownloader.HAAS_MODEL
         val parakeet = ModelDownloader.PARAKEET_TDT_MODEL
         val kind = DownloadAsrModelUseCase.KIND_HAAS
-        val required = ModelDownloader.parakeetRequiredFileNames(haas.architecture)
-
-        required.forEach { sizedFile("${parakeet.directoryName}/$it") }
+        bundle(AsrReleases.v3)
         assertFalse(canImportModelLocally(root, kind, haas.modelType))
-
-        required.filterNot { it == "tokens.txt" }.forEach { sizedFile("${haas.directoryName}/$it") }
+        bundle(AsrReleases.haas, "encoder.int8.onnx.data")
         assertFalse(canImportModelLocally(root, kind, haas.modelType))
-        File(root, "${haas.directoryName}/tokens.txt").writeText("word 0")
+        bundle(AsrReleases.haas)
         assertTrue(canImportModelLocally(root, kind, haas.modelType))
         assertFalse(canImportModelLocally(root, kind, parakeet.modelType))
     }
 
     @Test fun qwenStagingRequiresTheFullBundleForTheRequestedVariant() {
         val option = ModelDownloader.QWEN3_ASR_MODELS.first()
-        val staging = ".qwen3_${option.id}_modelscope_downloading"
-        for (name in listOf("conv_frontend.onnx", "encoder.int8.onnx", "decoder.int8.onnx")) {
-            sizedFile("$staging/${option.remoteModelDirectory}/$name")
-        }
         val kind = DownloadAsrModelUseCase.KIND_QWEN3_ASR
+        bundle(AsrReleases.q06, "decoder.int8.onnx.data")
         assertFalse(canImportModelLocally(root, kind, option.id))
-        val tokenizer = File(root, "$staging/tokenizer").apply { mkdir() }
-        listOf("config.json", "tokenizer_config.json", "vocab.json", "merges.txt", "chat_template.json", "preprocessor_config.json")
-            .forEach { File(tokenizer, it).writeText("tokenizer data") }
+        bundle(AsrReleases.q06, "tokenizer/config.json")
+        File(root, "${option.directoryName}/tokenizer/config.json").delete()
+        assertFalse(canImportModelLocally(root, kind, option.id))
+        bundle(AsrReleases.q06)
         assertTrue(canImportModelLocally(root, kind, option.id))
         assertFalse(canImportModelLocally(root, kind, ModelDownloader.QWEN3_ASR_MODELS.last().id))
     }
@@ -118,30 +121,27 @@ class LocalModelImportTest {
         assertTrue(canImportModelLocally(root, ModelDownloadWorker.KIND_LLM, option.id))
     }
 
-    @Test fun cachedForcedAlignerIsValidatedAndPublishedWithoutCreatingDownloadCache() = runBlocking {
+    private fun localAligner(directory: File): File {
+        val model = File(directory, Qwen3ForcedAlignerReleaseDownloader.GRAPH_NAME)
+        RandomAccessFile(model, "rw").use { it.setLength(Qwen3ForcedAlignerReleaseDownloader.GRAPH_SIZE) }
+        RandomAccessFile(File(model.path + ".data"), "rw").use { it.setLength(Qwen3ForcedAlignerReleaseDownloader.DATA_SIZE) }
+        return model
+    }
+
+    @Test fun forcedAlignerRejectsOldPackagesAndSameSizedCorruption() = runBlocking {
         val directory = File(root, Qwen3ForcedAlignerModelFiles.DIRECTORY_NAME).apply { mkdir() }
-        val graph = File(directory, "forced_aligner.onnx").apply { writeText("local graph") }
         val kind = ModelDownloadWorker.KIND_QWEN3_FORCED_ALIGNER
+        File(directory, "forced_aligner.onnx").writeText("old")
+        File(directory, "forced_aligner.onnx.data").writeText("old weights")
+        writeSharedTokenizer()
         assertFalse(canImportModelLocally(root, kind, null))
-        Qwen3ForcedAlignerModelFiles.dataFile(graph).writeText("local tensors")
-        assertFalse(canImportModelLocally(root, kind, null))
-        val tokenizer = writeSharedTokenizer()
+        val graph = localAligner(directory)
         assertTrue(canImportModelLocally(root, kind, null))
-        val actions = mutableListOf<String>()
-        val result = Qwen3ForcedAlignerReleaseDownloader.downloadAndInstall(
-            directory,
-            validate = { assertEquals(graph, it); actions += "validate" },
-            publish = { assertEquals(graph, it); actions += "publish" },
-            onProgress = {},
-        )
-        assertEquals(graph, result)
-        assertEquals(listOf("validate", "publish"), actions)
-        assertEquals(setOf(directory.name, tokenizer.name), root.listFiles()?.map(File::getName)?.toSet())
+        assertFalse(Qwen3ForcedAlignerReleaseDownloader.verified(graph))
     }
 
     @Test fun selectedForcedAlignerInAnotherFolderIsReadyWhenSharedTokenizerExists() {
-        val graph = folder.newFile("forced_aligner.onnx").apply { writeText("local graph") }
-        Qwen3ForcedAlignerModelFiles.dataFile(graph).writeText("local tensors")
+        val graph = localAligner(root)
         val modelRoot = folder.newFolder("models")
         val kind = ModelDownloadWorker.KIND_QWEN3_FORCED_ALIGNER
         assertFalse(canImportModelLocally(modelRoot, kind, null, graph))
@@ -161,13 +161,14 @@ class LocalModelImportTest {
         RandomAccessFile(file, "rw").use { it.setLength(size) }
     }
 
-    @Test fun funAsrNpuNeedsLocalFp16AndBasePackage() {
-        val id = com.subtitleedit.util.FunAsrNpu.FP16.id
+    @Test fun funAsrNpuNeedsLocalInt8AndBasePackage() {
+        val id = com.subtitleedit.util.FunAsrNpu.INT8.id
         val kind = DownloadAsrModelUseCase.KIND_FUNASR_NANO
         assertFalse(canImportModelLocally(root, kind, id, hasLocalFunAsrNpu = { true }))
         sizedFile(".${FunAsrNanoModel.DIRECTORY_NAME}-download/funasr-nano-full-onnx-int8.7z", 840_913_273L)
         assertTrue(canImportModelLocally(root, kind, id, hasLocalFunAsrNpu = { true }))
         assertFalse(canImportModelLocally(root, kind, id))
+        assertFalse(canImportModelLocally(root, kind, "npu-8s-fp16", hasLocalFunAsrNpu = { true }))
         assertFalse(canImportModelLocally(root, kind, "npu-8s-w8a16", hasLocalFunAsrNpu = { true }))
     }
 }

@@ -32,7 +32,7 @@ internal fun canImportModelLocally(
             ?.let { ModelDownloader.canImportQwen3AsrLocally(root, it) } ?: false
     DownloadAsrModelUseCase.KIND_FUNASR_NANO ->
         if (optionId == FunAsrNanoModel.OPTION_ID) FunAsrNanoModel.canImportLocally(root)
-        else optionId == FunAsrNpu.FP16.id && hasLocalFunAsrNpu() &&
+        else optionId == FunAsrNpu.INT8.id && hasLocalFunAsrNpu() &&
             (selectedFunAsr?.let(FunAsrNanoModel::isComplete) == true || FunAsrNanoModel.canImportLocally(root))
     ModelDownloadWorker.KIND_LLM -> optionId != null && ModelDownloader.canImportLlmLocally(root, optionId)
     ModelDownloadWorker.KIND_DEMIX_GENERAL -> ModelDownloader.canImportDemixLocally(root)

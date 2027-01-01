@@ -39,6 +39,7 @@ class SettingsManager private constructor(context: Context) {
     private val snapshots = SettingsSnapshots(prefs, general, editor, files, demix, llm, ai, asr, vad, timeline)
 
     init {
+        asr.migrateAsrPaths()
         files.applySoftwareDirectory()
     }
 
@@ -331,6 +332,8 @@ class SettingsManager private constructor(context: Context) {
     fun getParakeetTdtTokensPath() = asr.getParakeetTdtTokensPath()
     fun setParakeetTdtTokensPath(path: String) = asr.setParakeetTdtTokensPath(path)
     fun clearParakeetTdtModelPaths() = asr.clearParakeetTdtModelPaths()
+    fun isParakeetJapaneseHybridEnabled() = asr.isParakeetJapaneseHybridEnabled()
+    fun setParakeetJapaneseHybridEnabled(enabled: Boolean) = asr.setParakeetJapaneseHybridEnabled(enabled)
     fun getParakeetCtcModelPath() = asr.getParakeetCtcModelPath()
     fun setParakeetCtcModelPath(path: String) = asr.setParakeetCtcModelPath(path)
     fun getParakeetCtcTokensPath() = asr.getParakeetCtcTokensPath()

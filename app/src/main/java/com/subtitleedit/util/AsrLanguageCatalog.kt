@@ -115,7 +115,7 @@ internal object AsrLanguageCatalog {
     private val languagesByLabel = languages.associateBy(AsrLanguageOption::label)
 
     private val senseVoiceLanguageIds = setOf("zh", "en", "ja", "ko", "yue")
-    // Qwen3-ASR accepts these language names as explicit stream options.
+    // Qwen3-ASR accepts these language names in the prompt.
     private val qwenLanguageNames = mapOf(
         "zh" to "Chinese",
         "en" to "English",

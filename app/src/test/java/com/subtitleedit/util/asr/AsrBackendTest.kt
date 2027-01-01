@@ -33,7 +33,7 @@ class AsrBackendTest {
         for (model in listOf(haas, tdt, ctc)) {
             assertTrue(model.tokenTimestamps)
             assertTrue(model.useSegmentBounds)
-            assertFalse(model.require16kHz)
+            assertTrue(model.require16kHz)
         }
 
         val nano = backend(SettingsManager.ASR_MODEL_FUNASR_NANO)
@@ -51,23 +51,33 @@ class AsrBackendTest {
     }
 
     @Test
-    fun senseVoiceKeepsCpuAndQnnRuntimeOptionsSeparate() {
-        val cpu = senseVoiceConfig("model.onnx", "tokens", "粤语")
-        assertEquals("cpu", cpu.provider)
-        assertEquals(4, cpu.numThreads)
-        assertEquals("yue", cpu.senseVoice.language)
-        assertTrue(cpu.senseVoice.useInverseTextNormalization)
-        assertEquals("", cpu.senseVoice.qnnConfig.contextBinary)
+    fun senseVoiceLanguageEmbeddingsMatchTheOfficialCheckpoint() {
+        for ((label, id) in mapOf("中文" to 3, "英语" to 4, "粤语" to 7, "日语" to 11, "韩语" to 12, "自动检测" to 0)) {
+            assertEquals(id, senseVoiceLanguageId(label))
+        }
+    }
 
-        val qnn = senseVoiceConfig("", "tokens", "自动检测", "model.bin")
-        assertEquals("qnn", qnn.provider)
-        assertEquals(1, qnn.numThreads)
-        assertEquals("", qnn.senseVoice.model)
-        assertEquals("auto", qnn.senseVoice.language)
-        assertEquals("model.bin", qnn.senseVoice.qnnConfig.contextBinary)
-        assertEquals("libQnnHtp.so", qnn.senseVoice.qnnConfig.backendLib)
-        assertEquals("libQnnSystem.so", qnn.senseVoice.qnnConfig.systemLib)
-        assertEquals("libmodel.so", senseVoiceConfig("libmodel.so", "tokens", "英语", "model.bin").senseVoice.model)
+    @Test fun controlFramesDoNotDelayLiveTextOrSwallowWordsWhenAMarkerIsMissing() {
+        val vocab = SpeechVocabulary(listOf("<unk>", "<|zh|>", "字", "！", "▁hello"))
+        val decoded = vocab.decode(intArrayOf(
+            1, 0, 1, 1, 2, 1, 2, 4, 2, 3, 8, 1, 1, 9, 1, 4, 10, 2
+        ), frameMs = 60, promptFrames = 4)
+        assertEquals("字！ hello", decoded.text)
+        assertArrayEquals(floatArrayOf(0f, 0.24f, 0.36f), decoded.timestamps, 0.0001f)
+        assertArrayEquals(floatArrayOf(0.12f, 0.06f, 0.12f), decoded.durations, 0.0001f)
+    }
+
+    @Test fun haasByteFallbackFormsWholeUnicodeCharactersWithTheirOriginalSpan() {
+        val vocab = SpeechVocabulary(listOf("<unk>", "<0xE6>", "<0x97>", "<0xA5>", "語"))
+        val result = vocab.decode(intArrayOf(1, 2, 1, 2, 3, 1, 3, 3, 1, 4, 6, 1), 80)
+        assertArrayEquals(arrayOf("日", "語"), result.tokens)
+        assertArrayEquals(floatArrayOf(0.16f, 0.48f), result.timestamps, 0.0001f)
+        assertArrayEquals(floatArrayOf(0.16f, 0.08f), result.durations, 0.0001f)
+    }
+
+    @Test fun hotwordSegmentationCanBacktrackAndSkipsUnknownWords() {
+        val vocab = SpeechVocabulary(listOf("<unk>", "▁a", "▁ab", "bc", "▁c"))
+        assertArrayEquals(intArrayOf(1, 3, -1, 4, -1), vocab.hotwords(listOf("abc", "abz", "c")))
     }
 
     @Test

@@ -369,7 +369,7 @@ class TokenTimestampGenerator(context: Context) {
             SettingsManager.ASR_MODEL_SENSEVOICE -> "SenseVoice"
             SettingsManager.ASR_MODEL_HAAS -> "Haas-ja-v1.0"
             SettingsManager.ASR_MODEL_PARAKEET_TDT -> "Parakeet TDT"
-            SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> "Parakeet CTC 日语"
+            SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> "Parakeet TDT-CTC 日语"
             SettingsManager.ASR_MODEL_FUNASR_NANO -> "Fun-ASR-Nano"
             SettingsManager.ASR_MODEL_QWEN3_ASR -> "Qwen3-ForcedAligner"
             else -> "ASR"

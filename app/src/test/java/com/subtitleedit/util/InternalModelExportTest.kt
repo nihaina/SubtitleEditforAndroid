@@ -30,7 +30,7 @@ class InternalModelExportTest {
         assertEquals(ModelDownloader.SENSEVOICE_NPU_DURATIONS, InternalModelExport.senseVoiceKinds.map { it.durationSeconds })
         assertEquals(kinds.size, kinds.map { it.directoryName }.distinct().size)
         assertEquals(
-            "sensevoice-npu-8s-bin-${SenseVoiceNpuModelImporter.QNN_RUNTIME_VERSION}",
+            "sensevoice-npu-int8-8s-bin-${SenseVoiceNpuModelImporter.QNN_RUNTIME_VERSION}",
             InternalModelExport.Kind.SENSEVOICE_NPU_8.directoryName
         )
     }
@@ -38,7 +38,9 @@ class InternalModelExportTest {
     @Test fun exportsSenseVoiceBinaryTogetherWithTokens() = runBlocking {
         val source = temporary.newFolder("sensevoice")
         source.resolve("model.bin").writeText("binary")
-        source.resolve("tokens.txt").writeText("tokens")
+        source.resolve("tokens.txt").writeBytes(ByteArray(315894))
+        source.resolve("frontend.bin").writeBytes(ByteArray(40320))
+        source.resolve("context.txt").writeText("a".repeat(64) + "\n6\n" + "b".repeat(64))
         val downloads = temporary.newFolder("downloads")
 
         val exported = InternalModelExport.export(
@@ -47,7 +49,9 @@ class InternalModelExportTest {
         val pair = InternalModelExport.completeSenseVoiceFiles(exported)
         assertNotNull(pair)
         assertEquals("binary", pair!!.first.readText())
-        assertEquals("tokens", pair.second.readText())
+        assertEquals(315894L, pair.second.length())
+        assertEquals(40320L, exported.resolve("frontend.bin").length())
+        assertEquals(source.resolve("context.txt").readText(), exported.resolve("context.txt").readText())
         pair.second.delete()
         assertFalse(InternalModelExport.completeSenseVoiceFiles(exported) != null)
     }

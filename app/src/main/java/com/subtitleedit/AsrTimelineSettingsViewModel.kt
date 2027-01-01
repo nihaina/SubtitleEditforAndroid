@@ -42,6 +42,7 @@ internal class AsrTimelineSettingsViewModel(
             mergeMaxCharacters = settingsManager.getSpeechTokenTimestampMergeMaxCharacters(modelType),
             mergeGapMs = mergeGapMs,
             mergeGapText = String.format(Locale.US, "%.0f", mergeGapMs.toFloat()),
+            japaneseHybrid = settingsManager.isParakeetJapaneseHybridEnabled(),
             parallelRecognitionEnabled = modelType == SettingsManager.ASR_MODEL_SENSEVOICE &&
                 settingsManager.isSenseVoiceParallelRecognitionEnabled(),
         )
@@ -91,6 +92,11 @@ internal class AsrTimelineSettingsViewModel(
     fun setFixedVadSegmentation(enabled: Boolean) {
         setState { copy(fixedVadSegmentation = enabled) }
         settingsManager.setSpeechFixedVadSegmentationEnabled(modelType, enabled)
+    }
+
+    fun setJapaneseHybrid(enabled: Boolean) {
+        settingsManager.setParakeetJapaneseHybridEnabled(enabled)
+        setState { copy(japaneseHybrid = enabled) }
     }
 
     fun setParallelRecognitionEnabled(enabled: Boolean) {

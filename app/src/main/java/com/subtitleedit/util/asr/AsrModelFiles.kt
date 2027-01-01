@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import com.subtitleedit.util.AsrModelPaths
 import com.subtitleedit.util.SettingsManager
 import java.io.Closeable
 import java.io.File
@@ -21,15 +22,15 @@ internal class AsrModelFiles(
     val settings get() = SettingsManager.getInstance(context)
     private val modelFileDescriptors = mutableListOf<ParcelFileDescriptor>()
 
-    fun encoder(): String = resolveModelPath(encoderPath, "encoder.int8.onnx") ?: throw Exception("无法读取 encoder文件")
-    fun decoder(): String = resolveModelPath(decoderPath, "decoder.int8.onnx") ?: throw Exception("无法读取 decoder 文件")
-    fun joiner(): String = resolveModelPath(joinerPath, "joiner.int8.onnx") ?: throw Exception("无法读取 joiner 文件")
-    fun tokens(): String = resolveModelPath(tokensPath, "tokens.txt") ?: throw Exception("无法读取 tokens 文件")
-    fun model(name: String): String = resolveModelPath(encoderPath, name) ?: throw Exception("无法读取模型文件")
-    fun convFrontend(): String = resolveModelPath(joinerPath, "conv_frontend.onnx")
-        ?: throw Exception("无法读取 Qwen3-ASR conv_frontend 文件")
-    fun tokenizerDirectory(): String = resolveModelDirectory(tokensPath)
-        ?: throw Exception("无法读取 Qwen3-ASR tokenizer 文件夹")
+    fun tokens(): String = resolveModelPath(tokensPath, "tokens.txt") ?: error("无法读取 tokens 文件")
+    fun model(name: String): String = resolveModelPath(encoderPath, name) ?: error("无法读取模型文件")
+
+    /** External ONNX data must live beside its graph. Reject unverified, mixed and obsolete layouts. */
+    fun bundleDirectory(vararg bundles: AsrBundle): File {
+        val paths = AsrModelPaths(encoderPath, decoderPath, joinerPath, tokensPath)
+        return bundles.firstNotNullOfOrNull { paths.directoryFor(it) }
+            ?: error("模型文件不完整或版本已过期，请重新导入 INT8 模型包")
+    }
 
     /**
      * 优先将 URI 作为 Linux 文件描述符路径交给原生引擎，避免复制模型。
@@ -55,15 +56,6 @@ internal class AsrModelFiles(
         }
 
         return copyUriToCache(uri, fileName)?.absolutePath
-    }
-
-    private fun resolveModelDirectory(uriString: String): String? {
-        val uri = Uri.parse(uriString)
-        if (uri.scheme.isNullOrEmpty() || uri.scheme == "file") {
-            val directory = File(uri.path ?: uriString)
-            return directory.takeIf { it.isDirectory }?.absolutePath
-        }
-        return null
     }
 
     /** 仅用于不支持文件描述符的内容提供方。 */
