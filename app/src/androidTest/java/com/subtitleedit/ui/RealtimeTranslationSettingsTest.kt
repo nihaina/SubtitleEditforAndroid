@@ -19,6 +19,7 @@ import com.subtitleedit.translation.GemmaCaptionEngine
 import com.subtitleedit.translation.PageTranslationEngine
 import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.asr.AsrReleases
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
@@ -54,8 +55,8 @@ class RealtimeTranslationSettingsTest {
             compose.onNodeWithText(AsrModelChoice.SENSEVOICE.label).assertIsDisplayed()
             compose.onNodeWithText(AsrModelChoice.FUNASR.label).assertDoesNotExist()
             if (fixture != null) {
-                settings.setSenseVoiceModelPath(File(fixture, "sense-ja/model.int8.onnx").path, cpu)
-                settings.setSenseVoiceTokensPath(File(fixture, "sense-ja/tokens.txt").path, cpu)
+                settings.setSenseVoiceModelPath(File(fixture, "${AsrReleases.sv.name}/model.int8.onnx").path, cpu)
+                settings.setSenseVoiceTokensPath(File(fixture, "${AsrReleases.sv.name}/tokens.txt").path, cpu)
                 compose.activityRule.scenario.recreate()
                 compose.waitUntil(5000) {
                     runCatching { node(R.string.realtime_subtitle_start).assertIsEnabled() }.isSuccess

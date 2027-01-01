@@ -15,6 +15,7 @@ import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.ModelDirectoryManager
 import com.subtitleedit.util.Pcm16WavReader
 import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.asr.AsrReleases
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -116,8 +117,8 @@ class GemmaCaptionTranslatorDeviceTest {
             it.readRange(0, it.totalSamples.toInt())
         }
         try {
-            settings.setSenseVoiceModelPath(File(root, "sense-ja/model.int8.onnx").path, cpu)
-            settings.setSenseVoiceTokensPath(File(root, "sense-ja/tokens.txt").path, cpu)
+            settings.setSenseVoiceModelPath(File(root, "${AsrReleases.sv.name}/model.int8.onnx").path, cpu)
+            settings.setSenseVoiceTokensPath(File(root, "${AsrReleases.sv.name}/tokens.txt").path, cpu)
             withContext(Dispatchers.Main) {
                 val stream = RealtimeSpeechStream()
                 val options = CaptionTranslationRequest(PageTranslationLanguage.CHINESE,

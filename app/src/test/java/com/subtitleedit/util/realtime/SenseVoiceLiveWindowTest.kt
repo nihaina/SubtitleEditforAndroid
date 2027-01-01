@@ -136,6 +136,33 @@ class SenseVoiceLiveWindowTest {
         assertSame(missing.tokens, overlap.repair(missing.tokens, sample(8200), conflict.tokens))
     }
 
+    @Test fun commaCutRestoresWordsWhoseDistantSubwordsWereJoined() {
+        val first = text(5520 to ",", 5640 to " but", 5820 to " not", 5940 to " other",
+            6300 to " big", 6480 to " cat", 6660 to "s", 6840 to " and", 7020 to " behavior")
+        val overlap = SenseVoiceOverlap(SpeechCut(sample(5520), 1, CutReason.COMMA), sample(8000), first.tokens)
+        val second = text(5640 to "But", 5820 to " not", 6000 to " other", 6300 to " big",
+            6480 to " cat", 6600 to "s", 6780 to " in", 7020 to " behavior", 7620 to " and")
+        val last = text(5640 to "But", 6000 to " other", 6660 to "s", 6780 to " in", 7620 to " and")
+        val fixed = overlap.repair(last.tokens, sample(12000), second.tokens)
+        assertEquals("But not other big cats in behavior and", fixed.captionText())
+        assertTrue(fixed.zipWithNext().all { (a, b) -> a.sample <= b.sample })
+        assertSame(last.tokens, overlap.repair(last.tokens, sample(12000), null))
+        assertSame(second.tokens, overlap.repair(second.tokens, sample(12000), second.tokens))
+    }
+
+    @Test fun commaCutDoesNotOverwriteNewWordsBasedOnLengthOrOnePreviousHypothesis() {
+        val cut = SpeechCut(sample(5500), 2, CutReason.COMMA)
+        val overlap = SenseVoiceOverlap(cut, sample(8000), comma.tokens)
+        val third = text(5600 to "But", 6280 to " other", 6640 to "s", 7180 to " and", 7550 to " more")
+        val alternate = text(5600 to "But", 5970 to " some", 6280 to " other",
+            6510 to " cat", 6640 to "s", 7180 to " and", 7550 to " more")
+        assertSame(third.tokens, overlap.repair(third.tokens, sample(12000), alternate.tokens))
+        val different = text(5600 to "But", 6280 to " friend", 6640 to "s", 7180 to " and", 7550 to " more")
+        assertSame(different.tokens, overlap.repair(different.tokens, sample(12000), comma.tokens.drop(2)))
+        val noAnchor = text(5600 to "But", 6280 to " other", 6640 to "s")
+        assertSame(noAnchor.tokens, overlap.repair(noAnchor.tokens, sample(12000), comma.tokens.drop(2)))
+    }
+
     @Test fun previewsNeverRetractOrToggleBetweenAlternativesAndFinalAlwaysWins() = runTest {
         val drafts = mutableListOf<String>()
         val finals = mutableListOf<String>()

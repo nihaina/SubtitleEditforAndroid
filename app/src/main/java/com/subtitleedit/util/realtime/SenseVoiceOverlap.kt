@@ -123,7 +123,8 @@ internal class SenseVoiceOverlap(
         val source = if (verify) previousTick ?: return tokens else tail
         if (source.isEmpty() || tokens.isEmpty() || old.isEmpty()) return tokens
         val evidence = if (verify) source.words() else old
-        val current = tokens.words()
+        val input = if (verify) restoreJoinedSubwords(tokens, source, evidence) else tokens
+        val current = input.words()
         fun anchor(word: Word) = evidence.filter { it.matches(word, ms(240)) }
             .minByOrNull { abs(it.start - word.start) }
 
@@ -154,8 +155,8 @@ internal class SenseVoiceOverlap(
             }
             val first = gap.first()
             val last = gap.last()
-            if (next.first > 0 && tokens[next.first - 1].sample >= first.start) continue
-            result.addAll(tokens.subList(copied, next.first))
+            if (next.first > 0 && input[next.first - 1].sample >= first.start) continue
+            result.addAll(input.subList(copied, next.first))
             val patch = source.subList(first.first, last.last + 1)
             appendWords(result, patch)
             if (!verify && last == old.last() && next.start - last.end >= ms(800)) {
@@ -164,11 +165,57 @@ internal class SenseVoiceOverlap(
                 }?.let(result::add)
             }
             copied = next.first
-            appendWords(result, listOf(tokens[copied++]))
+            appendWords(result, listOf(input[copied++]))
         }
-        if (copied == 0) return tokens
-        result.addAll(tokens.subList(copied, tokens.size))
+        if (copied == 0) return input
+        result.addAll(input.subList(copied, input.size))
         return result
+    }
+
+    // A decoder may join the stem of one word to the suffix of another across a long gap.
+    // Only replace such a word inside two unchanged anchors. Both earlier ticks must agree
+    // on the whole phrase and the new word must be composed of its timestamped fragments.
+    private fun restoreJoinedSubwords(
+        tokens: List<SpeechToken>,
+        source: List<SpeechToken>,
+        evidence: List<Word>,
+    ): List<SpeechToken> {
+        val current = tokens.words()
+        for (i in 1 until current.lastIndex) {
+            val joined = current[i]
+            if (joined.end - joined.start < ms(360) || joined.end >= previousEnd ||
+                joined.first == joined.last || joined.key.any { it !in 'a'..'z' }
+            ) continue
+            val left = evidence.indexOfFirst { it.matches(current[i - 1], ms(180)) }
+            val right = evidence.indexOfFirst { it.matches(current[i + 1], ms(180)) }
+            if (left < 0 || right - left < 4) continue
+            val phrase = evidence.subList(left + 1, right)
+            if (phrase.first().start <= current[i - 1].end || phrase.last().end >= current[i + 1].start ||
+                phrase.any { w -> w.key.any { it !in 'a'..'z' } }
+            ) continue
+            val first = old.indexOfFirst { it.matches(phrase.first(), ms(180)) }
+            if (first < 0 || first + phrase.size > old.size ||
+                phrase.indices.any { !phrase[it].matches(old[first + it], ms(180)) }
+            ) continue
+            val fragments = tokens.subList(joined.first, joined.last + 1)
+            val origins = fragments.map { token ->
+                phrase.indexOfFirst { word ->
+                    (word.first..word.last).any { index ->
+                        val prior = source[index]
+                        abs(token.sample - prior.sample) <= ms(120) &&
+                            token.text.trim().equals(prior.text.trim(), ignoreCase = true)
+                    }
+                }
+            }
+            if (origins.any { it < 0 } || origins.last() <= origins.first() ||
+                origins.zipWithNext().any { (a, b) -> b < a }
+            ) continue
+            val result = ArrayList(tokens.take(joined.first))
+            appendWords(result, source.subList(phrase.first().first, phrase.last().last + 1))
+            result.addAll(tokens.drop(joined.last + 1))
+            return result
+        }
+        return tokens
     }
 
     private fun appendWords(out: MutableList<SpeechToken>, part: List<SpeechToken>) {

@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.Pcm16WavReader
 import com.subtitleedit.util.SettingsManager
+import com.subtitleedit.util.asr.AsrReleases
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
@@ -23,7 +24,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Optional fixture directory contains sense-ja/{model.int8.onnx,tokens.txt} and zh.wav. */
+/** Optional cache/realtime fixture contains the complete SenseVoice INT8 release directory, zh.wav and comma.wav. */
 @RunWith(AndroidJUnit4::class)
 class RealtimeSpeechStreamTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -39,8 +40,8 @@ class RealtimeSpeechStreamTest {
         val cpu = SettingsManager.SENSEVOICE_PROVIDER_CPU
         val original = realtimeModel.paths(settings)
         try {
-            settings.setSenseVoiceModelPath(File(root, "sense-ja/model.int8.onnx").path, cpu)
-            settings.setSenseVoiceTokensPath(File(root, "sense-ja/tokens.txt").path, cpu)
+            settings.setSenseVoiceModelPath(File(root, "${AsrReleases.sv.name}/model.int8.onnx").path, cpu)
+            settings.setSenseVoiceTokensPath(File(root, "${AsrReleases.sv.name}/tokens.txt").path, cpu)
             val audio = Pcm16WavReader(File(root, name)).use { it.readRange(0, it.totalSamples.toInt()) }
             val stream = RealtimeSpeechStream()
             val ready = CompletableDeferred<Unit>()
@@ -92,8 +93,8 @@ class RealtimeSpeechStreamTest {
         val original = AsrModelChoice.SENSEVOICE.paths(settings)
         val length = RealtimeSpeechBuffer.SEGMENT_SAMPLES
         try {
-            settings.setSenseVoiceModelPath(File(root, "sense-ja/model.int8.onnx").path, cpu)
-            settings.setSenseVoiceTokensPath(File(root, "sense-ja/tokens.txt").path, cpu)
+            settings.setSenseVoiceModelPath(File(root, "${AsrReleases.sv.name}/model.int8.onnx").path, cpu)
+            settings.setSenseVoiceTokensPath(File(root, "${AsrReleases.sv.name}/tokens.txt").path, cpu)
             val stream = RealtimeSpeechStream()
             var selected = "中文"
             val finals = mutableListOf<Pair<String, RealtimeSpeechSpan>>()
@@ -128,8 +129,8 @@ class RealtimeSpeechStreamTest {
         val provider = settings.getSenseVoiceProvider()
         try {
             settings.setSenseVoiceProvider(SettingsManager.SENSEVOICE_PROVIDER_NPU)
-            settings.setSenseVoiceModelPath(File(root, "sense-ja/model.int8.onnx").path, cpu)
-            settings.setSenseVoiceTokensPath(File(root, "sense-ja/tokens.txt").path, cpu)
+            settings.setSenseVoiceModelPath(File(root, "${AsrReleases.sv.name}/model.int8.onnx").path, cpu)
+            settings.setSenseVoiceTokensPath(File(root, "${AsrReleases.sv.name}/tokens.txt").path, cpu)
             val audio = Pcm16WavReader(File(root, "zh.wav")).use {
                 check(it.sampleRate == 16000)
                 it.readRange(0, it.totalSamples.toInt())
@@ -201,8 +202,8 @@ class RealtimeSpeechStreamTest {
         val cpu = SettingsManager.SENSEVOICE_PROVIDER_CPU
         val original = AsrModelChoice.SENSEVOICE.paths(settings)
         try {
-            settings.setSenseVoiceModelPath(File(root, "sense-ja/model.int8.onnx").path, cpu)
-            settings.setSenseVoiceTokensPath(File(root, "sense-ja/tokens.txt").path, cpu)
+            settings.setSenseVoiceModelPath(File(root, "${AsrReleases.sv.name}/model.int8.onnx").path, cpu)
+            settings.setSenseVoiceTokensPath(File(root, "${AsrReleases.sv.name}/tokens.txt").path, cpu)
             val audio = Pcm16WavReader(file).use { it.readRange(0, it.totalSamples.toInt()) }
             val stream = RealtimeSpeechStream()
             val lines = mutableListOf<String>()
