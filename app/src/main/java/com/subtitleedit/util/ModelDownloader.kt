@@ -42,7 +42,6 @@ object ModelDownloader {
         .build()
     private val fileDownloader = ResumableModelDownload(client)
     private val senseVoiceMutex = Mutex()
-    private val whisperMutex = Mutex()
     private val parakeetMutex = Mutex()
     private val qwen3AsrMutex = Mutex()
     private val demixMutex = Mutex()
@@ -100,20 +99,6 @@ object ModelDownloader {
         val url: String,
         val sizeLabel: String,
         val durationSeconds: Int? = null
-    )
-
-    data class WhisperFiles(
-        val encoder: File,
-        val decoder: File,
-        val tokens: File
-    )
-
-    data class WhisperModelOption(
-        val id: String,
-        val displayName: String,
-        val directoryName: String,
-        val url: String,
-        val sizeLabel: String
     )
 
     enum class ParakeetArchitecture {
@@ -202,37 +187,6 @@ object ModelDownloader {
     val SENSEVOICE_NPU_MODELS = listOf(SENSEVOICE_NPU_5S_MODEL, SENSEVOICE_NPU_8S_MODEL, SENSEVOICE_NPU_10S_MODEL)
     internal val SENSEVOICE_NPU_DURATIONS = SENSEVOICE_NPU_MODELS.map { requireNotNull(it.durationSeconds) }
 
-    val WHISPER_MODELS = listOf(
-        WhisperModelOption(
-            id = "tiny",
-            displayName = "Tiny",
-            directoryName = "sherpa-onnx-whisper-tiny",
-            url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2",
-            sizeLabel = "约 257 MB"
-        ),
-        WhisperModelOption(
-            id = "small",
-            displayName = "Small",
-            directoryName = "sherpa-onnx-whisper-small",
-            url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-small.tar.bz2",
-            sizeLabel = "约 1.25 GB"
-        ),
-        WhisperModelOption(
-            id = "large-v3",
-            displayName = "Large v3",
-            directoryName = "sherpa-onnx-whisper-large-v3",
-            url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-large-v3.tar.bz2",
-            sizeLabel = "约 1.8 GB"
-        ),
-        WhisperModelOption(
-            id = "turbo",
-            displayName = "Turbo",
-            directoryName = "sherpa-onnx-whisper-turbo",
-            url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-turbo.tar.bz2",
-            sizeLabel = "约 1 GB"
-        )
-    )
-
     val PARAKEET_TDT_MODEL = ParakeetModelOption(
         modelType = SettingsManager.ASR_MODEL_PARAKEET_TDT,
         displayName = "Parakeet TDT 0.6B v3",
@@ -296,9 +250,6 @@ object ModelDownloader {
     internal fun hasSenseVoiceModel(root: File, architecture: SenseVoiceArchitecture): Boolean =
         findSenseVoiceFiles(root, architecture) != null
 
-    internal fun hasWhisperModel(root: File, expectedStem: String): Boolean =
-        findWhisperFiles(root, expectedStem) != null
-
     internal fun hasParakeetModel(root: File, architecture: ParakeetArchitecture): Boolean =
         findParakeetFiles(root, architecture) != null
 
@@ -307,11 +258,6 @@ object ModelDownloader {
     internal fun canImportSenseVoiceLocally(root: File, option: SenseVoiceModelOption): Boolean =
         canImportArchiveLocally(root, option.directoryName, ".sensevoice_${option.id}_backup") {
             hasSenseVoiceModel(it, option.architecture)
-        }
-
-    internal fun canImportWhisperLocally(root: File, option: WhisperModelOption): Boolean =
-        canImportArchiveLocally(root, option.directoryName, ".whisper_${option.id}_backup") {
-            hasWhisperModel(it, option.id)
         }
 
     internal fun canImportParakeetLocally(root: File, option: ParakeetModelOption): Boolean =
@@ -403,71 +349,6 @@ object ModelDownloader {
                     ?: throw IOException("SenseVoice 模型解压完成，但模型文件校验失败")
                 archive.delete()
                 onProgress(Progress("SenseVoice 模型已下载并解压"))
-                installedFiles
-            } catch (e: CancellationException) {
-                stagingDir.deleteRecursively()
-                throw e
-            } catch (e: Exception) {
-                stagingDir.deleteRecursively()
-                archive.delete()
-                throw e
-            }
-        }
-    }
-
-    suspend fun downloadWhisper(
-        option: WhisperModelOption,
-        onProgress: (Progress) -> Unit
-    ): WhisperFiles = whisperMutex.withLock {
-        withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val modelsDir = requireModelsDirectory()
-            val targetDir = File(modelsDir, option.directoryName)
-            recoverWhisperBackup(targetDir, option.id)
-            findWhisperFiles(targetDir, option.id)?.let {
-                onProgress(Progress("检测到本地 ${option.displayName} 模型，跳过下载并直接导入"))
-                return@withContext it
-            }
-
-            val archive = modelArchive(modelsDir, option.directoryName)
-            if (!archive.isReadableModel()) {
-                downloadFile(
-                    option.url,
-                    archive,
-                    "正在下载 Whisper ${option.displayName} 模型",
-                    onProgress
-                )
-            }
-
-            val stagingDir = File(modelsDir, ".whisper_${option.id}_extracting")
-            if (stagingDir.exists()) stagingDir.deleteRecursively()
-            if (!stagingDir.mkdirs()) throw IOException("无法创建 Whisper 解压临时目录")
-
-            try {
-                val progressMessage = "正在解压 Whisper ${option.displayName} 模型"
-                onProgress(Progress(progressMessage, 0L, archive.length()))
-                extractTarBz2(
-                    archive = archive,
-                    outputDir = stagingDir,
-                    progressMessage = progressMessage,
-                    shouldWrite = ::isWhisperRequiredFile,
-                    onProgress = onProgress
-                )
-                val stagedFiles = findWhisperFiles(stagingDir, option.id)
-                    ?: throw IOException("压缩包中未找到可用的 Whisper encoder、decoder 和 tokens.txt")
-
-                val roots = listOf(
-                    directChildContaining(stagingDir, stagedFiles.encoder),
-                    directChildContaining(stagingDir, stagedFiles.decoder),
-                    directChildContaining(stagingDir, stagedFiles.tokens)
-                ).distinct()
-                val sourceRoot = roots.singleOrNull() ?: stagingDir
-                installWhisperDirectory(sourceRoot, targetDir, option.id)
-                if (stagingDir.exists()) stagingDir.deleteRecursively()
-
-                val installedFiles = findWhisperFiles(targetDir, option.id)
-                    ?: throw IOException("Whisper 模型解压完成，但模型文件校验失败")
-                archive.delete()
-                onProgress(Progress("Whisper ${option.displayName} 模型已下载并解压"))
                 installedFiles
             } catch (e: CancellationException) {
                 stagingDir.deleteRecursively()
@@ -870,12 +751,6 @@ object ModelDownloader {
                 fileName.equals("tokens.txt", ignoreCase = true)
     }
 
-    private fun isWhisperRequiredFile(fileName: String): Boolean =
-        fileName.endsWith("tokens.txt", ignoreCase = true) ||
-            fileName.endsWith(".onnx", ignoreCase = true) &&
-            (fileName.contains("encoder", ignoreCase = true) ||
-                fileName.contains("decoder", ignoreCase = true))
-
     private fun isParakeetRequiredFile(
         fileName: String,
         architecture: ParakeetArchitecture
@@ -989,85 +864,6 @@ object ModelDownloader {
         else -> 2
     }
 
-    private fun findWhisperFiles(root: File, expectedStem: String): WhisperFiles? {
-        if (!root.isDirectory) return null
-        val files = runCatching { root.walkTopDown().filter { it.isFile && it.canRead() }.toList() }.getOrNull()
-            ?: return null
-        data class OnnxCandidate(val file: File, val stem: String, val int8: Boolean)
-        data class TokenCandidate(val file: File, val stem: String)
-        data class ModelPair(val encoder: OnnxCandidate, val decoder: OnnxCandidate)
-
-        fun parseOnnx(file: File, kind: String): OnnxCandidate? {
-            if (!file.extension.equals("onnx", ignoreCase = true) || file.length() < MIN_ONNX_SIZE) {
-                return null
-            }
-            val name = file.name.lowercase()
-            val markers = listOf("-$kind", "_$kind")
-            val marker = markers.firstOrNull { name.contains(it) }
-            val stem = when {
-                marker != null -> name.substringBefore(marker)
-                name.startsWith(kind) -> ""
-                else -> return null
-            }
-            return OnnxCandidate(file, stem, name.contains("int8"))
-        }
-
-        fun parseTokens(file: File): TokenCandidate? {
-            if (!file.name.endsWith("tokens.txt", ignoreCase = true) || file.length() <= 0L) return null
-            val name = file.name.lowercase()
-            val stem = when {
-                name == "tokens.txt" -> ""
-                name.endsWith("-tokens.txt") -> name.removeSuffix("-tokens.txt")
-                name.endsWith("_tokens.txt") -> name.removeSuffix("_tokens.txt")
-                else -> return null
-            }
-            return TokenCandidate(file, stem)
-        }
-
-        val encoders = files.mapNotNull { parseOnnx(it, "encoder") }
-        val decoders = files.mapNotNull { parseOnnx(it, "decoder") }
-        val tokens = files.mapNotNull(::parseTokens)
-        val samePrecisionPairs = encoders.flatMap { encoder ->
-            decoders.filter { decoder ->
-                decoder.file.parentFile == encoder.file.parentFile &&
-                    decoder.stem == encoder.stem && decoder.int8 == encoder.int8
-            }.map { ModelPair(encoder, it) }
-        }
-        val pairs = if (samePrecisionPairs.isNotEmpty()) {
-            samePrecisionPairs
-        } else {
-            encoders.flatMap { encoder ->
-                decoders.filter { decoder ->
-                    decoder.file.parentFile == encoder.file.parentFile && decoder.stem == encoder.stem
-                }.map { ModelPair(encoder, it) }
-            }
-        }
-        val expected = expectedStem.lowercase()
-        val sortedPairs = pairs.sortedWith(
-            compareBy<ModelPair> {
-                when {
-                    it.encoder.stem == expected && it.encoder.int8 && it.decoder.int8 -> 0
-                    it.encoder.int8 && it.decoder.int8 -> 1
-                    it.encoder.stem == expected -> 2
-                    else -> 3
-                }
-            }.thenBy { it.encoder.file.absolutePath }
-        )
-        for (pair in sortedPairs) {
-            val token = tokens
-                .filter {
-                    it.file.parentFile == pair.encoder.file.parentFile &&
-                        (it.stem == pair.encoder.stem || it.stem.isBlank())
-                }
-                .minWithOrNull(
-                    compareBy<TokenCandidate> { if (it.stem == pair.encoder.stem) 0 else 1 }
-                        .thenBy { it.file.absolutePath }
-                ) ?: continue
-            return WhisperFiles(pair.encoder.file, pair.decoder.file, token.file)
-        }
-        return null
-    }
-
     private fun findParakeetFiles(
         root: File,
         architecture: ParakeetArchitecture
@@ -1149,42 +945,6 @@ object ModelDownloader {
             return
         }
         if (findSenseVoiceFiles(backup, option.architecture) != null) {
-            destination.deleteRecursively()
-            if (!backup.renameTo(destination)) {
-                moveDirectory(backup, destination)
-            }
-        } else {
-            backup.deleteRecursively()
-        }
-    }
-
-    private fun installWhisperDirectory(source: File, destination: File, modelId: String) {
-        val backup = File(destination.parentFile, ".whisper_${modelId}_backup")
-        backup.deleteRecursively()
-        if (destination.exists() && !destination.renameTo(backup)) {
-            throw IOException("无法备份旧的 Whisper 模型目录")
-        }
-        try {
-            moveDirectory(source, destination)
-            if (findWhisperFiles(destination, modelId) == null) {
-                throw IOException("安装后的 Whisper 模型校验失败")
-            }
-            backup.deleteRecursively()
-        } catch (e: Exception) {
-            destination.deleteRecursively()
-            if (backup.exists()) backup.renameTo(destination)
-            throw e
-        }
-    }
-
-    private fun recoverWhisperBackup(destination: File, modelId: String) {
-        val backup = File(destination.parentFile, ".whisper_${modelId}_backup")
-        if (!backup.exists()) return
-        if (findWhisperFiles(destination, modelId) != null) {
-            backup.deleteRecursively()
-            return
-        }
-        if (findWhisperFiles(backup, modelId) != null) {
             destination.deleteRecursively()
             if (!backup.renameTo(destination)) {
                 moveDirectory(backup, destination)

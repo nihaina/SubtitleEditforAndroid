@@ -54,7 +54,7 @@ import com.subtitleedit.ui.settings.settingsSecondaryTextColor
 import androidx.compose.foundation.layout.RowScope
 
 data class AsrModelImportUiState(
-    val modelTitleRes: Int = R.string.model_import_whisper_model,
+    val modelTitleRes: Int = R.string.model_import_sensevoice_model,
     val encoderLabelRes: Int = R.string.model_import_encoder_model,
     val encoderValue: String = "",
     val encoderDurationSeconds: Int? = null,
@@ -118,7 +118,8 @@ enum class AsrModelImportAction {
     SelectEncoder,
     DownloadModel,
     ResetModel,
-    ConfigureWhisper,
+    ConfigureRuntime,
+    ConfigureModel,
     SelectDecoder,
     SelectJoiner,
     SelectTokens,
@@ -243,7 +244,11 @@ private fun AsrModelImportCard(
                     horizontalAlignment = Alignment.End
                 ) {
                     TextButton(
-                        onClick = { onAction(AsrModelImportAction.ConfigureWhisper) },
+                        onClick = { onAction(AsrModelImportAction.ConfigureRuntime) },
+                        modifier = Modifier.height(36.dp)
+                    ) { Text(stringResource(R.string.activity_asr_runtime_settings_title)) }
+                    TextButton(
+                        onClick = { onAction(AsrModelImportAction.ConfigureModel) },
                         modifier = Modifier.height(36.dp)
                     ) { Text(stringResource(R.string.activity_model_settings_text_08)) }
                     TonalPillButton(

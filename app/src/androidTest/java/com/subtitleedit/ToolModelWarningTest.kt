@@ -45,10 +45,10 @@ class ToolModelWarningTest {
 
     @Test fun speechWarningPrecedesFileSelection() {
         val type = settings.getAsrModelType()
-        val encoder = settings.getWhisperEncoderPath()
+        val encoder = settings.getHaasEncoderPath()
         try {
-            settings.setAsrModelType(SettingsManager.ASR_MODEL_WHISPER)
-            settings.setWhisperEncoderPath("")
+            settings.setAsrModelType(SettingsManager.ASR_MODEL_HAAS)
+            settings.setHaasEncoderPath("")
             ActivityScenario.launch(SpeechToSubtitleActivity::class.java).use {
                 assertWarningAbovePicker(
                     app.getString(R.string.speech_to_subtitle_asr_model_required),
@@ -56,7 +56,7 @@ class ToolModelWarningTest {
                 )
             }
         } finally {
-            settings.setWhisperEncoderPath(encoder)
+            settings.setHaasEncoderPath(encoder)
             settings.setAsrModelType(type)
         }
     }

@@ -42,12 +42,12 @@ class SpeechModelPickerTest {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.8f)) {
                 SubtitleEditComposeTheme(darkTheme = true) {
                     Surface(modifier = Modifier.size(280.dp)) {
-                        SpeechModelList(options, AsrModelChoice.WHISPER) { selections += it }
+                        SpeechModelList(options, AsrModelChoice.HAAS) { selections += it }
                     }
                 }
             }
         }
-        compose.onNodeWithText(AsrModelChoice.WHISPER.label).assertIsSelected().assertIsDisplayed()
+        compose.onNodeWithText(AsrModelChoice.HAAS.label).assertIsSelected().assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.speech_to_subtitle_models_imported, 1))
             .performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(AsrModelChoice.SENSEVOICE.label).performScrollTo().performClick()
@@ -58,7 +58,7 @@ class SpeechModelPickerTest {
         val enabled = mutableStateOf(true)
         compose.setContent {
             SubtitleEditComposeTheme {
-                SpeechModelPicker(AsrModelChoice.WHISPER, options, enabled.value) { error("Unexpected selection") }
+                SpeechModelPicker(AsrModelChoice.HAAS, options, enabled.value) { error("Unexpected selection") }
             }
         }
         val picker = compose.onNodeWithText(context.getString(R.string.speech_to_subtitle_recognition_model))

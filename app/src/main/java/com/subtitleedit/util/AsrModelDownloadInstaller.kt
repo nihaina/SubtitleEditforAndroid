@@ -55,11 +55,6 @@ internal class AsrModelDownloadInstaller(
     fun selectModel(downloaded: DownloadedAsrModel) {
         when (downloaded) {
             is DownloadedAsrModel.SenseVoice -> selectSenseVoice(downloaded)
-            is DownloadedAsrModel.Whisper -> {
-                settings.setWhisperEncoderPath(Uri.fromFile(downloaded.files.encoder).toString())
-                settings.setWhisperDecoderPath(Uri.fromFile(downloaded.files.decoder).toString())
-                settings.setWhisperTokensPath(Uri.fromFile(downloaded.files.tokens).toString())
-            }
             is DownloadedAsrModel.Parakeet -> {
                 val files = downloaded.files
                 when (downloaded.option.modelType) {

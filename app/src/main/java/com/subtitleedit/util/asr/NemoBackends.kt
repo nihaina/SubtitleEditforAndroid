@@ -19,7 +19,7 @@ internal class NemoTransducerBackend(tokenTimestamps: Boolean, haas: Boolean) : 
             joiner = files.joiner(),
         ),
         tokens = files.tokens(),
-        numThreads = files.settings.getSpeechWhisperThreads(),
+        numThreads = files.settings.getSpeechAsrThreads(),
         debug = true,
         provider = "cpu",
         modelType = "nemo_transducer",
@@ -30,7 +30,7 @@ internal class ParakeetCtcBackend(tokenTimestamps: Boolean) : SherpaBackend("Par
     override fun modelConfig(files: AsrModelFiles, onHotwordsPrepared: HotwordsPrepared?) = OfflineModelConfig(
         nemo = OfflineNemoEncDecCtcModelConfig(model = files.model("model.int8.onnx")),
         tokens = files.tokens(),
-        numThreads = files.settings.getSpeechWhisperThreads(),
+        numThreads = files.settings.getSpeechAsrThreads(),
         debug = true,
         provider = "cpu",
     )

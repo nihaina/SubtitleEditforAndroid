@@ -452,7 +452,7 @@
     <string name="activity_media_convert_text_15">声道</string>
     <string name="activity_media_convert_text_16">分享结果</string>
     <string name="activity_model_management_text_01">未发现模型</string>
-    <string name="activity_model_settings_text_04">Whisper 模型</string>
+    <string name="activity_model_settings_text_04">语音识别模型</string>
     <string name="activity_model_settings_text_05">Encoder 模型</string>
     <string name="activity_model_settings_text_06">选择 Encoder</string>
     <string name="activity_model_settings_contentdescription_01">一键下载并导入模型</string>
@@ -510,18 +510,18 @@
     <string name="activity_speech_to_subtitle_settings_text_02">固定分段时长</string>
     <string name="activity_speech_to_subtitle_settings_text_03">关闭 VAD 时用于模型识别分段，实验打轴也会使用；模型自身限制可能缩短单段时长</string>
     <string name="activity_speech_to_subtitle_settings_text_04" translatable="false">10</string>
-    <string name="activity_whisper_settings_title">Whisper 配置</string>
-    <string name="activity_whisper_settings_vad_title">VAD 打轴</string>
-    <string name="activity_whisper_settings_threads_title">Whisper 线程数</string>
-    <string name="activity_whisper_settings_threads_hint">线程越多速度可能越快，但内存和发热也会增加</string>
-    <string name="activity_whisper_settings_threads_default" translatable="false">4</string>
-    <string name="activity_whisper_settings_hotwords_title">启用热词</string>
-    <string name="activity_whisper_settings_hotwords_hint">提高特定词汇的识别倾向，仍会输出完整字幕</string>
-    <string name="activity_whisper_settings_hotwords_input_hint">热词</string>
-    <string name="activity_whisper_settings_hotwords_format_hint">每行一个词或短语</string>
-    <string name="activity_whisper_settings_hotwords_save">保存热词</string>
-    <string name="activity_whisper_settings_hotwords_score_title">热词权重</string>
-    <string name="activity_whisper_settings_hotwords_score_default" translatable="false">1.5</string>
+    <string name="activity_asr_runtime_settings_title">通用推理设置</string>
+    <string name="activity_asr_runtime_settings_vad_title">VAD 打轴</string>
+    <string name="activity_asr_runtime_settings_threads_title">识别线程数</string>
+    <string name="activity_asr_runtime_settings_threads_hint">线程越多速度可能越快，但内存和发热也会增加</string>
+    <string name="activity_asr_runtime_settings_threads_default" translatable="false">4</string>
+    <string name="activity_asr_runtime_settings_hotwords_title">启用热词</string>
+    <string name="activity_asr_runtime_settings_hotwords_hint">Parakeet TDT 使用此词表，Qwen3-ASR 和 Fun-ASR-Nano 在各自模型配置中设置热词。</string>
+    <string name="activity_asr_runtime_settings_hotwords_input_hint">热词</string>
+    <string name="activity_asr_runtime_settings_hotwords_format_hint">每行一个词或短语</string>
+    <string name="activity_asr_runtime_settings_hotwords_save">保存热词</string>
+    <string name="activity_asr_runtime_settings_hotwords_score_title">热词权重</string>
+    <string name="activity_asr_runtime_settings_hotwords_score_default" translatable="false">1.5</string>
     <string name="activity_speech_to_subtitle_settings_text_14">动态 Padding</string>
     <string name="activity_speech_to_subtitle_settings_text_15">为 VAD 语音段和快速转录区间动态加入最多前后各 500 毫秒的上下文，适用于所有识别模型；只扩展模型输入，不改变最终字幕边界</string>
     <string name="activity_speech_to_subtitle_settings_text_16">二次 VAD</string>
@@ -882,7 +882,6 @@
     <string name="stop_and_exit">停止并退出</string>
     <string name="subtitle_file_progress_summary">%1$s · 字幕 %2$d · 已处理 %3$d</string>
     <string name="model_import_not_selected">未选择</string>
-    <string name="model_import_whisper_model">Whisper 模型</string>
     <string name="model_import_sensevoice_model">SenseVoice 模型</string>
     <string name="model_import_haas_model">Haas-ja 模型</string>
     <string name="model_import_parakeet_model">Parakeet 模型</string>

@@ -2,7 +2,7 @@ package com.subtitleedit.util.asr
 
 import com.subtitleedit.util.Qwen3AsrBudget
 import com.subtitleedit.util.SettingsManager
-import com.subtitleedit.util.WhisperRecognizer.SubtitleSegment
+import com.subtitleedit.util.SpeechRecognizer.SubtitleSegment
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.concurrent.CancellationException
@@ -13,12 +13,9 @@ class AsrBackendTest {
 
     @Test
     fun modelSelectionKeepsTimingAndLengthPoliciesSeparate() {
-        val whisper = backend(SettingsManager.ASR_MODEL_WHISPER)
-        assertTrue(whisper is WhisperBackend)
-        assertFalse(whisper.tokenTimestamps)
-        assertFalse(whisper.useSegmentBounds)
-        assertTrue(backend("legacy") is WhisperBackend)
-        assertTrue(backend("legacy").tokenTimestamps)
+        for (type in listOf("whisper", "legacy")) {
+            assertTrue(runCatching { backend(type) }.exceptionOrNull() is IllegalArgumentException)
+        }
 
         val senseVoice = backend(SettingsManager.ASR_MODEL_SENSEVOICE)
         assertTrue(senseVoice is SenseVoiceBackend)
@@ -71,44 +68,6 @@ class AsrBackendTest {
         assertEquals("libQnnHtp.so", qnn.senseVoice.qnnConfig.backendLib)
         assertEquals("libQnnSystem.so", qnn.senseVoice.qnnConfig.systemLib)
         assertEquals("libmodel.so", senseVoiceConfig("libmodel.so", "tokens", "英语", "model.bin").senseVoice.model)
-    }
-
-    @Test
-    fun whisperConfigUsesTranscriptionWithNativeTokenTimes() {
-        val config = whisperConfig("enc", "dec", "日语")
-        assertEquals("enc", config.encoder)
-        assertEquals("dec", config.decoder)
-        assertEquals("ja", config.language)
-        assertEquals("", whisperConfig("enc", "dec", "自动检测").language)
-        assertEquals("transcribe", config.task)
-        assertEquals(1000, config.tailPaddings)
-        assertTrue(config.enableTokenTimestamps)
-        assertFalse(config.enableSegmentTimestamps)
-    }
-
-    @Test
-    fun whisperUsesRelativeTokenTimesAndIncludesLastIncompleteSentence() {
-        val segments = whisperSegments(
-            "你好！ Hello? End", arrayOf(" 你", "好！", " Hello", "?", " End"),
-            floatArrayOf(0.05f, 0.25f, 0.5f, 0.75f, 1f), 1500L, 16000,
-        )
-        assertEquals(listOf(
-            SubtitleSegment(1500, 1750, "你好！"),
-            SubtitleSegment(1750, 2250, "Hello?"),
-            SubtitleSegment(2250, 2500, "End"),
-        ), segments)
-    }
-
-    @Test
-    fun whisperEstimatesSentenceTimesWhenTokenCountsDiffer() {
-        assertEquals(
-            listOf(SubtitleSegment(500, 900, "a."), SubtitleSegment(900, 1500, "你好？")),
-            whisperSegments("a.你好？", arrayOf("a", "."), floatArrayOf(0.5f), 500, 16000),
-        )
-        assertEquals(
-            listOf(SubtitleSegment(200, 700, "no punctuation")),
-            whisperSegments("no punctuation", emptyArray(), floatArrayOf(), 200, 8000),
-        )
     }
 
     @Test

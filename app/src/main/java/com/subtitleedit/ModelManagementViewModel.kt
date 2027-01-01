@@ -265,7 +265,6 @@ internal class ModelManagementViewModel(
 
     private fun scanModels(): List<ModelItem> {
         val senseVoice = string(R.string.model_mgmt_category_sensevoice)
-        val whisper = string(R.string.model_mgmt_category_whisper)
         val haas = string(R.string.model_mgmt_category_haas)
         val parakeet = string(R.string.model_mgmt_category_parakeet)
         val qwen3Asr = string(R.string.model_mgmt_category_qwen3_asr)
@@ -293,15 +292,6 @@ internal class ModelManagementViewModel(
                             items += ModelItem(
                                 senseVoice,
                                 "SenseVoice NPU ${option?.displayName ?: file.name}",
-                                file,
-                                calculateSize(file)
-                            )
-                        }
-                        file.isDirectory && file.name.startsWith("sherpa-onnx-whisper-") -> {
-                            val variant = file.name.removePrefix("sherpa-onnx-whisper-")
-                            items += ModelItem(
-                                whisper,
-                                "Whisper ${formatVariantName(variant)}",
                                 file,
                                 calculateSize(file)
                             )
@@ -431,7 +421,6 @@ internal class ModelManagementViewModel(
         }
         val categoryOrder = mapOf(
             senseVoice to 0,
-            whisper to 1,
             haas to 2,
             parakeet to 3,
             funAsrNano to 4,
@@ -525,14 +514,6 @@ internal class ModelManagementViewModel(
                 GemmaModelSelection.select(app, null, npu)
             }
         }
-        val whisperPaths = listOf(
-            settingsManager.getWhisperEncoderPath(),
-            settingsManager.getWhisperDecoderPath(),
-            settingsManager.getWhisperTokensPath()
-        )
-        if (whisperPaths.any { pointsInsideTarget(it, target) }) {
-            settingsManager.clearWhisperModelPaths()
-        }
         listOf(
             SettingsManager.SENSEVOICE_PROVIDER_CPU,
             SettingsManager.SENSEVOICE_PROVIDER_NPU
@@ -618,14 +599,6 @@ internal class ModelManagementViewModel(
             else -> 0L
         }
     }.getOrDefault(0L)
-
-    private fun formatVariantName(value: String): String = when (value.lowercase()) {
-        "tiny" -> "Tiny"
-        "small" -> "Small"
-        "large-v3" -> "Large v3"
-        "turbo" -> "Turbo"
-        else -> value
-    }
 
     override fun onCleared() {
         // Page is finishing for real (not a configuration change).

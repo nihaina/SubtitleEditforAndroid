@@ -22,9 +22,6 @@ internal fun canImportModelLocally(
                 option.durationSeconds?.let(hasInstalledSenseVoiceNpuModel) == true ||
                     ModelDownloader.canImportSenseVoiceLocally(root, option)
             } ?: false
-    DownloadAsrModelUseCase.KIND_WHISPER ->
-        ModelDownloader.WHISPER_MODELS.firstOrNull { it.id == optionId }
-            ?.let { ModelDownloader.canImportWhisperLocally(root, it) } ?: false
     DownloadAsrModelUseCase.KIND_PARAKEET ->
         ModelDownloader.PARAKEET_MODELS.firstOrNull { it.modelType == optionId }
             ?.let { ModelDownloader.canImportParakeetLocally(root, it) } ?: false

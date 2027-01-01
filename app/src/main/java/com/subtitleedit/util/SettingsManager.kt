@@ -54,7 +54,6 @@ class SettingsManager private constructor(context: Context) {
         const val THEME_DARK = "dark"
         const val THEME_SYSTEM = "system"
 
-        const val ASR_MODEL_WHISPER = "whisper"
         const val ASR_MODEL_SENSEVOICE = "sensevoice"
         const val ASR_MODEL_HAAS = "haas"
         internal const val HAAS_MAX_SEGMENT_SECONDS = 30
@@ -72,7 +71,6 @@ class SettingsManager private constructor(context: Context) {
         const val SECONDARY_VAD_MODE_WITHIN_SEGMENTS = "within_segments"
 
         val ASR_MODEL_TYPES = setOf(
-            ASR_MODEL_WHISPER,
             ASR_MODEL_SENSEVOICE,
             ASR_MODEL_HAAS,
             ASR_MODEL_PARAKEET_TDT,
@@ -292,13 +290,6 @@ class SettingsManager private constructor(context: Context) {
     fun restoreAiApiKeys(keys: Map<String, List<AiApiKey>>) = ai.restoreAiApiKeys(keys)
 
     // 语音模型、热词与识别参数
-    fun getWhisperEncoderPath() = asr.getWhisperEncoderPath()
-    fun setWhisperEncoderPath(path: String) = asr.setWhisperEncoderPath(path)
-    fun getWhisperDecoderPath() = asr.getWhisperDecoderPath()
-    fun setWhisperDecoderPath(path: String) = asr.setWhisperDecoderPath(path)
-    fun getWhisperTokensPath() = asr.getWhisperTokensPath()
-    fun setWhisperTokensPath(path: String) = asr.setWhisperTokensPath(path)
-    fun clearWhisperModelPaths() = asr.clearWhisperModelPaths()
     fun getAsrModelType() = asr.getAsrModelType()
     fun setAsrModelType(type: String) = asr.setAsrModelType(type)
     fun getSenseVoiceProvider() = asr.getSenseVoiceProvider()
@@ -308,7 +299,7 @@ class SettingsManager private constructor(context: Context) {
         asr.setSenseVoiceParallelRecognitionEnabled(enabled)
     fun isFunAsrNanoParallelRecognitionEnabled() = asr.isFunAsrNanoParallelRecognitionEnabled()
     internal fun getFunAsrNanoThreads(parallel: Boolean = isFunAsrNanoParallelRecognitionEnabled()) =
-        if (parallel) 3 else getSpeechWhisperThreads()
+        if (parallel) 3 else getSpeechAsrThreads()
 
     fun setFunAsrNanoParallelRecognitionEnabled(enabled: Boolean) =
         asr.setFunAsrNanoParallelRecognitionEnabled(enabled)
@@ -383,8 +374,8 @@ class SettingsManager private constructor(context: Context) {
     fun getQwen3ForcedAlignerPath() = asr.getQwen3ForcedAlignerPath()
     fun setQwen3ForcedAlignerPath(path: String) = asr.setQwen3ForcedAlignerPath(path)
     fun clearQwen3ForcedAlignerPath() = asr.clearQwen3ForcedAlignerPath()
-    fun getSpeechWhisperThreads() = asr.getSpeechWhisperThreads()
-    fun setSpeechWhisperThreads(threads: Int) = asr.setSpeechWhisperThreads(threads)
+    fun getSpeechAsrThreads() = asr.getSpeechAsrThreads()
+    fun setSpeechAsrThreads(threads: Int) = asr.setSpeechAsrThreads(threads)
     fun isSpeechHotwordsEnabled() = asr.isSpeechHotwordsEnabled()
     fun setSpeechHotwordsEnabled(enabled: Boolean) = asr.setSpeechHotwordsEnabled(enabled)
     fun getSpeechHotwords() = asr.getSpeechHotwords()

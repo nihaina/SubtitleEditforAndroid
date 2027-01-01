@@ -9,14 +9,12 @@ import com.subtitleedit.util.SettingsManager.Companion.ASR_MODEL_PARAKEET_TDT
 import com.subtitleedit.util.SettingsManager.Companion.ASR_MODEL_QWEN3_ASR
 import com.subtitleedit.util.SettingsManager.Companion.ASR_MODEL_SENSEVOICE
 import com.subtitleedit.util.SettingsManager.Companion.ASR_MODEL_TYPES
-import com.subtitleedit.util.SettingsManager.Companion.ASR_MODEL_WHISPER
 import com.subtitleedit.util.SettingsManager.Companion.FIXED_SEGMENT_SECONDS_RANGE
 import com.subtitleedit.util.SettingsSnapshotFields
 import org.json.JSONArray
 
 private const val KEY_QWEN3_ASR_SENSEVOICE_TIMELINE_ENABLED = "qwen3_asr_sensevoice_timeline_enabled"
 private const val KEY_FUNASR_NANO_SENSEVOICE_TIMELINE_ENABLED = "funasr_nano_sensevoice_timeline_enabled"
-private const val KEY_STT_FIXED_SEGMENT_SECONDS = "stt_fixed_segment_seconds"
 private const val KEY_STT_VAD_DYNAMIC_PADDING_ENABLED = "stt_vad_dynamic_padding_enabled"
 private const val KEY_STT_TOKEN_TIMESTAMP_ENABLED =
     "stt_token_timestamp_enabled"
@@ -57,23 +55,16 @@ internal class SpeechTimelineSettings(private val prefs: SharedPreferences) {
         val fallback = when {
             type == ASR_MODEL_HAAS || type == ASR_MODEL_PARAKEET_TDT || type == ASR_MODEL_PARAKEET_CTC_JA -> 5
             type == ASR_MODEL_SENSEVOICE || type == ASR_MODEL_QWEN3_ASR || type == ASR_MODEL_FUNASR_NANO -> 7
-            type == ASR_MODEL_WHISPER ->
-                prefs.getInt(KEY_STT_FIXED_SEGMENT_SECONDS, 30)
             else -> 30
         }
         return (key?.let { prefs.getInt(it, fallback) } ?: fallback)
-            .coerceIn(getSpeechFixedSegmentSecondsRange(type))
+            .coerceIn(FIXED_SEGMENT_SECONDS_RANGE)
     }
-
-    private fun getSpeechFixedSegmentSecondsRange(type: String): IntRange =
-        if (type == ASR_MODEL_WHISPER) 5..120 else FIXED_SEGMENT_SECONDS_RANGE
 
     fun setSpeechFixedSegmentSeconds(seconds: Int, type: String) {
         val key = timelineKey("fixed_segment_seconds", type)
-            ?: if (type == ASR_MODEL_WHISPER) KEY_STT_FIXED_SEGMENT_SECONDS else null
-        key?.let {
-            prefs.edit().putInt(it, seconds.coerceIn(getSpeechFixedSegmentSecondsRange(type))).apply()
-        }
+            ?: return
+        prefs.edit().putInt(key, seconds.coerceIn(FIXED_SEGMENT_SECONDS_RANGE)).apply()
     }
 
     fun isSpeechFixedVadSegmentationEnabled(type: String): Boolean {
@@ -105,7 +96,6 @@ internal class SpeechTimelineSettings(private val prefs: SharedPreferences) {
     }
 
     private fun speechVadDynamicPaddingKey(type: String): String? = when (type) {
-        ASR_MODEL_WHISPER -> "${KEY_ASR_TIMELINE_PREFIX}${ASR_MODEL_WHISPER}_dynamic_padding_enabled"
         else -> timelineKey("dynamic_padding_enabled", type)
     }
 
@@ -257,8 +247,8 @@ internal class SpeechTimelineSettings(private val prefs: SharedPreferences) {
 
     fun registerFields(fields: SettingsSnapshotFields) = with(fields) {
         ASR_MODEL_TYPES.distinctBy(::timelineModel).forEach { type ->
-            val fixedKey = timelineKey("fixed_segment_seconds", type) ?: KEY_STT_FIXED_SEGMENT_SECONDS
-            field(fixedKey, { getSpeechFixedSegmentSeconds(type) }) { it in getSpeechFixedSegmentSecondsRange(type) }
+            val fixedKey = timelineKey("fixed_segment_seconds", type) ?: return@forEach
+            field(fixedKey, { getSpeechFixedSegmentSeconds(type) }) { it in FIXED_SEGMENT_SECONDS_RANGE }
             speechVadDynamicPaddingKey(type)?.let { field(it, { isSpeechVadDynamicPaddingEnabled(type) }) }
             senseVoiceTimelineKey(type)?.let { field(it, { senseVoiceTimelinePreference(type) }) }
             val model = timelineModel(type) ?: return@forEach

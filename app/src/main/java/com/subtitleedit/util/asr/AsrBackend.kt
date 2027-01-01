@@ -3,12 +3,12 @@ package com.subtitleedit.util.asr
 import com.subtitleedit.util.AsrHotwords
 import com.subtitleedit.util.Qwen3AsrBudget
 import com.subtitleedit.util.SettingsManager
-import com.subtitleedit.util.WhisperRecognizer.SubtitleSegment
+import com.subtitleedit.util.SpeechRecognizer.SubtitleSegment
 import java.io.Closeable
 import java.util.concurrent.CancellationException
 
 internal const val ASR_SAMPLE_RATE = 16_000
-internal const val ASR_TAG = "WhisperRecognizer"
+internal const val ASR_TAG = "SpeechRecognizer"
 
 internal typealias HotwordsPrepared = (AsrHotwords.Usage, Qwen3AsrBudget?) -> Unit
 
@@ -110,5 +110,5 @@ internal fun createAsrBackend(
     SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> ParakeetCtcBackend(tokenTimestamps)
     SettingsManager.ASR_MODEL_QWEN3_ASR -> Qwen3AsrBackend(language, tokenTimestamps, hotwords)
     SettingsManager.ASR_MODEL_FUNASR_NANO -> FunAsrNanoBackend(language, tokenTimestamps, hotwords, funAsrNpuPath)
-    else -> WhisperBackend(language, modelType == SettingsManager.ASR_MODEL_WHISPER, tokenTimestamps)
+    else -> throw IllegalArgumentException("该识别模型已停用，请重新选择：$modelType")
 }

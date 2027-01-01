@@ -87,7 +87,7 @@ class TokenTimestampGenerator(context: Context) {
         }
         if (!isConfigured(appContext, modelConfig)) {
             return Result.failure(
-                Exception("实验打轴需要先配置当前非 Whisper ASR 模型")
+                Exception("实验打轴需要先配置当前ASR 模型")
             )
         }
 
@@ -327,7 +327,6 @@ class TokenTimestampGenerator(context: Context) {
         private const val TAG = "TokenTimestampGenerator"
 
         fun isSupported(context: Context, settingsManager: SettingsManager): Boolean =
-            settingsManager.getAsrModelType() != SettingsManager.ASR_MODEL_WHISPER &&
                 (settingsManager.getAsrModelType() != SettingsManager.ASR_MODEL_QWEN3_ASR ||
                     isQwen3ForcedAlignerConfigured(context, settingsManager))
 
@@ -373,7 +372,7 @@ class TokenTimestampGenerator(context: Context) {
             SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> "Parakeet CTC 日语"
             SettingsManager.ASR_MODEL_FUNASR_NANO -> "Fun-ASR-Nano"
             SettingsManager.ASR_MODEL_QWEN3_ASR -> "Qwen3-ForcedAligner"
-            else -> "Whisper"
+            else -> "ASR"
         }
 
         fun isQwen3ForcedAlignerConfigured(context: Context, settingsManager: SettingsManager): Boolean {
@@ -424,7 +423,6 @@ class TokenTimestampGenerator(context: Context) {
             settings: SettingsManager,
             model: AsrModelChoice = AsrModelChoice.current(settings),
         ): ModelConfig {
-            if (model == AsrModelChoice.WHISPER) return ModelConfig(modelType = model.type)
             val paths = model.paths(settings)
             return ModelConfig(
                 modelType = model.type,
@@ -446,7 +444,7 @@ class TokenTimestampGenerator(context: Context) {
                 val directory = PickedUriAccess.file(Uri.parse(config.encoderPath))
                 return directory != null && FunAsrNanoModel.isComplete(directory)
             }
-            if (config.modelType == SettingsManager.ASR_MODEL_WHISPER ||
+            if (config.modelType !in SettingsManager.ASR_MODEL_TYPES ||
                 config.modelType == SettingsManager.ASR_MODEL_QWEN3_ASR
             ) return false
             val requiredPaths = buildList {

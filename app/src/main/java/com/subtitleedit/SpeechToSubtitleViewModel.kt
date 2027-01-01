@@ -53,7 +53,6 @@ private val formatOptions = listOf("SRT", "LRC", "TXT").map { AppOption(it, it) 
 
 /**
  * 语音转字幕页面状态与任务
- * 使用 sherpa-onnx + Whisper 进行离线语音识别
  */
 internal class SpeechToSubtitleViewModel(
     application: Application,
@@ -646,7 +645,6 @@ internal class SpeechToSubtitleViewModel(
 
     private fun shouldUseTokenTimestampExperiment(): Boolean =
         settingsManager.isSpeechTokenTimestampEnabled(modelType) &&
-            modelType != SettingsManager.ASR_MODEL_WHISPER &&
             (modelType != SettingsManager.ASR_MODEL_QWEN3_ASR ||
                 TokenTimestampGenerator.isQwen3ForcedAlignerConfigured(app, settingsManager)) &&
             shouldPrepareTimeline()

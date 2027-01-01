@@ -13,7 +13,7 @@ import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 /**
  * 语音转字幕功能页面
  * 支持音频/视频文件转字幕，多种语言识别
- * 使用 sherpa-onnx + Whisper 进行离线语音识别
+ * 使用所选本地模型进行离线语音识别
  */
 class SpeechToSubtitleActivity : AppComposeActivity() {
     private val viewModel: SpeechToSubtitleViewModel by viewModels()

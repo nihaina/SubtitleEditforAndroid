@@ -1,6 +1,6 @@
 package com.subtitleedit.util
 
-import com.subtitleedit.util.WhisperRecognizer.SubtitleSegment
+import com.subtitleedit.util.SpeechRecognizer.SubtitleSegment
 import java.nio.FloatBuffer
 import java.util.concurrent.CancellationException
 import org.junit.Assert.assertEquals

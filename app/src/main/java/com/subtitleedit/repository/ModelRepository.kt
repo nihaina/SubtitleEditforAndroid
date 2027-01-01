@@ -9,7 +9,6 @@ internal interface ModelRepository {
 
     val senseVoiceCpuModel: ModelDownloader.SenseVoiceModelOption
     val senseVoiceNpuModels: List<ModelDownloader.SenseVoiceModelOption>
-    val whisperModels: List<ModelDownloader.WhisperModelOption>
     val haasModel: ModelDownloader.ParakeetModelOption
     val parakeetTdtModel: ModelDownloader.ParakeetModelOption
     val parakeetCtcJaModel: ModelDownloader.ParakeetModelOption
@@ -21,11 +20,6 @@ internal interface ModelRepository {
         option: ModelDownloader.SenseVoiceModelOption,
         onProgress: (ModelDownloader.Progress) -> Unit
     ): ModelDownloader.SenseVoiceFiles
-
-    suspend fun downloadWhisper(
-        option: ModelDownloader.WhisperModelOption,
-        onProgress: (ModelDownloader.Progress) -> Unit
-    ): ModelDownloader.WhisperFiles
 
     suspend fun downloadParakeet(
         option: ModelDownloader.ParakeetModelOption,

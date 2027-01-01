@@ -10,7 +10,7 @@ import com.subtitleedit.util.FunAsrNanoRecovery
 import com.subtitleedit.util.PickedUriAccess
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.TokenTimestampSegmenter
-import com.subtitleedit.util.WhisperRecognizer.SubtitleSegment
+import com.subtitleedit.util.SpeechRecognizer.SubtitleSegment
 import java.util.concurrent.CancellationException
 
 internal class FunAsrNanoBackend(

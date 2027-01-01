@@ -175,7 +175,7 @@ class SettingsBackupManagerTest {
             settings.setSpeechFixedSegmentSeconds(9, SettingsManager.ASR_MODEL_FUNASR_NANO)
             settings.setSpeechTokenTimestampEnabled(true, SettingsManager.ASR_MODEL_QWEN3_ASR)
             settings.setThemeMode(SettingsManager.THEME_DARK)
-            settings.setSpeechWhisperThreads(7)
+            settings.setSpeechAsrThreads(7)
             settings.setFunAsrNanoHotwordsText("test")
             settings.setDefaultEncoding(Charsets.UTF_8)
 
@@ -191,7 +191,7 @@ class SettingsBackupManagerTest {
             assertEquals(7, settings.getSpeechFixedSegmentSeconds(SettingsManager.ASR_MODEL_FUNASR_NANO))
             assertTrue(settings.isQwen3AsrSenseVoiceTimelineEnabled())
             assertEquals(SettingsManager.THEME_SYSTEM, settings.getThemeMode())
-            assertEquals(4, settings.getSpeechWhisperThreads())
+            assertEquals(4, settings.getSpeechAsrThreads())
             assertEquals("", settings.getFunAsrNanoHotwordsText())
             assertTrue(settings.isDefaultEncodingAutomatic())
         } finally {

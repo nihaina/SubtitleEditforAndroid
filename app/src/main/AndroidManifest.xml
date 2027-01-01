@@ -333,7 +333,7 @@
              android:theme="@style/Theme.SubtitleEditforAndroid.Compose" />
 
         <activity
-            android:name=".WhisperSettingsActivity"
+            android:name=".AsrRuntimeSettingsActivity"
             android:exported="false"
             android:theme="@style/Theme.SubtitleEditforAndroid.Compose" />
 

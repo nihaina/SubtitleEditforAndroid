@@ -240,7 +240,8 @@ internal class AsrModelImportController(
             }
             AsrModelImportAction.DownloadModel -> showAsrDownloadOptions()
             AsrModelImportAction.ResetModel -> confirmResetCurrentAsrModel()
-            AsrModelImportAction.ConfigureWhisper -> host.sendEvent(ModelManagementEvent.OpenAsrSettings(importModel))
+            AsrModelImportAction.ConfigureRuntime -> host.sendEvent(ModelManagementEvent.OpenRuntimeSettings)
+            AsrModelImportAction.ConfigureModel -> host.sendEvent(ModelManagementEvent.OpenAsrSettings(importModel))
             AsrModelImportAction.SelectDecoder -> launchPicker(ModelPickTarget.ASR_DECODER)
             AsrModelImportAction.SelectJoiner -> launchPicker(ModelPickTarget.ASR_JOINER)
             AsrModelImportAction.SelectTokens -> {
@@ -300,7 +301,7 @@ internal class AsrModelImportController(
             SettingsManager.ASR_MODEL_QWEN3_ASR ->
                 confirmQwen3AsrDownload(modelRepository.qwen3AsrModels.first { it.id == qwenVariant })
             SettingsManager.ASR_MODEL_FUNASR_NANO -> confirmFunAsrNanoDownload()
-            else -> showWhisperDownloadModelPicker()
+            else -> error("不支持的语音识别模型：$modelType")
         }
     }
 
@@ -383,31 +384,6 @@ internal class AsrModelImportController(
         )
     }
 
-    private fun showWhisperDownloadModelPicker() {
-        val options = modelRepository.whisperModels
-        showOptionsDialog(
-            title = host.text(R.string.model_mgmt_asr_select_whisper),
-            options = options.map { optionLabel(it.displayName, it.sizeLabel) }
-        ) { confirmWhisperDownload(options[it]) }
-    }
-
-    private fun confirmWhisperDownload(option: ModelDownloader.WhisperModelOption) {
-        showMessageDialog(
-            title = host.text(R.string.model_mgmt_asr_whisper_download_title, option.displayName),
-            message = host.text(
-                R.string.model_mgmt_asr_download_message,
-                downloadLocation(option.directoryName),
-                option.sizeLabel,
-                ""
-            ),
-            confirmLabel = host.text(R.string.model_mgmt_download_and_import),
-            dismissLabel = host.text(R.string.cancel),
-            onConfirm = {
-                runWithModelStorageAccess { startWhisperDownload(option) }
-            }
-        )
-    }
-
     private fun confirmQwen3AsrDownload(option: ModelDownloader.Qwen3AsrModelOption) {
         showMessageDialog(
             title = host.text(R.string.model_mgmt_asr_qwen_download_title, option.displayName),
@@ -481,10 +457,6 @@ internal class AsrModelImportController(
             return
         }
         startAsrModelDownload(DownloadAsrModelUseCase.KIND_SENSEVOICE, option.id)
-    }
-
-    private fun startWhisperDownload(option: ModelDownloader.WhisperModelOption) {
-        startAsrModelDownload(DownloadAsrModelUseCase.KIND_WHISPER, option.id)
     }
 
     private fun startQwen3AsrDownload(option: ModelDownloader.Qwen3AsrModelOption) {
@@ -630,7 +602,7 @@ internal class AsrModelImportController(
             SettingsManager.ASR_MODEL_FUNASR_NANO -> if (isFunAsrNpu()) {
                 settingsManager.setFunAsrNpuPath("")
             } else settingsManager.clearFunAsrNanoModelPath()
-            else -> settingsManager.clearWhisperModelPaths()
+            else -> error("不支持的语音识别模型：$modelType")
         }
         loadModelPaths()
         updateAsrModelUi()
@@ -743,7 +715,7 @@ internal class AsrModelImportController(
             SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.setParakeetTdtEncoderPath(encoderPath)
             SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> settingsManager.setParakeetCtcModelPath(encoderPath)
             SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrEncoderPath(encoderPath, qwenVariant)
-            else -> settingsManager.setWhisperEncoderPath(encoderPath)
+            else -> error("不支持的语音识别模型：$modelType")
         }
         updateAsrModelUi()
     }
@@ -859,7 +831,7 @@ internal class AsrModelImportController(
                 SettingsManager.ASR_MODEL_HAAS -> settingsManager.setHaasDecoderPath(decoderPath)
                 SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.setParakeetTdtDecoderPath(decoderPath)
                 SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrDecoderPath(decoderPath, qwenVariant)
-                else -> settingsManager.setWhisperDecoderPath(decoderPath)
+                else -> error("不支持的语音识别模型：$modelType")
             }
             updateAsrModelUi()
 
@@ -913,7 +885,7 @@ internal class AsrModelImportController(
                 SettingsManager.ASR_MODEL_HAAS -> settingsManager.setHaasTokensPath(tokensPath)
                 SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.setParakeetTdtTokensPath(tokensPath)
                 SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> settingsManager.setParakeetCtcTokensPath(tokensPath)
-                else -> settingsManager.setWhisperTokensPath(tokensPath)
+                else -> error("不支持的语音识别模型：$modelType")
             }
             updateAsrModelUi()
 
@@ -1117,7 +1089,7 @@ internal class AsrModelImportController(
             SettingsManager.ASR_MODEL_FUNASR_NANO -> host.text(
                 if (isFunAsrNpu()) R.string.model_mgmt_funasr_npu_guide else R.string.model_mgmt_funasr_guide
             )
-            else -> host.text(R.string.model_mgmt_asr_guide_whisper)
+            else -> error("不支持的语音识别模型：$modelType")
         }
 
         val isQwenGuide = modelType == SettingsManager.ASR_MODEL_QWEN3_ASR
@@ -1164,7 +1136,6 @@ internal class AsrModelImportController(
             SettingsManager.ASR_MODEL_QWEN3_ASR to "Qwen3-ASR",
             SettingsManager.ASR_MODEL_HAAS to host.text(R.string.model_mgmt_asr_haas),
             SettingsManager.ASR_MODEL_PARAKEET_TDT to "Parakeet",
-            SettingsManager.ASR_MODEL_WHISPER to "Whisper"
         )
         val selectedFamily = if (modelType == SettingsManager.ASR_MODEL_PARAKEET_CTC_JA) {
             SettingsManager.ASR_MODEL_PARAKEET_TDT
@@ -1229,7 +1200,7 @@ internal class AsrModelImportController(
                 SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> settingsManager.setParakeetCtcModelPath("")
                 SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrEncoderPath("", qwenVariant)
                 SettingsManager.ASR_MODEL_FUNASR_NANO -> settingsManager.clearFunAsrNanoModelPath()
-                else -> settingsManager.setWhisperEncoderPath("")
+                else -> error("不支持的语音识别模型：$modelType")
             }
             discarded = true
         }
@@ -1239,7 +1210,7 @@ internal class AsrModelImportController(
                 SettingsManager.ASR_MODEL_HAAS -> settingsManager.setHaasDecoderPath("")
                 SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.setParakeetTdtDecoderPath("")
                 SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrDecoderPath("", qwenVariant)
-                else -> settingsManager.setWhisperDecoderPath("")
+                else -> error("不支持的语音识别模型：$modelType")
             }
             discarded = true
         }
@@ -1260,7 +1231,7 @@ internal class AsrModelImportController(
                 SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.setParakeetTdtTokensPath("")
                 SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> settingsManager.setParakeetCtcTokensPath("")
                 SettingsManager.ASR_MODEL_QWEN3_ASR -> settingsManager.setQwen3AsrTokenizerPath("", qwenVariant)
-                else -> settingsManager.setWhisperTokensPath("")
+                else -> error("不支持的语音识别模型：$modelType")
             }
             discarded = true
         }
@@ -1388,7 +1359,7 @@ internal class AsrModelImportController(
             qwen3Asr -> R.string.model_import_qwen3_model
             funAsrNano -> R.string.model_import_funasr_model
             senseVoice -> R.string.model_import_sensevoice_model
-            else -> R.string.model_import_whisper_model
+            else -> error("不支持的语音识别模型：$modelType")
         }
         val encoderLabelRes = when {
             funAsrNpu -> R.string.model_import_funasr_npu
@@ -1601,7 +1572,7 @@ internal class AsrModelImportController(
         SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> host.text(R.string.model_mgmt_asr_name_parakeet_ctc_ja)
         SettingsManager.ASR_MODEL_QWEN3_ASR -> "Qwen3-ASR"
         SettingsManager.ASR_MODEL_FUNASR_NANO -> "Fun-ASR-Nano"
-        else -> "Whisper"
+        else -> error("不支持的语音识别模型：$modelType")
     }
 
     fun refresh() {

@@ -1,6 +1,6 @@
 package com.subtitleedit.util
 
-import com.subtitleedit.util.WhisperRecognizer.SubtitleSegment
+import com.subtitleedit.util.SpeechRecognizer.SubtitleSegment
 import java.util.concurrent.CancellationException
 
 /** Recover an individual Fun-ASR window without changing neighboring subtitle boundaries. */

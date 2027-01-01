@@ -15,8 +15,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.subtitleedit.R
 
-data class WhisperSettingsState(
-    val dynamicPaddingEnabled: Boolean = true,
+data class AsrRuntimeSettingsState(
     val threads: Int = 4,
     val hotwordsEnabled: Boolean = false,
     val hotwords: String = "",
@@ -24,11 +23,10 @@ data class WhisperSettingsState(
 )
 
 @Composable
-fun WhisperSettingsScreen(
-    state: WhisperSettingsState,
+fun AsrRuntimeSettingsScreen(
+    state: AsrRuntimeSettingsState,
     onBack: () -> Unit,
     onOpenVadSettings: () -> Unit,
-    onDynamicPaddingEnabledChanged: (Boolean) -> Unit,
     onThreadsChanged: (Float) -> Unit,
     onHotwordsEnabledChanged: (Boolean) -> Unit,
     onHotwordsChanged: (String) -> Unit,
@@ -37,21 +35,15 @@ fun WhisperSettingsScreen(
 ) {
     val locale = LocalLocale.current.platformLocale
     ModelSettingsScaffold(
-        title = stringResource(R.string.activity_whisper_settings_title),
+        title = stringResource(R.string.activity_asr_runtime_settings_title),
         onBack = onBack,
     ) {
-        ModelSettingsGroup(title = stringResource(R.string.activity_whisper_settings_vad_title)) {
-            SettingsTileSwitchRow(
-                title = stringResource(R.string.activity_speech_to_subtitle_settings_text_14),
-                description = stringResource(R.string.activity_speech_to_subtitle_settings_text_15),
-                checked = state.dynamicPaddingEnabled,
-                onCheckedChange = onDynamicPaddingEnabledChanged,
-            )
+        ModelSettingsGroup(title = stringResource(R.string.activity_asr_runtime_settings_vad_title)) {
             SettingsTileRow(title = stringResource(R.string.asr_vad_settings_entry), onClick = onOpenVadSettings)
         }
         ModelSettingsSliderTile(
-            title = stringResource(R.string.activity_whisper_settings_threads_title),
-            description = stringResource(R.string.activity_whisper_settings_threads_hint),
+            title = stringResource(R.string.activity_asr_runtime_settings_threads_title),
+            description = stringResource(R.string.activity_asr_runtime_settings_threads_hint),
             value = state.threads.toFloat(),
             valueLabel = String.format(locale, "%d", state.threads),
             onValueChange = onThreadsChanged,
@@ -61,8 +53,8 @@ fun WhisperSettingsScreen(
         )
         SettingsTileGroup {
             SettingsTileSwitchRow(
-                title = stringResource(R.string.activity_whisper_settings_hotwords_title),
-                description = stringResource(R.string.activity_whisper_settings_hotwords_hint),
+                title = stringResource(R.string.activity_asr_runtime_settings_hotwords_title),
+                description = stringResource(R.string.activity_asr_runtime_settings_hotwords_hint),
                 checked = state.hotwordsEnabled,
                 onCheckedChange = onHotwordsEnabledChanged,
             )
@@ -70,22 +62,22 @@ fun WhisperSettingsScreen(
                 OutlinedTextField(
                     value = state.hotwords,
                     onValueChange = onHotwordsChanged,
-                    label = { Text(stringResource(R.string.activity_whisper_settings_hotwords_input_hint)) },
+                    label = { Text(stringResource(R.string.activity_asr_runtime_settings_hotwords_input_hint)) },
                     minLines = 3,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                     colors = settingsOutlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 ModelSettingsHint(
-                    stringResource(R.string.activity_whisper_settings_hotwords_format_hint),
+                    stringResource(R.string.activity_asr_runtime_settings_hotwords_format_hint),
                     modifier = Modifier.padding(top = 4.dp),
                 )
                 TextButton(onClick = onSaveHotwords, modifier = Modifier.align(Alignment.End)) {
-                    Text(stringResource(R.string.activity_whisper_settings_hotwords_save))
+                    Text(stringResource(R.string.activity_asr_runtime_settings_hotwords_save))
                 }
             }
             ModelSettingsSliderTile(
-                title = stringResource(R.string.activity_whisper_settings_hotwords_score_title),
+                title = stringResource(R.string.activity_asr_runtime_settings_hotwords_score_title),
                 value = state.hotwordsScore,
                 valueLabel = String.format(locale, "%.1f", state.hotwordsScore),
                 onValueChange = onHotwordsScoreChanged,

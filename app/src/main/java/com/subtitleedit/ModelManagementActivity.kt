@@ -120,6 +120,7 @@ class ModelManagementActivity : AppComposeActivity() {
             ModelManagementEvent.RequestNotificationPermission ->
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             is ModelManagementEvent.OpenScreen -> startActivity(Intent(this, event.activity))
+            ModelManagementEvent.OpenRuntimeSettings -> startActivity(android.content.Intent(this, AsrRuntimeSettingsActivity::class.java))
             is ModelManagementEvent.OpenAsrSettings -> AsrSettingsNavigation.open(this, event.model)
             ModelManagementEvent.OpenLlmSettings -> startActivity(Intent(this, LlmSettingsActivity::class.java))
             is ModelManagementEvent.OpenUrl -> {

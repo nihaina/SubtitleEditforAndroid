@@ -14,7 +14,7 @@ import com.subtitleedit.repository.DefaultSpeechRecognitionService
 import com.subtitleedit.repository.SpeechRecognitionService
 import com.subtitleedit.util.AsrLanguageCatalog
 import com.subtitleedit.util.SettingsManager
-import com.subtitleedit.util.WhisperRecognizer
+import com.subtitleedit.util.SpeechRecognizer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -102,15 +102,12 @@ internal class EditorTranscribeController(
                 tokensPath = settings.getQwen3AsrTokenizerPath(variant)
             }
             else -> {
-                encoderPath = settings.getWhisperEncoderPath()
-                decoderPath = settings.getWhisperDecoderPath()
-                joinerPath = ""
-                tokensPath = settings.getWhisperTokensPath()
+                showMessage("该识别模型已停用，请重新选择")
+                return
             }
         }
         if (encoderPath.isBlank() ||
             (modelType != SettingsManager.ASR_MODEL_FUNASR_NANO && tokensPath.isBlank()) ||
-            (modelType == SettingsManager.ASR_MODEL_WHISPER && decoderPath.isBlank()) ||
             ((modelType == SettingsManager.ASR_MODEL_HAAS || modelType == SettingsManager.ASR_MODEL_PARAKEET_TDT) &&
                 (decoderPath.isBlank() || joinerPath.isBlank())) ||
             (modelType == SettingsManager.ASR_MODEL_QWEN3_ASR &&
@@ -312,7 +309,7 @@ internal class EditorTranscribeController(
         target: SubtitleEntry,
         targetPosition: Int,
         timelineEntries: List<SubtitleEntry>
-    ): WhisperRecognizer.RangeContext {
+    ): SpeechRecognizer.RangeContext {
         val targetStart = target.startTime.coerceAtLeast(0L)
         val targetEnd = target.endTime.coerceAtLeast(targetStart)
         val previousEnd = timelineEntries.getOrNull(targetPosition - 1)
@@ -322,7 +319,7 @@ internal class EditorTranscribeController(
             ?.startTime
             ?.coerceAtLeast(targetEnd)
 
-        return WhisperRecognizer.RangeContext(
+        return SpeechRecognizer.RangeContext(
             previousEndTimeMs = previousEnd,
             nextStartTimeMs = nextStart
         )

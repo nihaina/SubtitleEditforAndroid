@@ -1,22 +1,19 @@
 package com.subtitleedit
 
 import android.app.Application
-import com.subtitleedit.ui.settings.WhisperSettingsState
+import com.subtitleedit.ui.settings.AsrRuntimeSettingsState
 import com.subtitleedit.util.SettingsManager
 import kotlin.math.roundToInt
 
-internal class WhisperSettingsViewModel(
+internal class AsrRuntimeSettingsViewModel(
     application: Application
-) : AppViewModel<WhisperSettingsState, Nothing>(application, WhisperSettingsState()) {
+) : AppViewModel<AsrRuntimeSettingsState, Nothing>(application, AsrRuntimeSettingsState()) {
     private val settings = SettingsManager.getInstance(application)
 
     init {
         setState {
-            WhisperSettingsState(
-                dynamicPaddingEnabled = settings.isSpeechVadDynamicPaddingEnabled(
-                    SettingsManager.ASR_MODEL_WHISPER
-                ),
-                threads = settings.getSpeechWhisperThreads(),
+            AsrRuntimeSettingsState(
+                threads = settings.getSpeechAsrThreads(),
                 hotwordsEnabled = settings.isSpeechHotwordsEnabled(),
                 hotwords = settings.getSpeechHotwords(),
                 hotwordsScore = settings.getSpeechHotwordsScore()
@@ -24,15 +21,10 @@ internal class WhisperSettingsViewModel(
         }
     }
 
-    fun setDynamicPaddingEnabled(enabled: Boolean) {
-        settings.setSpeechVadDynamicPaddingEnabled(enabled, SettingsManager.ASR_MODEL_WHISPER)
-        setState { copy(dynamicPaddingEnabled = enabled) }
-    }
-
     fun setThreads(value: Float) {
         val threads = value.roundToInt().coerceIn(1, 8)
         setState { copy(threads = threads) }
-        settings.setSpeechWhisperThreads(threads)
+        settings.setSpeechAsrThreads(threads)
     }
 
     fun setHotwordsEnabled(enabled: Boolean) {

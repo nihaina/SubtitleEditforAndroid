@@ -8,7 +8,7 @@ import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizerResult
 import com.k2fsa.sherpa.onnx.OfflineStream
 import com.subtitleedit.util.TokenTimestampSegmenter
-import com.subtitleedit.util.WhisperRecognizer.SubtitleSegment
+import com.subtitleedit.util.SpeechRecognizer.SubtitleSegment
 import java.util.concurrent.CancellationException
 
 /** Sherpa 模型共用会话和逐窗口的 stream，具体模型只配置自己的输入和结果处理。 */

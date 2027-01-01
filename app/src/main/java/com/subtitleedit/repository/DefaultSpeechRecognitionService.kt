@@ -2,7 +2,7 @@ package com.subtitleedit.repository
 
 import android.content.ContentResolver
 import android.content.Context
-import com.subtitleedit.util.WhisperRecognizer
+import com.subtitleedit.util.SpeechRecognizer
 
 internal class DefaultSpeechRecognitionService : SpeechRecognitionService {
     override fun createRecognizer(
@@ -21,7 +21,7 @@ internal class DefaultSpeechRecognitionService : SpeechRecognitionService {
         senseVoiceProvider: String?,
         senseVoiceNpuDurationSeconds: Int?,
         funAsrNpuPath: String?,
-    ) = WhisperRecognizer(
+    ) = SpeechRecognizer(
         encoderPath = encoderPath,
         decoderPath = decoderPath,
         joinerPath = joinerPath,

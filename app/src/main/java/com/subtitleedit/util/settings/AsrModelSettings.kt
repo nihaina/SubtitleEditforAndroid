@@ -16,9 +16,6 @@ import com.subtitleedit.util.SettingsManager.Companion.SENSEVOICE_PROVIDER_CPU
 import com.subtitleedit.util.SettingsManager.Companion.SENSEVOICE_PROVIDER_NPU
 import com.subtitleedit.util.SettingsSnapshotFields
 
-private const val KEY_WHISPER_ENCODER_PATH = "whisper_encoder_path"
-private const val KEY_WHISPER_DECODER_PATH = "whisper_decoder_path"
-private const val KEY_WHISPER_TOKENS_PATH = "whisper_tokens_path"
 private const val KEY_ASR_MODEL_TYPE = "asr_model_type"
 private const val KEY_SENSEVOICE_MODEL_PATH = "sensevoice_model_path"
 private const val KEY_SENSEVOICE_TOKENS_PATH = "sensevoice_tokens_path"
@@ -59,56 +56,6 @@ private const val KEY_STT_HOTWORDS_SCORE = "stt_hotwords_score"
 private const val KEY_QUICK_TRANSCRIBE_SOURCE_LANGUAGE = "quick_transcribe_source_language"
 
 internal class AsrModelSettings(private val prefs: SharedPreferences) {
-    /**
-     * 获取 Whisper Encoder 文件路径
-     */
-    fun getWhisperEncoderPath(): String {
-        return prefs.getString(KEY_WHISPER_ENCODER_PATH, "") ?: ""
-    }
-
-    /**
-     * 设置 Whisper Encoder 文件路径
-     */
-    fun setWhisperEncoderPath(path: String) {
-        prefs.edit().putString(KEY_WHISPER_ENCODER_PATH, path).apply()
-    }
-
-    /**
-     * 获取 Whisper Decoder 文件路径
-     */
-    fun getWhisperDecoderPath(): String {
-        return prefs.getString(KEY_WHISPER_DECODER_PATH, "") ?: ""
-    }
-
-    /**
-     * 设置 Whisper Decoder 文件路径
-     */
-    fun setWhisperDecoderPath(path: String) {
-        prefs.edit().putString(KEY_WHISPER_DECODER_PATH, path).apply()
-    }
-
-    /**
-     * 获取 Whisper Tokens 文件路径
-     */
-    fun getWhisperTokensPath(): String {
-        return prefs.getString(KEY_WHISPER_TOKENS_PATH, "") ?: ""
-    }
-
-    /**
-     * 设置 Whisper Tokens 文件路径
-     */
-    fun setWhisperTokensPath(path: String) {
-        prefs.edit().putString(KEY_WHISPER_TOKENS_PATH, path).apply()
-    }
-
-    fun clearWhisperModelPaths() {
-        prefs.edit()
-            .putString(KEY_WHISPER_ENCODER_PATH, "")
-            .putString(KEY_WHISPER_DECODER_PATH, "")
-            .putString(KEY_WHISPER_TOKENS_PATH, "")
-            .apply()
-    }
-
     fun getAsrModelType(): String = prefs.getString(KEY_ASR_MODEL_TYPE, ASR_MODEL_SENSEVOICE)
         ?.takeIf { it in ASR_MODEL_TYPES }
         ?: ASR_MODEL_SENSEVOICE
@@ -414,11 +361,11 @@ internal class AsrModelSettings(private val prefs: SharedPreferences) {
         prefs.edit().putString(KEY_QWEN3_FORCED_ALIGNER_PATH, "").apply()
     }
 
-    fun getSpeechWhisperThreads(): Int {
+    fun getSpeechAsrThreads(): Int {
         return prefs.getInt(KEY_STT_WHISPER_THREADS, 4)
     }
 
-    fun setSpeechWhisperThreads(threads: Int) {
+    fun setSpeechAsrThreads(threads: Int) {
         prefs.edit().putInt(KEY_STT_WHISPER_THREADS, threads.coerceIn(1, 8)).apply()
     }
 
@@ -472,7 +419,6 @@ internal class AsrModelSettings(private val prefs: SharedPreferences) {
     fun transcriptionLanguageLabel(languageId: String): String = AsrLanguageCatalog.labelForId(languageId)
 
     fun modelPathGroups(): List<List<String>> = buildList {
-        add(listOf(KEY_WHISPER_ENCODER_PATH, KEY_WHISPER_DECODER_PATH, KEY_WHISPER_TOKENS_PATH))
         add(listOf(KEY_SENSEVOICE_MODEL_PATH, KEY_SENSEVOICE_TOKENS_PATH))
         add(listOf(KEY_SENSEVOICE_NPU_MODEL_PATH, KEY_SENSEVOICE_NPU_TOKENS_PATH))
         add(listOf(KEY_HAAS_ENCODER_PATH, KEY_HAAS_DECODER_PATH, KEY_HAAS_JOINER_PATH, KEY_HAAS_TOKENS_PATH))
@@ -508,7 +454,7 @@ internal class AsrModelSettings(private val prefs: SharedPreferences) {
         field(KEY_QUICK_TRANSCRIBE_SOURCE_LANGUAGE, ::getQuickTranscribeSourceLanguageId) {
             AsrLanguageCatalog.isKnownId(it) || AsrLanguageCatalog.isKnownLabel(it)
         }
-        field(KEY_STT_WHISPER_THREADS, ::getSpeechWhisperThreads) { it in 1..8 }
+        field(KEY_STT_WHISPER_THREADS, ::getSpeechAsrThreads) { it in 1..8 }
         field(KEY_STT_HOTWORDS_ENABLED, ::isSpeechHotwordsEnabled)
         field(KEY_STT_HOTWORDS, ::getSpeechHotwords)
         field(KEY_STT_HOTWORDS_SCORE, ::getSpeechHotwordsScore) { it in 0.5f..5f }

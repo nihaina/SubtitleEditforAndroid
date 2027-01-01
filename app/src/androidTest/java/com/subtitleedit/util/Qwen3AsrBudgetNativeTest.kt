@@ -33,7 +33,7 @@ class Qwen3AsrBudgetNativeTest {
         val budget = Qwen3AsrBudget.fromCacheLength(cacheLength)
         val durationMs = Pcm16WavReader(audio).use { it.totalSamples * 1000L / it.sampleRate }
         assertTrue("Use speech longer than the legacy context limit", durationMs > 40_000)
-        val recognizer = WhisperRecognizer(
+        val recognizer = SpeechRecognizer(
             encoderPath = settings.getQwen3AsrEncoderPath(),
             decoderPath = settings.getQwen3AsrDecoderPath(),
             joinerPath = settings.getQwen3AsrConvFrontendPath(),

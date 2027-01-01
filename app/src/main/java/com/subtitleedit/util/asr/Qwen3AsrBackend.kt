@@ -11,7 +11,7 @@ import com.subtitleedit.util.Qwen3AsrLanguageMapper
 import com.subtitleedit.util.Qwen3AsrModelBudget
 import com.subtitleedit.util.Qwen3AsrTextNormalizer
 import com.subtitleedit.util.TokenTimestampGenerator
-import com.subtitleedit.util.WhisperRecognizer.QwenChunkResult
+import com.subtitleedit.util.SpeechRecognizer.QwenChunkResult
 import java.io.File
 
 internal class Qwen3AsrBackend(
@@ -49,7 +49,7 @@ internal class Qwen3AsrBackend(
                 maxNewTokens = budget.outputTokens,
             ),
             tokens = "",
-            numThreads = files.settings.getSpeechWhisperThreads(),
+            numThreads = files.settings.getSpeechAsrThreads(),
             debug = true,
             provider = "cpu",
         )

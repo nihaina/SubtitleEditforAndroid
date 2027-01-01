@@ -28,12 +28,6 @@ class LocalModelImportTest {
         File(root, "${option.directoryName}/tokens.txt").writeText("word 0")
         assertTrue(canImportModelLocally(root, kind, option.id))
         assertFalse(canImportModelLocally(root, kind, "unknown"))
-        val whisper = ModelDownloader.WHISPER_MODELS.first()
-        val archive = File(root, "${whisper.directoryName}.tar.bz2")
-        archive.createNewFile()
-        assertFalse(canImportModelLocally(root, DownloadAsrModelUseCase.KIND_WHISPER, whisper.id))
-        archive.writeText("cached archive")
-        assertTrue(canImportModelLocally(root, DownloadAsrModelUseCase.KIND_WHISPER, whisper.id))
     }
 
     @Test fun privateNpuModelUsesTheRequestedDuration() {

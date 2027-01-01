@@ -18,8 +18,7 @@ enum class AsrModelChoice(
     QWEN_LARGE(SettingsManager.ASR_MODEL_QWEN3_ASR, "Qwen3-ASR 1.7B", variant = ModelDownloader.QWEN3_ASR_1_7B_MODEL.id),
     HAAS(SettingsManager.ASR_MODEL_HAAS, "Haas-ja"),
     PARAKEET_TDT(SettingsManager.ASR_MODEL_PARAKEET_TDT, ModelDownloader.PARAKEET_TDT_MODEL.displayName),
-    PARAKEET_CTC(SettingsManager.ASR_MODEL_PARAKEET_CTC_JA, ModelDownloader.PARAKEET_CTC_JA_MODEL.displayName),
-    WHISPER(SettingsManager.ASR_MODEL_WHISPER, "Whisper");
+    PARAKEET_CTC(SettingsManager.ASR_MODEL_PARAKEET_CTC_JA, ModelDownloader.PARAKEET_CTC_JA_MODEL.displayName);
 
     internal val provider: String
         get() = if (npu) SettingsManager.SENSEVOICE_PROVIDER_NPU else SettingsManager.SENSEVOICE_PROVIDER_CPU
@@ -51,7 +50,6 @@ enum class AsrModelChoice(
                 getParakeetTdtEncoderPath(), getParakeetTdtDecoderPath(), getParakeetTdtJoinerPath(), getParakeetTdtTokensPath()
             )
             PARAKEET_CTC -> AsrModelPaths(getParakeetCtcModelPath(), tokens = getParakeetCtcTokensPath())
-            WHISPER -> AsrModelPaths(getWhisperEncoderPath(), getWhisperDecoderPath(), tokens = getWhisperTokensPath())
         }
     }
 
@@ -68,7 +66,6 @@ enum class AsrModelChoice(
                 } != null
             }
             SENSEVOICE, SENSEVOICE_NPU, PARAKEET_CTC -> paths.tokens.isNotBlank()
-            WHISPER -> paths.tokens.isNotBlank() && paths.decoder.isNotBlank()
             else -> paths.tokens.isNotBlank() && paths.decoder.isNotBlank() && paths.joiner.isNotBlank()
         }
     }

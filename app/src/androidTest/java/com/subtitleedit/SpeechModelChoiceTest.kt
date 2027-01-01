@@ -76,8 +76,8 @@ class SpeechModelChoiceTest {
         compose.onNode(hasText(choice.label) and hasAnyAncestor(isDialog()))
 
     @Test fun pickerUpdatesLanguageWarningAndSettingsWithoutLosingFiles() = isolated {
-        AsrModelChoice.WHISPER.select(settings)
-        settings.clearWhisperModelPaths()
+        AsrModelChoice.SENSEVOICE.select(settings)
+        settings.clearSenseVoiceModelPaths(SettingsManager.SENSEVOICE_PROVIDER_CPU)
         settings.setParakeetCtcModelPath(Uri.fromFile(file("ctc.onnx")).toString())
         settings.setParakeetCtcTokensPath(Uri.fromFile(file("tokens.txt")).toString())
         val warning = app.getString(R.string.speech_to_subtitle_asr_model_required)
@@ -101,11 +101,11 @@ class SpeechModelChoiceTest {
             for (choice in AsrModelChoice.supported(app)) {
                 option(choice).assertIsEnabled()
             }
-            option(AsrModelChoice.WHISPER).assertIsSelected()
+            option(AsrModelChoice.SENSEVOICE).assertIsSelected()
             option(AsrModelChoice.PARAKEET_CTC).assertIsNotSelected().performScrollTo().performClick()
             option(AsrModelChoice.PARAKEET_CTC).assertIsSelected()
-            option(AsrModelChoice.WHISPER).assertIsNotSelected()
-            assertEquals(AsrModelChoice.WHISPER, AsrModelChoice.current(settings))
+            option(AsrModelChoice.SENSEVOICE).assertIsNotSelected()
+            assertEquals(AsrModelChoice.SENSEVOICE, AsrModelChoice.current(settings))
             compose.onNodeWithText(app.getString(R.string.confirm)).performClick()
             compose.onNode(isDialog()).assertDoesNotExist()
             compose.onNodeWithText("日语").assertIsNotEnabled()
@@ -115,7 +115,7 @@ class SpeechModelChoiceTest {
             assertEquals(AsrModelChoice.PARAKEET_CTC, AsrModelChoice.current(settings))
             row.performClick()
             option(AsrModelChoice.PARAKEET_CTC).assertIsSelected()
-            option(AsrModelChoice.WHISPER).performScrollTo().performClick()
+            option(AsrModelChoice.SENSEVOICE).performScrollTo().performClick()
             assertEquals(AsrModelChoice.PARAKEET_CTC, AsrModelChoice.current(settings))
             compose.onNodeWithText(warning).assertDoesNotExist()
             compose.onNodeWithText(start).assertIsEnabled()
@@ -123,13 +123,13 @@ class SpeechModelChoiceTest {
             compose.onNodeWithText(warning).assertIsDisplayed()
             compose.onNodeWithText(start).assertIsNotEnabled()
             compose.onNodeWithText(language).assertIsEnabled()
-            assertEquals(AsrModelChoice.WHISPER, AsrModelChoice.current(settings))
+            assertEquals(AsrModelChoice.SENSEVOICE, AsrModelChoice.current(settings))
             compose.onNodeWithContentDescription(app.getString(R.string.activity_settings_text_03)).performClick()
-            awaitText(app.getString(R.string.activity_whisper_settings_title))
+            awaitText(app.getString(R.string.asr_timeline_settings_title, "SenseVoice"))
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             awaitText(picker)
             compose.onNodeWithText("source.wav").assertExists()
-            compose.onNodeWithText("Whisper").assertExists()
+            compose.onNodeWithText(AsrModelChoice.SENSEVOICE.label).assertExists()
         }
     }
 
@@ -148,7 +148,7 @@ class SpeechModelChoiceTest {
             assertEquals(AsrModelChoice.QWEN_LARGE, AsrModelChoice.current(settings))
 
             compose.onNodeWithText(picker).performClick()
-            option(AsrModelChoice.WHISPER).performScrollTo().performClick()
+            option(AsrModelChoice.SENSEVOICE).performScrollTo().performClick()
             assertEquals(AsrModelChoice.QWEN_LARGE, AsrModelChoice.current(settings))
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             compose.onNode(isDialog()).assertDoesNotExist()
@@ -157,17 +157,17 @@ class SpeechModelChoiceTest {
     }
 
     @Test fun managementOpensItsOwnConfigurationAndKeepsRecognitionChoice() = isolated {
-        AsrModelChoice.WHISPER.select(settings)
+        AsrModelChoice.SENSEVOICE.select(settings)
         ActivityScenario.launch(ModelManagementActivity::class.java).use { scenario ->
             compose.onAllNodesWithText(app.getString(R.string.activity_model_settings_text_09))[0].performClick()
             compose.onNodeWithText("Parakeet").performClick()
             compose.onNodeWithText("CTC").performClick()
-            assertEquals(AsrModelChoice.WHISPER, AsrModelChoice.current(settings))
+            assertEquals(AsrModelChoice.SENSEVOICE, AsrModelChoice.current(settings))
             scenario.recreate()
             awaitText("CTC")
             compose.onAllNodesWithText(app.getString(R.string.activity_model_settings_text_08))[0].performClick()
             awaitText(app.getString(R.string.asr_timeline_settings_title, "Parakeet"))
-            assertEquals(AsrModelChoice.WHISPER, AsrModelChoice.current(settings))
+            assertEquals(AsrModelChoice.SENSEVOICE, AsrModelChoice.current(settings))
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             awaitText("CTC")
         }

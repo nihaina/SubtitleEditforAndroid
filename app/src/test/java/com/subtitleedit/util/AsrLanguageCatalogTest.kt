@@ -10,7 +10,6 @@ class AsrLanguageCatalogTest {
 
     @Test
     fun exposesUpstreamLanguageSetsPerModel() {
-        assertEquals(101, AsrLanguageCatalog.optionsFor(SettingsManager.ASR_MODEL_WHISPER).size)
         assertEquals(101, SettingsManager.TRANSCRIPTION_LANGUAGE_OPTIONS.size)
         assertEquals(101, SettingsManager.TRANSCRIPTION_LANGUAGE_IDS.size)
         assertEquals(31, AsrLanguageCatalog.optionsFor(SettingsManager.ASR_MODEL_QWEN3_ASR).size)
@@ -37,9 +36,7 @@ class AsrLanguageCatalogTest {
     }
 
     @Test
-    fun mapsLanguagesForWhisperQwenAndSenseVoice() {
-        assertEquals("haw", AsrLanguageCatalog.whisperCodeForLabel("夏威夷语"))
-        assertEquals("tl", AsrLanguageCatalog.whisperCodeForLabel("菲律宾语"))
+    fun mapsLanguagesForQwenAndSenseVoice() {
         assertEquals("Cantonese", Qwen3AsrLanguageMapper.toModelLanguage("粤语"))
         assertEquals("Arabic", Qwen3AsrLanguageMapper.toModelLanguage("阿拉伯语"))
         assertNull(Qwen3AsrLanguageMapper.toModelLanguage("自动检测"))

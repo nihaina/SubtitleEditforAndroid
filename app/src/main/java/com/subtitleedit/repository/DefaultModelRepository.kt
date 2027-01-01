@@ -10,8 +10,6 @@ internal class DefaultModelRepository : ModelRepository {
         get() = ModelDownloader.SENSEVOICE_CPU_MODEL
     override val senseVoiceNpuModels: List<ModelDownloader.SenseVoiceModelOption>
         get() = ModelDownloader.SENSEVOICE_NPU_MODELS
-    override val whisperModels: List<ModelDownloader.WhisperModelOption>
-        get() = ModelDownloader.WHISPER_MODELS
     override val haasModel: ModelDownloader.ParakeetModelOption
         get() = ModelDownloader.HAAS_MODEL
     override val parakeetTdtModel: ModelDownloader.ParakeetModelOption
@@ -29,11 +27,6 @@ internal class DefaultModelRepository : ModelRepository {
         option: ModelDownloader.SenseVoiceModelOption,
         onProgress: (ModelDownloader.Progress) -> Unit
     ): ModelDownloader.SenseVoiceFiles = ModelDownloader.downloadSenseVoice(option, onProgress)
-
-    override suspend fun downloadWhisper(
-        option: ModelDownloader.WhisperModelOption,
-        onProgress: (ModelDownloader.Progress) -> Unit
-    ): ModelDownloader.WhisperFiles = ModelDownloader.downloadWhisper(option, onProgress)
 
     override suspend fun downloadParakeet(
         option: ModelDownloader.ParakeetModelOption,

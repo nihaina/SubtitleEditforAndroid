@@ -19,7 +19,7 @@ import java.io.File
 import java.util.concurrent.CancellationException
 
 /** 离线语音识别入口，负责音频读取、VAD、分段、进度和结果合并。 */
-class WhisperRecognizer(
+class SpeechRecognizer(
     encoderPath: String,
     decoderPath: String,
     joinerPath: String = "",
@@ -29,7 +29,7 @@ class WhisperRecognizer(
     language: String = "auto",
     contentResolver: ContentResolver,
     private val context: Context,
-    private val modelType: String = SettingsManager.ASR_MODEL_WHISPER,
+    private val modelType: String = SettingsManager.ASR_MODEL_SENSEVOICE,
     tokenTimestampExperiment: Boolean = false,
     qwen3AsrHotwords: String = "",
     senseVoiceProvider: String? = null,

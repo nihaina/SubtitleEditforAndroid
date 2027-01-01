@@ -8,8 +8,7 @@ internal data class AsrLanguageOption(
 internal object AsrLanguageCatalog {
     val automatic = AsrLanguageOption("auto", "自动检测")
 
-    // Whisper language codes mirror the upstream tokenizer used by sherpa-onnx.
-    private val whisperLanguages = listOf(
+    private val languages = listOf(
         AsrLanguageOption("en", "英语"),
         AsrLanguageOption("zh", "中文"),
         AsrLanguageOption("de", "德语"),
@@ -112,9 +111,8 @@ internal object AsrLanguageCatalog {
         AsrLanguageOption("yue", "粤语"),
     )
 
-    private val languagesById = whisperLanguages.associateBy(AsrLanguageOption::id)
-    private val languagesByLabel = whisperLanguages.associateBy(AsrLanguageOption::label)
-    private val whisperLanguageCodes = mapOf("fil" to "tl")
+    private val languagesById = languages.associateBy(AsrLanguageOption::id)
+    private val languagesByLabel = languages.associateBy(AsrLanguageOption::label)
 
     private val senseVoiceLanguageIds = setOf("zh", "en", "ja", "ko", "yue")
     // Qwen3-ASR accepts these language names as explicit stream options.
@@ -151,18 +149,11 @@ internal object AsrLanguageCatalog {
         "ro" to "Romanian",
     )
 
-    private val whisperPreferredOrder = listOf(
-        "zh", "en", "ja", "ko", "fr", "de", "es", "ru", "pt", "it", "tr",
-    )
     private val qwenLanguageOrder = listOf(
         "zh", "en", "yue", "ar", "de", "fr", "es", "pt", "id", "it", "ko", "ru",
         "th", "vi", "ja", "tr", "hi", "ms", "nl", "sv", "da", "fi", "pl", "cs",
         "fil", "fa", "el", "hu", "mk", "ro",
     )
-
-    val whisperOptions: List<AsrLanguageOption> = listOf(automatic) +
-        whisperPreferredOrder.mapNotNull(languagesById::get) +
-        whisperLanguages.filterNot { it.id in whisperPreferredOrder }
 
     val senseVoiceOptions: List<AsrLanguageOption> = listOf(automatic) +
         listOf("zh", "en", "ja", "ko", "yue").mapNotNull(languagesById::get)
@@ -183,7 +174,7 @@ internal object AsrLanguageCatalog {
 
     private val japaneseOptions = listOfNotNull(languagesById["ja"])
     private val parakeetTdtOptions = listOf(automatic)
-    val allOptions: List<AsrLanguageOption> = listOf(automatic) + whisperLanguages
+    val allOptions: List<AsrLanguageOption> = listOf(automatic) + languages
 
     fun optionsFor(modelType: String): List<AsrLanguageOption> = when (modelType) {
         SettingsManager.ASR_MODEL_SENSEVOICE -> senseVoiceOptions
@@ -192,7 +183,7 @@ internal object AsrLanguageCatalog {
         SettingsManager.ASR_MODEL_PARAKEET_TDT -> parakeetTdtOptions
         SettingsManager.ASR_MODEL_QWEN3_ASR -> qwenOptions
         SettingsManager.ASR_MODEL_FUNASR_NANO -> funAsrOptions
-        else -> whisperOptions
+        else -> senseVoiceOptions
     }
 
     fun normalizeLabel(modelType: String, selectedLabel: String): String =
@@ -212,11 +203,6 @@ internal object AsrLanguageCatalog {
     fun labelForId(id: String): String = optionForId(id)?.label ?: automatic.label
 
     fun idForLabel(label: String): String = optionForLabel(label)?.id ?: automatic.id
-
-    fun whisperCodeForLabel(label: String): String = optionForLabel(label)
-        ?.let { whisperLanguageCodes[it.id] ?: it.id }
-        ?.takeUnless { it == automatic.id }
-        .orEmpty()
 
     fun qwenLanguageForLabel(label: String): String? =
         optionForLabel(label)?.let { qwenLanguageNames[it.id] }

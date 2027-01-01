@@ -42,17 +42,12 @@ class DownloadAsrModelUseCaseTest {
     }
 
     @Test
-    fun whisperAndParakeetVariantsDownloadAndSelectCompleteModelBundles() = runBlocking {
+    fun parakeetVariantsDownloadAndSelectCompleteModelBundles() = runBlocking {
         val repository = FakeRepository()
         val selected = mutableListOf<DownloadedAsrModel>()
         val progress = mutableListOf<ModelDownloader.Progress>()
         val useCase = useCase(repository, selected)
 
-        repository.whisperModels.forEach { option ->
-            val output = useCase(DownloadAsrModelUseCase.KIND_WHISPER, option.id, progress::add)
-            assertTrue(selected.last() is DownloadedAsrModel.Whisper)
-            assertEquals(repository.whisperFiles.encoder, output)
-        }
         repository.parakeetModels.forEach { option ->
             val output = useCase(DownloadAsrModelUseCase.KIND_PARAKEET, option.modelType, progress::add)
             val result = selected.last() as DownloadedAsrModel.Parakeet
@@ -61,11 +56,11 @@ class DownloadAsrModelUseCaseTest {
             assertEquals(if (option.architecture == ModelDownloader.ParakeetArchitecture.TDT) 4 else 2,
                 result.requiredFiles.size)
         }
-        assertEquals(repository.whisperModels.map { it.id } + repository.parakeetModels.map { it.modelType },
+        assertEquals(repository.parakeetModels.map { it.modelType },
             repository.requestedOptions)
-        assertEquals(6, selected.size)
+        assertEquals(2, selected.size)
         assertTrue(progress.all { it == repository.progress })
-        assertEquals(6, progress.size)
+        assertEquals(2, progress.size)
     }
 
     @Test
@@ -125,9 +120,9 @@ class DownloadAsrModelUseCaseTest {
     fun incompleteModelBundleDoesNotReplaceSelection() = runBlocking {
         val repository = FakeRepository()
         val selected = mutableListOf<DownloadedAsrModel>()
-        repository.whisperFiles.decoder.delete()
+        repository.qwen3AsrFiles.decoder.delete()
         try {
-            useCase(repository, selected)(DownloadAsrModelUseCase.KIND_WHISPER, "tiny") { }
+            useCase(repository, selected)(DownloadAsrModelUseCase.KIND_QWEN3_ASR, repository.qwen3AsrModels.first().id) { }
             fail("Missing decoder should fail")
         } catch (_: IllegalStateException) {
             assertTrue(selected.isEmpty())
@@ -140,7 +135,7 @@ class DownloadAsrModelUseCaseTest {
         val selected = mutableListOf<DownloadedAsrModel>()
         repository.afterDownload = { currentCoroutineContext().cancel() }
         val job = launch {
-            useCase(repository, selected)(DownloadAsrModelUseCase.KIND_WHISPER, "tiny") { }
+            useCase(repository, selected)(DownloadAsrModelUseCase.KIND_QWEN3_ASR, repository.qwen3AsrModels.first().id) { }
         }
         job.join()
         assertTrue(job.isCancelled)
@@ -184,9 +179,6 @@ class DownloadAsrModelUseCaseTest {
         val requestedOptions = mutableListOf<String>()
         val progress = ModelDownloader.Progress("downloading", 25L, 100L)
         var afterDownload: suspend () -> Unit = { }
-        val whisperFiles = ModelDownloader.WhisperFiles(
-            modelFile("encoder.onnx"), modelFile("decoder.onnx"), modelFile("tokens.txt")
-        )
         val qwen3AsrFiles = ModelDownloader.Qwen3AsrFiles(
             convFrontend = modelFile("conv_frontend.onnx"),
             encoder = modelFile("encoder.int8.onnx"),
@@ -198,16 +190,6 @@ class DownloadAsrModelUseCaseTest {
                 ).forEach { File(this, it).writeText("tokenizer") }
             }
         )
-
-        override suspend fun downloadWhisper(
-            option: ModelDownloader.WhisperModelOption,
-            onProgress: (ModelDownloader.Progress) -> Unit
-        ): ModelDownloader.WhisperFiles {
-            requestedOptions.add(option.id)
-            onProgress(progress)
-            afterDownload()
-            return whisperFiles
-        }
 
         override suspend fun downloadParakeet(
             option: ModelDownloader.ParakeetModelOption,

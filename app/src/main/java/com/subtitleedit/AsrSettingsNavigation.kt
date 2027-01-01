@@ -18,7 +18,6 @@ internal object AsrSettingsNavigation {
             SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> ParakeetSettingsActivity::class.java
             SettingsManager.ASR_MODEL_QWEN3_ASR -> Qwen3AsrSettingsActivity::class.java
             SettingsManager.ASR_MODEL_FUNASR_NANO -> FunAsrNanoSettingsActivity::class.java
-            SettingsManager.ASR_MODEL_WHISPER -> WhisperSettingsActivity::class.java
             else -> null
         }
         if (destination == null) {

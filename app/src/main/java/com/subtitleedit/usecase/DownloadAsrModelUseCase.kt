@@ -21,13 +21,6 @@ internal sealed class DownloadedAsrModel {
         override val requiredFiles get() = listOf(files.model, files.tokens)
     }
 
-    data class Whisper(
-        val files: ModelDownloader.WhisperFiles
-    ) : DownloadedAsrModel() {
-        override val modelFile get() = files.encoder
-        override val requiredFiles get() = listOf(files.encoder, files.decoder, files.tokens)
-    }
-
     data class Parakeet(
         val option: ModelDownloader.ParakeetModelOption,
         val files: ModelDownloader.ParakeetFiles
@@ -88,11 +81,6 @@ internal class DownloadAsrModelUseCase(
                 requireNotNull(option) { "不支持的 SenseVoice 模型：$optionId" }
                 prepareSenseVoice(option, onProgress)
             }
-            KIND_WHISPER -> {
-                val option = repository.whisperModels.firstOrNull { it.id == optionId }
-                requireNotNull(option) { "不支持的 Whisper 模型：$optionId" }
-                DownloadedAsrModel.Whisper(repository.downloadWhisper(option, onProgress))
-            }
             KIND_PARAKEET -> {
                 val option = repository.parakeetModels.firstOrNull { it.modelType == optionId }
                 requireNotNull(option) { "不支持的 Parakeet 模型：$optionId" }
@@ -130,11 +118,10 @@ internal class DownloadAsrModelUseCase(
 
     companion object {
         const val KIND_SENSEVOICE = "sensevoice"
-        const val KIND_WHISPER = "whisper"
         const val KIND_HAAS = "haas"
         const val KIND_PARAKEET = "parakeet"
         const val KIND_QWEN3_ASR = "qwen3_asr"
         const val KIND_FUNASR_NANO = "funasr_nano"
-        val KINDS = setOf(KIND_SENSEVOICE, KIND_WHISPER, KIND_HAAS, KIND_PARAKEET, KIND_QWEN3_ASR, KIND_FUNASR_NANO)
+        val KINDS = setOf(KIND_SENSEVOICE, KIND_HAAS, KIND_PARAKEET, KIND_QWEN3_ASR, KIND_FUNASR_NANO)
     }
 }

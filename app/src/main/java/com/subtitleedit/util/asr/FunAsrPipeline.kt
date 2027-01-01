@@ -1,6 +1,6 @@
 package com.subtitleedit.util.asr
 
-import com.subtitleedit.util.WhisperRecognizer.SubtitleSegment
+import com.subtitleedit.util.SpeechRecognizer.SubtitleSegment
 import java.io.Closeable
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture

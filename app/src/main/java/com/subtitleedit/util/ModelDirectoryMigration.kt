@@ -80,8 +80,6 @@ object ModelDirectoryMigration {
                     ModelDownloader.hasSenseVoiceModel(entry, ModelDownloader.SenseVoiceArchitecture.QNN)
             }
         ) return true
-        if (ModelDownloader.WHISPER_MODELS.any { it.directoryName == entry.name &&
-                ModelDownloader.hasWhisperModel(entry, it.id) }) return true
         if (ModelDownloader.PARAKEET_MODELS.any { it.directoryName == entry.name &&
                 ModelDownloader.hasParakeetModel(entry, it.architecture) }) return true
         val haas = ModelDownloader.HAAS_MODEL

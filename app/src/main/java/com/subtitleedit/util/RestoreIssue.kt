@@ -42,7 +42,7 @@ internal fun restoreFieldLabel(key: String, ordinal: Int): String {
         "theme_mode" -> "主题模式"
         "default_encoding" -> "默认文本编码"
         "hardware_decoding_enabled" -> "硬件解码"
-        "stt_whisper_threads" -> "Whisper 识别线程数"
+        "stt_whisper_threads" -> "语音识别线程数"
         "ai_custom_providers" -> "自定义 AI 服务商列表"
         "sensevoice_npu_model_path" -> "SenseVoice NPU 模型"
         "sensevoice_npu_tokens_path" -> "SenseVoice NPU 词表"

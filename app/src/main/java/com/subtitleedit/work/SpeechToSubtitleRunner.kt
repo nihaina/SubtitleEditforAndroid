@@ -17,7 +17,7 @@ import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.SubtitleParser
 import com.subtitleedit.util.SubtitleTextFormatter
 import com.subtitleedit.util.TokenTimestampGenerator
-import com.subtitleedit.util.WhisperRecognizer
+import com.subtitleedit.util.SpeechRecognizer
 import java.io.File
 import java.io.InputStream
 import java.util.Locale
@@ -144,7 +144,7 @@ internal class SpeechToSubtitleRunner(
         pcmFile: File,
         progressPrefix: String,
         isCancelled: () -> Boolean,
-    ): Result<List<WhisperRecognizer.SubtitleSegment>> {
+    ): Result<List<SpeechRecognizer.SubtitleSegment>> {
         onLog(string(R.string.speech_to_subtitle_log_init_recognizer, currentAsrModelDisplayName()))
         logSenseVoiceLanguage()
         val recognizer = createMainRecognizer(useVad = request.useVad)
@@ -161,7 +161,7 @@ internal class SpeechToSubtitleRunner(
         )
     }
 
-    private fun createMainRecognizer(useVad: Boolean): WhisperRecognizer =
+    private fun createMainRecognizer(useVad: Boolean): SpeechRecognizer =
         speechRecognitionService.createRecognizer(
             encoderPath = request.encoderPath,
             decoderPath = request.decoderPath,
@@ -198,7 +198,7 @@ internal class SpeechToSubtitleRunner(
         pcmFile: File,
         progressPrefix: String,
         isCancelled: () -> Boolean,
-    ): Result<List<WhisperRecognizer.SubtitleSegment>> {
+    ): Result<List<SpeechRecognizer.SubtitleSegment>> {
         val timelineName = string(
             if (modelType == SettingsManager.ASR_MODEL_QWEN3_ASR) R.string.speech_to_subtitle_timeline_forced_alignment
             else R.string.speech_to_subtitle_timeline_experiment
@@ -231,7 +231,7 @@ internal class SpeechToSubtitleRunner(
         return result.map { segments ->
             onLog(string(R.string.speech_to_subtitle_log_timeline_done, timelineName, segments.size))
             segments.map { segment ->
-                WhisperRecognizer.SubtitleSegment(segment.startTime, segment.endTime, segment.text)
+                SpeechRecognizer.SubtitleSegment(segment.startTime, segment.endTime, segment.text)
                     .also(::logRecognizedSegment)
             }
         }
@@ -242,7 +242,7 @@ internal class SpeechToSubtitleRunner(
         progressPrefix: String,
         timeline: SenseVoiceTimelineConfig,
         isCancelled: () -> Boolean,
-    ): Result<List<WhisperRecognizer.SubtitleSegment>> = runCatching {
+    ): Result<List<SpeechRecognizer.SubtitleSegment>> = runCatching {
         val timelineName = string(R.string.speech_to_subtitle_timeline_sensevoice)
         val senseVoiceLanguage = AsrLanguageCatalog.senseVoiceLabel(request.language)
         onLog(string(R.string.speech_to_subtitle_log_timeline_init, timelineName, "SenseVoice"))
@@ -302,7 +302,7 @@ internal class SpeechToSubtitleRunner(
             onLog(string(R.string.speech_to_subtitle_sensevoice_retained, modelName, fallbackCount))
         }
         ranges.mapIndexed { index, segment ->
-            WhisperRecognizer.SubtitleSegment(
+            SpeechRecognizer.SubtitleSegment(
                 startTime = segment.startTime,
                 endTime = segment.endTime,
                 text = texts[index].ifBlank { segment.text },
@@ -310,7 +310,7 @@ internal class SpeechToSubtitleRunner(
         }
     }
 
-    private fun generateSubtitle(segments: List<WhisperRecognizer.SubtitleSegment>): String {
+    private fun generateSubtitle(segments: List<SpeechRecognizer.SubtitleSegment>): String {
         val entries = segments.mapIndexed { index, segment ->
             SubtitleEntry(
                 index = index + 1,
@@ -336,7 +336,7 @@ internal class SpeechToSubtitleRunner(
         onLog(string(R.string.speech_to_subtitle_log_sensevoice_language, effectiveLanguage, code))
     }
 
-    private fun logRecognizedSegment(segment: WhisperRecognizer.SubtitleSegment) {
+    private fun logRecognizedSegment(segment: SpeechRecognizer.SubtitleSegment) {
         onLog("\n[${formatSubtitleTime(segment.startTime)} --> ${formatSubtitleTime(segment.endTime)}]\n${segment.text}")
     }
 
@@ -399,7 +399,7 @@ internal class SpeechToSubtitleRunner(
             val threads = if (modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) {
                 settings.getFunAsrNanoThreads()
             } else {
-                settings.getSpeechWhisperThreads()
+                settings.getSpeechAsrThreads()
             }
             appendConfigLog(string(R.string.speech_to_subtitle_config_threads, threads))
         }
@@ -467,7 +467,6 @@ internal class SpeechToSubtitleRunner(
             )
             appendConfigLog(string(R.string.speech_to_subtitle_config_dynamic_padding, dynamicPaddingText()))
             if (
-                modelType == SettingsManager.ASR_MODEL_WHISPER ||
                 modelType == SettingsManager.ASR_MODEL_PARAKEET_TDT
             ) {
                 appendConfigLog(string(R.string.speech_to_subtitle_config_hotwords, hotwordsText()))
@@ -545,7 +544,7 @@ internal class SpeechToSubtitleRunner(
                 )
             }
         }
-        if (modelType == SettingsManager.ASR_MODEL_WHISPER || modelType == SettingsManager.ASR_MODEL_PARAKEET_TDT) {
+        if (modelType == SettingsManager.ASR_MODEL_PARAKEET_TDT) {
             appendConfigLog(string(R.string.speech_to_subtitle_config_hotwords, hotwordsText()))
         }
     }

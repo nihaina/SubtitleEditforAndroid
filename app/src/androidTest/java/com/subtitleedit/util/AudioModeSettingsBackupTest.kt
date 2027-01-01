@@ -219,7 +219,7 @@ class AudioModeSettingsBackupTest {
         val softwareRoot = settings.getSoftwareDirectoryPath()
         val previousRevision = SettingsBackupManager.audioModeSettingsRevision.value
         settings.setThemeMode(SettingsManager.THEME_DARK)
-        settings.setSpeechWhisperThreads(8)
+        settings.setSpeechAsrThreads(8)
         settings.setFunAsrNanoModelPath("/keep/funasr")
         settings.setVadModelPath("/keep/vad.onnx")
         settings.setVadUseBuiltInModel(false)
@@ -232,7 +232,7 @@ class AudioModeSettingsBackupTest {
         SettingsBackupManager.resetToDefaults(app)
 
         assertEquals(SettingsManager.THEME_SYSTEM, settings.getThemeMode())
-        assertEquals(4, settings.getSpeechWhisperThreads())
+        assertEquals(4, settings.getSpeechAsrThreads())
         assertTrue(settings.isVadUseBuiltInModel())
         assertEquals("/keep/vad.onnx", settings.getVadModelPath())
         assertEquals("/keep/funasr", settings.getFunAsrNanoModelPath())
