@@ -53,11 +53,11 @@ class Qwen3AsrBudgetNativeTest {
             assertTrue(it.text.isNotBlank())
             assertEquals("No empty speech chunk should disappear", end, it.startTime)
             assertTrue(it.endTime > it.startTime)
-            assertTrue(it.endTime - it.startTime <= budget.maxSamples * 1000L / 16_000 + 1)
+            assertTrue(it.endTime - it.startTime <= budget.maxSegmentSamples * 1000L / 16_000 + 1)
             end = it.endTime
         }
         assertEquals(durationMs, end)
         Log.i("QwenBudgetTest", "PASS: KV=$cacheLength, durationMs=$durationMs, " +
-            "chunks=${segments.size}, maxChunkMs=${budget.maxSamples * 1000L / 16_000}")
+            "chunks=${segments.size}, maxChunkMs=${budget.maxSegmentSamples * 1000L / 16_000}")
     }
 }

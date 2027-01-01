@@ -23,7 +23,7 @@ internal class Qwen3AsrBackend(
     private var session = 0L
     private var align = false
     override val require16kHz = true
-    override val maxSamples get() = minOf(30 * ASR_SAMPLE_RATE, budget.maxSamples)
+    override val maxSamples get() = budget.maxSegmentSamples
     override val tokenTimestamps get() = align
 
     override fun open(files: AsrModelFiles, onHotwordsPrepared: HotwordsPrepared?, initializeVad: () -> Unit) {
@@ -91,6 +91,6 @@ internal class Qwen3AsrBackend(
 
 internal fun qwenInferenceAudio(audio: FloatArray, budget: Qwen3AsrBudget): FloatArray {
     val input = if (audio.size < Qwen3AsrBudget.MIN_SAMPLES) audio.copyOf(Qwen3AsrBudget.MIN_SAMPLES) else audio
-    check(budget.accepts(input.size)) { "Qwen 音频分段超出 token 预算" }
+    check(input.size <= budget.maxSegmentSamples && budget.accepts(input.size)) { "Qwen 音频超出单段时长或 token 预算" }
     return input
 }

@@ -22,6 +22,9 @@ internal class Qwen3AsrBudget private constructor(
     val promptTokens: Int get() = PROMPT_TOKENS + hotwordTokens
     val audioTokens: Int get() = totalTokens - outputTokens - promptTokens - SAFETY_TOKENS
 
+    /** The audio encoder accepts 30 s even if the decoder's token budget would fit more. */
+    val maxSegmentSamples: Int get() = min(30 * SAMPLE_RATE, maxSamples)
+
     val maxSamples: Int by lazy {
         var low = 0
         var high = Int.MAX_VALUE / FRAME_SHIFT

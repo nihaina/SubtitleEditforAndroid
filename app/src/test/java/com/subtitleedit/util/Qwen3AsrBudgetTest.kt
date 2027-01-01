@@ -40,6 +40,13 @@ class Qwen3AsrBudgetTest {
     }
 
     @Test
+    fun reportedSegmentLimitAccountsForBothAudioWindowAndDecoderBudget() {
+        assertEquals(30 * Qwen3AsrBudget.SAMPLE_RATE, Qwen3AsrBudget.fromCacheLength(null).maxSegmentSamples)
+        val small = Qwen3AsrBudget.fromCacheLength(512).withHotwords(128)
+        assertEquals(small.maxSamples, small.maxSegmentSamples)
+    }
+
+    @Test
     fun budgetsChargeOnlyTheTokensActuallyUsed() {
         val base = Qwen3AsrBudget.fromCacheLength(512)
         assertEquals(1664 * 160, base.maxSamples)

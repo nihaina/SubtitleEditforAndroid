@@ -190,7 +190,7 @@ internal class SpeechToSubtitleRunner(
         }
         appendConfigLog(string(R.string.speech_to_subtitle_config_hotwords, detail))
         if (budget != null) {
-            appendConfigLog(string(R.string.qwen3_asr_audio_limit, budget.maxSamples.toDouble() / Qwen3AsrBudget.SAMPLE_RATE))
+            appendConfigLog(string(R.string.qwen3_asr_audio_limit, budget.maxSegmentSamples.toDouble() / Qwen3AsrBudget.SAMPLE_RATE))
         }
     }
 

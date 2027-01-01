@@ -91,6 +91,10 @@ class AsrBackendTest {
         assertSame(padded, qwenInferenceAudio(padded, budget))
         val invalid = FloatArray(budget.maxSamples + Qwen3AsrBudget.FRAME_SHIFT)
         assertThrows(IllegalStateException::class.java) { qwenInferenceAudio(invalid, budget) }
+        val dynamic = Qwen3AsrBudget.fromCacheLength(null)
+        val exact = FloatArray(30 * Qwen3AsrBudget.SAMPLE_RATE)
+        assertSame(exact, qwenInferenceAudio(exact, dynamic))
+        assertThrows(IllegalStateException::class.java) { qwenInferenceAudio(exact.copyOf(exact.size + 1), dynamic) }
     }
 
     @Test
