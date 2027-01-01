@@ -78,7 +78,7 @@ val liteRtLmNotices = packagedNotices(liteRtLm)
 // LiteRT's API, YNNPACK and GPU AARs carry identical notices.
 val liteRtNotices = packagedNotices("com.google.ai.edge.litert:litert-api:2.5.0")
 
-// One shared HTP runtime for sherpa-onnx, Fun-ASR and LiteRT-LM in the arm64 edition.
+// One shared HTP runtime for SenseVoice, Fun-ASR and LiteRT-LM in the arm64 edition.
 val qualcommDispatch = "com.google.ai.edge.litert:litert-npu-runtime-qualcomm:2.5.0"
 val qnnRuntime = "com.qualcomm.qti:qnn-runtime:2.53.0"
 val dispatchNotices = packagedNotices(qualcommDispatch)
@@ -264,10 +264,7 @@ android {
             keepDebugSymbols += setOf("**/libQnn*.so")
             // AOT Gemma only needs Dispatch. ASR also uses HTP Prepare for local compilation.
             excludes += setOf("**/libQnnDsp*.so", "**/libQnnGpu.so", "**/libLiteRtCompilerPlugin_Qualcomm.so")
-            // The JNI bridge links directly to ONNX Runtime on every supported ABI.
-            excludes += setOf("**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-cxx-api.so")
-            // sherpa-onnx and the standalone demixing runtime both provide ORT/libc++.
-            // Keep a single copy in the APK; the demixing code remains isolated at API level.
+            // The speech and separation engines share the packaged ONNX Runtime.
             pickFirsts += setOf("**/libonnxruntime.so", "**/libc++_shared.so")
         }
     }
@@ -366,14 +363,8 @@ dependencies {
     // OkHttp
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
-    // Standalone ONNX Runtime Java API for HTDemucs vocal separation.
-    // Match the ONNX Runtime shared library already shipped with sherpa-onnx.
+    // VAD, alignment and HTDemucs use the Java API for the same ORT version as the native ASR engines.
     implementation(files("libs/onnxruntime-java-1.28.2.jar"))
-
-    // sherpa-onnx for Whisper speech recognition
-    // Kotlin API 源码已集成到 app/src/main/java/com/k2fsa/sherpa/onnx/
-    // Native 库已放置到 app/src/main/jniLibs/
-    // 无需额外依赖配置
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")

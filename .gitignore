@@ -135,7 +135,7 @@ TsumugiSub-release.cer
 keystore.properties
 signing.properties
 
-# Native libraries (sherpa-onnx)
+# Native inference libraries
 # 保留源码和 jniLibs，但忽略下载的压缩包
 app/libs/*.tar.bz2
 app/libs/*.tar.gz
