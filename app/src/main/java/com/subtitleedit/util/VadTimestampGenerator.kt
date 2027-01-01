@@ -3,9 +3,8 @@ package com.subtitleedit.util
 import android.content.Context
 import android.net.Uri
 import android.util.Log
-import com.k2fsa.sherpa.onnx.Vad
-import com.k2fsa.sherpa.onnx.VadModelConfig
-import com.k2fsa.sherpa.onnx.SileroVadModelConfig
+import com.subtitleedit.util.asr.SileroVad
+import com.subtitleedit.util.asr.SileroVadConfig
 import java.io.File
 
 /**
@@ -18,7 +17,7 @@ class VadTimestampGenerator(private val context: Context) {
         private const val SAMPLE_RATE = 16000
     }
 
-    private var secondaryVad: Vad? = null
+    private var secondaryVad: SileroVad? = null
 
     private data class SampleRange(
         val startSample: Long,
@@ -70,9 +69,9 @@ class VadTimestampGenerator(private val context: Context) {
             segments
         } finally {
             try {
-                vad.release()
+                vad.close()
             } finally {
-                secondaryVad?.release()
+                secondaryVad?.close()
                 secondaryVad = null
             }
         }
@@ -117,7 +116,7 @@ class VadTimestampGenerator(private val context: Context) {
     /**
      * 初始化 VAD
      */
-    private fun initVad(secondary: Boolean = false): Vad? {
+    private fun initVad(secondary: Boolean = false): SileroVad? {
         return try {
             val settingsManager = SettingsManager.getInstance(context)
             val useBuiltIn = settingsManager.isVadUseBuiltInModel()
@@ -134,37 +133,30 @@ class VadTimestampGenerator(private val context: Context) {
                     if (secondary) "vad_secondary.onnx" else "vad.onnx"
                 ) ?: return null
             }
-            val vadConfig = VadModelConfig(
-                sileroVadModelConfig = SileroVadModelConfig(
-                    model = vadFile?.absolutePath ?: "silero_vad.onnx",
-                    threshold = if (secondary) {
-                        settingsManager.getSpeechSecondaryVadThreshold()
-                    } else {
-                        settingsManager.getVadThreshold()
-                    },
-                    minSilenceDuration = if (secondary) {
-                        settingsManager.getSpeechSecondaryVadMinSilenceDuration()
-                    } else {
-                        settingsManager.getVadMinSilenceDuration()
-                    },
-                    minSpeechDuration = if (secondary) {
-                        settingsManager.getSpeechSecondaryVadMinSpeechDuration()
-                    } else {
-                        settingsManager.getVadMinSpeechDuration()
-                    },
-                    windowSize = 512,
-                    maxSpeechDuration = if (secondary) {
-                        settingsManager.getSpeechSecondaryVadMaxSpeechDuration()
-                    } else {
-                        settingsManager.getVadMaxSpeechDuration()
-                    }
-                ),
-                sampleRate = SAMPLE_RATE,
-                numThreads = 2,
-                provider = "cpu",
-                debug = true
+            val vadConfig = SileroVadConfig(
+                model = vadFile?.absolutePath ?: "silero_vad.onnx",
+                threshold = if (secondary) {
+                    settingsManager.getSpeechSecondaryVadThreshold()
+                } else {
+                    settingsManager.getVadThreshold()
+                },
+                minSilenceDuration = if (secondary) {
+                    settingsManager.getSpeechSecondaryVadMinSilenceDuration()
+                } else {
+                    settingsManager.getVadMinSilenceDuration()
+                },
+                minSpeechDuration = if (secondary) {
+                    settingsManager.getSpeechSecondaryVadMinSpeechDuration()
+                } else {
+                    settingsManager.getVadMinSpeechDuration()
+                },
+                maxSpeechDuration = if (secondary) {
+                    settingsManager.getSpeechSecondaryVadMaxSpeechDuration()
+                } else {
+                    settingsManager.getVadMaxSpeechDuration()
+                }
             )
-            val vad = Vad(assetManager = if (useBuiltIn) context.assets else null, config = vadConfig)
+            val vad = SileroVad(assetManager = if (useBuiltIn) context.assets else null, config = vadConfig)
             Log.d(
                 TAG,
                 "${if (secondary) "二次 VAD" else "VAD"} 初始化成功（${if (useBuiltIn) "内置模型" else "外部模型：${vadFile?.absolutePath}"}）"
@@ -203,7 +195,7 @@ class VadTimestampGenerator(private val context: Context) {
     /**
      * 检测语音段
      */
-    private fun detectSpeechSegments(vad: Vad, reader: Pcm16WavReader): List<VadSegment> {
+    private fun detectSpeechSegments(vad: SileroVad, reader: Pcm16WavReader): List<VadSegment> {
         val segments = mutableListOf<VadSegment>()
 
         try {
@@ -353,7 +345,7 @@ class VadTimestampGenerator(private val context: Context) {
                 }.sortedBy { it.startSample }
             }
         } finally {
-            secondaryVad?.release()
+            secondaryVad?.close()
             secondaryVad = null
         }
     }

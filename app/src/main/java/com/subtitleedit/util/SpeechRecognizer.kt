@@ -4,9 +4,8 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.res.AssetManager
 import android.util.Log
-import com.k2fsa.sherpa.onnx.SileroVadModelConfig
-import com.k2fsa.sherpa.onnx.Vad
-import com.k2fsa.sherpa.onnx.VadModelConfig
+import com.subtitleedit.util.asr.SileroVad
+import com.subtitleedit.util.asr.SileroVadConfig
 import com.subtitleedit.util.asr.ASR_SAMPLE_RATE as SAMPLE_RATE
 import com.subtitleedit.util.asr.ASR_TAG as TAG
 import com.subtitleedit.util.asr.AsrModelFiles
@@ -48,8 +47,8 @@ class SpeechRecognizer(
         senseVoiceProvider, senseVoiceNpuDurationSeconds, funAsrNpuPath,
     )
     internal var onHotwordsPrepared: HotwordsPrepared? = null
-    private var vad: Vad? = null
-    private var secondaryVad: Vad? = null
+    private var vad: SileroVad? = null
+    private var secondaryVad: SileroVad? = null
 
     /**
      * 字幕片段
@@ -194,7 +193,7 @@ class SpeechRecognizer(
         }
 
         try {
-            vad = Vad(
+            vad = SileroVad(
                 assetManager = assetManager,
                 config = createVadConfig(
                     modelPath = modelPath,
@@ -217,7 +216,7 @@ class SpeechRecognizer(
         }
 
         try {
-            secondaryVad = Vad(
+            secondaryVad = SileroVad(
                 assetManager = assetManager,
                 config = createVadConfig(
                     modelPath = modelPath,
@@ -240,20 +239,13 @@ class SpeechRecognizer(
         minSilenceDuration: Float,
         minSpeechDuration: Float,
         maxSpeechDuration: Float
-    ): VadModelConfig {
-        return VadModelConfig(
-            sileroVadModelConfig = SileroVadModelConfig(
-                model = modelPath,
-                threshold = threshold,
-                minSilenceDuration = minSilenceDuration,
-                minSpeechDuration = minSpeechDuration,
-                windowSize = 512,
-                maxSpeechDuration = maxSpeechDuration
-            ),
-            sampleRate = SAMPLE_RATE,
-            numThreads = 2,
-            provider = "cpu",
-            debug = true
+    ): SileroVadConfig {
+        return SileroVadConfig(
+            model = modelPath,
+            threshold = threshold,
+            minSilenceDuration = minSilenceDuration,
+            minSpeechDuration = minSpeechDuration,
+            maxSpeechDuration = maxSpeechDuration
         )
     }
 
@@ -267,7 +259,7 @@ class SpeechRecognizer(
             require(path.isNotBlank()) { "请先选择 VAD 模型，或启用内置 VAD 模型" }
             files.resolveModelPath(path, "vad.onnx") ?: error("无法读取当前 VAD 模型")
         }
-        val fixedVad = Vad(
+        val fixedVad = SileroVad(
             assetManager = if (resolvedModel == null) context.assets else null,
             config = createVadConfig(
                 modelPath = resolvedModel ?: "silero_vad.onnx",
@@ -280,7 +272,7 @@ class SpeechRecognizer(
         return try {
             VadFrameReader.probabilities(reader, fixedVad, isCancelled)
         } finally {
-            fixedVad.release()
+            fixedVad.close()
         }
     }
 
@@ -627,9 +619,9 @@ class SpeechRecognizer(
             }
         }
         releaseSafely { backend.close() }
-        releaseSafely { vad?.release() }
+        releaseSafely { vad?.close() }
         vad = null
-        releaseSafely { secondaryVad?.release() }
+        releaseSafely { secondaryVad?.close() }
         secondaryVad = null
         files.close()
     }
@@ -955,7 +947,7 @@ class SpeechRecognizer(
      */
     private fun detectSpeechSegments(
         reader: Pcm16WavReader,
-        vadOverride: Vad? = null,
+        vadOverride: SileroVad? = null,
         isCancelled: () -> Boolean = { false },
         failOnError: Boolean = false,
     ): List<VadSegment> {

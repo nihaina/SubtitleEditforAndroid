@@ -1,13 +1,13 @@
 package com.subtitleedit.util
 
-import com.k2fsa.sherpa.onnx.Vad
+import com.subtitleedit.util.asr.SileroVad
 import java.util.concurrent.CancellationException
 
 /** Silero state is carried across blocks. Only the caller resets or releases the detector. */
 internal object VadFrameReader {
     const val FRAME_SAMPLES = 512
 
-    fun probabilities(reader: Pcm16WavReader, vad: Vad, isCancelled: () -> Boolean): FloatArray {
+    fun probabilities(reader: Pcm16WavReader, vad: SileroVad, isCancelled: () -> Boolean): FloatArray {
         val count = reader.totalSamples / FRAME_SAMPLES
         require(count <= Int.MAX_VALUE) { "音频过长，无法计算 VAD 切点" }
         val result = FloatArray(count.toInt())
@@ -25,10 +25,10 @@ internal object VadFrameReader {
         return result
     }
 
-    /** Reports the same relative start and length as Vad.front(), including flush results. */
+    /** Reports the same relative start and length as the detector, including flush results. */
     fun forEachSpeechSegment(
         reader: Pcm16WavReader,
-        vad: Vad,
+        vad: SileroVad,
         startSample: Long = 0L,
         endSample: Long = reader.totalSamples,
         isCancelled: () -> Boolean = { false },

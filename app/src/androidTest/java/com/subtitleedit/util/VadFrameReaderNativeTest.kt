@@ -2,9 +2,8 @@ package com.subtitleedit.util
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.k2fsa.sherpa.onnx.SileroVadModelConfig
-import com.k2fsa.sherpa.onnx.Vad
-import com.k2fsa.sherpa.onnx.VadModelConfig
+import com.subtitleedit.util.asr.SileroVad
+import com.subtitleedit.util.asr.SileroVadConfig
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -21,8 +20,8 @@ class VadFrameReaderNativeTest {
     fun pcmBlocksMatchFrameCallsAcrossStereoBoundariesAndTail() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val file = File.createTempFile("vad-frames", ".wav", context.cacheDir)
-        val config = VadModelConfig(sileroVadModelConfig = SileroVadModelConfig(model = "silero_vad.onnx"))
-        val vad = Vad(context.assets, config)
+        val config = SileroVadConfig(model = "silero_vad.onnx")
+        val vad = SileroVad(context.assets, config)
         try {
             file.writeBytes(stereoWav(8192 * 3 + 511))
             Pcm16WavReader(file).use { reader ->
@@ -38,11 +37,8 @@ class VadFrameReaderNativeTest {
                 val end = reader.totalSamples - 11
                 val reference = mutableListOf<Pair<Long, Int>>()
                 fun drain() {
-                    while (!vad.empty()) {
-                        val segment = vad.front()
-                        reference += segment.start to segment.samples.size
-                        vad.pop()
-                    }
+                    val bounds = LongArray(2)
+                    while (vad.popBounds(bounds)) reference += bounds[0] to bounds[1].toInt()
                 }
                 for (cursor in start until end step 512L) {
                     vad.acceptWaveform(reader.readRange(cursor, minOf(512L, end - cursor).toInt()))
@@ -65,7 +61,7 @@ class VadFrameReaderNativeTest {
                 assertTrue(error is CancellationException)
             }
         } finally {
-            vad.release()
+            vad.close()
             file.delete()
         }
     }
