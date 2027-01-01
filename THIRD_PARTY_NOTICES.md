@@ -6,6 +6,10 @@ GPL-3.0 license.
 
 ## Speech features
 
+The bundled [Silero VAD v5.0 ONNX model](https://github.com/snakers4/silero-vad/blob/v5.0/files/silero_vad.onnx)
+is distributed under the [MIT license](app/src/main/assets/licenses/silero-vad-LICENSE.txt),
+Copyright (c) 2020-present Silero Team.
+
 SenseVoice uses an [Apache-2.0 licensed](app/src/main/cpp/third_party/asr/kaldi-native-fbank/LICENSE)
 subset of [kaldi-native-fbank 1.23.1](https://github.com/csukuangfj/kaldi-native-fbank).
 Its real FFT and Qwen audio features use [Kiss FFT](https://github.com/mborgerding/kissfft/tree/febd4caeed32e33ad8b2e0bb5ea77542c40f18ec),
