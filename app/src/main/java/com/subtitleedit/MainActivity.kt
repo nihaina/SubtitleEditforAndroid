@@ -376,7 +376,7 @@ class MainActivity : AppComposeActivity() {
                         onSortDirectionChanged = ::changeFileSortDirection,
                         onViewModeChanged = ::changeFileViewMode,
                         onTogglePlayerMode = ::togglePlayerMode,
-                        onOnlineClicked = ::showOnlinePlaceholder,
+                        onOnlineClicked = { startActivity(Intent(this, OnlineBrowserActivity::class.java)) },
                         onOpenFileManagementSettings = {
                             startActivity(Intent(this@MainActivity, FileManagementSettingsActivity::class.java))
                         },
@@ -541,7 +541,9 @@ class MainActivity : AppComposeActivity() {
     @Deprecated("Deprecated in Android")
     override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
         val target = intent.component?.className
-        val ownsMpv = target == EditorActivity::class.java.name || target == com.subtitleedit.player.PlayerActivity::class.java.name
+        val ownsMpv = target == EditorActivity::class.java.name ||
+            target == com.subtitleedit.player.PlayerActivity::class.java.name ||
+            target == OnlineBrowserActivity::class.java.name
         if (ownsMpv) playerModel?.suspendOutput()
         try {
             super.startActivityForResult(intent, requestCode, options)
@@ -1352,10 +1354,6 @@ class MainActivity : AppComposeActivity() {
             current, enabled
         )
         if (target != current) showTopLevelPage(target) else publishScreenState()
-    }
-
-    private fun showOnlinePlaceholder() {
-        showShortToast(getString(R.string.player_online_soon))
     }
 
     /** 音声模式：以当前目录的音视频为播放队列，从被点击的文件开始播放。 */

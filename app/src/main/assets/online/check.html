@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>音频测试</title>
+<style>
+body{margin:0;font:16px/1.7 system-ui;color:light-dark(#232635,#ebedf8);background:light-dark(#fbfaff,#15151a)}
+main{margin:auto;max-width:440px;padding:12vh 26px 24px}h1{font-size:27px;margin:14px 0 4px}
+p,small{opacity:.72}small{font-size:13px}
+button{font:inherit;font-weight:500;border:0;border-radius:32px;padding:11px 24px;background:#5555a6;color:white;width:100%}
+#channel{display:flex;justify-content:space-between;margin:36px 0 12px;font-weight:600}
+#meter{height:6px;display:flex;gap:8px;margin-bottom:34px}
+i{background:#8883;flex:1;border-radius:5px}i.on{background:#8d85ee}
+</style>
+<main>
+<small>本地测试　/　44.1 kHz · 立体声</small>
+<h1>左右声道测试</h1>
+<p>先调低音量，点击下方按钮。轻提示音会在左右声道交替播放 12 秒。可在下方音频菜单查看实际输出。</p>
+<div id="channel"><span>左声道</span><span>右声道</span></div>
+<div id="meter"><i></i><i></i></div>
+<button id="play">开始测试</button>
+<audio></audio>
+</main>
+<script>
+const rate = 44100, size = rate * 12 * 4, buf = new ArrayBuffer(44 + size), view = new DataView(buf);
+function text(offset, value) {
+  for (let i=0; i<value.length; ++i) view.setUint8(offset+i, value.charCodeAt(i));
+}
+text(0, "RIFF"); view.setUint32(4, size + 36, true); text(8, "WAVEfmt ");
+view.setUint32(16,16,true); view.setUint16(20,1,true); view.setUint16(22,2,true);
+view.setUint32(24,rate,true); view.setUint32(28,rate*4,true); view.setUint16(32,4,true);
+view.setUint16(34,16,true); text(36,"data"); view.setUint32(40,size,true);
+for (let i=0; i<size/4; ++i) {
+  const t=i/rate, side=Math.floor(t/1.5)%2, phase=t%1.5;
+  const envelope=Math.min(1,phase*15,Math.max(0,1.2-phase)*5);
+  view.setInt16(44+i*4+side*2, 520*envelope*Math.sin(2*Math.PI*440*t),true);
+}
+const audio=document.querySelector("audio"), button=document.querySelector("button");
+audio.src=URL.createObjectURL(new Blob([buf],{type:"audio/wav"}));
+button.onclick=()=>audio.paused?audio.play():audio.pause();
+function update(){
+  button.textContent=audio.paused?(audio.currentTime && !audio.ended?"继续测试":"开始测试"):"暂停测试";
+  document.querySelectorAll("i").forEach((el,i)=>el.classList.toggle("on",!audio.paused && Math.floor(audio.currentTime/1.5)%2===i));
+}
+audio.onpause=audio.onplaying=audio.ontimeupdate=update;
+</script>
+</html>

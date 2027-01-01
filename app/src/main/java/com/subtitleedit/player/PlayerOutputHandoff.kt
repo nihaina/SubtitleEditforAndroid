@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.os.Bundle
 import com.subtitleedit.EditorActivity
+import com.subtitleedit.OnlineBrowserActivity
 
 /** Wait for the outgoing exclusive playback Activity to release the process-wide mpv. */
 internal object PlayerOutputHandoff : Application.ActivityLifecycleCallbacks {
@@ -16,7 +17,7 @@ internal object PlayerOutputHandoff : Application.ActivityLifecycleCallbacks {
     fun removeListener(listener: () -> Unit) { listeners -= listener }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
-        if (activity is EditorActivity || activity is PlayerActivity) {
+        if (activity is EditorActivity || activity is PlayerActivity || activity is OnlineBrowserActivity) {
             owners += activity
             listeners.toList().forEach { it() }
         }

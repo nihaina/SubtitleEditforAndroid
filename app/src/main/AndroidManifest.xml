@@ -374,6 +374,13 @@
             android:theme="@style/Theme.SubtitleEditforAndroid.Compose" />
 
         <activity
+            android:name=".OnlineBrowserActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|smallestScreenSize"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.SubtitleEditforAndroid.Compose" />
+
+        <activity
             android:name=".player.PlayerActivity"
             android:exported="false"
             android:launchMode="singleTop"
