@@ -12,6 +12,7 @@ class ModelDownloaderQwen3AsrTest {
         assertEquals(listOf(AsrReleases.q06.url, AsrReleases.q17.url), models.map { it.url })
         for (model in models) {
             val files = AsrReleases.byName(model.directoryName).files.map { it.path }
+            assertTrue(model.url.startsWith("https://github.com/nihaina/Qwen3-ASR-ONNX/releases/download/v1.0.0/"))
             assertTrue(model.url.endsWith("-int8-v1.0.0.zip"))
             assertTrue(files.containsAll(listOf(
                 "encoder.int8.onnx", "encoder.int8.onnx.data", "decoder.int8.onnx", "decoder.int8.onnx.data",

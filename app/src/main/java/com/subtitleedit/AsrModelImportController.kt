@@ -782,7 +782,9 @@ internal class AsrModelImportController(
                     AsrModelChoice.SENSEVOICE_NPU -> AsrReleases.SENSE_NPU
                     AsrModelChoice.FUNASR_NPU -> FunAsrNpu.RELEASE_URL
                     AsrModelChoice.FUNASR -> FunAsrNanoModel.RELEASE_URL
-                    else -> AsrReleases.CPU
+                    AsrModelChoice.HAAS -> AsrReleases.HAAS
+                    AsrModelChoice.PARAKEET_CTC, AsrModelChoice.PARAKEET_TDT -> AsrReleases.PARAKEET
+                    AsrModelChoice.QWEN_SMALL, AsrModelChoice.QWEN_LARGE -> AsrReleases.QWEN_ASR
                 }
                 host.sendEvent(ModelManagementEvent.OpenUrl(url))
             }

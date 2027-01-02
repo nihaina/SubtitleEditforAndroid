@@ -17,6 +17,19 @@ import kotlinx.coroutines.withContext
 
 internal data class AsrFile(val path: String, val bytes: Long, val sha256: String)
 
+/** The original release of the very same INT8 graphs had different notices and checksums. */
+internal class AsrPackaging(
+    val bytes: Long,
+    val sha256: String,
+    notice: AsrFile,
+    checksums: AsrFile,
+) {
+    init {
+        require(notice.path == "NOTICE.txt" && checksums.path == "SHA256SUMS.txt")
+    }
+    val metadata = mapOf(notice.path to notice, checksums.path to checksums)
+}
+
 /** One manifest for manual ZIPs, offline reuse and network downloads. */
 internal class AsrBundle(
     val name: String,
@@ -24,25 +37,46 @@ internal class AsrBundle(
     val bytes: Long,
     val sha256: String,
     val files: List<AsrFile>,
+    private val previousPackaging: AsrPackaging? = null,
 ) {
     val archiveName = "$name.zip"
     val url = release.replace("/tag/", "/download/") + "/$archiveName"
     val library get() = files.single { it.path.endsWith(".so") }
     private val lock = Mutex()
 
-    fun complete(folder: File): Boolean = folder.isDirectory && !Files.isSymbolicLink(folder.toPath()) &&
-        files.all { spec ->
-            val f = File(folder, spec.path)
-            f.isFile && f.canRead() && f.length() == spec.bytes && !Files.isSymbolicLink(f.toPath()) &&
-                (f.parentFile == folder || !Files.isSymbolicLink(requireNotNull(f.parentFile).toPath()))
-        }
+    private val layouts = buildList {
+        add(files)
+        previousPackaging?.let { old -> add(files.map { old.metadata[it.path] ?: it }) }
+    }
 
-    suspend fun verified(folder: File): Boolean = complete(folder) &&
-        files.all { sha256(File(folder, it.path)) == it.sha256 }
+    private fun matchingLayout(folder: File): List<AsrFile>? {
+        if (!folder.isDirectory || Files.isSymbolicLink(folder.toPath())) return null
+        return layouts.firstOrNull { layout ->
+            layout.all { spec ->
+                val f = File(folder, spec.path)
+                f.isFile && f.canRead() && f.length() == spec.bytes && !Files.isSymbolicLink(f.toPath()) &&
+                    (f.parentFile == folder || !Files.isSymbolicLink(requireNotNull(f.parentFile).toPath()))
+            }
+        }
+    }
+
+    fun complete(folder: File) = matchingLayout(folder) != null
+
+    suspend fun verified(folder: File): Boolean =
+        matchingLayout(folder)?.all { sha256(File(folder, it.path)) == it.sha256 } == true
+
+    private fun hasArchiveSize(zip: File) = zip.isFile && zip.canRead() &&
+        (zip.length() == bytes || zip.length() == previousPackaging?.bytes)
+
+    private suspend fun reusable(zip: File): Boolean {
+        if (!hasArchiveSize(zip)) return false
+        val hash = sha256(zip)
+        return hash == sha256 || hash == previousPackaging?.sha256
+    }
 
     private fun backup(root: File) = File(root, ".$name.previous")
     fun available(root: File) = complete(File(root, name)) || complete(backup(root)) ||
-        File(root, archiveName).let { it.isFile && it.canRead() && it.length() == bytes }
+        hasArchiveSize(File(root, archiveName))
 
     suspend fun install(
         root: File,
@@ -69,7 +103,7 @@ internal class AsrBundle(
                 else throw IOException("请检查上次安装的模型备份：$previous")
             }
             if (input == null && verified(target)) return@withLock target
-            val reuse = input == null && zip.isFile && zip.length() == bytes && sha256(zip) == sha256
+            val reuse = input == null && reusable(zip)
             if (input == null && !reuse) {
                 downloader.download(url, zip, "正在下载 $name", progress, bytes) { part ->
                     part.length() == bytes && sha256(part) == sha256
@@ -99,6 +133,7 @@ internal class AsrBundle(
 
     private suspend fun extract(source: InputStream, staging: File, progress: (ModelDownloader.Progress) -> Unit) {
         val missing = files.associateBy { it.path }.toMutableMap()
+        var originalMetadata: Boolean? = null
         val buf = ByteArray(1024 * 1024)
         val total = files.sumOf { it.bytes }
         var done = 0L
@@ -107,6 +142,8 @@ internal class AsrBundle(
             while (true) {
                 val entry = stream.nextEntry ?: break
                 val spec = missing.remove(entry.name) ?: throw IOException("模型包包含未知或重复文件：${entry.name}")
+                val prior = previousPackaging?.metadata?.get(spec.path)
+                val limit = maxOf(spec.bytes, prior?.bytes ?: 0L)
                 val target = File(staging, spec.path)
                 val parent = requireNotNull(target.parentFile)
                 check(parent.isDirectory || parent.mkdirs()) { "无法写入模型目录" }
@@ -118,7 +155,7 @@ internal class AsrBundle(
                         val n = stream.read(buf)
                         if (n < 0) break
                         written += n
-                        check(written <= spec.bytes) { "模型文件大小异常：${spec.path}" }
+                        check(written <= limit) { "模型文件大小异常：${spec.path}" }
                         out.write(buf, 0, n)
                         md.update(buf, 0, n)
                         done += n
@@ -128,8 +165,13 @@ internal class AsrBundle(
                         }
                     }
                 }
-                check(written == spec.bytes && hex(md.digest()) == spec.sha256) {
-                    "模型文件校验失败：${spec.path}"
+                val digest = hex(md.digest())
+                val matchesCurrent = written == spec.bytes && digest == spec.sha256
+                val matchesOriginal = prior != null && written == prior.bytes && digest == prior.sha256
+                check(matchesCurrent || matchesOriginal) { "模型文件校验失败：${spec.path}" }
+                if (prior != null && prior != spec) {
+                    check(originalMetadata == null || originalMetadata == matchesOriginal) { "模型包清单版本不一致" }
+                    originalMetadata = matchesOriginal
                 }
                 stream.closeEntry()
             }

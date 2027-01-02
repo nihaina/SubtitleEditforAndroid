@@ -57,7 +57,9 @@ git archive --format=zip -o ../ffmpeg-mpv4.zip cce791f7 -- app/libs/ffmpeg-kit-n
 | --- | --- | --- |
 | SenseVoice Small | [CPU INT8](https://github.com/nihaina/SenseVoiceSmall-ONNX/releases/tag/v1.0.0) · [QNN 5、8、10 秒](https://github.com/nihaina/SenseVoiceSmall-ONNX/releases/tag/qnn-v1.0.0) | CTC 帧时间。实时字幕使用 CPU 单路滑窗，文件转录可选双路 |
 | Fun-ASR-Nano | [完整 INT8 组件](https://github.com/nihaina/funasr-nano-with-ctc/releases/tag/v1.1.0) · [QNN 8 秒编码器](https://github.com/nihaina/funasr-nano-with-ctc/releases/tag/qnn-int8-v1.0.0) | 自回归转录和 CTC 强制对齐。NPU 与 CPU 共用完整组件 |
-| Parakeet、Haas-ja、Qwen3-ASR | [ASR-ONNX INT8](https://github.com/nihaina/ASR-ONNX/releases/tag/v1.0.0) | 日语 Parakeet 可选 TDT 转录加 CTC 对齐或纯 CTC。Parakeet TDT v3 和 Haas-ja 使用转导器帧时间。Qwen3-ASR 提供 0.6B 和 1.7B，可指定语言、自动识别语言和使用热词 |
+| Parakeet | [多语种版与日语版 INT8](https://github.com/nihaina/Parakeet-ONNX/releases/tag/v1.0.0) | v3 使用转导器帧时间。日语版可选 TDT 转录加 CTC 对齐或纯 CTC |
+| Haas-ja | [Haas-ja-v1.0 INT8](https://github.com/nihaina/Haas-ja-v1.0-ONNX/releases/tag/v1.0.0) | 日语 TDT 转录和帧时间 |
+| Qwen3-ASR | [0.6B 与 1.7B INT8](https://github.com/nihaina/Qwen3-ASR-ONNX/releases/tag/v1.0.0) | 可指定语言、自动识别语言和使用热词 |
 | Qwen3-ForcedAligner | [0.6B INT8](https://github.com/nihaina/Qwen3-ForcedAligner-0.6B-onnx/releases/tag/v1.2.0) | 可为 Qwen3-ASR 转录或已有文稿生成时间轴 |
 
 手动导入 SenseVoice、Parakeet、Haas-ja 或 Qwen3-ASR 时直接选择对应的完整 ZIP。保留 SenseVoice QNN 压缩包原名，以便区分时长。Fun-ASR-Nano 使用完整组件目录，QNN 编码器可以另行导入发布的模型库。安装中止或文件校验失败时保留原有模型。重置会取消选择，重新一键导入时优先复用本地有效文件。

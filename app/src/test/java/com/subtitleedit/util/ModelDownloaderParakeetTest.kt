@@ -25,7 +25,8 @@ class ModelDownloaderParakeetTest {
             val required = setOf("encoder.int8.onnx", "encoder.int8.onnx.data",
                 "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")
             assertTrue(bundle.files.map { it.path }.containsAll(required))
-            assertTrue(bundle.url.startsWith("https://github.com/nihaina/ASR-ONNX/releases/download/v1.0.0/"))
+            val repository = if (bundle === AsrReleases.haas) "Haas-ja-v1.0-ONNX" else "Parakeet-ONNX"
+            assertEquals("https://github.com/nihaina/$repository/releases/download/v1.0.0/${bundle.archiveName}", bundle.url)
         }
     }
 }

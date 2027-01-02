@@ -120,6 +120,42 @@ class AsrBundleTest {
         }
     }
 
+    @Test fun repoSplitKeepsExistingWeightsAndOnlyAcceptsCompleteMetadataPairs() = runBlocking {
+        val current = files + mapOf("NOTICE.txt" to "new notice", "SHA256SUMS.txt" to "new")
+        val previous = files + mapOf("NOTICE.txt" to "original notice", "SHA256SUMS.txt" to "old")
+        fun entry(k: String, v: String) = AsrFile(k, v.length.toLong(), hash(v.toByteArray()))
+        val archive = archive(current)
+        val old = archive(previous)
+        val model = AsrBundle(
+            "same-weights", "https://example.invalid", archive.size.toLong(), hash(archive),
+            current.map { (k, v) -> entry(k, v) },
+            AsrPackaging(old.size.toLong(), hash(old),
+                entry("NOTICE.txt", previous.getValue("NOTICE.txt")), entry("SHA256SUMS.txt", "old")),
+        )
+        val cached = root.resolve(model.archiveName).apply { writeBytes(old) }
+        withContext(LocalModelImportOnly) {
+            assertTrue(model.available(root))
+            val installed = model.install(root, downloader, {})
+            assertTrue(model.verified(installed))
+            assertTrue(cached.delete())
+            assertEquals(installed, model.install(root, downloader, {}))
+            assertEquals("original notice", installed.resolve("NOTICE.txt").readText())
+            for (bad in listOf(
+                previous + ("SHA256SUMS.txt" to "new"),
+                current + ("NOTICE.txt" to "original notice"),
+                previous + ("encoder.int8.onnx.data" to "corrupt"),
+            )) {
+                assertTrue(runCatching { model.install(root, downloader, {}) { archive(bad).inputStream() } }.isFailure)
+                assertTrue(model.verified(installed))
+            }
+            model.install(root, downloader, {}) { archive.inputStream() }
+            assertEquals("new notice", installed.resolve("NOTICE.txt").readText())
+            assertTrue(model.verified(installed))
+            model.install(root, downloader, {}) { old.inputStream() }
+            assertTrue(model.verified(installed))
+        }
+    }
+
     @Test fun noTwoReleasesShareAnInstallLocationAndEveryArchiveIsPinned() {
         assertEquals(9, AsrReleases.all.size)
         assertEquals(AsrReleases.all.size, AsrReleases.all.map { it.name }.distinct().size)
