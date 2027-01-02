@@ -110,7 +110,7 @@
     <string name="model_mgmt_asr_guide_title">模型下载指引</string>
     <string name="model_mgmt_asr_guide_open_github">打开 GitHub</string>
     <string name="model_mgmt_asr_guide_aligner_project">%1$s\n\n强制对齐模型项目地址：%2$s</string>
-    <string name="model_mgmt_asr_guide_sensevoice_npu">点击下载按钮可选择 5 秒、8 秒或 10 秒的 SenseVoice NPU 模型。推荐 8 秒。手动导入请选择 GitHub 上对应的完整 ZIP 并保留原始文件名。\n\n首次导入会将 INT8 权重编译为本机 FP16 计算图。需要 arm64 QNN 版和支持 HTP FP16 的骁龙设备。音频超过窗口时会自动分段。换机或运行库更新后请重新导入。</string>
+    <string name="model_mgmt_asr_guide_sensevoice_npu">点击下载按钮可选择 5 秒、8 秒或 10 秒的 SenseVoice NPU 模型。推荐 %1$d 秒。手动导入请选择 GitHub 上对应的完整 ZIP 并保留原始文件名。\n\n首次导入会将 INT8 权重编译为本机 FP16 计算图。需要 arm64 QNN 版和支持 HTP FP16 的骁龙设备。音频超过窗口时会自动分段。换机或运行库更新后请重新导入。</string>
     <string name="model_mgmt_asr_guide_sensevoice_cpu">SenseVoice 支持中文、英语、日语、韩语和粤语。实时字幕使用 CPU 版。\n\n点击下载按钮可一键导入。手动导入请选择完整的 SenseVoiceSmall-ONNX-INT8 ZIP，无需解压。旧版文件可在其他模型文件中管理。</string>
     <string name="model_mgmt_asr_guide_haas">Haas-ja-v1.0 支持日语离线转写和词元时间戳。\n\n点击下载按钮可一键导入 INT8 模型。手动导入请选择完整的 Haas-ja ZIP，无需解压。</string>
     <string name="model_mgmt_asr_haas">Haas-ja</string>

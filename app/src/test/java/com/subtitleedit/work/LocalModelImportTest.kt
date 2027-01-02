@@ -36,6 +36,13 @@ class LocalModelImportTest {
         assertFalse(canImportModelLocally(root, kind, "unknown"))
     }
 
+    @Test fun onlyTenSecondSenseVoiceNpuModelIsRecommended() {
+        val recommended = ModelDownloader.SENSEVOICE_NPU_MODELS.single { "推荐" in it.displayName }
+        assertEquals("npu-10s", recommended.id)
+        assertEquals("SenseVoice INT8 10 秒（推荐）", recommended.displayName)
+        assertEquals(AsrReleases.sv10.url, recommended.url)
+    }
+
     @Test fun privateNpuModelUsesTheRequestedDuration() {
         val kind = DownloadAsrModelUseCase.KIND_SENSEVOICE
         val options = ModelDownloader.SENSEVOICE_NPU_MODELS

@@ -129,9 +129,13 @@ object ModelDownloader {
         val sizeLabel: String
     )
 
+    internal const val SENSEVOICE_NPU_RECOMMENDED_SECONDS = 10
+
     private fun sense(bundle: AsrBundle, duration: Int? = null) = SenseVoiceModelOption(
         id = duration?.let { "npu-${it}s" } ?: "cpu",
-        displayName = duration?.let { "SenseVoice INT8 $it 秒" + if (it == 8) "（推荐）" else "" } ?: "CPU INT8",
+        displayName = duration?.let {
+            "SenseVoice INT8 $it 秒" + if (it == SENSEVOICE_NPU_RECOMMENDED_SECONDS) "（推荐）" else ""
+        } ?: "CPU INT8",
         architecture = if (duration == null) SenseVoiceArchitecture.ONNX else SenseVoiceArchitecture.QNN,
         directoryName = bundle.name,
         url = bundle.url,

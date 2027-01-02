@@ -752,7 +752,10 @@ internal class AsrModelImportController(
         val message = when (modelType) {
             SettingsManager.ASR_MODEL_SENSEVOICE ->
                 if (importModel.provider == SettingsManager.SENSEVOICE_PROVIDER_NPU) {
-                    host.text(R.string.model_mgmt_asr_guide_sensevoice_npu)
+                    host.text(
+                        R.string.model_mgmt_asr_guide_sensevoice_npu,
+                        ModelDownloader.SENSEVOICE_NPU_RECOMMENDED_SECONDS
+                    )
                 } else {
                     host.text(R.string.model_mgmt_asr_guide_sensevoice_cpu)
                 }
