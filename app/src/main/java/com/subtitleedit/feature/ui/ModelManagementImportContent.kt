@@ -108,7 +108,6 @@ enum class AsrModelImportAction {
     SelectEncoder,
     DownloadModel,
     ResetModel,
-    ConfigureRuntime,
     ConfigureModel,
     SelectForcedAligner,
     DownloadForcedAligner,
@@ -230,10 +229,6 @@ private fun AsrModelImportCard(
                     modifier = Modifier.padding(start = 12.dp),
                     horizontalAlignment = Alignment.End
                 ) {
-                    TextButton(
-                        onClick = { onAction(AsrModelImportAction.ConfigureRuntime) },
-                        modifier = Modifier.height(36.dp)
-                    ) { Text(stringResource(R.string.activity_asr_runtime_settings_title)) }
                     TextButton(
                         onClick = { onAction(AsrModelImportAction.ConfigureModel) },
                         modifier = Modifier.height(36.dp)

@@ -95,7 +95,7 @@ class AsrReleaseDeviceTest {
             assertEquals(original, AsrModelChoice.current(settings))
             log("Offline worker completed " + file.parentFile?.name + "/" + file.name)
         }
-        ActivityScenario.launch(AsrRuntimeSettingsActivity::class.java).use { screen ->
+        ActivityScenario.launch(VadModelSettingsActivity::class.java).use { screen ->
             screen.onActivity { it.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
             runBlocking {
                 suspend fun checkModel(kind: String, id: String) = verify(scheduler.enqueueAsrModelDownload(kind, id))
@@ -123,7 +123,7 @@ class AsrReleaseDeviceTest {
         val key = args.getString("asrRelease")
         assumeTrue(app.packageName.endsWith(".ci") && key != null)
         // Some devices freeze long-running background instrumentation while loading the models.
-        ActivityScenario.launch(AsrRuntimeSettingsActivity::class.java).use { screen ->
+        ActivityScenario.launch(VadModelSettingsActivity::class.java).use { screen ->
             screen.onActivity { it.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
             checkRelease(AsrModelChoice.valueOf(requireNotNull(key)))
         }

@@ -50,6 +50,7 @@ fun AsrTimelineSettingsScreen(
     onMergeGapTextChanged: (String) -> Unit,
     onJapaneseHybridChanged: ((Boolean) -> Unit)? = null,
     onParallelRecognitionEnabledChanged: ((Boolean) -> Unit)? = null,
+    modelOptions: @Composable () -> Unit = {},
 ) {
     ModelSettingsScaffold(title = title, onBack = onBack) {
         ModelSettingsGroup(
@@ -158,6 +159,7 @@ fun AsrTimelineSettingsScreen(
                 }
             }
         }
+        modelOptions()
     }
 }
 

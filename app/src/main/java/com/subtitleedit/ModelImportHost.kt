@@ -63,7 +63,6 @@ internal sealed interface ModelManagementEvent {
     data object RequestStorageAccess : ModelManagementEvent
     data object RequestNotificationPermission : ModelManagementEvent
     data class OpenScreen(val activity: Class<out android.app.Activity>) : ModelManagementEvent
-    data object OpenRuntimeSettings : ModelManagementEvent
     data class OpenAsrSettings(val model: AsrModelChoice) : ModelManagementEvent
     data object OpenLlmSettings : ModelManagementEvent
 

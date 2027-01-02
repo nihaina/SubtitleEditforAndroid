@@ -227,7 +227,6 @@ internal class AsrModelImportController(
             }
             AsrModelImportAction.DownloadModel -> showAsrDownloadOptions()
             AsrModelImportAction.ResetModel -> confirmResetCurrentAsrModel()
-            AsrModelImportAction.ConfigureRuntime -> host.sendEvent(ModelManagementEvent.OpenRuntimeSettings)
             AsrModelImportAction.ConfigureModel -> host.sendEvent(ModelManagementEvent.OpenAsrSettings(importModel))
             AsrModelImportAction.SelectForcedAligner -> {
                 if (modelDownloadJob?.isActive == true) return

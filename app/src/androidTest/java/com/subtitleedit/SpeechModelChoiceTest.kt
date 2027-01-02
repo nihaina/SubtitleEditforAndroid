@@ -6,6 +6,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
@@ -16,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -173,6 +176,7 @@ class SpeechModelChoiceTest {
     @Test fun managementOpensItsOwnConfigurationAndKeepsRecognitionChoice() = isolated {
         AsrModelChoice.SENSEVOICE.select(settings)
         ActivityScenario.launch(ModelManagementActivity::class.java).use { scenario ->
+            compose.onNodeWithText("通用推理设置").assertDoesNotExist()
             compose.onAllNodesWithText(app.getString(R.string.activity_model_settings_text_09))[0].performClick()
             compose.onNodeWithText("Parakeet").performClick()
             compose.onNodeWithText("CTC").performClick()
@@ -181,9 +185,30 @@ class SpeechModelChoiceTest {
             awaitText("CTC")
             compose.onAllNodesWithText(app.getString(R.string.activity_model_settings_text_08))[0].performClick()
             awaitText(app.getString(R.string.asr_timeline_settings_title, "Parakeet"))
+            compose.onNodeWithText(app.getString(R.string.parakeet_hotwords_save)).assertDoesNotExist()
             assertEquals(AsrModelChoice.SENSEVOICE, AsrModelChoice.current(settings))
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             awaitText("CTC")
+        }
+    }
+
+    @Test fun parakeetTdtHotwordsRemainEditableAndRequireExplicitSave() = isolated {
+        AsrModelChoice.SENSEVOICE.select(settings)
+        settings.setSpeechHotwordsEnabled(false)
+        settings.setSpeechHotwords("initial")
+        val intent = android.content.Intent(app, ParakeetSettingsActivity::class.java)
+            .putExtra(AsrSettingsNavigation.EXTRA_MODEL, AsrModelChoice.PARAKEET_TDT.name)
+        ActivityScenario.launch<ParakeetSettingsActivity>(intent).use { scenario ->
+            compose.onNodeWithText(app.getString(R.string.qwen3_asr_use_hotwords))
+                .performScrollTo().assertIsOff().performClick().assertIsOn()
+            compose.onNodeWithText("initial").performScrollTo().performTextReplacement("Parakeet")
+            assertTrue(settings.isSpeechHotwordsEnabled())
+            assertEquals("initial", settings.getSpeechHotwords())
+            scenario.recreate()
+            compose.onNodeWithText("Parakeet").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(app.getString(R.string.parakeet_hotwords_save)).performScrollTo().performClick()
+            assertEquals("Parakeet", settings.getSpeechHotwords())
+            assertEquals(AsrModelChoice.SENSEVOICE, AsrModelChoice.current(settings))
         }
     }
 

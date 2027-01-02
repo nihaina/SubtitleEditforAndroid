@@ -39,8 +39,6 @@ import com.subtitleedit.ui.settings.AsrTimelineSettingsState
 import com.subtitleedit.ui.settings.ModelSettingsGroup
 import com.subtitleedit.ui.settings.ModelSettingsSliderTile
 import com.subtitleedit.ui.settings.SettingsTileSwitchRow
-import com.subtitleedit.ui.settings.AsrRuntimeSettingsScreen
-import com.subtitleedit.ui.settings.AsrRuntimeSettingsState
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 import com.subtitleedit.util.SettingsManager
 import org.junit.Assert.assertEquals
@@ -174,32 +172,6 @@ class AsrSettingsPresentationTest {
         } finally {
             settings.restoreSettingsSnapshot(original)
         }
-    }
-
-    @Test fun runtimeHotwordsRemainEditableAndRequireExplicitSave() {
-        val state = mutableStateOf(AsrRuntimeSettingsState())
-        var saved: String? = null
-        compose.setContent {
-            SubtitleEditComposeTheme {
-                AsrRuntimeSettingsScreen(
-                    state = state.value,
-                    onBack = {},
-                    onOpenVadSettings = {},
-
-                    onThreadsChanged = {},
-                    onHotwordsEnabledChanged = { state.value = state.value.copy(hotwordsEnabled = it) },
-                    onHotwordsChanged = { state.value = state.value.copy(hotwords = it) },
-                    onSaveHotwords = { saved = state.value.hotwords },
-                    onHotwordsScoreChanged = {},
-                )
-            }
-        }
-        compose.onNodeWithText(label(R.string.activity_asr_runtime_settings_hotwords_title))
-            .performScrollTo().assertIsOff().performClick().assertIsOn()
-        compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("Parakeet")
-        compose.runOnIdle { assertEquals(null, saved) }
-        compose.onNodeWithText(label(R.string.activity_asr_runtime_settings_hotwords_save)).performScrollTo().performClick()
-        compose.runOnIdle { assertEquals("Parakeet", saved) }
     }
 
     @Test fun qwenHotwordsPageOpensBySwipingLeftAndKeepsTheDraftWhenDisabled() {

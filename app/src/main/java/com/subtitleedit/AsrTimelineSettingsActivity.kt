@@ -11,6 +11,7 @@ import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.AP
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.subtitleedit.ui.settings.AsrTimelineSettingsScreen
+import com.subtitleedit.ui.settings.ParakeetHotwordsSettings
 import com.subtitleedit.ui.theme.SubtitleEditComposeTheme
 import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.SettingsManager
@@ -64,6 +65,11 @@ abstract class AsrTimelineSettingsActivity : AppComposeActivity() {
                         viewModel::setParallelRecognitionEnabled
                     } else {
                         null
+                    },
+                    modelOptions = {
+                        if (model == AsrModelChoice.PARAKEET_TDT) {
+                            ParakeetHotwordsSettings(SettingsManager.getInstance(this))
+                        }
                     },
                 )
             }

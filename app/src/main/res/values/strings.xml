@@ -510,18 +510,6 @@
     <string name="activity_speech_to_subtitle_settings_text_02">固定分段时长</string>
     <string name="activity_speech_to_subtitle_settings_text_03">关闭 VAD 时用于模型识别分段，实验打轴也会使用；模型自身限制可能缩短单段时长</string>
     <string name="activity_speech_to_subtitle_settings_text_04" translatable="false">10</string>
-    <string name="activity_asr_runtime_settings_title">通用推理设置</string>
-    <string name="activity_asr_runtime_settings_vad_title">VAD 打轴</string>
-    <string name="activity_asr_runtime_settings_threads_title">识别线程数</string>
-    <string name="activity_asr_runtime_settings_threads_hint">线程越多速度可能越快，但内存和发热也会增加</string>
-    <string name="activity_asr_runtime_settings_threads_default" translatable="false">4</string>
-    <string name="activity_asr_runtime_settings_hotwords_title">启用热词</string>
-    <string name="activity_asr_runtime_settings_hotwords_hint">Parakeet TDT 使用此词表，Qwen3-ASR 和 Fun-ASR-Nano 在各自模型配置中设置热词。</string>
-    <string name="activity_asr_runtime_settings_hotwords_input_hint">热词</string>
-    <string name="activity_asr_runtime_settings_hotwords_format_hint">每行一个词或短语</string>
-    <string name="activity_asr_runtime_settings_hotwords_save">保存热词</string>
-    <string name="activity_asr_runtime_settings_hotwords_score_title">热词权重</string>
-    <string name="activity_asr_runtime_settings_hotwords_score_default" translatable="false">1.5</string>
     <string name="activity_speech_to_subtitle_settings_text_14">动态 Padding</string>
     <string name="activity_speech_to_subtitle_settings_text_15">为 VAD 语音段和快速转录区间动态加入最多前后各 500 毫秒的上下文，适用于所有识别模型；只扩展模型输入，不改变最终字幕边界</string>
     <string name="activity_speech_to_subtitle_settings_text_16">二次 VAD</string>
@@ -574,6 +562,9 @@
     <string name="asr_timeline_vad_hint">开启后使用 VAD 打轴；关闭后可使用下方实验功能或固定时长分段</string>
     <string name="asr_timeline_fixed_vad_title">VAD 分段：在固定时长附近的相对静音处切分</string>
     <string name="asr_timeline_fixed_vad_hint">使用当前 VAD 模型，在固定切点前后半个分段时长内寻找语音概率最低的连续区间；无需达到固定静音阈值（模型最大时长仍会限制搜索范围）</string>
+    <string name="parakeet_hotwords_format_hint">每行一个词或短语</string>
+    <string name="parakeet_hotwords_save">保存热词</string>
+    <string name="parakeet_hotwords_score">热词权重</string>
     <string name="parakeet_japanese_hybrid_title">TDT 转写与 CTC 对齐</string>
     <string name="parakeet_japanese_hybrid_hint">日语模型使用 TDT 生成文本，并用同一次编码的 CTC 输出对齐时间。关闭后仅用 CTC 识别。</string>
     <string name="sensevoice_parallel_recognition_title">双路并行</string>
