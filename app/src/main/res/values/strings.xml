@@ -638,11 +638,11 @@
     <string name="qwen3_asr_sensevoice_timeline_missing">当前 SenseVoice 模型不可用，请在模型导入中检查所选运行方式和模型文件。</string>
     <string name="qwen3_asr_merge_hint">开启后，按所选间隔模式合并强制对齐结果中的相邻字幕段，并按顺序拼接文本</string>
     <string name="activity_model_management_qwen_aligner_title">Qwen3 ForcedAligner 模型</string>
-    <string name="activity_model_management_qwen_aligner_hint">点击蓝色按钮一键下载到 Download 模型目录；手动选择可从设备本地任意文件夹多选配套的 .onnx 和 .onnx.data 文件，直接使用原文件，不复制。请保留原文件名；0.6B / 1.7B 共用。</string>
-    <string name="activity_model_management_qwen_aligner_select">导入 ONNX + DATA（两个文件）</string>
+    <string name="activity_model_management_qwen_aligner_hint">0.6B 和 1.7B 共用。手选时直接使用本地 ONNX，配套权重按图中记录的路径自动读取，也可一起选择。</string>
+    <string name="activity_model_management_qwen_aligner_select">选择对齐模型</string>
     <string name="activity_model_management_qwen_aligner_download">一键下载并导入 ForcedAligner 模型</string>
     <string name="activity_model_management_qwen_aligner_download_tokenizer">下载 Qwen3 tokenizer</string>
-    <string name="qwen_aligner_select_pair">请同时选择 .onnx 和配套的同名 .onnx.data 两个文件</string>
+    <string name="qwen_aligner_select_pair">请选择一个 ONNX 对齐模型，可同时选择它的外部权重</string>
     <string name="activity_speech_to_subtitle_settings_text_56">VAD 参数设置</string>
     <string name="activity_speech_to_subtitle_settings_text_57">检测阈值</string>
     <string name="activity_speech_to_subtitle_settings_text_58">值越低越容易检测到语音，但可能误判噪音</string>
@@ -898,7 +898,7 @@
     <string name="model_import_npu_duration">%1$s（%2$d 秒）</string>
     <string name="model_import_forced_aligner_not_configured">尚未配置 ForcedAligner 模型及权重</string>
     <string name="model_import_forced_aligner_detected">检测到本地模型，点击选择模型即可导入</string>
-    <string name="model_import_forced_aligner_incomplete">模型或权重文件缺失/不可读，请重新导入两个文件</string>
+    <string name="model_import_forced_aligner_incomplete">模型或配套权重缺失，请重新选择</string>
     <string name="model_import_forced_aligner_configured">已配置：%1$s + %2$s</string>
     <string name="model_import_builtin_vad_value">silero_vad.onnx（内置）</string>
     <string name="model_import_vad_not_selected">尚未选择 VAD 模型</string>

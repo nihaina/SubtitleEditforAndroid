@@ -20,8 +20,13 @@ internal object SpeechNative {
     }
 
     external fun sense(model: ByteArray, frontend: ByteArray?, language: Int, workers: Int, seconds: Int, binary: ByteBuffer?): Long
-    external fun nemo(directory: ByteArray, mode: Int, workers: Int, words: IntArray, score: Float): Long
-    external fun qwen(directory: ByteArray, workers: Int, prefix: IntArray, suffix: IntArray, maxTokens: Int, context: Int): Long
+    external fun nemo(
+        encoder: ByteArray, decoder: ByteArray?, joiner: ByteArray?, mode: Int, workers: Int, words: IntArray, score: Float
+    ): Long
+    external fun qwen(
+        frontend: ByteArray, encoder: ByteArray, decoder: ByteArray, workers: Int,
+        prefix: IntArray, suffix: IntArray, maxTokens: Int, context: Int
+    ): Long
     external fun run(handle: Long, samples: FloatArray, cancel: SpeechCancellation): IntArray
     external fun close(handle: Long)
     external fun addAdspDirectory(directory: ByteArray)

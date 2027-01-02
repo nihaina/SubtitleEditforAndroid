@@ -42,6 +42,10 @@ internal enum class StorageAccessRequester { MODEL_LIST, ASR_IMPORT, LLM_IMPORT,
 /** Single-document pickers; each has its own launcher in the Activity. */
 internal enum class ModelPickTarget(val mimeTypes: Array<String>) {
     ASR_ARCHIVE(arrayOf("*/*")),
+    ASR_ENCODER(arrayOf("*/*")),
+    ASR_DECODER(arrayOf("*/*")),
+    ASR_JOINER(arrayOf("*/*")),
+    ASR_TOKENS(arrayOf("*/*")),
     ASR_FUNASR_NPU(arrayOf("*/*")),
     ASR_VAD(arrayOf("*/*")),
     LLM_MODEL(arrayOf("application/octet-stream", "*/*")),
@@ -58,6 +62,8 @@ private val DEMUCS_MODEL_MIME_TYPES get() = arrayOf("application/octet-stream", 
 internal sealed interface ModelManagementEvent {
     data class PickDocument(val target: ModelPickTarget) : ModelManagementEvent
     data object PickLlmDocument : ModelManagementEvent
+    data object PickAsrDirectory : ModelManagementEvent
+    data object PickQwenTokenizer : ModelManagementEvent
     data object PickFunAsrNanoDirectory : ModelManagementEvent
     data object PickForcedAligner : ModelManagementEvent
     data object RequestStorageAccess : ModelManagementEvent

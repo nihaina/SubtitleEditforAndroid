@@ -341,7 +341,9 @@ internal class TranscriptMatchViewModel(application: Application) :
 
     fun refreshModelState(): Boolean {
         val issues = mutableListOf<String>()
-        val tokenizer = localFile(settings.getQwen3AsrTokenizerPath())
+        val tokenizer = Qwen3ForcedAlignerModelFiles.tokenizerForAlignment(
+            localFile(settings.getQwen3AsrTokenizerPath()), settings.getModelDirectory()
+        )
         if (!QwenHuggingFaceTokenizer.hasRequiredFiles(tokenizer)) {
             issues += string(R.string.transcript_match_tokenizer_required)
         } else if (!QwenHuggingFaceTokenizer.isAvailable()) {

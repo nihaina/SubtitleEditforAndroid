@@ -130,7 +130,9 @@ struct Engine {
     std::mutex htpMutex;
     const bool htpSerial;
     Ort::Env env{ORT_LOGGING_LEVEL_WARNING, "FunASR"};
-    std::string dir;
+    enum Component { AudioEncoder, AudioAdaptor, CtcDecoder, Embedding, Prefill, Decode, Count };
+    using Paths = std::array<std::string, Count>;
+    Paths paths;
     Ort::SessionOptions options;
     Ort::Session encoder{nullptr}, adaptor{nullptr}, embedding{nullptr}, prefill{nullptr},
         decode{nullptr}, ctc{nullptr};
@@ -140,20 +142,21 @@ struct Engine {
     std::array<const char*, 3 + kvCount> inputs{"inputs_embeds", "attention_mask", "position_ids"};
     std::array<const char*, 1 + kvCount> first{"next_token_logits"}, next{"next_token_logits"};
 
-    Ort::Session open(const char* name) {
-        return Ort::Session(env, (dir + "/" + name + ".int8.onnx").c_str(), options);
+    Ort::Session open(Component component) {
+        return Ort::Session(env, paths[component].c_str(), options);
     }
 
-    Engine(std::string directory, int threads, const std::vector<jbyte>& graph,
-           void* binary, size_t length, float pad) : htpSerial(binary != nullptr), dir(std::move(directory)) {
+    Engine(Paths files, int threads, const std::vector<jbyte>& graph,
+           void* binary, size_t length, float pad) : htpSerial(binary != nullptr), paths(std::move(files)) {
         options.SetIntraOpNumThreads(threads).SetInterOpNumThreads(1);
         if (binary) htp = std::make_unique<HtpEncoder>(binary, length, pad);
-        else encoder = open("audio_encoder");
-        adaptor = open("audio_adaptor");
-        embedding = open("qwen3_embed_tokens");
+        else encoder = open(AudioEncoder);
+        adaptor = open(AudioAdaptor);
+        embedding = open(Embedding);
         if (!graph.empty()) {
             try {
                 auto opt = options.Clone();
+                auto dir = paths[Prefill].substr(0, paths[Prefill].rfind('/'));
                 opt.AddConfigEntry("session.model_external_initializers_file_folder_path", dir.c_str());
                 prefill = Ort::Session(env, graph.data(), graph.size(), opt);
                 patched = true;
@@ -161,8 +164,8 @@ struct Engine {
                 __android_log_print(ANDROID_LOG_WARN, "FunASR", "Original prefill: %s", e.what());
             }
         }
-        if (!patched) prefill = open("qwen3_prefill");
-        decode = open("qwen3_decode");
+        if (!patched) prefill = open(Prefill);
+        decode = open(Decode);
         for (int i = 0; i < kvCount; ++i) {
             auto suffix = (i % 2 ? "value_" : "key_") + std::to_string(i / 2);
             names[i] = "past_" + suffix;
@@ -258,7 +261,7 @@ struct Segment {
                 encoder = view(htpOutput.data(), rows * 512, {1, rows, 512});
             } else {
                 __android_log_print(ANDROID_LOG_WARN, "FunASR", "HTP execution failed, switching to CPU");
-                engine.encoder = engine.open("audio_encoder");
+                engine.encoder = engine.open(Engine::AudioEncoder);
                 engine.htp.reset();
             }
         }
@@ -323,7 +326,7 @@ struct Segment {
 
     void loadCtc() {
         auto& e = lane.engine;
-        std::call_once(e.ctcOnce, [&] { e.ctc = e.open("ctc_decoder"); });
+        std::call_once(e.ctcOnce, [&] { e.ctc = e.open(Engine::CtcDecoder); });
         ctc = runOne(e.ctc, "encoder_out", encoder, "ctc_logits");
         auto shape = ctc.GetTensorTypeAndShapeInfo().GetShape();
         require(shape.size() == 3 && shape[0] == 1 && shape[1] > 0 && shape[1] <= 4096 &&
@@ -402,18 +405,28 @@ std::vector<jint> align(Lane& lane, const float* logits, int frames,
 
 #define FUN_JNI(type, name) extern "C" JNIEXPORT type JNICALL Java_com_subtitleedit_util_FunAsrNative_##name
 
-FUN_JNI(jlong, open)(JNIEnv* env, jobject, jbyteArray path, jint threads, jbyteArray patch, jobject binary, jfloat pad) {
+FUN_JNI(jlong, open)(JNIEnv* env, jobject, jobjectArray paths, jint threads, jbyteArray patch, jobject binary, jfloat pad) {
     return guard<jlong>(env, [&] {
         initOrt();
-        std::string directory(env->GetArrayLength(path), '\0');
-        env->GetByteArrayRegion(path, 0, directory.size(), reinterpret_cast<jbyte*>(directory.data()));
+        require(paths && env->GetArrayLength(paths) == Engine::Count, "Missing FunASR components");
+        Engine::Paths files;
+        for (size_t i = 0; i < files.size(); ++i) {
+            auto path = static_cast<jbyteArray>(env->GetObjectArrayElement(paths, i));
+            require(path && !env->ExceptionCheck(), "Missing FunASR graph");
+            auto& name = files[i];
+            name.resize(env->GetArrayLength(path));
+            env->GetByteArrayRegion(path, 0, name.size(), reinterpret_cast<jbyte*>(name.data()));
+            env->DeleteLocalRef(path);
+            require(!env->ExceptionCheck() && !name.empty() && name.find('\0') == std::string::npos,
+                    "Invalid FunASR graph path");
+        }
         std::vector<jbyte> graph(patch ? env->GetArrayLength(patch) : 0);
         if (patch) env->GetByteArrayRegion(patch, 0, graph.size(), graph.data());
         require(!env->ExceptionCheck(), "Invalid model path");
         auto* data = binary ? env->GetDirectBufferAddress(binary) : nullptr;
         const auto size = binary ? env->GetDirectBufferCapacity(binary) : 0;
         require(!binary || (data && size > 0), "Invalid QNN model buffer");
-        return reinterpret_cast<jlong>(new Engine(std::move(directory), threads, graph, data, size, pad));
+        return reinterpret_cast<jlong>(new Engine(std::move(files), threads, graph, data, size, pad));
     });
 }
 

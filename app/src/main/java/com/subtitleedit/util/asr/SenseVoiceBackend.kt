@@ -6,6 +6,7 @@ import com.subtitleedit.util.FunAsrNpu
 import com.subtitleedit.util.InternalModelExport
 import com.subtitleedit.util.SenseVoiceNpuModelImporter
 import java.nio.ByteBuffer
+import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.SpeechRecognizer.SubtitleSegment
 import java.io.File
@@ -43,9 +44,9 @@ internal class SenseVoiceBackend(
         val useNpu = (provider ?: settings.getSenseVoiceProvider()) == SettingsManager.SENSEVOICE_PROVIDER_NPU
         val id = senseVoiceLanguageId(language)
         if (!useNpu) {
-            val root = files.bundleDirectory(AsrReleases.sv)
+            val model = requireNotNull(files.selected(AsrModelChoice.SENSEVOICE).encoder)
             return SpeechNative.sense(
-                File(root, "model.int8.onnx").absolutePath.encodeToByteArray(), null, id,
+                model.absolutePath.encodeToByteArray(), null, id,
                 settings.getSpeechAsrThreads(), 0, null
             )
         }

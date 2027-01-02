@@ -22,7 +22,7 @@ internal class FunAsrNanoRecognizer @JvmOverloads constructor(
     data class Result(val text: String, val tokens: List<TokenSpan>)
 
     private val environment = OrtEnvironment.getEnvironment()
-    private val models = File(modelDirectory, "models")
+    private val models = FunAsrLocalGraphs.resolve(modelDirectory)
     private val sessions = FunAsrNanoSessions(::openSession)
     private val assets = File(modelDirectory, "assets")
     private val tokenizer = QwenBpeTokenizer(File(assets, "qwen3-tokenizer"))
@@ -36,13 +36,6 @@ internal class FunAsrNanoRecognizer @JvmOverloads constructor(
 
     init {
         require(threads > 0) { "线程数必须大于零" }
-        for (name in listOf(
-            "audio_encoder.int8.onnx", "audio_adaptor.int8.onnx", "ctc_decoder.int8.onnx",
-            "qwen3_prefill.int8.onnx", "qwen3_decode.int8.onnx", "qwen3_embed_tokens.int8.onnx",
-            "qwen3_prefill.int8.onnx.data",
-        )) {
-            require(File(models, name).let { it.isFile && it.length() > 0 }) { "Fun-ASR-Nano 缺少模型文件 $name" }
-        }
     }
 
     val nativeEngine = FunAsrEngine.create(models, threads, mode, npu)
@@ -276,7 +269,7 @@ internal class FunAsrNanoRecognizer @JvmOverloads constructor(
     private fun openSession(name: String): OrtSession = OrtSession.SessionOptions().use { options ->
         options.setIntraOpNumThreads(threads)
         options.setInterOpNumThreads(1)
-        environment.createSession(File(models, name).absolutePath, options)
+        environment.createSession(models[name].absolutePath, options)
     }
 
     private fun OrtSession.runIds(ids: LongArray): FloatArray =

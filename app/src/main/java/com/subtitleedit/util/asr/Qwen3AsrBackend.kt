@@ -10,7 +10,6 @@ import com.subtitleedit.util.QwenBpeTokenizer
 import com.subtitleedit.util.SpeechRecognizer.QwenChunkResult
 import com.subtitleedit.util.SpeechRecognizer.SubtitleSegment
 import com.subtitleedit.util.TokenTimestampGenerator
-import java.io.File
 
 internal class Qwen3AsrBackend(
     language: String,
@@ -28,9 +27,10 @@ internal class Qwen3AsrBackend(
 
     override fun open(files: AsrModelFiles, onHotwordsPrepared: HotwordsPrepared?, initializeVad: () -> Unit) {
         check(session == 0L)
-        val root = files.bundleDirectory(AsrReleases.q06, AsrReleases.q17)
-        val cacheLength = Qwen3AsrModelBudget.readCacheLength(File(root, "decoder.int8.onnx"))
-        val encoder = QwenBpeTokenizer(File(root, "tokenizer"))
+        val selected = files.qwenFiles()
+        val decoder = requireNotNull(selected.decoder)
+        val cacheLength = Qwen3AsrModelBudget.readCacheLength(decoder)
+        val encoder = QwenBpeTokenizer(requireNotNull(selected.tokens))
         val prepared = Qwen3AsrHotwords.prepare(
             AsrHotwords.parse(hotwords), Qwen3AsrBudget.fromCacheLength(cacheLength), encoder::measure
         )
@@ -50,7 +50,9 @@ internal class Qwen3AsrBackend(
             (forcedLanguage?.let { encode(" $it") + ASR_TEXT } ?: intArrayOf())
         require(prefix.size + suffix.size <= budget.promptTokens)
         session = SpeechNative.qwen(
-            root.absolutePath.encodeToByteArray(), files.settings.getSpeechAsrThreads(),
+            requireNotNull(selected.joiner).absolutePath.encodeToByteArray(),
+            requireNotNull(selected.encoder).absolutePath.encodeToByteArray(), decoder.absolutePath.encodeToByteArray(),
+            files.settings.getSpeechAsrThreads(),
             prefix, suffix, budget.outputTokens, budget.totalTokens
         )
     }

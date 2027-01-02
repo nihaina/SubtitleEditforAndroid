@@ -372,7 +372,7 @@ internal class ModelManagementViewModel(
         }
         val selectedPath = settingsManager.getQwen3ForcedAlignerPath()
         val selectedUri = runCatching { Uri.parse(selectedPath) }.getOrNull()
-        val selectedGraph = if (selectedUri?.scheme.isNullOrEmpty() || selectedUri?.scheme == "file") {
+        val selectedGraph = if (selectedUri?.scheme.isNullOrEmpty() || selectedUri.scheme == "file") {
             selectedUri?.path?.let(::File)
         } else null
         val downloadedDirectory = File(root, Qwen3ForcedAlignerModelFiles.DIRECTORY_NAME)
@@ -384,7 +384,7 @@ internal class ModelManagementViewModel(
             items += ModelItem(
                 qwen3Aligner, string(R.string.model_mgmt_item_aligner_selected),
                 graph,
-                graph.length() + Qwen3ForcedAlignerModelFiles.dataFile(graph).length(),
+                graph.length() + Qwen3ForcedAlignerModelFiles.weights(graph).sumOf { it.length() },
                 canDelete = false
             )
         }
@@ -397,7 +397,7 @@ internal class ModelManagementViewModel(
                 exportKind = if (current) InternalModelExport.Kind.FUNASR_NPU_8 else null
             )
         }
-        val npuImporter = SenseVoiceNpuModelImporter(app, app.contentResolver)
+        val npuImporter = SenseVoiceNpuModelImporter(app)
         npuImporter.obsoleteCacheDirectories().forEach { directory ->
             items += ModelItem(
                 other, string(R.string.model_mgmt_sensevoice_npu_obsolete, directory.name),
@@ -542,6 +542,8 @@ internal class ModelManagementViewModel(
         }
         val parakeetCtcPaths = listOf(
             settingsManager.getParakeetCtcModelPath(),
+            settingsManager.getParakeetCtcDecoderPath(),
+            settingsManager.getParakeetCtcJoinerPath(),
             settingsManager.getParakeetCtcTokensPath()
         )
         if (parakeetCtcPaths.any { pointsInsideTarget(it, target) }) {

@@ -84,8 +84,8 @@ internal class EditorTranscribeController(
             }
             SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> {
                 encoderPath = settings.getParakeetCtcModelPath()
-                decoderPath = ""
-                joinerPath = ""
+                decoderPath = settings.getParakeetCtcDecoderPath()
+                joinerPath = settings.getParakeetCtcJoinerPath()
                 tokensPath = settings.getParakeetCtcTokensPath()
             }
             SettingsManager.ASR_MODEL_FUNASR_NANO -> {

@@ -38,7 +38,7 @@ internal fun canImportModelLocally(
     ModelDownloadWorker.KIND_DEMIX_GENERAL -> ModelDownloader.canImportDemixLocally(root)
     ModelDownloadWorker.KIND_QWEN3_FORCED_ALIGNER ->
         Qwen3ForcedAlignerModelFiles.hasSharedTokenizer(root) && (
-            Qwen3ForcedAlignerModelFiles.isComplete(selectedForcedAligner) ||
+            Qwen3ForcedAlignerModelFiles.isUsable(selectedForcedAligner) ||
                 Qwen3ForcedAlignerModelFiles.findCompleteGraph(File(root, Qwen3ForcedAlignerModelFiles.DIRECTORY_NAME)) != null
             )
     else -> false

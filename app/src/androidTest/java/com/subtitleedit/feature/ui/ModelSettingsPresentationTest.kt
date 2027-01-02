@@ -1,7 +1,11 @@
 package com.subtitleedit.feature.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
@@ -32,6 +36,50 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ModelSettingsPresentationTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun asrFilesFoldersAndArchivesHaveSeparateActions() {
+        val state = mutableStateOf(AsrModelImportUiState())
+        val actions = mutableListOf<AsrModelImportAction>()
+        compose.setContent {
+            SubtitleEditComposeTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ModelManagementImportContent(
+                        asr = state.value,
+                        llm = LlmModelImportUiState(),
+                        demucs = DemucsModelImportUiState(),
+                        onAsrAction = { actions += it },
+                        onBuiltInVadChanged = {},
+                        onLlmAction = {},
+                        onDemucsAction = {},
+                    )
+                }
+            }
+        }
+        fun select(text: Int, expected: AsrModelImportAction) {
+            compose.onNodeWithText(label(text)).performScrollTo().assertIsDisplayed().performClick()
+            compose.runOnIdle {
+                assertEquals(listOf(expected), actions)
+                actions.clear()
+            }
+        }
+        select(R.string.model_import_select_model, AsrModelImportAction.SelectEncoder)
+        select(R.string.model_import_select_tokens, AsrModelImportAction.SelectTokens)
+        select(R.string.model_import_select_folder, AsrModelImportAction.SelectDirectory)
+        select(R.string.model_import_archive_select, AsrModelImportAction.SelectArchive)
+        compose.runOnIdle {
+            state.value = AsrModelImportUiState(
+                modelTitleRes = R.string.model_import_qwen3_model,
+                encoderLabelRes = R.string.model_import_encoder_model,
+                encoderButtonLabelRes = R.string.activity_model_settings_text_06,
+                decoderValue = "", joinerValue = "", tokensIsDirectory = true, showForcedAligner = true,
+            )
+        }
+        compose.onNodeWithText(label(R.string.model_import_select_tokens)).assertDoesNotExist()
+        select(R.string.activity_model_settings_text_06, AsrModelImportAction.SelectEncoder)
+        select(R.string.model_import_select_decoder, AsrModelImportAction.SelectDecoder)
+        select(R.string.model_import_select_conv_frontend, AsrModelImportAction.SelectJoiner)
+        select(R.string.model_import_select_tokenizer_folder, AsrModelImportAction.SelectTokens)
+    }
 
     @Test fun gemmaDownloadAndResetAreMutuallyExclusiveForBothProviders() {
         assumeTrue(android.os.Process.is64Bit())

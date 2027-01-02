@@ -68,7 +68,7 @@ class AsrReleaseDeviceTest {
         val manager = WorkManager.getInstance(app)
         val original = AsrModelChoice.current(settings)
         val qnn = AsrModelChoice.SENSEVOICE_NPU in AsrModelChoice.supported(app)
-        val local = SenseVoiceNpuModelImporter(app, app.contentResolver)
+        val local = SenseVoiceNpuModelImporter(app)
         val durations = ModelDownloader.SENSEVOICE_NPU_DURATIONS
         val cpu = AsrReleases.all.filterNot { bundle -> bundle.files.any { it.path.endsWith(".so") } }
         require(cpu.all { it.complete(File(models, it.name)) })
@@ -166,7 +166,7 @@ class AsrReleaseDeviceTest {
                     require(archive in listOf(AsrReleases.ja, AsrReleases.v3, AsrReleases.haas))
                     assertTrue(zip.isFile && zip.length() != archive.bytes)
                 } else assertEquals(archive.bytes, zip.length())
-                installer.importArchive(choice, zip.name, zip::inputStream, progress)
+                installer.importArchive(choice, zip::inputStream, progress)
             }
             if (choice == AsrModelChoice.FUNASR_NPU && args.getString("manual", "true") == "true") {
                 val lib = File(fixtures, FunAsrNpu.MODEL_NAME)
@@ -244,7 +244,7 @@ class AsrReleaseDeviceTest {
                 assertEquals(single, recognize("long"))
             }
             AsrModelChoice.SENSEVOICE_NPU -> {
-                val result = requireNotNull(SenseVoiceNpuModelImporter(app, app.contentResolver).findInstalledModel(seconds))
+                val result = requireNotNull(SenseVoiceNpuModelImporter(app).findInstalledModel(seconds))
                 val kindToExport = InternalModelExport.senseVoiceKinds.single { it.durationSeconds == seconds }
                 val folder = runBlocking {
                     InternalModelExport.export(requireNotNull(result.contextBinary.parentFile), root, kindToExport) { _, _ -> }

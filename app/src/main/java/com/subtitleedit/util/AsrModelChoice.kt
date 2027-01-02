@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.subtitleedit.util.asr.AsrBundle
 import com.subtitleedit.util.asr.AsrReleases
+import com.subtitleedit.util.asr.LocalAsrFiles
 import java.io.File
 
 /** Each entry corresponds to a separately importable set of recognition files. */
@@ -52,9 +53,22 @@ enum class AsrModelChoice(
             PARAKEET_TDT -> AsrModelPaths(
                 getParakeetTdtEncoderPath(), getParakeetTdtDecoderPath(), getParakeetTdtJoinerPath(), getParakeetTdtTokensPath()
             )
-            PARAKEET_CTC -> AsrModelPaths(getParakeetCtcModelPath(), tokens = getParakeetCtcTokensPath())
+            PARAKEET_CTC -> AsrModelPaths(
+                getParakeetCtcModelPath(), getParakeetCtcDecoderPath(), getParakeetCtcJoinerPath(), getParakeetCtcTokensPath()
+            )
         }
     }
+
+    internal val cpuBundle: AsrBundle
+        get() = when (this) {
+            SENSEVOICE -> AsrReleases.sv
+            PARAKEET_CTC -> AsrReleases.ja
+            PARAKEET_TDT -> AsrReleases.v3
+            HAAS -> AsrReleases.haas
+            QWEN_SMALL -> AsrReleases.q06
+            QWEN_LARGE -> AsrReleases.q17
+            else -> error("此模型不使用独立 ONNX 文件")
+        }
 
     internal fun isImported(
         context: Context,
@@ -65,7 +79,7 @@ enum class AsrModelChoice(
         return when (this) {
             FUNASR, FUNASR_NPU -> {
                 val directory = PickedUriAccess.file(Uri.parse(paths.encoder)) ?: return false
-                if (!FunAsrNanoModel.isComplete(directory)) return false
+                if (!FunAsrLocalGraphs.usable(directory)) return false
                 if (this == FUNASR) return true
                 val binary = SettingsManager.getInstance(context).getFunAsrNpuPath()
                 binary.isNotBlank() && PickedUriAccess.file(Uri.parse(binary))?.let {
@@ -79,12 +93,7 @@ enum class AsrModelChoice(
                 val pair = InternalModelExport.completeSenseVoiceFiles(model.parentFile ?: return false)
                 pair == (model to tokens) && SenseVoiceNpuModelImporter.matchesDevice(model, seconds)
             }
-            SENSEVOICE -> paths.directoryFor(AsrReleases.sv) != null
-            PARAKEET_CTC -> paths.directoryFor(AsrReleases.ja) != null
-            PARAKEET_TDT -> paths.directoryFor(AsrReleases.v3) != null
-            HAAS -> paths.directoryFor(AsrReleases.haas) != null
-            QWEN_SMALL -> paths.directoryFor(AsrReleases.q06) != null
-            QWEN_LARGE -> paths.directoryFor(AsrReleases.q17) != null
+            else -> runCatching { paths.resolve(this) }.isSuccess
         }
     }
 
@@ -111,6 +120,27 @@ internal data class AsrModelPaths(
     val joiner: String = "",
     val tokens: String = "",
 ) {
+    private fun file(path: String) = path.takeIf(String::isNotBlank)?.let { PickedUriAccess.file(Uri.parse(it)) }
+
+    fun localFiles() = LocalAsrFiles(file(encoder), file(decoder), file(joiner), file(tokens))
+
+    fun resolve(choice: AsrModelChoice): LocalAsrFiles {
+        val files = localFiles()
+        if (choice == AsrModelChoice.PARAKEET_CTC) {
+            require((decoder.isBlank() || files.decoder != null) && (joiner.isBlank() || files.joiner != null)) {
+                "无法读取日语模型配套的 Decoder 或 Joiner"
+            }
+        }
+        val root = directoryFor(choice.cpuBundle)
+        if (root != null) {
+            // Previously installed Japanese bundles only stored the encoder and vocabulary.
+            return if (choice == AsrModelChoice.PARAKEET_CTC) {
+                files.copy(decoder = File(root, "decoder.int8.onnx"), joiner = File(root, "joiner.int8.onnx"))
+            } else files
+        }
+        return files.requireComplete(choice)
+    }
+
     fun directoryFor(bundle: AsrBundle): File? {
         val model = PickedUriAccess.file(Uri.parse(encoder)) ?: return null
         val root = model.parentFile ?: return null
@@ -119,7 +149,7 @@ internal data class AsrModelPaths(
         val qwen = bundle == AsrReleases.q06 || bundle == AsrReleases.q17
         if (model.name != (if (bundle == AsrReleases.sv) "model.int8.onnx" else "encoder.int8.onnx") ||
             !matches(tokens, if (qwen) "tokenizer" else "tokens.txt")) return null
-        if (bundle != AsrReleases.sv && bundle != AsrReleases.ja &&
+        if (bundle != AsrReleases.sv && (bundle != AsrReleases.ja || decoder.isNotBlank() || joiner.isNotBlank()) &&
             (!matches(decoder, "decoder.int8.onnx") || !matches(joiner, if (qwen) "conv_frontend.onnx" else "joiner.int8.onnx"))
         ) return null
         return root.takeIf(bundle::complete)

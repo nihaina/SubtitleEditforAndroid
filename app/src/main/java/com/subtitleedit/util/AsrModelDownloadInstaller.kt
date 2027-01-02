@@ -5,7 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import com.subtitleedit.repository.ModelRepository
-import com.subtitleedit.util.asr.AsrReleases
+import com.subtitleedit.util.asr.SenseVoiceLocalSource
 import java.io.InputStream
 import com.subtitleedit.usecase.DownloadedAsrModel
 import kotlinx.coroutines.currentCoroutineContext
@@ -17,15 +17,14 @@ internal class AsrModelDownloadInstaller(
     private val repository: ModelRepository
 ) {
     private val settings get() = SettingsManager.getInstance(context)
-    private val npuImporter get() = SenseVoiceNpuModelImporter(context, context.contentResolver)
+    private val npuImporter get() = SenseVoiceNpuModelImporter(context)
 
     suspend fun prepareFunAsrNpu(onProgress: (ModelDownloader.Progress) -> Unit) =
         FunAsrNpuImporter(context).install(onProgress)
 
-    /** Local selection and one-click install share identical manifests and publication logic. */
+    /** ZIPs are optional. They share the verified installer used for one-click downloads. */
     suspend fun importArchive(
         choice: AsrModelChoice,
-        fileName: String,
         input: () -> InputStream,
         onProgress: (ModelDownloader.Progress) -> Unit,
     ) {
@@ -33,9 +32,8 @@ internal class AsrModelDownloadInstaller(
         val downloaded = when (choice) {
             AsrModelChoice.SENSEVOICE, AsrModelChoice.SENSEVOICE_NPU -> {
                 val option = if (!choice.npu) ModelDownloader.SENSEVOICE_CPU_MODEL else {
-                    requireNotNull(ModelDownloader.SENSEVOICE_NPU_MODELS.singleOrNull {
-                        AsrReleases.byName(it.directoryName).archiveName.equals(fileName, ignoreCase = true)
-                    }) { "请保留 SenseVoice NPU 的 5 秒、8 秒或 10 秒 ZIP 原始文件名" }
+                    val seconds = SenseVoiceLocalSource.archiveDuration(input())
+                    ModelDownloader.SENSEVOICE_NPU_MODELS.single { it.durationSeconds == seconds }
                 }
                 val source = ModelDownloader.senseFiles(extract(option.directoryName), option)
                 if (choice.npu) compileSenseVoice(option, source, onProgress)
@@ -119,6 +117,10 @@ internal class AsrModelDownloadInstaller(
                     }
                     SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> {
                         settings.setParakeetCtcModelPath(Uri.fromFile(requireNotNull(files.model)).toString())
+                        settings.setParakeetCtcHeads(
+                            files.decoder?.let { Uri.fromFile(it).toString() }.orEmpty(),
+                            files.joiner?.let { Uri.fromFile(it).toString() }.orEmpty(),
+                        )
                         settings.setParakeetCtcTokensPath(Uri.fromFile(files.tokens).toString())
                     }
                     else -> error("不支持的模型：${downloaded.option.modelType}")
@@ -139,16 +141,19 @@ internal class AsrModelDownloadInstaller(
     }
 
     private fun selectSenseVoice(downloaded: DownloadedAsrModel.SenseVoice) {
-        val isNpu = downloaded.option.architecture == ModelDownloader.SenseVoiceArchitecture.QNN
-        val previousModel = settings.getSenseVoiceModelPath(SettingsManager.SENSEVOICE_PROVIDER_NPU)
-        val previousTokens = settings.getSenseVoiceTokensPath(SettingsManager.SENSEVOICE_PROVIDER_NPU)
-        val provider = if (isNpu) SettingsManager.SENSEVOICE_PROVIDER_NPU else SettingsManager.SENSEVOICE_PROVIDER_CPU
-        downloaded.option.durationSeconds?.let(settings::setSenseVoiceNpuDurationSeconds)
-        settings.setSenseVoiceModelPath(Uri.fromFile(downloaded.files.model).toString(), provider)
-        settings.setSenseVoiceTokensPath(Uri.fromFile(downloaded.files.tokens).toString(), provider)
-        if (isNpu) {
+        val files = downloaded.files
+        if (downloaded.option.architecture == ModelDownloader.SenseVoiceArchitecture.QNN) {
+            val previousModel = settings.getSenseVoiceModelPath(SettingsManager.SENSEVOICE_PROVIDER_NPU)
+            val previousTokens = settings.getSenseVoiceTokensPath(SettingsManager.SENSEVOICE_PROVIDER_NPU)
+            settings.saveSenseVoiceNpuSelection(SenseVoiceNpuModelImporter.InstalledModel(
+                requireNotNull(downloaded.option.durationSeconds), files.model, files.tokens
+            ))
             releasePersistedReadPermission(previousModel)
             releasePersistedReadPermission(previousTokens)
+        } else {
+            settings.saveLocalAsrFiles(AsrModelChoice.SENSEVOICE, AsrModelPaths(
+                Uri.fromFile(files.model).toString(), tokens = Uri.fromFile(files.tokens).toString()
+            ))
         }
     }
 

@@ -19,7 +19,9 @@ internal class TranscriptForcedAligner(context: Context) {
         isCancelled: () -> Boolean = { false },
     ): List<Segment> {
         require(transcript.any { it.isLetterOrDigit() }) { "文稿没有可对齐的文字" }
-        val tokenizer = localFile(settings.getQwen3AsrTokenizerPath())
+        val tokenizer = Qwen3ForcedAlignerModelFiles.tokenizerForAlignment(
+            localFile(settings.getQwen3AsrTokenizerPath()), ModelDirectoryManager.modelsDirectory()
+        )
             ?.takeIf(File::isDirectory) ?: error("请先在模型管理中配置 Qwen3 tokenizer")
         val model = localFile(settings.getQwen3ForcedAlignerPath())
         check(Qwen3ForcedAlignerModelFiles.isConfigured(model, appContext.filesDir)) {

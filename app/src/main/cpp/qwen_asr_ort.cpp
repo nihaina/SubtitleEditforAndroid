@@ -72,9 +72,10 @@ struct Qwen final : Engine {
     Frontend melBank;
     vector<string> names;
     vector<const char*> in, out;
-    Qwen(const string& dir, int workers, const Result& before, const Result& after, int maximum, int limit)
-        : front(open(dir + "/conv_frontend.onnx", workers)), enc(open(dir + "/encoder.int8.onnx", workers)),
-          dec(open(dir + "/decoder.int8.onnx", workers)), prefix(before), suffix(after), generated(maximum),
+    Qwen(const string& frontend, const string& encoder, const string& decoder, int workers,
+         const Result& before, const Result& after, int maximum, int limit)
+        : front(open(frontend, workers)), enc(open(encoder, workers)), dec(open(decoder, workers)),
+           prefix(before), suffix(after), generated(maximum),
           context(limit) {
         check(dec->GetInputCount() == 3 + cacheCount && dec->GetOutputCount() == 1 + cacheCount,
               "Invalid Qwen3-ASR decoder");
@@ -150,8 +151,9 @@ struct Qwen final : Engine {
     }
 };
 } // namespace
-Engine* openQwen(const string& dir, int workers, const Result& pre, const Result& post, int limit,
+Engine* openQwen(const string& frontend, const string& encoder, const string& decoder, int workers,
+                  const Result& pre, const Result& post, int limit,
                  int context) {
-    return new Qwen(dir, workers, pre, post, limit, context);
+    return new Qwen(frontend, encoder, decoder, workers, pre, post, limit, context);
 }
 } // namespace speech

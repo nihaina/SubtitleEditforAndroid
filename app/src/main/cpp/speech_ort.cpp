@@ -75,19 +75,22 @@ API(jlong, sense)
     });
 }
 API(jlong, nemo)
-(JNIEnv* e, jobject, jbyteArray dir, jint mode, jint workers, jintArray phrases, jfloat score) {
-    return safe<jlong>(e, [&] {
-        prepareOrt();
-        return reinterpret_cast<jlong>(openNemo(path(e, dir), mode, workers, ints(e, phrases), score));
-    });
-}
-API(jlong, qwen)
-(JNIEnv* e, jobject, jbyteArray dir, jint workers, jintArray prefix, jintArray suffix, jint maxTokens,
- jint maxLength) {
+(JNIEnv* e, jobject, jbyteArray enc, jbyteArray dec, jbyteArray join, jint mode, jint workers,
+ jintArray phrases, jfloat score) {
     return safe<jlong>(e, [&] {
         prepareOrt();
         return reinterpret_cast<jlong>(
-            openQwen(path(e, dir), workers, ints(e, prefix), ints(e, suffix), maxTokens, maxLength));
+            openNemo(path(e, enc), path(e, dec), path(e, join), mode, workers, ints(e, phrases), score));
+    });
+}
+API(jlong, qwen)
+(JNIEnv* e, jobject, jbyteArray front, jbyteArray enc, jbyteArray dec, jint workers, jintArray prefix,
+ jintArray suffix, jint maxTokens, jint maxLength) {
+    return safe<jlong>(e, [&] {
+        prepareOrt();
+        return reinterpret_cast<jlong>(
+            openQwen(path(e, front), path(e, enc), path(e, dec), workers, ints(e, prefix), ints(e, suffix),
+                     maxTokens, maxLength));
     });
 }
 API(jintArray, run)(JNIEnv* e, jobject, jlong handle, jfloatArray audio, jobject callback) {

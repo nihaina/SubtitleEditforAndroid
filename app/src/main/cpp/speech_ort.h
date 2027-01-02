@@ -70,7 +70,9 @@ inline Result greedy(const float* logits, int frames, int classes, int blank) {
 
 Engine* openSense(const string& model, const string& frontend, int language, int workers, int seconds,
                   void* binary, size_t size);
-Engine* openNemo(const string& dir, int mode, int workers, const Result& words, float score);
-Engine* openQwen(const string& dir, int workers, const Result& prefix, const Result& suffix, int maxTokens,
+Engine* openNemo(const string& enc, const string& dec, const string& join, int mode, int workers,
+                  const Result& words, float score);
+Engine* openQwen(const string& frontend, const string& encoder, const string& decoder, int workers,
+                  const Result& prefix, const Result& suffix, int maxTokens,
                  int maxLength);
 } // namespace speech

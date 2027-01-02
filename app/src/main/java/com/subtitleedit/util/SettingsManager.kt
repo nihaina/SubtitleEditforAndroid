@@ -304,6 +304,9 @@ class SettingsManager private constructor(context: Context) {
 
     fun setFunAsrNanoParallelRecognitionEnabled(enabled: Boolean) =
         asr.setFunAsrNanoParallelRecognitionEnabled(enabled)
+    internal fun saveSenseVoiceNpuSelection(model: SenseVoiceNpuModelImporter.InstalledModel) =
+        asr.saveSenseVoiceNpuSelection(model)
+    internal fun saveLocalAsrFiles(choice: AsrModelChoice, paths: AsrModelPaths) = asr.saveLocalFiles(choice, paths)
     fun getSenseVoiceModelPath(provider: String = getSenseVoiceProvider()) = asr.getSenseVoiceModelPath(provider)
     fun setSenseVoiceModelPath(path: String, provider: String = getSenseVoiceProvider()) =
         asr.setSenseVoiceModelPath(path, provider)
@@ -336,6 +339,9 @@ class SettingsManager private constructor(context: Context) {
     fun setParakeetJapaneseHybridEnabled(enabled: Boolean) = asr.setParakeetJapaneseHybridEnabled(enabled)
     fun getParakeetCtcModelPath() = asr.getParakeetCtcModelPath()
     fun setParakeetCtcModelPath(path: String) = asr.setParakeetCtcModelPath(path)
+    fun getParakeetCtcDecoderPath() = asr.getParakeetCtcDecoderPath()
+    fun getParakeetCtcJoinerPath() = asr.getParakeetCtcJoinerPath()
+    fun setParakeetCtcHeads(decoder: String, joiner: String) = asr.setParakeetCtcHeads(decoder, joiner)
     fun getParakeetCtcTokensPath() = asr.getParakeetCtcTokensPath()
     fun setParakeetCtcTokensPath(path: String) = asr.setParakeetCtcTokensPath(path)
     fun clearParakeetCtcModelPaths() = asr.clearParakeetCtcModelPaths()

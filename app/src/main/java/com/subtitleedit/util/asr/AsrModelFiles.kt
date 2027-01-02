@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.AsrModelPaths
 import com.subtitleedit.util.SettingsManager
 import java.io.Closeable
@@ -25,12 +26,16 @@ internal class AsrModelFiles(
     fun tokens(): String = resolveModelPath(tokensPath, "tokens.txt") ?: error("无法读取 tokens 文件")
     fun model(name: String): String = resolveModelPath(encoderPath, name) ?: error("无法读取模型文件")
 
-    /** External ONNX data must live beside its graph. Reject unverified, mixed and obsolete layouts. */
-    fun bundleDirectory(vararg bundles: AsrBundle): File {
+    // The request stores the selected files, independent of subsequent changes to the active variant.
+    fun qwenFiles(): LocalAsrFiles {
         val paths = AsrModelPaths(encoderPath, decoderPath, joinerPath, tokensPath)
-        return bundles.firstNotNullOfOrNull { paths.directoryFor(it) }
-            ?: error("模型文件不完整或版本已过期，请重新导入 INT8 模型包")
+        val choice = if (paths.localFiles().encoder?.parentFile?.name == AsrReleases.q17.name)
+            AsrModelChoice.QWEN_LARGE else AsrModelChoice.QWEN_SMALL
+        return paths.resolve(choice)
     }
+
+    fun selected(choice: AsrModelChoice): LocalAsrFiles =
+        AsrModelPaths(encoderPath, decoderPath, joinerPath, tokensPath).resolve(choice)
 
     /**
      * 优先将 URI 作为 Linux 文件描述符路径交给原生引擎，避免复制模型。

@@ -55,10 +55,16 @@ import androidx.compose.foundation.layout.RowScope
 
 data class AsrModelImportUiState(
     val modelTitleRes: Int = R.string.model_import_sensevoice_model,
-    val encoderLabelRes: Int = R.string.model_import_archive_label,
+    val encoderLabelRes: Int = R.string.model_import_sensevoice_cpu_model,
     val encoderValue: String = "",
     val encoderDurationSeconds: Int? = null,
-    val encoderButtonLabelRes: Int = R.string.model_import_archive_select,
+    val encoderButtonLabelRes: Int = R.string.model_import_select_model,
+    val decoderValue: String? = null,
+    val joinerValue: String? = null,
+    val tokensValue: String? = "",
+    val tokensIsDirectory: Boolean = false,
+    val showLocalImport: Boolean = true,
+    val selectionHint: String? = null,
     val showForcedAligner: Boolean = false,
     val forcedAlignerComplete: Boolean = false,
     val forcedAlignerTokenizerReady: Boolean = false,
@@ -106,6 +112,11 @@ enum class ForcedAlignerImportStatus {
 enum class AsrModelImportAction {
     SelectModelType,
     SelectEncoder,
+    SelectDecoder,
+    SelectJoiner,
+    SelectTokens,
+    SelectDirectory,
+    SelectArchive,
     DownloadModel,
     ResetModel,
     ConfigureModel,
@@ -296,6 +307,60 @@ private fun AsrModelImportCard(
                     enabled = state.actionsEnabled,
                     modifier = Modifier.padding(top = 12.dp)
                 )
+            }
+            state.decoderValue?.let { name ->
+                ModelFileControl(
+                    label = stringResource(R.string.model_import_decoder_model),
+                    value = name.ifBlank { stringResource(R.string.model_import_not_selected) },
+                    selectLabel = stringResource(R.string.model_import_select_decoder),
+                    onSelect = { onAction(AsrModelImportAction.SelectDecoder) },
+                    enabled = state.actionsEnabled,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
+            }
+            state.joinerValue?.let { name ->
+                val (label, button) = when {
+                    state.tokensIsDirectory -> R.string.model_import_conv_frontend_model to R.string.model_import_select_conv_frontend
+                    state.useAsrNpu -> R.string.model_import_sensevoice_frontend to R.string.model_import_select_frontend
+                    else -> R.string.model_import_joiner_model to R.string.model_import_select_joiner
+                }
+                ModelFileControl(
+                    label = stringResource(label),
+                    value = name.ifBlank { stringResource(R.string.model_import_not_selected) },
+                    selectLabel = stringResource(button),
+                    onSelect = { onAction(AsrModelImportAction.SelectJoiner) },
+                    enabled = state.actionsEnabled,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
+            }
+            state.tokensValue?.let { name ->
+                ModelFileControl(
+                    label = stringResource(
+                        if (state.tokensIsDirectory) R.string.model_import_tokenizer_folder else R.string.model_import_tokens_file
+                    ),
+                    value = name.ifBlank { stringResource(R.string.model_import_not_selected) },
+                    selectLabel = stringResource(
+                        if (state.tokensIsDirectory) R.string.model_import_select_tokenizer_folder else R.string.model_import_select_tokens
+                    ),
+                    onSelect = { onAction(AsrModelImportAction.SelectTokens) },
+                    enabled = state.actionsEnabled,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
+            }
+            state.selectionHint?.let { message ->
+                Text(message, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+            }
+            if (state.showLocalImport) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(
+                        onClick = { onAction(AsrModelImportAction.SelectDirectory) },
+                        enabled = state.actionsEnabled,
+                    ) { Text(stringResource(R.string.model_import_select_folder)) }
+                    TextButton(
+                        onClick = { onAction(AsrModelImportAction.SelectArchive) },
+                        enabled = state.actionsEnabled,
+                    ) { Text(stringResource(R.string.model_import_archive_select)) }
+                }
             }
             if (state.showForcedAligner) {
                 Column(modifier = Modifier.padding(top = 16.dp)) {

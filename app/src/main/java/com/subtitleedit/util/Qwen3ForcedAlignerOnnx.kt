@@ -53,8 +53,8 @@ internal class Qwen3ForcedAlignerOnnx(
     private val session: OrtSession
 
     init {
-        require(Qwen3ForcedAlignerModelFiles.isComplete(modelFile)) {
-            "Qwen3-ForcedAligner .onnx 或配套的 .onnx.data 文件缺失/不可读，请重新导入两个文件"
+        require(Qwen3ForcedAlignerModelFiles.isUsable(modelFile)) {
+            "Qwen3-ForcedAligner 模型或配套权重不可读，请重新选择"
         }
         val opened = OrtSession.SessionOptions().use { options ->
             environment.createSession(modelFile.absolutePath, options)

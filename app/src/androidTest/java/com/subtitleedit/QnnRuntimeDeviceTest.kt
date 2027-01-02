@@ -96,7 +96,7 @@ class QnnRuntimeDeviceTest {
             override fun getCodeCacheDir() = File(root, "code")
         }
         try {
-            val importer = SenseVoiceNpuModelImporter(context, app.contentResolver)
+            val importer = SenseVoiceNpuModelImporter(context)
             for (seconds in args.getString("durations", "8").split(',').map(String::toInt)) {
                 val bundle = AsrReleases.npu(seconds)
                 val folder = File(app.cacheDir, bundle.name)

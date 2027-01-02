@@ -3,12 +3,16 @@ package com.subtitleedit.util.settings
 import android.content.SharedPreferences
 import android.net.Uri
 import com.subtitleedit.util.AsrHotwords
+import com.subtitleedit.util.AsrModelChoice
+import com.subtitleedit.util.AsrModelPaths
+import com.subtitleedit.util.asr.LocalAsrFiles
 import com.subtitleedit.util.AsrLanguageCatalog
 import com.subtitleedit.util.ModelDirectoryManager
 import com.subtitleedit.util.ModelDownloader
 import com.subtitleedit.util.PickedUriAccess
 import com.subtitleedit.util.Qwen3ForcedAlignerModelFiles
 import com.subtitleedit.util.QwenHuggingFaceTokenizer
+import com.subtitleedit.util.SenseVoiceNpuModelImporter
 import com.subtitleedit.util.SenseVoiceNpuModelPathPolicy
 import com.subtitleedit.util.SettingsManager.Companion.ASR_MODEL_SENSEVOICE
 import com.subtitleedit.util.SettingsManager.Companion.ASR_MODEL_TYPES
@@ -36,6 +40,8 @@ private const val KEY_PARAKEET_TDT_DECODER_PATH = "parakeet_tdt_decoder_path"
 private const val KEY_PARAKEET_TDT_JOINER_PATH = "parakeet_tdt_joiner_path"
 private const val KEY_PARAKEET_TDT_TOKENS_PATH = "parakeet_tdt_tokens_path"
 private const val KEY_PARAKEET_CTC_MODEL_PATH = "parakeet_ctc_model_path"
+private const val KEY_PARAKEET_CTC_DECODER_PATH = "parakeet_ctc_decoder_path"
+private const val KEY_PARAKEET_CTC_JOINER_PATH = "parakeet_ctc_joiner_path"
 private const val KEY_PARAKEET_CTC_TOKENS_PATH = "parakeet_ctc_tokens_path"
 private const val KEY_FUNASR_NANO_NPU_ENABLED = "funasr_nano_npu_enabled"
 private const val KEY_FUNASR_NANO_NPU_PATH = "funasr_nano_npu_path"
@@ -152,6 +158,14 @@ internal class AsrModelSettings(private val prefs: SharedPreferences) {
         prefs.edit().putString(key, path).apply()
     }
 
+    fun saveSenseVoiceNpuSelection(model: SenseVoiceNpuModelImporter.InstalledModel) {
+        prefs.edit()
+            .putInt(KEY_SENSEVOICE_NPU_DURATION_SECONDS, model.durationSeconds)
+            .putString(KEY_SENSEVOICE_NPU_MODEL_PATH, Uri.fromFile(model.contextBinary).toString())
+            .putString(KEY_SENSEVOICE_NPU_TOKENS_PATH, Uri.fromFile(model.tokens).toString())
+            .apply()
+    }
+
     fun getSenseVoiceNpuDurationSeconds(): Int =
         prefs.getInt(KEY_SENSEVOICE_NPU_DURATION_SECONDS, 5)
             .takeIf { it in ModelDownloader.SENSEVOICE_NPU_DURATIONS } ?: 5
@@ -247,6 +261,14 @@ internal class AsrModelSettings(private val prefs: SharedPreferences) {
         prefs.edit().putString(KEY_PARAKEET_CTC_MODEL_PATH, path).apply()
     }
 
+    fun getParakeetCtcDecoderPath(): String = prefs.getString(KEY_PARAKEET_CTC_DECODER_PATH, "").orEmpty()
+    fun getParakeetCtcJoinerPath(): String = prefs.getString(KEY_PARAKEET_CTC_JOINER_PATH, "").orEmpty()
+
+    fun setParakeetCtcHeads(decoder: String, joiner: String) {
+        prefs.edit().putString(KEY_PARAKEET_CTC_DECODER_PATH, decoder)
+            .putString(KEY_PARAKEET_CTC_JOINER_PATH, joiner).apply()
+    }
+
     fun getParakeetCtcTokensPath(): String = prefs.getString(KEY_PARAKEET_CTC_TOKENS_PATH, "") ?: ""
 
     fun setParakeetCtcTokensPath(path: String) {
@@ -256,6 +278,8 @@ internal class AsrModelSettings(private val prefs: SharedPreferences) {
     fun clearParakeetCtcModelPaths() {
         prefs.edit()
             .putString(KEY_PARAKEET_CTC_MODEL_PATH, "")
+            .putString(KEY_PARAKEET_CTC_DECODER_PATH, "")
+            .putString(KEY_PARAKEET_CTC_JOINER_PATH, "")
             .putString(KEY_PARAKEET_CTC_TOKENS_PATH, "")
             .apply()
     }
@@ -348,7 +372,7 @@ internal class AsrModelSettings(private val prefs: SharedPreferences) {
         val selected = getSelectedQwen3AsrTokenizerPath(variant)
         val shared = Qwen3ForcedAlignerModelFiles.sharedTokenizerDirectory(ModelDirectoryManager.modelsDirectory())
         if (QwenHuggingFaceTokenizer.hasRequiredFiles(shared) &&
-            (selected.isBlank() || !QwenHuggingFaceTokenizer.hasRequiredFiles(PickedUriAccess.file(Uri.parse(selected))))
+            (selected.isBlank() || !LocalAsrFiles.tokenizerReady(PickedUriAccess.file(Uri.parse(selected))))
         ) {
             return Uri.fromFile(shared).toString()
         }
@@ -437,20 +461,46 @@ internal class AsrModelSettings(private val prefs: SharedPreferences) {
 
     fun transcriptionLanguageLabel(languageId: String): String = AsrLanguageCatalog.labelForId(languageId)
 
+    private fun componentKeys(choice: AsrModelChoice): List<String> = when (choice) {
+        AsrModelChoice.SENSEVOICE -> listOf(KEY_SENSEVOICE_MODEL_PATH, KEY_SENSEVOICE_TOKENS_PATH)
+        AsrModelChoice.HAAS -> listOf(
+            KEY_HAAS_ENCODER_PATH, KEY_HAAS_DECODER_PATH, KEY_HAAS_JOINER_PATH, KEY_HAAS_TOKENS_PATH
+        )
+        AsrModelChoice.PARAKEET_CTC -> listOf(
+            KEY_PARAKEET_CTC_MODEL_PATH, KEY_PARAKEET_CTC_DECODER_PATH,
+            KEY_PARAKEET_CTC_JOINER_PATH, KEY_PARAKEET_CTC_TOKENS_PATH
+        )
+        AsrModelChoice.PARAKEET_TDT -> listOf(
+            KEY_PARAKEET_TDT_ENCODER_PATH, KEY_PARAKEET_TDT_DECODER_PATH,
+            KEY_PARAKEET_TDT_JOINER_PATH, KEY_PARAKEET_TDT_TOKENS_PATH
+        )
+        AsrModelChoice.QWEN_SMALL, AsrModelChoice.QWEN_LARGE -> listOf(
+            KEY_QWEN3_ASR_ENCODER_PATH, KEY_QWEN3_ASR_DECODER_PATH, KEY_QWEN3_ASR_CONV_FRONTEND_PATH,
+            KEY_QWEN3_ASR_TOKENIZER_PATH
+        ).map { qwen3AsrPathKey(it, requireNotNull(choice.variant)) }
+        else -> error("此模型需要专用导入流程")
+    }
+
+    /** Publish the selected paths in the same order as the backup group, without switching recognizers. */
+    fun saveLocalFiles(choice: AsrModelChoice, paths: AsrModelPaths) {
+        val keys = componentKeys(choice)
+        val values = if (choice == AsrModelChoice.SENSEVOICE) listOf(paths.encoder, paths.tokens)
+            else listOf(paths.encoder, paths.decoder, paths.joiner, paths.tokens)
+        val editor = prefs.edit()
+        keys.forEachIndexed { index, key -> editor.putString(key, values[index]) }
+        editor.apply()
+    }
+
     fun modelPathGroups(): List<List<String>> = buildList {
-        add(listOf(KEY_SENSEVOICE_MODEL_PATH, KEY_SENSEVOICE_TOKENS_PATH))
+        add(componentKeys(AsrModelChoice.SENSEVOICE))
         add(listOf(KEY_SENSEVOICE_NPU_MODEL_PATH, KEY_SENSEVOICE_NPU_TOKENS_PATH))
-        add(listOf(KEY_HAAS_ENCODER_PATH, KEY_HAAS_DECODER_PATH, KEY_HAAS_JOINER_PATH, KEY_HAAS_TOKENS_PATH))
-        add(listOf(KEY_PARAKEET_TDT_ENCODER_PATH, KEY_PARAKEET_TDT_DECODER_PATH,
-            KEY_PARAKEET_TDT_JOINER_PATH, KEY_PARAKEET_TDT_TOKENS_PATH))
-        add(listOf(KEY_PARAKEET_CTC_MODEL_PATH, KEY_PARAKEET_CTC_TOKENS_PATH))
+        add(componentKeys(AsrModelChoice.HAAS))
+        add(componentKeys(AsrModelChoice.PARAKEET_TDT))
+        add(componentKeys(AsrModelChoice.PARAKEET_CTC))
         add(listOf(KEY_FUNASR_NANO_MODEL_PATH))
         add(listOf(KEY_FUNASR_NANO_NPU_PATH))
-        ModelDownloader.QWEN3_ASR_MODELS.forEach { model ->
-            add(listOf(KEY_QWEN3_ASR_ENCODER_PATH, KEY_QWEN3_ASR_DECODER_PATH,
-                KEY_QWEN3_ASR_CONV_FRONTEND_PATH, KEY_QWEN3_ASR_TOKENIZER_PATH)
-                .map { qwen3AsrPathKey(it, model.id) })
-        }
+        add(componentKeys(AsrModelChoice.QWEN_SMALL))
+        add(componentKeys(AsrModelChoice.QWEN_LARGE))
         add(listOf(KEY_QWEN3_FORCED_ALIGNER_PATH))
     }
 

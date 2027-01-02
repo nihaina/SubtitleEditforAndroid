@@ -61,15 +61,16 @@ struct Nemo final : Engine {
     vector<Result> hotwords;
     float bonus;
 
-    Nemo(const string& root, int kind, int threads, const Result& phrases, float boost)
-        : encoder(open(root + "/encoder.int8.onnx", threads)), mode(kind), blank(kind == TdtV3 ? 8192 : 3072),
+    Nemo(const string& enc, const string& dec, const string& join, int kind, int threads,
+         const Result& phrases, float boost)
+        : encoder(open(enc, threads)), mode(kind), blank(kind == TdtV3 ? 8192 : 3072),
           bonus(std::clamp(boost, 0.f, 10.f)) {
         check(kind >= CtcJa && kind <= HybridJa, "Invalid NeMo mode");
         if (mode == CtcJa)
             return;
         // Single-token prediction and joining have small matrices, use a single CPU thread.
-        predictor = open(root + "/decoder.int8.onnx", 1);
-        joiner = open(root + "/joiner.int8.onnx", 1);
+        predictor = open(dec, 1);
+        joiner = open(join, 1);
         if (mode == Haas) {
             shapeA = {2, 5, 64, 64};
             shapeB = {2, 3, 320, 4};
@@ -168,7 +169,8 @@ struct Nemo final : Engine {
     }
 };
 } // namespace
-Engine* openNemo(const string& dir, int mode, int workers, const Result& phrases, float score) {
-    return new Nemo(dir, mode, workers, phrases, score);
+Engine* openNemo(const string& enc, const string& dec, const string& join, int mode, int workers,
+                  const Result& phrases, float score) {
+    return new Nemo(enc, dec, join, mode, workers, phrases, score);
 }
 } // namespace speech

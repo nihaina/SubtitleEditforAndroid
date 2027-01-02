@@ -63,8 +63,10 @@ internal object Qwen3ForcedAlignerReleaseDownloader {
         mutex.withLock {
             val parent = requireNotNull(modelDirectory.parentFile)
             val cache = File(parent, ".forced-aligner-$RELEASE_TAG-download")
-            val localGraph = selectedGraph?.takeIf { verified(it) }
-                ?: Qwen3ForcedAlignerModelFiles.findCompleteGraph(modelDirectory)?.takeIf { verified(it) }
+            val localGraph = selectedGraph?.takeIf {
+                if (Qwen3ForcedAlignerModelFiles.isComplete(it)) verified(it)
+                else Qwen3ForcedAlignerModelFiles.isUsable(it)
+            } ?: Qwen3ForcedAlignerModelFiles.findCompleteGraph(modelDirectory)?.takeIf { verified(it) }
             val tokenizerDirectory = Qwen3ForcedAlignerModelFiles.sharedTokenizerDirectory(parent)
             val needsTokenizer = tokenizerFiles.any { asset ->
                 val file = File(tokenizerDirectory, asset.name)

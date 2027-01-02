@@ -1,6 +1,7 @@
 package com.subtitleedit.util.asr
 
 import com.subtitleedit.util.AsrHotwords
+import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.SettingsManager
 
 // Values correspond to Mode in nemo_ort.cpp.
@@ -18,12 +19,14 @@ internal class NemoTransducerBackend(tokenTimestamps: Boolean, private val haas:
 
     override fun createSession(): Long {
         val settings = files.settings
-        val root = files.bundleDirectory(if (haas) AsrReleases.haas else AsrReleases.v3)
+        val selected = files.selected(if (haas) AsrModelChoice.HAAS else AsrModelChoice.PARAKEET_TDT)
         val words = if (haas || !settings.isSpeechHotwordsEnabled()) intArrayOf() else {
             vocabulary.hotwords(AsrHotwords.parse(settings.getSpeechHotwords()).filter(AsrHotwords::validWord))
         }
         return SpeechNative.nemo(
-            root.absolutePath.encodeToByteArray(), if (haas) HAAS else TDT_V3,
+            requireNotNull(selected.encoder).absolutePath.encodeToByteArray(),
+            requireNotNull(selected.decoder).absolutePath.encodeToByteArray(),
+            requireNotNull(selected.joiner).absolutePath.encodeToByteArray(), if (haas) HAAS else TDT_V3,
             settings.getSpeechAsrThreads(), words, settings.getSpeechHotwordsScore()
         )
     }
@@ -32,10 +35,13 @@ internal class NemoTransducerBackend(tokenTimestamps: Boolean, private val haas:
 internal class ParakeetCtcBackend(tokenTimestamps: Boolean) :
     OrtTokenBackend("Parakeet TDT-CTC 日语", tokenTimestamps, frameMs = 80) {
     override fun createSession(): Long {
-        val root = files.bundleDirectory(AsrReleases.ja)
-        val mode = if (files.settings.isParakeetJapaneseHybridEnabled()) JAPANESE_TDT_CTC else JAPANESE_CTC
+        val selected = files.selected(AsrModelChoice.PARAKEET_CTC)
+        val hybrid = files.settings.isParakeetJapaneseHybridEnabled() && selected.decoder != null && selected.joiner != null
+        val mode = if (hybrid) JAPANESE_TDT_CTC else JAPANESE_CTC
         return SpeechNative.nemo(
-            root.absolutePath.encodeToByteArray(), mode, files.settings.getSpeechAsrThreads(), intArrayOf(), 0f
+            requireNotNull(selected.encoder).absolutePath.encodeToByteArray(),
+            selected.decoder?.absolutePath?.encodeToByteArray(), selected.joiner?.absolutePath?.encodeToByteArray(),
+            mode, files.settings.getSpeechAsrThreads(), intArrayOf(), 0f
         )
     }
 }

@@ -131,13 +131,12 @@ class TokenTimestampGenerator(context: Context) {
     ): Result<List<Segment>> {
         val tokenizerPath = modelConfig.tokensPath
         val alignerPath = modelConfig.forcedAlignerPath
-        val tokenizerDirectory = localFile(tokenizerPath)
+        val tokenizerDirectory = Qwen3ForcedAlignerModelFiles.tokenizerForAlignment(
+            localFile(tokenizerPath), ModelDirectoryManager.modelsDirectory()
+        ) ?: return Result.failure(IllegalStateException("请导入完整的 Qwen3 对齐分词器"))
         val alignerFile = localFile(alignerPath)
-        if (tokenizerDirectory == null || !tokenizerDirectory.isDirectory) {
-            return Result.failure(IllegalStateException("无法读取 Qwen3 tokenizer 目录"))
-        }
         if (!Qwen3ForcedAlignerModelFiles.isConfigured(alignerFile, appContext.filesDir)) {
-            return Result.failure(IllegalStateException("请重新导入配套的 ForcedAligner .onnx 和 .onnx.data 两个文件"))
+            return Result.failure(IllegalStateException("请重新选择兼容的 ForcedAligner 模型和配套权重"))
         }
         if (!QwenHuggingFaceTokenizer.isAvailable()) {
             return Result.failure(IllegalStateException("未加载 libqwen_tokenizer，请检查 APK ABI"))

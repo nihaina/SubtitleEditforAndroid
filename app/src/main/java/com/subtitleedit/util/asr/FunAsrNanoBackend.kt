@@ -3,7 +3,6 @@ package com.subtitleedit.util.asr
 import android.net.Uri
 import android.util.Log
 import com.subtitleedit.util.AsrLanguageCatalog
-import com.subtitleedit.util.FunAsrNanoModel
 import com.subtitleedit.util.FunAsrNpu
 import com.subtitleedit.util.FunAsrNanoRecognizer
 import com.subtitleedit.util.FunAsrNanoRecovery
@@ -37,9 +36,6 @@ internal class FunAsrNanoBackend(
     override fun open(files: AsrModelFiles, onHotwordsPrepared: HotwordsPrepared?, initializeVad: () -> Unit) {
         val directory = PickedUriAccess.file(Uri.parse(files.encoderPath))
             ?: throw IllegalArgumentException("无法读取 Fun-ASR-Nano 模型目录")
-        require(FunAsrNanoModel.isComplete(directory)) {
-            "请重新导入 Fun-ASR-Nano 完整 INT8 组件包"
-        }
         val settings = files.settings
         val useParallel = settings.isFunAsrNanoParallelRecognitionEnabled()
         val threads = settings.getFunAsrNanoThreads(useParallel)

@@ -3,6 +3,7 @@ package com.subtitleedit.util
 import com.subtitleedit.util.Qwen3ForcedAlignerReleaseDownloader.DATA_SIZE
 import com.subtitleedit.util.Qwen3ForcedAlignerReleaseDownloader.GRAPH_NAME
 import com.subtitleedit.util.Qwen3ForcedAlignerReleaseDownloader.GRAPH_SIZE
+import com.subtitleedit.util.asr.OnnxGraphInfo
 import java.io.File
 import java.nio.file.Files
 
@@ -13,6 +14,10 @@ internal object Qwen3ForcedAlignerModelFiles {
 
     fun sharedTokenizerDirectory(modelsRoot: File): File = File(modelsRoot, TOKENIZER_NAME)
 
+    fun tokenizerForAlignment(selected: File?, modelsRoot: File): File? =
+        selected?.takeIf(QwenHuggingFaceTokenizer::hasRequiredFiles)
+            ?: sharedTokenizerDirectory(modelsRoot).takeIf(QwenHuggingFaceTokenizer::hasRequiredFiles)
+
     fun hasSharedTokenizer(modelsRoot: File): Boolean =
         QwenHuggingFaceTokenizer.hasRequiredFiles(sharedTokenizerDirectory(modelsRoot))
 
@@ -20,7 +25,7 @@ internal object Qwen3ForcedAlignerModelFiles {
         ?.firstOrNull { it.name.endsWith(".onnx", ignoreCase = true) && isComplete(it) }
 
     fun isConfigured(graph: File?, privateFilesDirectory: File): Boolean =
-        isComplete(graph) && runCatching {
+        isUsable(graph) && runCatching {
             !graph!!.canonicalFile.toPath().startsWith(privateFilesDirectory.canonicalFile.toPath())
         }.getOrDefault(false)
 
@@ -40,6 +45,32 @@ internal object Qwen3ForcedAlignerModelFiles {
         }
         return graph
     }
+
+    /** Local graphs may embed the weights or refer to one or more files with arbitrary names. */
+    fun externalFiles(graph: File): List<File> {
+        val info = OnnxGraphInfo.read(graph)
+        require(info.accepts("input_ids", "input_features", "attention_mask", "feature_attention_mask") &&
+            "logits" in info.outputs) { "所选文件不是兼容的 Qwen3 强制对齐模型" }
+        return info.requireWeights(graph)
+    }
+
+    fun select(files: List<File>): File {
+        val graph = files.singleOrNull { file ->
+            runCatching {
+                val info = OnnxGraphInfo.read(file)
+                info.accepts("input_features", "input_ids") && "logits" in info.outputs
+            }.getOrDefault(false)
+        } ?: error("请选择一个兼容的对齐模型，可同时选择它引用的权重文件")
+        val external = externalFiles(graph)
+        require(files.all { it == graph || it.canonicalFile in external }) { "所选权重与对齐模型不匹配" }
+        return graph
+    }
+
+    fun isUsable(graph: File?): Boolean = graph != null &&
+        (isComplete(graph) || runCatching { externalFiles(graph) }.isSuccess)
+
+    fun weights(graph: File): List<File> = if (isComplete(graph)) listOf(dataFile(graph))
+        else runCatching { externalFiles(graph) }.getOrDefault(emptyList())
 
     fun dataFile(graph: File): File = File(graph.parentFile, "${graph.name}.data")
 

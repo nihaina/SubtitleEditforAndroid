@@ -17,6 +17,7 @@ import com.subtitleedit.repository.ModelRepository
 import com.subtitleedit.task.TaskStatus
 import com.subtitleedit.usecase.DownloadAsrModelUseCase
 import com.subtitleedit.util.FunAsrNanoModel
+import com.subtitleedit.util.FunAsrLocalGraphs
 import com.subtitleedit.util.FunAsrNpu
 import com.subtitleedit.util.FunAsrNpuImporter
 import com.subtitleedit.util.ModelDownloader
@@ -27,6 +28,12 @@ import com.subtitleedit.util.Qwen3ForcedAlignerPathResolver
 import com.subtitleedit.util.Qwen3ForcedAlignerReleaseDownloader
 import com.subtitleedit.util.AsrModelDownloadInstaller
 import com.subtitleedit.util.asr.AsrReleases
+import com.subtitleedit.util.asr.AsrPart
+import com.subtitleedit.util.asr.OnnxGraphInfo
+import com.subtitleedit.util.asr.LocalAsrFiles
+import com.subtitleedit.util.asr.SenseVoiceLocalSource
+import com.subtitleedit.util.AsrModelPaths
+import com.subtitleedit.util.SenseVoiceNpuModelImporter
 import com.subtitleedit.util.AsrModelChoice
 import com.subtitleedit.util.SettingsManager
 import com.subtitleedit.util.UriDisplayName
@@ -44,7 +51,6 @@ import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.Locale
 import java.util.UUID
 
 /**
@@ -69,8 +75,19 @@ internal class AsrModelImportController(
     private val modelRepository: ModelRepository
         get() = (host.app as SubtitleEditApplication).dependencies.modelRepository
 
-    private var encoderPath: String = ""
+    private var selectedFiles = LocalAsrFiles()
+    private var npuDraft: LocalAsrFiles?
+        get() = savedState.get<ArrayList<String>>(KEY_NPU_DRAFT)?.let { paths ->
+            fun part(index: Int) = paths[index].takeIf(String::isNotEmpty)?.let(::File)
+            LocalAsrFiles(encoder = part(0), joiner = part(1), tokens = part(2))
+        }
+        set(value) {
+            savedState[KEY_NPU_DRAFT] = value?.let {
+                arrayListOf(it.encoder?.path.orEmpty(), it.joiner?.path.orEmpty(), it.tokens?.path.orEmpty())
+            }
+        }
     private var selectionCheck: Job? = null
+    private var selectionHint: String? = null
     private var hasSelectedModel = false
     private var selectedNpu: FunAsrNpu? = null
     private var vadModelPath: String = ""
@@ -112,6 +129,10 @@ internal class AsrModelImportController(
     fun onDocumentPicked(target: ModelPickTarget, uri: Uri) {
         when (target) {
             ModelPickTarget.ASR_ARCHIVE -> importArchive(uri)
+            ModelPickTarget.ASR_ENCODER -> importLocal(uri, AsrPart.ENCODER)
+            ModelPickTarget.ASR_DECODER -> importLocal(uri, AsrPart.DECODER)
+            ModelPickTarget.ASR_JOINER -> importLocal(uri, AsrPart.JOINER)
+            ModelPickTarget.ASR_TOKENS -> importLocal(uri, AsrPart.TOKENS)
             ModelPickTarget.ASR_FUNASR_NPU -> importFunAsrNpu(uri)
             ModelPickTarget.ASR_VAD -> handleSelectedVad(uri)
             else -> Unit
@@ -156,7 +177,7 @@ internal class AsrModelImportController(
             try {
                 val selected = PickedUriAccess.file(uri)
                 if (selected != null) {
-                    check(FunAsrNanoModel.validateDirectory(selected)) { "模型目录不完整或校验失败" }
+                    withContext(Dispatchers.IO) { FunAsrLocalGraphs.resolve(selected) }
                     currentCoroutineContext().ensureActive()
                     withContext(NonCancellable) {
                         settingsManager.setFunAsrNanoModelPath(Uri.fromFile(selected).toString())
@@ -223,8 +244,18 @@ internal class AsrModelImportController(
                     return
                 }
                 if (isSenseVoiceNpu() && !ensureQnnRuntimeAvailable()) return
-                runWithModelStorageAccess { launchPicker(ModelPickTarget.ASR_ARCHIVE) }
+                runWithModelStorageAccess { launchPicker(ModelPickTarget.ASR_ENCODER) }
             }
+            AsrModelImportAction.SelectDecoder -> runWithModelStorageAccess { launchPicker(ModelPickTarget.ASR_DECODER) }
+            AsrModelImportAction.SelectJoiner -> runWithModelStorageAccess { launchPicker(ModelPickTarget.ASR_JOINER) }
+            AsrModelImportAction.SelectTokens -> runWithModelStorageAccess {
+                if (isQwen3Asr()) host.sendEvent(ModelManagementEvent.PickQwenTokenizer)
+                else launchPicker(ModelPickTarget.ASR_TOKENS)
+            }
+            AsrModelImportAction.SelectDirectory -> runWithModelStorageAccess {
+                host.sendEvent(ModelManagementEvent.PickAsrDirectory)
+            }
+            AsrModelImportAction.SelectArchive -> runWithModelStorageAccess { launchPicker(ModelPickTarget.ASR_ARCHIVE) }
             AsrModelImportAction.DownloadModel -> showAsrDownloadOptions()
             AsrModelImportAction.ResetModel -> confirmResetCurrentAsrModel()
             AsrModelImportAction.ConfigureModel -> host.sendEvent(ModelManagementEvent.OpenAsrSettings(importModel))
@@ -571,7 +602,10 @@ internal class AsrModelImportController(
     private fun resetCurrentAsrModel() {
         if (modelDownloadJob?.isActive == true) return
         when (modelType) {
-            SettingsManager.ASR_MODEL_SENSEVOICE -> settingsManager.clearSenseVoiceModelPaths(importModel.provider)
+            SettingsManager.ASR_MODEL_SENSEVOICE -> {
+                if (isSenseVoiceNpu()) npuDraft = null
+                settingsManager.clearSenseVoiceModelPaths(importModel.provider)
+            }
             SettingsManager.ASR_MODEL_HAAS -> settingsManager.clearHaasModelPaths()
             SettingsManager.ASR_MODEL_PARAKEET_TDT -> settingsManager.clearParakeetTdtModelPaths()
             SettingsManager.ASR_MODEL_PARAKEET_CTC_JA -> settingsManager.clearParakeetCtcModelPaths()
@@ -621,28 +655,68 @@ internal class AsrModelImportController(
         updateVadModelUi()
     }
 
-    private fun importArchive(uri: Uri) {
-        if (modelDownloadJob?.isActive == true) return
+    fun onModelFolderPicked(uri: Uri) = importLocal(uri, null)
+
+    private fun importArchive(uri: Uri) = importLocal(uri, AsrPart.ENCODER, archive = true)
+
+    private fun importLocal(uri: Uri, part: AsrPart?, archive: Boolean = false) {
+        if (modelDownloadJob?.isActive == true || modelType == SettingsManager.ASR_MODEL_FUNASR_NANO) return
         val choice = importModel
-        val token = showProgressDialog(host.text(R.string.model_import_archive_progress)) {
-            modelDownloadJob?.cancel()
-        }
+        if (choice.npu && !ensureQnnRuntimeAvailable()) return
+        val before = if (choice.npu) npuDraft ?: LocalAsrFiles() else selectedFiles
+        val token = showProgressDialog(host.text(
+            if (archive) R.string.model_import_archive_progress else R.string.model_import_local_progress
+        )) { modelDownloadJob?.cancel() }
+        selectionCheck?.cancel()
         setAsrModelActionsEnabled(false)
         modelDownloadJob = host.scope.launch {
             try {
-                withContext(Dispatchers.IO) {
-                    AsrModelDownloadInstaller(context, modelRepository).importArchive(
-                        choice, UriDisplayName.of(context, uri),
-                        input = {
-                            PickedUriAccess.file(uri)?.inputStream()
-                                ?: checkNotNull(context.contentResolver.openInputStream(uri)) { "无法打开模型包" }
-                        },
-                    ) { updateProgressDialog(token, it) }
+                val pending = withContext(Dispatchers.IO) {
+                    val file = PickedUriAccess.file(uri)
+                    if (archive || (part == AsrPart.ENCODER && file != null && isZip(file))) {
+                        AsrModelDownloadInstaller(context, modelRepository).importArchive(
+                            choice,
+                            input = { file?.inputStream() ?: checkNotNull(context.contentResolver.openInputStream(uri)) },
+                        ) { updateProgressDialog(token, it) }
+                        return@withContext null
+                    }
+                    val source = requireNotNull(file ?: Qwen3ForcedAlignerPathResolver.resolve(context, uri)) {
+                        "请从本地存储选择模型组件"
+                    }
+                    if (choice.npu) {
+                        val files = if (part == null) SenseVoiceLocalSource.fromDirectory(source)
+                            else SenseVoiceLocalSource.withSiblings(before.with(part, source))
+                        if (files.encoder == null || files.joiner == null || files.tokens == null) {
+                            if (part == null || part == AsrPart.ENCODER) {
+                                SenseVoiceLocalSource.identify(requireNotNull(files.encoder))
+                            }
+                            files.joiner?.let { SenseVoiceLocalSource.checkAsset(it, AsrPart.JOINER) }
+                            files.tokens?.let { SenseVoiceLocalSource.checkAsset(it, AsrPart.TOKENS) }
+                            return@withContext files
+                        }
+                        val installed = SenseVoiceNpuModelImporter(context)
+                            .importSelection(files) { updateProgressDialog(token, ModelDownloader.Progress(it)) }
+                        currentCoroutineContext().ensureActive()
+                        settingsManager.saveSenseVoiceNpuSelection(installed)
+                    } else {
+                        val files = if (part == null) LocalAsrFiles.fromDirectory(choice, source) else {
+                            LocalAsrFiles.requirePart(choice, part, source)
+                            before.with(part, source)
+                        }
+                        fun path(file: File?) = file?.let { Uri.fromFile(it).toString() }.orEmpty()
+                        val paths = AsrModelPaths(path(files.encoder), path(files.decoder), path(files.joiner), path(files.tokens))
+                        currentCoroutineContext().ensureActive()
+                        settingsManager.saveLocalAsrFiles(choice, paths)
+                    }
+                    null
                 }
+                if (choice.npu) npuDraft = pending
                 loadModelPaths()
                 updateAsrModelUi()
                 onModelsChanged()
-                host.showToast(R.string.model_mgmt_asr_model_downloaded, duration = Toast.LENGTH_LONG)
+                if (pending == null && (archive || part == null || choice.npu)) {
+                    host.showToast(R.string.model_mgmt_asr_model_downloaded)
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -655,12 +729,16 @@ internal class AsrModelImportController(
         }
     }
 
+    private fun isZip(file: File): Boolean = file.inputStream().buffered().use {
+        it.read() == 0x50 && it.read() == 0x4b && it.read() == 3 && it.read() == 4
+    }
+
     private fun showSelectFileFailed(e: Exception) =
         host.showToast(R.string.model_mgmt_select_file_failed, e.message.toString(), duration = Toast.LENGTH_LONG)
 
     private fun importQwen3ForcedAligner(uris: List<Uri>) {
         if (modelDownloadJob?.isActive == true) return
-        if (uris.size != 2 || uris.distinct().size != 2) {
+        if (uris.isEmpty() || uris.distinct().size != uris.size) {
             host.showToast(R.string.qwen_aligner_select_pair, duration = Toast.LENGTH_LONG)
             return
         }
@@ -669,22 +747,11 @@ internal class AsrModelImportController(
             try {
                 val graph = withContext(Dispatchers.IO) {
                     val files = uris.map { uri ->
-                        val document = PickedUriAccess.document(context, uri)
-                            ?: error(host.text(R.string.model_mgmt_asr_aligner_read_info_failed))
-                        val name = document.name
-                            ?: error(host.text(R.string.model_mgmt_asr_aligner_read_name_failed))
-                        val file = Qwen3ForcedAlignerPathResolver.resolve(context, uri)
-                            ?: error(host.text(R.string.model_mgmt_asr_aligner_local_path_failed, name))
-                        check(file.name == name) { host.text(R.string.model_mgmt_asr_aligner_path_mismatch, name) }
-                        name to file
+                        Qwen3ForcedAlignerPathResolver.resolve(context, uri)
+                            ?: error(host.text(R.string.model_mgmt_asr_aligner_local_path_failed, UriDisplayName.of(context, uri)))
                     }
-                    val graphName = Qwen3ForcedAlignerModelFiles.graphName(files.map { it.first })
-                    val selectedGraph = files.single { it.first == graphName }.second
-                    check(files.all { it.second.canonicalFile.parentFile == selectedGraph.canonicalFile.parentFile }) {
-                        host.text(R.string.model_mgmt_asr_aligner_same_folder)
-                    }
-                    check(Qwen3ForcedAlignerModelFiles.isConfigured(selectedGraph, context.filesDir) &&
-                        Qwen3ForcedAlignerReleaseDownloader.verified(selectedGraph)) {
+                    val selectedGraph = Qwen3ForcedAlignerModelFiles.select(files)
+                    check(Qwen3ForcedAlignerModelFiles.isConfigured(selectedGraph, context.filesDir)) {
                         host.text(R.string.model_mgmt_asr_aligner_files_missing)
                     }
                     selectedGraph
@@ -710,28 +777,34 @@ internal class AsrModelImportController(
     }
 
     private fun handleSelectedVad(uri: Uri) {
-        try {
-            PickedUriAccess.retainPermission(context,
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-
-            val fileName = getFileNameFromUri(uri)
-
-            if (!fileName.contains("vad", ignoreCase = true) ||
-                !fileName.endsWith(".onnx", ignoreCase = true)) {
-                host.showToast(R.string.model_mgmt_asr_pick_vad, duration = Toast.LENGTH_LONG)
-                return
+        if (modelDownloadJob?.isActive == true) return
+        setAsrModelActionsEnabled(false)
+        modelDownloadJob = host.scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val graph = requireNotNull(Qwen3ForcedAlignerPathResolver.resolve(context, uri))
+                    val info = OnnxGraphInfo.read(graph)
+                    val state = if ("state" in info.inputs) setOf("state") else setOf("h", "c")
+                    val audio = if ("x" in info.inputs) setOf("x") else setOf("input", "sr")
+                    require(info.inputs == state + audio && info.outputs.size == state.size + 1) {
+                        host.text(R.string.model_mgmt_asr_pick_vad)
+                    }
+                    info.requireWeights(graph)
+                }
+                PickedUriAccess.retainPermission(context, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                vadModelPath = uri.toString()
+                settingsManager.setVadModelPath(vadModelPath)
+                settingsManager.setVadUseBuiltInModel(false)
+                updateVadModelUi()
+                host.showToast(R.string.model_mgmt_asr_vad_selected)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                showSelectFileFailed(error)
+            } finally {
+                modelDownloadJob = null
+                setAsrModelActionsEnabled(true)
             }
-
-            vadModelPath = uri.toString()
-            settingsManager.setVadModelPath(vadModelPath)
-            settingsManager.setVadUseBuiltInModel(false)
-            updateVadModelUi()
-            host.showToast(R.string.model_mgmt_asr_vad_selected)
-
-        } catch (e: Exception) {
-            showSelectFileFailed(e)
         }
     }
 
@@ -848,26 +921,42 @@ internal class AsrModelImportController(
         selectionCheck?.cancel()
         val choice = importModel
         val paths = choice.paths(settingsManager)
-        // Reset is a user choice. Cached bundles may be reused on explicit import only.
-        encoderPath = paths.encoder
-        hasSelectedModel = paths.encoder.isNotBlank() &&
-            (choice != AsrModelChoice.FUNASR_NPU || settingsManager.getFunAsrNpuPath().isNotBlank())
+        val draft = if (choice == AsrModelChoice.SENSEVOICE_NPU) npuDraft else null
+        selectionHint = draft?.let {
+            when {
+                it.encoder == null -> "请选择 NPU 模型库或本机 BIN"
+                it.joiner == null -> "请选择前端参数 frontend.bin"
+                else -> "请选择配套词表"
+            }
+        }
+        selectedFiles = draft ?: paths.localFiles()
         selectedNpu = null
-        if (paths.encoder.isBlank()) return
+        val funNpu = choice == AsrModelChoice.FUNASR_NPU
+        hasSelectedModel = selectedFiles != LocalAsrFiles() && (!funNpu || settingsManager.getFunAsrNpuPath().isNotBlank())
+        if (draft != null || selectedFiles == LocalAsrFiles()) return
+        if (!choice.npu && choice != AsrModelChoice.FUNASR) {
+            selectionCheck = host.scope.launch {
+                val resolved = withContext(Dispatchers.IO) { runCatching { paths.resolve(choice) } }
+                if (choice != importModel || paths != choice.paths(settingsManager)) return@launch
+                selectedFiles = resolved.getOrNull() ?: selectedFiles
+                selectionHint = resolved.exceptionOrNull()?.message
+                updateAsrModelUi()
+            }
+            return
+        }
         selectionCheck = host.scope.launch {
             val (complete, npu) = withContext(Dispatchers.IO) {
-                val base = if (choice == AsrModelChoice.FUNASR_NPU) AsrModelChoice.FUNASR else choice
-                val binary = if (choice == AsrModelChoice.FUNASR_NPU) {
-                    localFile(settingsManager.getFunAsrNpuPath())?.let { FunAsrNpu.fromFile(context, it) }
+                val base = if (funNpu) AsrModelChoice.FUNASR else choice
+                val binary = if (funNpu) localFile(settingsManager.getFunAsrNpuPath())?.let {
+                    FunAsrNpu.fromFile(context, it)
                 } else null
                 base.isImported(context, paths) to binary
             }
             if (choice != importModel || paths != choice.paths(settingsManager)) return@launch
             selectedNpu = npu
-            hasSelectedModel = complete && (!isFunAsrNpu() || npu != null)
+            hasSelectedModel = complete && (!funNpu || npu != null)
             if (!complete) {
-                // A missing external data shard invalidates the whole bundle. Leave its files alone.
-                encoderPath = ""
+                selectedFiles = LocalAsrFiles()
                 showAccessExpiredMessage()
             }
             updateAsrModelUi()
@@ -917,7 +1006,8 @@ internal class AsrModelImportController(
                     complete = true,
                     status = ForcedAlignerImportStatus.CONFIGURED,
                     graphName = alignerFile!!.name,
-                    dataName = Qwen3ForcedAlignerModelFiles.dataFile(alignerFile).name
+                    dataName = Qwen3ForcedAlignerModelFiles.weights(alignerFile).joinToString { it.name }
+                        .ifEmpty { "内嵌权重" }
                 )
                 downloadedGraph != null -> ForcedAlignerUi(
                     complete = false,
@@ -951,29 +1041,41 @@ internal class AsrModelImportController(
         val encoderLabelRes = when {
             funAsrNpu -> R.string.model_import_funasr_npu
             funAsrNano -> R.string.model_import_funasr_directory
-            else -> R.string.model_import_archive_label
+            senseVoiceNpu -> R.string.model_import_sensevoice_npu_model
+            senseVoice -> R.string.model_import_sensevoice_cpu_model
+            parakeetCtc -> R.string.model_import_ctc_model
+            else -> R.string.model_import_encoder_model
         }
         val encoderButtonLabelRes = when {
-            funAsrNpu -> R.string.model_import_select_model
-            funAsrNano -> R.string.model_import_funasr_select_directory
-            else -> R.string.model_import_archive_select
+            funAsrNano && !funAsrNpu -> R.string.model_import_funasr_select_directory
+            senseVoice || funAsrNpu || parakeetCtc -> R.string.model_import_select_model
+            else -> R.string.activity_model_settings_text_06
         }
+        val files = selectedFiles
+        val components = haas || parakeet || qwen3Asr
+        val installedNpu = senseVoiceNpu && npuDraft == null && files.encoder != null
         val qnnRuntimeAvailable = QnnRuntimeAvailability.isAvailable(context)
         uiState = uiState.copy(
             modelTitleRes = modelTitleRes,
             encoderLabelRes = encoderLabelRes,
-            funAsrBase = if (funAsrNpu) localFile(encoderPath)?.name.orEmpty() else null,
+            funAsrBase = if (funAsrNpu) files.encoder?.name.orEmpty() else null,
             encoderValue = when {
                 funAsrNpu -> selectedNpu?.displayName.orEmpty()
-                encoderPath.isBlank() -> ""
-                funAsrNano -> localFile(encoderPath)?.name.orEmpty()
-                senseVoiceNpu -> "SenseVoice NPU INT8"
-                else -> localFile(encoderPath)?.parentFile?.name.orEmpty()
+                installedNpu -> "SenseVoice NPU INT8"
+                else -> files.encoder?.name.orEmpty()
             },
-            encoderDurationSeconds = if (isSenseVoiceNpu() && encoderPath.isNotBlank()) {
-                settingsManager.getSenseVoiceNpuDurationSeconds()
-            } else null,
+            encoderDurationSeconds = if (installedNpu) settingsManager.getSenseVoiceNpuDurationSeconds() else null,
             encoderButtonLabelRes = encoderButtonLabelRes,
+            decoderValue = if (components) files.decoder?.name.orEmpty() else null,
+            joinerValue = when {
+                installedNpu -> "frontend.bin"
+                components || senseVoiceNpu -> files.joiner?.name.orEmpty()
+                else -> null
+            },
+            tokensValue = if (funAsrNano) null else files.tokens?.name.orEmpty(),
+            tokensIsDirectory = qwen3Asr,
+            showLocalImport = !funAsrNano,
+            selectionHint = selectionHint,
             showForcedAligner = qwen3Asr,
             forcedAlignerComplete = alignerUi.complete,
             forcedAlignerTokenizerReady = qwen3Asr && hasSharedQwenTokenizer(),
@@ -1084,6 +1186,7 @@ internal class AsrModelImportController(
     }
 
     private companion object {
+        const val KEY_NPU_DRAFT = "asr-sensevoice-npu-draft"
         const val KEY_IMPORT_MODEL = "asr-import-model"
         const val KEY_WORK_ID = "asr-model-download-work-id"
     }

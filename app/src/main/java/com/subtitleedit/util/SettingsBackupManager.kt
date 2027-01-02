@@ -1,6 +1,6 @@
 package com.subtitleedit.util
 
-import com.subtitleedit.util.asr.AsrReleases
+import com.subtitleedit.util.asr.LocalAsrFiles
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
@@ -64,6 +64,8 @@ object SettingsBackupManager {
             .put("schemaVersion", SCHEMA_VERSION)
             .put("exportedAt", System.currentTimeMillis())
             .put("softwareDirectory", settings.getSoftwareDirectoryPath())
+        // Earlier backups did not support loose ORT graphs. Do not reactivate stale pre-migration paths.
+        root.put("localAsrFiles", true)
         root.put("settings", encodeSettings(settings.exportSettingsSnapshot()))
         root.put("realtimeSubtitle", encodeSettings(RealtimeSubtitlePreferences(context).exportSettingsSnapshot()))
 
@@ -154,8 +156,15 @@ object SettingsBackupManager {
             if (group.none(settingsJson::has)) return@forEach
             val failures = mutableMapOf<String, RestoreSkipReason>()
             // An omitted component or a mix of blank and populated paths would leave a hybrid model.
-            val complete = group.all { !(restored[it] as? String).isNullOrBlank() }
-            val cleared = group.all { restored[it] == "" }
+            val optionalHeads = group.first() == "parakeet_ctc_model_path" &&
+                group.slice(1..2).all { !settingsJson.has(it) || restored[it] == "" }
+            val required = if (optionalHeads) listOf(group.first(), group.last()) else group
+            val complete = required.all { !(restored[it] as? String).isNullOrBlank() }
+            val cleared = required.all { restored[it] == "" }
+            if (optionalHeads && (complete || cleared)) {
+                // Older two-path backups must never inherit a TDT pair from a different model.
+                group.slice(1..2).forEach { restored[it] = "" }
+            }
             for (key in group) {
                 if (!settingsJson.has(key)) continue
                 val value = restored[key]
@@ -184,7 +193,7 @@ object SettingsBackupManager {
                 // and checked as a pair below, together with their frontend and device metadata.
                 failures[npuModelKey] = RestoreSkipReason.NPU
             }
-            if (complete && failures.isEmpty() && !currentAsrBundle(group.map { restored[it] as String }, group.first())) {
+            if (complete && failures.isEmpty() && !currentAsrBundle(group.map { restored[it] as String }, group.first(), root.optBoolean("localAsrFiles"))) {
                 failures[group.first()] = RestoreSkipReason.COMPONENTS
             }
             if (!complete && !cleared) {
@@ -438,19 +447,20 @@ object SettingsBackupManager {
         else DocumentFile.fromTreeUri(context, Uri.parse(value))?.run { isDirectory && canRead() && canWrite() } == true
     }.getOrDefault(false)
 
-    private fun currentAsrBundle(paths: List<String>, key: String): Boolean {
-        val bundle = when (key) {
-            "sensevoice_model_path" -> AsrReleases.sv
-            "haas_encoder_path" -> AsrReleases.haas
-            "parakeet_ctc_model_path" -> AsrReleases.ja
-            "parakeet_tdt_encoder_path" -> AsrReleases.v3
-            "qwen3_asr_encoder_path.0.6b" -> AsrReleases.q06
-            "qwen3_asr_encoder_path.1.7b" -> AsrReleases.q17
+    private fun currentAsrBundle(paths: List<String>, key: String, allowManual: Boolean): Boolean {
+        val choice = when (key) {
+            "sensevoice_model_path" -> AsrModelChoice.SENSEVOICE
+            "haas_encoder_path" -> AsrModelChoice.HAAS
+            "parakeet_ctc_model_path" -> AsrModelChoice.PARAKEET_CTC
+            "parakeet_tdt_encoder_path" -> AsrModelChoice.PARAKEET_TDT
+            "qwen3_asr_encoder_path.0.6b" -> AsrModelChoice.QWEN_SMALL
+            "qwen3_asr_encoder_path.1.7b" -> AsrModelChoice.QWEN_LARGE
             else -> return true
         }
         val selection = if (paths.size == 2) AsrModelPaths(paths[0], tokens = paths[1])
             else AsrModelPaths(paths[0], paths[1], paths[2], paths[3])
-        return selection.directoryFor(bundle) != null
+        return if (allowManual) runCatching { selection.resolve(choice) }.isSuccess
+        else selection.directoryFor(choice.cpuBundle) != null
     }
 
     private fun modelReference(context: Context, key: String, value: String): String? = runCatching {
@@ -468,8 +478,8 @@ object SettingsBackupManager {
         val file = local ?: resolveLocalDocumentReference(value) ?: return null
         val valid = when {
             key == "funasr_nano_npu_path" -> FunAsrNpu.fromFile(context, file) != null
-            key == "funasr_nano_model_path" -> FunAsrNanoModel.isComplete(file)
-            tokenizer -> QwenHuggingFaceTokenizer.hasRequiredFiles(file)
+            key == "funasr_nano_model_path" -> FunAsrLocalGraphs.usable(file)
+            tokenizer -> LocalAsrFiles.tokenizerReady(file)
             key == "qwen3_forced_aligner_path" -> Qwen3ForcedAlignerModelFiles.isConfigured(file, context.filesDir)
             else -> file.isFile && file.canRead() && file.length() > 0L
         }

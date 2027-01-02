@@ -2,7 +2,6 @@ package com.subtitleedit.util
 
 import android.util.Log
 import java.io.Closeable
-import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.CancellationException
 
@@ -28,7 +27,7 @@ internal object FunAsrNative {
         System.loadLibrary("onnxruntime")
         System.loadLibrary("subtitleedit_funasr")
     }
-    external fun open(directory: ByteArray, threads: Int, graph: ByteArray?, binary: ByteBuffer?, pad: Float): Long
+    external fun open(graphs: Array<ByteArray>, threads: Int, graph: ByteArray?, binary: ByteBuffer?, pad: Float): Long
     external fun patched(engine: Long): Boolean
     external fun lane(engine: Long, reuse: Boolean): Long
     external fun reusing(lane: Long): Boolean
@@ -83,12 +82,12 @@ internal class FunAsrEngine private constructor(private var engine: Long, val mo
     companion object {
         private const val TAG = "FunASR"
         fun create(
-            directory: File, threads: Int, mode: FunAsrMode, npu: FunAsrNpuContext? = null,
+            graphs: FunAsrLocalGraphs, threads: Int, mode: FunAsrMode, npu: FunAsrNpuContext? = null,
         ): FunAsrEngine? {
             if (mode == FunAsrMode.KOTLIN) return null
             val graph = if (mode >= FunAsrMode.PREFILL) {
                 try {
-                    FunAsrPrefill.load(File(directory, "qwen3_prefill.int8.onnx"))
+                    FunAsrPrefill.load(graphs["qwen3_prefill"])
                 } catch (e: Exception) {
                     Log.w(TAG, "无法应用 Prefill 优化，使用原始计算图", e)
                     null
@@ -96,7 +95,7 @@ internal class FunAsrEngine private constructor(private var engine: Long, val mo
             } else null
             return try {
                 val engine = FunAsrNative.open(
-                    directory.absolutePath.encodeToByteArray(), threads, graph, npu?.bytes, npu?.option?.paddingBias ?: 0f
+                    graphs.nativePaths(), threads, graph, npu?.bytes, npu?.option?.paddingBias ?: 0f
                 )
                 val owner = FunAsrEngine(engine, mode)
                 try {
