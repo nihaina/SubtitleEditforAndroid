@@ -19,6 +19,7 @@ import com.subtitleedit.util.FunAsrNanoModel
 import com.subtitleedit.util.FunAsrNpu
 import com.subtitleedit.util.FunAsrNpuImporter
 import com.subtitleedit.util.InternalModelExport
+import com.subtitleedit.util.LocalModelImportOnly
 import com.subtitleedit.util.ModelDownloader
 import com.subtitleedit.util.Pcm16WavReader
 import com.subtitleedit.util.Qwen3ForcedAlignerModelFiles
@@ -33,6 +34,7 @@ import com.subtitleedit.util.realtime.RealtimeSpeechSegment
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -46,6 +48,8 @@ import java.util.UUID
  * and place the original ZIP and zh/ja/en/long.wav (16 kHz mono PCM16) in cache/asr-release.
  * The standalone aligner and Fun-ASR tests accept preseeded download caches.
  * After preparing all packages, -e asrOfflineMatrix true checks the actual one-click workers.
+ * -e beforeSplit true imports the matching original INT8 ZIP from cache/asr-release/before-split/
+ * and repeats one-click installation with networking forbidden by the local import policy.
  */
 @RunWith(AndroidJUnit4::class)
 class AsrReleaseDeviceTest {
@@ -153,10 +157,15 @@ class AsrReleaseDeviceTest {
         val progress: (ModelDownloader.Progress) -> Unit = {
             if (it.totalBytes <= 0) log(it.message)
         }
+        val beforeSplit = args.getString("beforeSplit") == "true"
         runBlocking {
             if (archive != null && args.getString("manual", "true") == "true") {
-                val zip = File(fixtures, archive.archiveName)
-                assertEquals(archive.bytes, zip.length())
+                val folder = if (beforeSplit) File(fixtures, "before-split") else fixtures
+                val zip = File(folder, archive.archiveName)
+                if (beforeSplit) {
+                    require(archive in listOf(AsrReleases.ja, AsrReleases.v3, AsrReleases.haas))
+                    assertTrue(zip.isFile && zip.length() != archive.bytes)
+                } else assertEquals(archive.bytes, zip.length())
                 installer.importArchive(choice, zip.name, zip::inputStream, progress)
             }
             if (choice == AsrModelChoice.FUNASR_NPU && args.getString("manual", "true") == "true") {
@@ -164,7 +173,9 @@ class AsrReleaseDeviceTest {
                 val bin = FunAsrNpuImporter(app).importFile(Uri.fromFile(lib), progress)
                 assertNotNull(FunAsrNpu.fromFile(app, bin))
             }
-            assertTrue(dependencies.downloadAsrModel(kind, id, progress).isFile)
+            suspend fun install() = dependencies.downloadAsrModel(kind, id, progress)
+            val installed = if (beforeSplit) withContext(LocalModelImportOnly) { install() } else install()
+            assertTrue(installed.isFile)
         }
         choice.select(settings)
         val paths = choice.paths(settings)
